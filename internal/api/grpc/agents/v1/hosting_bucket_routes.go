@@ -20,9 +20,11 @@ const (
 )
 
 // RegisterHostingBucketRoutes registers only dashboard paths. There is no
-// app data plane, app credential or public access path in this slice.
+// app data plane, app credential or public access path in this slice. The
+// "buckets" instance set is the exact EVS_HOSTING_BUCKETS_INSTANCES list, so
+// every other instance gets the router's 404, exactly as before.
 func RegisterHostingBucketRoutes(t *HostingRoutes) {
-	add := t.group(HostingRoute{Owner: "buckets", Instances: "projects", Auth: AuthTenantVerified, Handle: (*Server).HandleHostingBuckets})
+	add := t.group(HostingRoute{Owner: "buckets", Instances: "buckets", Auth: AuthTenantVerified, Handle: (*Server).HandleHostingBuckets})
 	add("POST", bucketsPath, "storage.write")
 	add("GET", bucketPath, "storage.read")
 	add("DELETE", bucketPath, "storage.delete")
@@ -53,26 +55,40 @@ func bucketCredentialContext(ctx context.Context, r *http.Request, instance stri
 	return ctx
 }
 
+var bucketCapabilityKeys = []string{
+	"buckets", "can_write_buckets", "can_delete_bucket_files", "can_delete_buckets", "can_link_buckets",
+}
+
 func (s *Server) RegisterHostingBucketCapabilities() {
-	s.HostingCapabilities.Provide("buckets", []string{
-		"buckets", "can_write_buckets", "can_delete_bucket_files", "can_delete_buckets", "can_link_buckets",
-	}, func(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
-		d := s.hostingBucketDashboard(in.Tenant)
-		if !in.Enabled || !in.Access.Read || d == nil || ctx.Value(rejectedBucketCredential{}) != nil {
-			return nil, nil
-		}
-		_, g, err := d.Authorize(ctx, in.Tenant)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]bool{
-			"buckets":                 g.Read,
-			"can_write_buckets":       in.Access.Production && g.Write,
-			"can_delete_bucket_files": in.Access.Production && g.DeleteFiles,
-			"can_delete_buckets":      in.Access.Production && in.Access.Delete && g.DeleteBuckets,
-			"can_link_buckets":        false,
-		}, nil
-	})
+	s.HostingCapabilities.Provide("buckets", bucketCapabilityKeys, s.bucketCapabilities)
+}
+
+// RegisterHostingBucketCapabilitiesFor emits the bucket keys only for the
+// listed instances. An empty list registers nothing, so every instance keeps
+// the exact capability response it had before buckets existed.
+func (s *Server) RegisterHostingBucketCapabilitiesFor(instances projects.Instances) {
+	if len(instances) == 0 {
+		return
+	}
+	s.HostingCapabilities.ProvideFor("buckets", bucketCapabilityKeys, instances, s.bucketCapabilities)
+}
+
+func (s *Server) bucketCapabilities(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
+	d := s.hostingBucketDashboard(in.Tenant)
+	if !in.Enabled || !in.Access.Read || d == nil || ctx.Value(rejectedBucketCredential{}) != nil {
+		return nil, nil
+	}
+	_, g, err := d.Authorize(ctx, in.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]bool{
+		"buckets":                 g.Read,
+		"can_write_buckets":       in.Access.Production && g.Write,
+		"can_delete_bucket_files": in.Access.Production && g.DeleteFiles,
+		"can_delete_buckets":      in.Access.Production && in.Access.Delete && g.DeleteBuckets,
+		"can_link_buckets":        false,
+	}, nil
 }
 
 func productReadError(err error) error {

@@ -18,8 +18,10 @@ const placementMovePath = placementPath + "/move"
 
 // RegisterHostingProductRoutes adds the only new product route. Placement,
 // detach and the opt-in reads extend the existing project handlers in place.
+// The move route uses the "sites" instance set (placed Websites), so an
+// instance without placement gets the router's 404, exactly as before.
 func RegisterHostingProductRoutes(t *HostingRoutes) {
-	add := t.group(HostingRoute{Owner: "projects", Instances: "projects", Auth: AuthTenantVerified, Handle: (*Server).HandleHostingProjects})
+	add := t.group(HostingRoute{Owner: "projects", Instances: "sites", Auth: AuthTenantVerified, Handle: (*Server).HandleHostingProjects})
 	add("POST", placementMovePath, "sandboxes.write")
 }
 
@@ -51,26 +53,42 @@ var productKinds = [...]string{"site", "function", "agent"}
 // RegisterHostingProductCapabilities must run before the registry freezes.
 // The project store is read lazily, so startup order does not matter.
 func (s *Server) RegisterHostingProductCapabilities() {
+	s.HostingCapabilities.Provide("products", productCapabilityKeys(), s.productCapabilities)
+}
+
+// RegisterHostingProductCapabilitiesFor emits the product keys only for the
+// listed instances. An empty list registers nothing, so every instance keeps
+// the exact capability response it had before placed products existed.
+func (s *Server) RegisterHostingProductCapabilitiesFor(instances projects.Instances) {
+	if len(instances) == 0 {
+		return
+	}
+	s.HostingCapabilities.ProvideFor("products", productCapabilityKeys(), instances, s.productCapabilities)
+}
+
+func productCapabilityKeys() []string {
 	keys := []string{"product_placements"}
 	for _, kind := range productKinds {
 		keys = append(keys, kind+"s", "can_place_"+kind+"s")
 	}
-	s.HostingCapabilities.Provide("products", keys, func(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
-		p := s.hostingProducts(in.Tenant)
-		if !in.Enabled || !in.Access.Read || p == nil || ctx.Value(rejectedBucketCredential{}) != nil {
-			return nil, nil
-		}
-		a, err := p.Authorize(ctx, in.Tenant)
-		if err != nil {
-			return nil, err
-		}
-		out := map[string]bool{"product_placements": a.Any()}
-		for _, kind := range productKinds {
-			out[kind+"s"] = a.Read(kind)
-			out["can_place_"+kind+"s"] = in.Access.Production && a.Read(kind) && a.Place(kind)
-		}
-		return out, nil
-	})
+	return keys
+}
+
+func (s *Server) productCapabilities(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
+	p := s.hostingProducts(in.Tenant)
+	if !in.Enabled || !in.Access.Read || p == nil || ctx.Value(rejectedBucketCredential{}) != nil {
+		return nil, nil
+	}
+	a, err := p.Authorize(ctx, in.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{"product_placements": a.Any()}
+	for _, kind := range productKinds {
+		out[kind+"s"] = a.Read(kind)
+		out["can_place_"+kind+"s"] = in.Access.Production && a.Read(kind) && a.Place(kind)
+	}
+	return out, nil
 }
 
 // productBody reads the bounded JSON body once and reports whether it names

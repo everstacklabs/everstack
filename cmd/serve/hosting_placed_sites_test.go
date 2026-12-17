@@ -94,6 +94,7 @@ func newSitesHTTP(t *testing.T, enabled, withBuckets bool) *sitesHTTP {
 		engine, err := buckets.New(buckets.Config{DB: h.db, Accounts: h.platform.DB, Private: true, Access: cfg.Access,
 			Cell: managed.Cell{ID: "eu-one", Bucket: "private-test", Store: &dashboardCell{}}})
 		require.NoError(t, err)
+		registerTestBucketQuota(t, h.db, h.store.Instances, cfg.Lookup)
 		s.HostingBuckets, err = buckets.NewDashboard(engine, cfg)
 		require.NoError(t, err)
 		s.RegisterHostingBucketCapabilities()

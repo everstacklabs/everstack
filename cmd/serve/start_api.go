@@ -156,6 +156,7 @@ import (
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
+	managedstorage "github.com/everstacklabs/everstack/internal/storage/managed"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/backfill"
@@ -180,14 +181,17 @@ import (
 
 // Package-level shutdown functions for OTEL cleanup
 var (
-	globalActivityRecorder     *activity.Recorder
-	globalOTELShutdown         func()
-	globalCollectorShutdown    func() error
-	globalAgentsShutdown       func(context.Context) error
-	globalFunctionsShutdown    func(context.Context) error
-	globalEventsShutdown       func(context.Context) error
-	globalSandboxLogsShutdown  func(context.Context) error
-	globalSandboxProxyShutdown func(context.Context) error
+	globalActivityRecorder  *activity.Recorder
+	globalOTELShutdown      func()
+	globalCollectorShutdown func() error
+	globalAgentsShutdown    func(context.Context) error
+	globalFunctionsShutdown func(context.Context) error
+	// globalHostingBucketsShutdown stops the bucket cleanup worker. Nil when
+	// EVS_HOSTING_BUCKETS_ENABLED is off.
+	globalHostingBucketsShutdown func(context.Context) error
+	globalEventsShutdown         func(context.Context) error
+	globalSandboxLogsShutdown    func(context.Context) error
+	globalSandboxProxyShutdown   func(context.Context) error
 )
 
 // cookieSessionAuthDB is the DB pool used by cookieSessionAuthMiddleware
@@ -1153,6 +1157,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		openAIAgentsHandler.ServeHTTP(w, r)
 	})
 	pushInstances := pushInstancesFromEnv(projectInstances)
+	bucketRollout, bucketErr := hostingBucketsFromEnv(projectInstances)
+	if bucketErr != nil {
+		return nil, bucketErr
+	}
+	var hostingDB *sqlx.DB
+	if initRes != nil && initRes.Primary != nil {
+		hostingDB = initRes.Primary.RW
+	}
+	siteInstances, sitesErr := placedSitesInstances(ctx, hostingDB, projectInstances)
+	if sitesErr != nil {
+		logger.WithError(sitesErr).Warn("hosting: could not read placed Websites; using EVS_HOSTING_PLACED_SITES_ENABLED only")
+	}
 	var pushApps *sandboxapps.Service
 	var appServicesHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
@@ -1260,7 +1276,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		})
 		router.Handle(pattern, withRawInstancePermission(retentionPolicyDB, pattern, permission, next, instances)).Methods(method)
 	}
-	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingRouteInstances(projectInstances, pushInstances), registerOptional)
+	hostingSets := hostingRouteInstances(projectInstances, pushInstances)
+	hostingSets["buckets"] = bucketRollout.Instances
+	hostingSets["sites"] = siteInstances
+	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingSets, registerOptional)
 	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
 		registerOptional(pattern, method, permission, h, projectInstances)
 	}
@@ -2610,6 +2629,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				if projectsEnabled {
 					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
 					projects.RegisterProductGuard(appService.Projects)
+					projects.RegisterBucketGuard(&appService.Projects.Guards)
 					if len(pushInstances) > 0 && appService.LivePush != nil {
 						appService.Push = appService.LivePush
 						appService.Projects.PushEnabled = appService.PushEnabled
@@ -3010,7 +3030,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// a server that answers Unavailable rather than nothing at all, which is a
 	// far better signal than a 404 for a service that is supposed to exist.
 	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes, embeddedDefaults)
-	if err := (placedSites{Agents: agentsServer, Sites: hostingServer, Ready: hostingEnabled, Instances: placedSitesInstancesFromEnv(projectInstances),
+	if err := (placedSites{Agents: agentsServer, Sites: hostingServer, Ready: hostingEnabled, Instances: siteInstances,
 		Platform: retentionPolicyDB, Cipher: credentialCipher, Retention: retentionResolver(retentionStore)}).wire(); err != nil {
 		logger.WithError(err).Warn("hosting: Websites stay outside projects")
 	}
@@ -3291,6 +3311,23 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 	}
+	// Private Hosting buckets. Off (the default) does nothing at all. The
+	// shared Storage limit is registered here, before ordinary Storage
+	// starts reconciling uploads, so both count against one plan limit.
+	var bucketCell *managedstorage.Cell
+	if managedStorage != nil {
+		bucketCell = &managedStorage.cell
+	}
+	stopBuckets, err := hostingBuckets{
+		Rollout: bucketRollout, Managed: managedGateway, Agents: agentsServer,
+		Gateway: agentsDB, Platform: retentionPolicyDB, Writers: []*sqlx.DB{initRes.Primary.RW, agentsDB},
+		Cell: bucketCell, Cipher: credentialCipher, Retention: retentionResolver(retentionStore),
+		Report: func(error) { logger.Warn("hosting: bucket cleanup needs attention") },
+	}.wire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	globalHostingBucketsShutdown = stopBuckets
 	storageUploadReconciler := storagepkg.NewUploadReconciler(
 		storagepkg.NewPostgresUploadLifecycle(initRes.Primary.RW),
 		storageServer,

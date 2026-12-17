@@ -30,7 +30,7 @@ func TestHostingBucketRegistry(t *testing.T) {
 		key := row.Method + " " + row.Template
 		require.Equal(t, want[key], row.Permission, key)
 		require.Equal(t, AuthTenantVerified, row.Auth)
-		require.Equal(t, "projects", row.Instances)
+		require.Equal(t, "buckets", row.Instances)
 		require.Equal(t, "buckets", row.Owner)
 		delete(want, key)
 	}

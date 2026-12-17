@@ -19,6 +19,8 @@ import (
 // Catch new registrations outside registerMachineRoutes as well. Generated
 // RPC bindings have a separate descriptor-based inventory in each service.
 const otherSandboxRoutes = `DELETE /v1/hosting/projects/{project_id} sandboxes.delete
+DELETE /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id} storage.delete
+DELETE /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files/{object_id} storage.delete
 DELETE /v1/hosting/projects/{project_id}/environments/{environment_id}/placements/{component_id} sandboxes.write
 DELETE /v1/sandbox-webhooks/{webhook_id} sandboxes.delete
 DELETE /v1/sandbox/app-services/{service_id} sandboxes.delete
@@ -35,6 +37,9 @@ GET /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.read
 GET /v1/hosting/capabilities sandboxes.read
 GET /v1/hosting/prices sandboxes.read
 GET /v1/hosting/projects sandboxes.read
+GET /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id} storage.read
+GET /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files storage.read
+GET /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files/{object_id} storage.read
 GET /v1/hosting/projects/{project_slug}/environments/{environment_slug} sandboxes.read
 GET /v1/hosting/unplaced sandboxes.read
 GET /v1/integrations/github/tree manual
@@ -65,6 +70,7 @@ POST /v1/agents/sessions/{session_id}/turns/stream manual
 POST /v1/agents/sessions/{session_id}/user-input agents.write
 POST /v1/agents/skills/resolve manual
 POST /v1/hosting/projects sandboxes.write
+POST /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets storage.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements sandboxes.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements/{component_id}/move sandboxes.write
 POST /v1/images/build sandboxes.write
@@ -82,7 +88,8 @@ POST /v1/troopers/sessions/{session_id}/turns/stream manual
 POST /v1/troopers/{trooper_id}/sessions/stream manual
 POST,OPTIONS /v1/deploy/{agent_id}/invoke direct
 POST,OPTIONS /v1/deploy/{agent_id}/stream direct
-PUT /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.write`
+PUT /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.write
+PUT /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files storage.write`
 
 func TestOtherMachineEntryPoints(t *testing.T) {
 	var routes, channels, forwarded []string

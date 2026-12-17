@@ -91,6 +91,15 @@ func (c *dashboardCell) Delete(_ context.Context, _, key string) error {
 	return nil
 }
 
+// registerTestBucketQuota puts ordinary Storage on the shared plan limit for
+// the fixture pool, as startup does before installing the dashboard.
+func registerTestBucketQuota(t *testing.T, db *sqlx.DB, instances projects.Instances, lookup func(context.Context, string) (*tenant.Config, error)) {
+	t.Helper()
+	remove, err := storage.RegisterManagedQuota(db, storage.ManagedQuotaConfig{ManagedGateway: true, Instances: instances.IDs(), Lookup: lookup})
+	require.NoError(t, err)
+	t.Cleanup(remove)
+}
+
 type dashboardInstance struct {
 	id, host string
 	project  projects.Project
@@ -166,6 +175,7 @@ func newBucketHTTP(t *testing.T) *bucketHTTP {
 		Observe: func(_ context.Context, r buckets.Reading) { h.downloadBytes.Add(r.DownloadBytes) },
 	})
 	require.NoError(t, err)
+	registerTestBucketQuota(t, h.db, store.Instances, cfg.Lookup)
 	h.dashboard, err = buckets.NewDashboard(h.engine, cfg)
 	require.NoError(t, err)
 	h.server = h.start(t, h.dashboard, true)
@@ -191,7 +201,7 @@ func (h *bucketHTTP) start(t *testing.T, d *buckets.Dashboard, http2 bool) *http
 	}
 	for _, row := range table.Freeze() {
 		require.Equal(t, agents.AuthTenantVerified, row.Auth)
-		require.Equal(t, "projects", row.Instances)
+		require.Contains(t, []string{"projects", "buckets", "sites"}, row.Instances)
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { row.Handle(s, w, r) })
 		next := withRawDeviceTokenAuth(s.RequireVerifiedTenant(handler), h.tokens, h.platform.DB, h.platform.DB)
 		router.Handle(row.Template, withRawInstancePermission(h.platform.DB, row.Template, row.Permission, next, h.svc.Projects.Instances)).Methods(row.Method)

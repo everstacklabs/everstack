@@ -165,6 +165,9 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 			return nil
 		}})
 	}
+	if globalHostingBucketsShutdown != nil {
+		flushes = append(flushes, shutdownStep{name: "hosting buckets", budget: hostingBucketsShutdownTimeout, run: globalHostingBucketsShutdown})
+	}
 	if globalSandboxLogsShutdown != nil {
 		flushes = append(flushes, shutdownStep{name: "sandbox log history", budget: eventsDrainTimeout, run: globalSandboxLogsShutdown})
 	}

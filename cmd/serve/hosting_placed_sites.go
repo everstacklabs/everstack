@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/everstacklabs/everstack/pkg/tenant"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // Websites in Hosting projects stay off unless EVS_HOSTING_PLACED_SITES_ENABLED
@@ -32,6 +33,39 @@ func placedSitesInstancesFromEnv(instances projects.Instances) projects.Instance
 		return projects.Instances{canary: {}}
 	}
 	return instances
+}
+
+// placedSitesInstances is the set Websites placement applies to. With the
+// switch on it is the projects list, as above. Instances that still have a
+// placed Website stay in the set even with the switch off: a placed site
+// keeps refusing API key and agent writes and stays visible in its project
+// until the owner detaches it. To roll back, detach Websites first, then
+// turn the switch off. An instance that never placed a Website gets exactly
+// master. A failed read returns the switch set and the error to log.
+func placedSitesInstances(ctx context.Context, db *sqlx.DB, instances projects.Instances) (projects.Instances, error) {
+	on := placedSitesInstancesFromEnv(instances)
+	if db == nil || len(instances) == 0 {
+		return on, nil
+	}
+	var placed []string
+	if err := db.SelectContext(ctx, &placed, `SELECT DISTINCT tenant_id FROM hosting_product_placements
+ WHERE kind='site' AND tenant_id = ANY($1) ORDER BY tenant_id`, pq.Array(instances.IDs())); err != nil {
+		return on, err
+	}
+	canary := strings.TrimSpace(os.Getenv("EVS_SANDBOX_APPS_CANARY_TENANT"))
+	out := projects.Instances{}
+	for id := range on {
+		out[id] = struct{}{}
+	}
+	for _, id := range placed {
+		if instances.Contains(id) && (canary == "" || id == canary) {
+			out[id] = struct{}{}
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // placedSites is everything startup must supply. Platform is the
