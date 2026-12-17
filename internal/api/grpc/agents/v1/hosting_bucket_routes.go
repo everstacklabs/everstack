@@ -106,46 +106,79 @@ func (s *Server) readHostingProducts(ctx context.Context, instance, template str
 	if len(q) != 0 {
 		return nil, projects.ErrInvalid
 	}
-	d := s.hostingBucketDashboard(instance)
-	if d == nil {
+	d, products := s.hostingBucketDashboard(instance), s.hostingProducts(instance)
+	if d == nil && products == nil {
 		return nil, projects.ErrInvalid
 	}
 	if ctx.Value(rejectedBucketCredential{}) != nil {
 		return nil, projects.ErrForbidden
 	}
-	ctx, g, err := d.Authorize(ctx, instance)
-	if err != nil {
-		return nil, productReadError(err)
+	// Either view is enough. A caller without the other one reads without
+	// it, but an unavailable check never silently narrows the page.
+	var g buckets.Grant
+	if d != nil {
+		bctx, grant, err := d.Authorize(ctx, instance)
+		switch {
+		case err == nil && grant.Read:
+			ctx, g = bctx, grant
+		case products == nil && err != nil:
+			return nil, productReadError(err)
+		case products == nil:
+			return nil, projects.ErrForbidden
+		case err != nil && !bucketAbsent(err):
+			return nil, productReadError(err)
+		}
 	}
-	if !g.Read {
+	var access projects.ProductAccess
+	if products != nil {
+		var err error
+		access, err = products.Authorize(ctx, instance)
+		if err != nil && (g.Cell == "" || !errors.Is(err, projects.ErrForbidden) && !errors.Is(err, projects.ErrNotFound)) {
+			return nil, err
+		}
+	}
+	if g.Cell == "" && !access.Any() {
 		return nil, projects.ErrForbidden
 	}
-	store := d.ProjectsFor(instance)
+	store := s.sandboxApps.Projects.For(instance)
+	if store == nil || d != nil && g.Cell != "" && d.ProjectsFor(instance) != store {
+		return nil, projects.ErrNotFound
+	}
 	var out any
+	var err error
 	switch template {
 	case environmentPath:
 		var env projects.Environment
-		env, err = store.EnvironmentWithBuckets(ctx, instance, vars["project_slug"], vars["environment_slug"], g.Cell)
+		env, err = store.EnvironmentWithProducts(ctx, instance, vars["project_slug"], vars["environment_slug"], g.Cell, access)
 		out = struct {
 			projects.Environment
 			BucketLinks []struct{} `json:"bucket_links"`
 		}{env, []struct{}{}}
 	case projectsPath:
-		out, err = store.DirectoryWithBuckets(ctx, instance, after, g.Cell)
+		out, err = store.DirectoryWithProducts(ctx, instance, after, g.Cell, access)
 	case unplacedPath:
-		out, err = store.Unplaced(ctx, instance, after)
+		if access.Any() {
+			out, err = store.UnplacedWithProducts(ctx, instance, after, access)
+		} else {
+			out, err = store.Unplaced(ctx, instance, after)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	// Overview enrichment can wait for other services. Do not publish a
 	// completed response under a revoked or replacement membership.
-	_, fresh, err := d.Authorize(ctx, instance)
-	if err != nil {
-		return nil, productReadError(err)
+	if g.Cell != "" {
+		_, fresh, err := d.Authorize(ctx, instance)
+		if err != nil {
+			return nil, productReadError(err)
+		}
+		if !fresh.Read || fresh.Scope != g.Scope || fresh.Cell != g.Cell {
+			return nil, projects.ErrForbidden
+		}
 	}
-	if !fresh.Read || fresh.Scope != g.Scope || fresh.Cell != g.Cell {
-		return nil, projects.ErrForbidden
+	if err := access.Recheck(ctx); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

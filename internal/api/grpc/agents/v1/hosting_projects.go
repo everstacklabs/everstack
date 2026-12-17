@@ -80,7 +80,7 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 		allowed = access.Read
 	case "POST " + projectsPath, "PATCH " + projectPath:
 		allowed = access.Write
-	case "POST " + placementsPath, "DELETE " + placementPath:
+	case "POST " + placementsPath, "DELETE " + placementPath, "POST " + placementMovePath:
 		allowed = access.Production
 	case "DELETE " + projectPath:
 		allowed = access.Delete
@@ -141,6 +141,9 @@ func (s *Server) readHosting(ctx context.Context, store *projects.Store, r *http
 func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant, template string, vars map[string]string) (any, error) {
 	if r.URL.RawQuery != "" {
 		return nil, projects.ErrInvalid
+	}
+	if result, handled, err := changeProduct(ctx, store, w, r, tenant, template, vars); handled {
+		return result, err
 	}
 	decode := func(body any) bool {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))

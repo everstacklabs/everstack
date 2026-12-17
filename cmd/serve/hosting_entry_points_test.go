@@ -66,6 +66,7 @@ POST /v1/agents/sessions/{session_id}/user-input agents.write
 POST /v1/agents/skills/resolve manual
 POST /v1/hosting/projects sandboxes.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements sandboxes.write
+POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements/{component_id}/move sandboxes.write
 POST /v1/images/build sandboxes.write
 POST /v1/sandbox-webhooks sandboxes.write
 POST /v1/sandbox-webhooks/{webhook_id}/test sandboxes.write
