@@ -70,20 +70,53 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+-- True only when the machine row exists now and is live for this tenant
+-- and incarnation. The predicate is a copy of liveMachine in
+-- internal/hosting/scopes/liveness.go. A failed lookup is not live.
+CREATE FUNCTION hosting_interval_machine_live(p_sandbox text, p_incarnation text, p_tenant text) RETURNS boolean
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM sandbox_instances s
+        WHERE s.id = p_sandbox AND s.workspace_incarnation = p_incarnation
+          AND COALESCE(NULLIF(s.instance_id, ''), s.tenant_id) = p_tenant
+          AND s.destroyed_at IS NULL AND s.tenant_id <> ''
+          AND s.desired_state IS DISTINCT FROM 'terminated' AND s.lifecycle_state IS DISTINCT FROM 'terminated');
+EXCEPTION WHEN OTHERS THEN
+    RETURN false;
+END;
+$$;
+
 -- The lock class 1213416272 is shared with internal/hosting/scopes. A
 -- machine open and a private marker both take it, so neither misses the
--- other. Closes read only OLD columns and join nothing: during a cascade
--- the parent rows may already be gone. Errors never fail the write; the
--- reader then clips the interval at verified_through.
+-- other. Errors never fail the write; the reader then clips the interval
+-- at verified_through.
+--
+-- A close extends an interval to now only when the interval was live just
+-- before the event. Otherwise an earlier close was missed, and nobody
+-- observed the time since verified_through: the interval closes there,
+-- uncertain, so it can never cover another owner's or another
+-- incarnation's time as certain history.
+--
+-- lock_timeout bounds every wait in these functions (the machine lock, row
+-- locks on intervals) at 500ms, below deadlock_timeout and every statement
+-- timeout in the gateway, so a wait loses history instead of failing the
+-- customer's write. The marker trigger is the exception, by design.
 CREATE FUNCTION hosting_intervals_on_placement() RETURNS trigger
-LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+LANGUAGE plpgsql SET search_path FROM CURRENT SET lock_timeout = '500ms' AS $$
 DECLARE
     ts_now timestamptz := statement_timestamp();
 BEGIN
     IF TG_OP IN ('DELETE', 'UPDATE') THEN
         BEGIN
+            -- The machine row is unchanged by this event, so its state now is
+            -- its state just before. A machine delete closed everything
+            -- before this cascade ran (hosting_intervals_machine_delete).
             UPDATE hosting_placement_intervals
-               SET valid_until = GREATEST(valid_from, ts_now), verified_through = GREATEST(valid_from, ts_now)
+               SET valid_until = CASE WHEN sandbox_id IS NULL OR hosting_interval_machine_live(sandbox_id, incarnation, tenant_id)
+                       THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+                   verified_through = CASE WHEN sandbox_id IS NULL OR hosting_interval_machine_live(sandbox_id, incarnation, tenant_id)
+                       THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+                   uncertain = uncertain OR NOT (sandbox_id IS NULL OR hosting_interval_machine_live(sandbox_id, incarnation, tenant_id))
              WHERE tenant_id = OLD.tenant_id AND placement_id = OLD.placement_id AND valid_until IS NULL;
         EXCEPTION WHEN OTHERS THEN
             RAISE WARNING 'hosting placement interval close failed: % %', SQLSTATE, SQLERRM;
@@ -96,14 +129,17 @@ BEGIN
             END IF;
             UPDATE hosting_placement_intervals SET valid_until = verified_through, uncertain = true
              WHERE tenant_id = NEW.tenant_id AND placement_id = NEW.placement_id AND valid_until IS NULL;
+            -- An open on a machine that is not live is recorded, uncertain,
+            -- and the reader shows it as empty.
             INSERT INTO hosting_placement_intervals (tenant_id, placement_id, project_id, environment_id,
                 component_id, kind, resource_id, sandbox_id, incarnation, machine_tenant, restricted,
-                valid_from, verified_through)
+                valid_from, verified_through, uncertain)
             VALUES (NEW.tenant_id, NEW.placement_id, NEW.project_id, NEW.environment_id,
                 NEW.component_id, NEW.kind, COALESCE(NEW.sandbox_id, NEW.service_id), NEW.sandbox_id,
                 NEW.incarnation, (SELECT s.tenant_id FROM sandbox_instances s WHERE s.id = NEW.sandbox_id),
                 NEW.sandbox_id IS NOT NULL AND hosting_interval_restricted(NEW.sandbox_id, NEW.incarnation),
-                ts_now, ts_now);
+                ts_now, ts_now,
+                NEW.sandbox_id IS NOT NULL AND NOT hosting_interval_machine_live(NEW.sandbox_id, NEW.incarnation, NEW.tenant_id));
         EXCEPTION WHEN OTHERS THEN
             RAISE WARNING 'hosting placement interval open failed: % %', SQLSTATE, SQLERRM;
         END;
@@ -112,8 +148,10 @@ BEGIN
 END;
 $$;
 
+-- A product interval has no machine: it is live exactly while its row exists,
+-- so a close at now is always observed.
 CREATE FUNCTION hosting_intervals_on_product() RETURNS trigger
-LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+LANGUAGE plpgsql SET search_path FROM CURRENT SET lock_timeout = '500ms' AS $$
 DECLARE
     ts_now timestamptz := statement_timestamp();
 BEGIN
@@ -143,7 +181,7 @@ END;
 $$;
 
 CREATE FUNCTION hosting_intervals_on_target() RETURNS trigger
-LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+LANGUAGE plpgsql SET search_path FROM CURRENT SET lock_timeout = '500ms' AS $$
 DECLARE
     ts_now timestamptz := statement_timestamp();
     app_tenant text;
@@ -152,8 +190,14 @@ DECLARE
 BEGIN
     IF TG_OP = 'DELETE' THEN
         BEGIN
+            -- A target is live only while its machine is live for the app's
+            -- tenant at the target's incarnation.
             UPDATE hosting_app_target_intervals
-               SET valid_until = GREATEST(valid_from, ts_now), verified_through = GREATEST(valid_from, ts_now)
+               SET valid_until = CASE WHEN hosting_interval_machine_live(sandbox_id, incarnation, tenant_id)
+                       THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+                   verified_through = CASE WHEN hosting_interval_machine_live(sandbox_id, incarnation, tenant_id)
+                       THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+                   uncertain = uncertain OR NOT hosting_interval_machine_live(sandbox_id, incarnation, tenant_id)
              WHERE sandbox_id = OLD.sandbox_id AND valid_until IS NULL;
         EXCEPTION WHEN OTHERS THEN
             RAISE WARNING 'hosting target interval close failed: % %', SQLSTATE, SQLERRM;
@@ -173,10 +217,11 @@ BEGIN
          WHERE sandbox_id = NEW.sandbox_id AND valid_until IS NULL;
         INSERT INTO hosting_app_target_intervals (tenant_id, origin_sandbox_id, origin_incarnation,
             release_id, position, sandbox_id, incarnation, machine_tenant, restricted,
-            valid_from, verified_through)
+            valid_from, verified_through, uncertain)
         VALUES (app_tenant, origin, origin_inc, NEW.release_id, NEW.position, NEW.sandbox_id,
             NEW.incarnation, COALESCE((SELECT s.tenant_id FROM sandbox_instances s WHERE s.id = NEW.sandbox_id), ''),
-            hosting_interval_restricted(NEW.sandbox_id, NEW.incarnation), ts_now, ts_now);
+            hosting_interval_restricted(NEW.sandbox_id, NEW.incarnation), ts_now, ts_now,
+            NOT hosting_interval_machine_live(NEW.sandbox_id, NEW.incarnation, app_tenant));
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'hosting target interval open failed: % %', SQLSTATE, SQLERRM;
     END;
@@ -184,27 +229,47 @@ BEGIN
 END;
 $$;
 
+-- Decides from OLD, the machine as it was just before the event: an
+-- interval closes at now only if OLD was live for its tenant and
+-- incarnation. Runs AFTER an owner, incarnation or termination change and
+-- BEFORE a hard delete, so the delete's cascades find nothing open.
 CREATE FUNCTION hosting_intervals_on_machine() RETURNS trigger
-LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+LANGUAGE plpgsql SET search_path FROM CURRENT SET lock_timeout = '500ms' AS $$
 DECLARE
     ts_now timestamptz := statement_timestamp();
+    was_live boolean := OLD.destroyed_at IS NULL AND OLD.tenant_id <> ''
+        AND OLD.desired_state IS DISTINCT FROM 'terminated' AND OLD.lifecycle_state IS DISTINCT FROM 'terminated';
+    owner text := COALESCE(NULLIF(OLD.instance_id, ''), OLD.tenant_id);
 BEGIN
     BEGIN
         UPDATE hosting_placement_intervals
-           SET valid_until = GREATEST(valid_from, ts_now), verified_through = GREATEST(valid_from, ts_now)
+           SET valid_until = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
+                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+               verified_through = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
+                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+               uncertain = uncertain OR NOT COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
          WHERE sandbox_id = OLD.id AND valid_until IS NULL;
         UPDATE hosting_app_target_intervals
-           SET valid_until = GREATEST(valid_from, ts_now), verified_through = GREATEST(valid_from, ts_now)
+           SET valid_until = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
+                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+               verified_through = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
+                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
+               uncertain = uncertain OR NOT COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
          WHERE sandbox_id = OLD.id AND valid_until IS NULL;
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'hosting machine interval close failed: % %', SQLSTATE, SQLERRM;
     END;
-    RETURN NULL;
+    RETURN OLD;
 END;
 $$;
 
 -- No exception block: a swallowed failure here would be a leak, so a
--- broken history fails the variables save instead.
+-- broken history fails the variables save instead. It inherits the
+-- caller's lock_timeout. Its machine lock cannot cycle with a promotion's
+-- target close and open only because both paths first lock the same
+-- sandbox_apps row (releases.go) and a machine targeted by another app is
+-- excluded there; loosening that ordering would make a deploy the deadlock
+-- victim here.
 CREATE FUNCTION hosting_intervals_on_marker() RETURNS trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
@@ -240,6 +305,11 @@ CREATE TRIGGER hosting_intervals_machine
         OR (OLD.desired_state <> 'terminated' AND NEW.desired_state = 'terminated')
         OR (OLD.lifecycle_state <> 'terminated' AND NEW.lifecycle_state = 'terminated'))
     EXECUTE FUNCTION hosting_intervals_on_machine();
+
+-- BEFORE, so it runs ahead of the foreign key cascades of a hard delete.
+CREATE TRIGGER hosting_intervals_machine_delete
+    BEFORE DELETE ON sandbox_instances
+    FOR EACH ROW EXECUTE FUNCTION hosting_intervals_on_machine();
 
 CREATE TRIGGER hosting_intervals_marker
     AFTER INSERT ON sandbox_app_private_machines

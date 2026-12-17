@@ -2,9 +2,10 @@ package scopes
 
 // The liveness predicate decides whether a placement or app target row is
 // still served. It is the one definition shared by the reconciler, the
-// resolver, the migration backfill (a textual copy in
-// hosting_placement_intervals_<ts>/up.sql, keyed on each row's own tenant)
-// and later the Phase 6 credential reconciler. Keep all copies in step;
+// resolver, the migration backfill and the trigger closes (textual copies in
+// hosting_placement_intervals_<ts>/up.sql: the backfill keyed on each row's
+// own tenant, and hosting_interval_machine_live) and later the Phase 6
+// credential reconciler. Keep all copies in step;
 // TestLivenessMatchesBackfill compares them on one seeded database.
 //
 // It mirrors liveMembers in internal/hosting/usage/bindings.go without its

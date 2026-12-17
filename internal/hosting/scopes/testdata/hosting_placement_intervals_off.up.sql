@@ -11,3 +11,4 @@ ALTER TABLE hosting_placements DISABLE TRIGGER hosting_intervals_placement;
 ALTER TABLE hosting_product_placements DISABLE TRIGGER hosting_intervals_product;
 ALTER TABLE sandbox_app_targets DISABLE TRIGGER hosting_intervals_target;
 ALTER TABLE sandbox_instances DISABLE TRIGGER hosting_intervals_machine;
+ALTER TABLE sandbox_instances DISABLE TRIGGER hosting_intervals_machine_delete;
