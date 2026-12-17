@@ -76,7 +76,7 @@ export function AppAssets({ app, showPreview, children }: { app: AppNode; showPr
   return <Assets.Provider value={{ org, icon, image, mark, cover }}>{children}</Assets.Provider>
 }
 
-function ReleaseImage({ url, org, icon = false, children }: {
+export function ReleaseImage({ url, org, icon = false, children }: {
   url: string; org: string | null; icon?: boolean; children: ReactNode
 }) {
   const [loaded, setLoaded] = useState(false)

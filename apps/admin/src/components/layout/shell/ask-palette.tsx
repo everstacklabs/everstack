@@ -256,7 +256,7 @@ export function AskPalette({
     if (!moved.current) setSelection(value)
   }, [])
   const navigate = useNavigate()
-  const hasHosting = products.some((p) => p.id === 'hosting')
+  const hasHosting = products.some((p) => p.id === 'hosting' || p.id === 'deployments')
   const info = useHostingInfo()
   const hosting = hasHosting ? info : undefined
   const findHosting = hasHosting && requested

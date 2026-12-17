@@ -1,6 +1,6 @@
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
-import { useHostingRedesign } from '@/lib/hosting-redesign'
+import { useDeploymentsNav, useHostingRedesign } from '@/lib/hosting-redesign'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
@@ -103,10 +103,12 @@ export function useConsoleNav() {
 
   const { data: access } = useMyAccess()
   const hostingRedesign = useHostingRedesign()
+  const deploymentsNav = useDeploymentsNav()
   const { products, settings } = useMemo(
     () =>
       hideUnviewable(access, buildProducts({
         hostingRedesign,
+        deploymentsNav,
         guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
         catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),
@@ -123,6 +125,7 @@ export function useConsoleNav() {
           auditLogs: badge(FeatureKey.AUDIT_LOGS, 'Pro'),
         },
       })),
+    [featureSet, canManageBilling, badge, access, hostingRedesign, deploymentsNav],
   )
 
   const all = useMemo(() => [...products, settings], [products, settings])

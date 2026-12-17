@@ -1,10 +1,18 @@
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, Navigate } from '@tanstack/react-router'
+import { DeploymentsLive } from '@/components/deployments-live/deployments-live'
+import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
+import { useDeploymentsNav, useDeploymentsSettled } from '@/lib/hosting-redesign'
 
 export const Route = createFileRoute('/deployments/')({
-  beforeLoad: async () => {
-    // Perform any necessary data fetching or setup before loading the route
-    throw redirect({
-      to: '/deployments/studio'
-    })
-  }
+  component: DeploymentsIndex,
 })
+
+// The entry page only where the Deployments capability is confirmed. Every
+// other instance, and any failed or unknown answer, keeps going to Studio.
+function DeploymentsIndex() {
+  const on = useDeploymentsNav()
+  const settled = useDeploymentsSettled()
+  if (on) return <DeploymentsLive />
+  if (!settled) return <div className="hosting-page"><HostingSkeleton /></div>
+  return <Navigate to="/deployments/studio" replace />
+}

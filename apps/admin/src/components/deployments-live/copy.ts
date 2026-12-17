@@ -1,0 +1,269 @@
+import type { DeploymentCard, DeploymentKind, DeploymentsOverview, RequestCount } from '@/server/hosting-deployments'
+
+// Every word on a card comes from here, so the copy budget is tested in one
+// place: the number at most 40 characters, a Needs you sentence at most 110,
+// a Changed sentence at most 90.
+export const COPY_BUDGET = { number: 40, needs: 110, changed: 90 } as const
+
+const KIND: Record<DeploymentKind, string> = {
+  app: 'App', worker: 'Worker', sandbox: 'Sandbox', postgres: 'Postgres', redis: 'Redis',
+  site: 'Site', bucket: 'Bucket', function: 'Function',
+}
+
+export function kindLabel(kind: DeploymentKind) {
+  return KIND[kind] ?? 'Resource'
+}
+
+const count = new Intl.NumberFormat('en-GB')
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+
+/** 2,814 in full; from 100,000 up, 123K or 4.5M so a line stays short. */
+export function n(value: number) {
+  return value >= 100_000 ? compact.format(value) : count.format(value)
+}
+
+function plural(value: number, one: string, many = one + 's') {
+  return `${n(value)} ${value === 1 ? one : many}`
+}
+
+export function bytes(value: number) {
+  if (value < 1024) return plural(value, 'byte')
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let size = value / 1024
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024
+    unit++
+  }
+  return `${size >= 10 ? Math.round(size) : Math.round(size * 10) / 10} ${units[unit]}`
+}
+
+/** 13:38 today, "yesterday at 18:40", "12 Dec at 09:00" before that. */
+export function when(iso: string, now: Date) {
+  const at = new Date(iso)
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((day(now) - day(at)) / 86_400_000)
+  if (days <= 0) return time
+  if (days === 1) return `yesterday at ${time}`
+  return `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${time}`
+}
+
+/** "at 13:38" today, "yesterday at 18:40", "on 12 Dec at 09:00". */
+function atTime(iso: string, now: Date) {
+  const text = when(iso, now)
+  if (!text.includes(' at ')) return `at ${text}`
+  return text.startsWith('yesterday') ? text : `on ${text}`
+}
+
+/** "App in shop", "Worker in shop, staging", "Sandbox, not in a project". */
+export function where(card: DeploymentCard) {
+  const { kind, project, environment, preview } = card.thing
+  if (!project) return `${kindLabel(kind)}, not in a project`
+  return `${kindLabel(kind)} in ${project.name}${preview && environment ? `, ${environment}` : ''}`
+}
+
+export type Tone = 'bad' | 'warn' | undefined
+
+/** The one status chip of a Needs you or Changed card. */
+export function chip(card: DeploymentCard): { label: string; tone: Tone } | undefined {
+  if (card.group === 'quiet') return undefined
+  switch (card.rule) {
+    case 'failing': return { label: 'Failing', tone: 'bad' }
+    case 'release_failed': return { label: 'Did not start', tone: 'bad' }
+    case 'shipped': return { label: 'Shipped', tone: undefined }
+    case 'published': return { label: 'Published', tone: undefined }
+    case 'variable_changed': return { label: 'Variable changed', tone: undefined }
+    case 'added': return { label: 'Added', tone: undefined }
+    case 'linked': return { label: 'Linked', tone: undefined }
+    case 'unlinked': return { label: 'Unlinked', tone: undefined }
+    case 'created': return { label: 'Created', tone: undefined }
+    default: return undefined
+  }
+}
+
+function traffic(hour?: RequestCount, day?: RequestCount) {
+  if (hour?.requests) {
+    const errors = hour.failed ? `, ${plural(hour.failed, 'error')}` : ', no errors'
+    return hour.requests >= 60
+      ? `${n(Math.round(hour.requests / 60))} requests a minute${errors}`
+      : `${plural(hour.requests, 'request')} this hour${errors}`
+  }
+  if (day?.requests) return `${plural(day.requests, 'request')} today, ${day.failed ? plural(day.failed, 'error') : 'no errors'}`
+  return 'No requests today'
+}
+
+/** The one number that matters, in words. */
+export function number(card: DeploymentCard, now: Date): string {
+  const { kind } = card.thing
+  if (card.rule === 'failing' && card.since_release && card.release) {
+    // The release can be from yesterday: say so, dropping the clock time
+    // only when the figure would not fit.
+    const failed = plural(card.since_release.failed, 'failed request')
+    const at = when(card.release.at, now)
+    const full = `${failed} since ${at.replace(' at ', ' ')}`
+    if (full.length <= COPY_BUDGET.number) return full
+    return `${failed} since ${at.replace(/ at .*$/, '')}`
+  }
+  if (card.rule === 'release_failed') return 'The newest release failed'
+  switch (kind) {
+    case 'app':
+    case 'worker':
+      return traffic(card.last_hour, card.day)
+    case 'sandbox':
+      return card.asleep ? 'Asleep' : 'Running'
+    case 'bucket':
+      return `${bytes(card.bytes ?? 0)} in ${plural(card.objects ?? 0, 'file')}`
+    case 'site':
+      return card.files === undefined ? 'Not published yet' : `${plural(card.files, 'file')}, ${bytes(card.bytes ?? 0)}`
+    default:
+      return card.status ? card.status[0].toUpperCase() + card.status.slice(1) : 'Running'
+  }
+}
+
+/** One sentence with the story behind the number. */
+export function sentence(card: DeploymentCard, now: Date): string {
+  const at = card.at ? atTime(card.at, now) : 'recently'
+  const who = card.actor
+  const project = card.thing.project?.name ?? 'the project'
+  switch (card.rule) {
+    case 'failing': {
+      const since = card.since_release
+      if (!since || !card.release) return 'Requests are failing.'
+      const first = `${n(since.failed)} of ${n(since.requests)} requests failed since the release ${atTime(card.release.at, now)}.`
+      const hour = card.last_hour
+      const still = hour?.requests ? ` In the last hour ${n(hour.failed)} of ${n(hour.requests)} failed.` : ''
+      const budget = card.group === 'needs_you' ? COPY_BUDGET.needs : COPY_BUDGET.changed
+      return (first + still).length <= budget ? first + still : first
+    }
+    case 'release_failed':
+      return card.at ? `The release started ${at} failed to go live.` : 'The newest release failed to go live.'
+    case 'shipped':
+      return who ? `${who} shipped a release ${at}.` : `A new release went live ${at}.`
+    case 'variable_changed':
+      return who ? `${who} changed ${card.variable || 'a variable'} ${at}.` : `${card.variable || 'A variable'} changed ${at}.`
+    case 'added':
+      return who ? `${who} added it to ${project} ${at}.` : `Added to ${project} ${at}.`
+    case 'linked':
+      return who ? `${who} linked a database ${at}.` : `A database was linked ${at}.`
+    case 'unlinked':
+      return who ? `${who} unlinked a database ${at}.` : `A database was unlinked ${at}.`
+    case 'published':
+      return `Published ${at}.`
+    case 'created':
+      return who ? `${who} created it ${at}.` : `Created ${at}.`
+    default:
+      return ''
+  }
+}
+
+export type CardLink = { label: string; to: string }
+
+/** Where the whole card goes: the thing's page today. */
+export function target(card: DeploymentCard): string {
+  const { kind, id } = card.thing
+  switch (kind) {
+    case 'app':
+    case 'worker':
+      return `/hosting/apps/${encodeURIComponent(id)}`
+    case 'sandbox':
+      return `/deployments/sandboxes/${encodeURIComponent(id)}`
+    case 'postgres':
+    case 'redis':
+      return `/hosting/databases/${encodeURIComponent(id)}`
+    case 'site':
+      return '/sites'
+    case 'bucket':
+      return '/storage/overview'
+    default:
+      return '/deployments'
+  }
+}
+
+/** At most two links, each naming where it lands. */
+export function links(card: DeploymentCard): CardLink[] {
+  const { kind, id } = card.thing
+  const app = kind === 'app' || kind === 'worker'
+  const release = card.release && app
+    ? `/hosting/apps/${encodeURIComponent(id)}/releases/${encodeURIComponent(card.release.id)}` : undefined
+  switch (card.rule) {
+    case 'failing':
+      return [
+        { label: 'Logs', to: `/deployments/sandboxes/${encodeURIComponent(id)}/logs` },
+        ...(release ? [{ label: 'The release', to: release }] : []),
+      ]
+    case 'release_failed':
+      return release ? [{ label: 'Release log', to: release }] : []
+    case 'shipped':
+      return release ? [{ label: 'The release', to: release }] : []
+    case 'variable_changed':
+      return app ? [{ label: 'Activity', to: `/deployments/sandboxes/${encodeURIComponent(id)}/activity` }] : []
+    default:
+      return []
+  }
+}
+
+export type Grouped = {
+  needs: DeploymentCard[]
+  changed: DeploymentCard[]
+  quiet: DeploymentCard[]
+}
+
+/** The server orders cards; this only splits them, keeping that order. */
+export function grouped(cards: DeploymentCard[]): Grouped {
+  return {
+    needs: cards.filter((c) => c.group === 'needs_you'),
+    changed: cards.filter((c) => c.group === 'changed'),
+    quiet: cards.filter((c) => c.group === 'quiet'),
+  }
+}
+
+function list(parts: string[]) {
+  if (parts.length < 2) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function needPhrase(card: DeploymentCard) {
+  if (card.rule === 'failing' && card.since_release)
+    return `${card.thing.name} has failed ${plural(card.since_release.failed, 'request')} since its last release`
+  return `a release of ${card.thing.name} failed`
+}
+
+function changePhrase(card: DeploymentCard) {
+  const name = card.thing.name
+  switch (card.rule) {
+    case 'shipped': return card.actor ? `${card.actor} shipped ${name}` : `${name} shipped`
+    case 'published': return `${name} was published`
+    case 'variable_changed': return card.actor ? `${card.actor} changed a variable on ${name}` : `a variable changed on ${name}`
+    case 'added': return `${name} was added`
+    case 'linked': return `${name} got a database`
+    case 'unlinked': return `${name} lost a database`
+    default: return `${name} was created`
+  }
+}
+
+/** The bold lead and the rest of the summary sentence. */
+export function summary(groups: Grouped): { lead: string; rest: string } {
+  const { needs, changed } = groups
+  if (needs.length) {
+    const lead = needs.length === 1 ? '1 thing needs you.' : `${n(needs.length)} things need you.`
+    const shown = needs.slice(0, 3).map(needPhrase)
+    if (needs.length > 3) shown.push(`${n(needs.length - 3)} more`)
+    const rest = list(shown)
+    return { lead, rest: rest[0].toUpperCase() + rest.slice(1) + '.' }
+  }
+  if (!changed.length) return { lead: '', rest: 'Nothing needs you, and nothing changed.' }
+  const shown = changed.slice(0, 2).map(changePhrase)
+  const more = changed.length > 2 ? `, and ${n(changed.length - 2)} more changed` : ''
+  return { lead: '', rest: `Nothing needs you. ${list(shown)}${more}; everything else ran as usual.` }
+}
+
+/** "5 changed since your last visit, yesterday at 18:40. 9 running quietly." */
+export function subline(overview: DeploymentsOverview, groups: Grouped, now: Date) {
+  const changed = groups.changed.length
+  const quiet = groups.quiet.length
+  const visit = overview.last_visit
+    ? `${n(changed)} changed since your last visit, ${when(overview.last_visit, now)}.`
+    : `${n(changed)} changed in the last 24 hours.`
+  return `${visit} ${n(quiet)} running quietly.`
+}

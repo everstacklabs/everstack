@@ -37,6 +37,8 @@ import { HostingPicker } from './hosting-picker'
 import { useHostingInfo } from './hosting-scope'
 import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
+import { useDeploymentsNavCounts } from '@/components/deployments-live/use-deployments'
+import { deploymentsPageCount, NavCount } from './deployments-counts'
 
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
 
@@ -591,10 +593,34 @@ function ProductPanel({
               />
               <span className="min-w-0 flex-1 truncate">{page.label}</span>
               {page.badge && <Chip>{page.badge}</Chip>}
+              {product.id === 'deployments' && <DeploymentsCount href={page.href} />}
             </RowLink>
           )
         })}
       </div>
+    </div>
+  )
+}
+
+/**
+ * The open Deployments product lists its pages under its row, each with
+ * its count, so the frame needs no tabs on a wide screen.
+ */
+function DeploymentsPages({ product, nav, onNavigate }: { product: Product; nav: ConsoleNav; onNavigate?: () => void }) {
+  const counts = useDeploymentsNavCounts()
+  return (
+    <div className="flex flex-col gap-px">
+      {product.pages.map((page) => {
+        const on = nav.tab?.href === page.href
+        return (
+          <RowLink key={page.href} to={page.href} on={on} onNavigate={onNavigate} className="pl-6">
+            <Iconify.Icon icon={page.icon} aria-hidden
+              className={cn('size-4 shrink-0', on ? 'text-brand-main-50' : 'text-brand-main-400')} />
+            <span className="min-w-0 flex-1 truncate">{page.label}</span>
+            <NavCount count={deploymentsPageCount(page.href, counts.data)} />
+          </RowLink>
+        )
+      })}
     </div>
   )
 }
@@ -616,6 +642,17 @@ function ProductRow({
   const on = nav.current?.id === product.id && !dim
   const [open, setOpen] = useState(on)
   const icon = <RowIcon Icon={product.Icon} on={on} />
+  if (product.id === 'deployments' && on && !touch) {
+    return (
+      <div className="flex flex-col gap-px">
+        <RowLink to={product.pages[0].href} on={nav.tab?.href === product.pages[0].href} onNavigate={onNavigate}>
+          {icon}
+          <span className="min-w-0 flex-1 truncate">{product.label}</span>
+        </RowLink>
+        <DeploymentsPages product={{ ...product, pages: product.pages.slice(1) }} nav={nav} onNavigate={onNavigate} />
+      </div>
+    )
+  }
   if (touch && product.pages.length > 1) {
     return (
       <div>
@@ -641,6 +678,7 @@ function ProductRow({
               >
                 <span className="min-w-0 flex-1 truncate">{page.label}</span>
                 {page.badge && <Chip>{page.badge}</Chip>}
+                {product.id === 'deployments' && <DeploymentsCount href={page.href} />}
               </RowLink>
             ))}
           </div>
@@ -652,6 +690,7 @@ function ProductRow({
     <RowLink to={product.pages[0].href} on={on} onNavigate={onNavigate}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{product.label}</span>
+      {product.id === 'deployments' && <DeploymentsCount href="/deployments" />}
     </RowLink>
   )
   if (touch || product.pages.length < 2) return row
@@ -662,6 +701,11 @@ function ProductRow({
       {row}
     </HoverPanel>
   )
+}
+
+function DeploymentsCount({ href }: { href: string }) {
+  const counts = useDeploymentsNavCounts()
+  return <NavCount count={deploymentsPageCount(href, counts.data)} />
 }
 
 /* ── Expanded sidebar ───────────────────────────────────────────────────── */

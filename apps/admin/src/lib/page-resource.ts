@@ -60,12 +60,13 @@ export function pageResource(pathname: string): string | null {
   if (section === 'chat') return 'inference'
   if (section === 'sites') return 'sites'
   if (section === 'hosting' && !page) return 'hosting'
+  // The Deployments entry and its project list read what Hosting reads.
+  if (section === 'deployments' && (!page || (page === 'projects' && !child))) return 'hosting'
   if (section === 'hosting' && (child === 'production' || child === 'usage')) return 'sandboxes'
   if (!page) {
     if (section === 'evaluations') return 'evals'
     if (section === 'observability') return 'observability'
     if (section === 'gateway') return 'settings'
-    if (section === 'deployments') return 'workflows'
   }
   // The router resolves named libraries before /evaluations/$evaluationId.
   // Older schedules can have text IDs, so mirror that order here.
