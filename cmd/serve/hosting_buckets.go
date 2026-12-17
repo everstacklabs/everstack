@@ -13,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/buckets"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/receipts"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	managedstorage "github.com/everstacklabs/everstack/internal/storage/managed"
@@ -44,8 +45,17 @@ type bucketRollout struct {
 // EVS_HOSTING_BUCKETS_INSTANCES list. The list must sit inside the projects
 // list and is narrowed to the app canary when one is configured. Off returns
 // the zero rollout, which is exactly master.
+//
+// The cleanup worker is background work, so buckets run only where app
+// workers run. Standby and recovery gateways have no runner and keep app
+// workers off: they never run buckets, whatever the switch says, and never
+// fail startup over it.
 func hostingBucketsFromEnv(allowed projects.Instances) (bucketRollout, error) {
 	if enabled, _ := envBoolValue("EVS_HOSTING_BUCKETS_ENABLED"); !enabled {
+		return bucketRollout{}, nil
+	}
+	if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
+		logger.Warn("hosting: buckets stay off because app workers are off on this gateway")
 		return bucketRollout{}, nil
 	}
 	r := bucketRollout{Enabled: true}

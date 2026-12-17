@@ -21,10 +21,11 @@ const (
 func TestHostingBucketsFromEnv(t *testing.T) {
 	allowed := projects.Instances{bucketA: {}, bucketB: {}}
 	for _, tc := range []struct {
-		name, enabled, list, canary string
-		want                        bucketRollout
-		err                         bool
+		name, enabled, list, canary, workers string
+		want                                 bucketRollout
+		err                                  bool
 	}{
+		{name: "standby without app workers stays off", enabled: "true", list: bucketA, workers: "false"},
 		{name: "unset is off"},
 		{name: "off ignores the list", enabled: "false", list: bucketA},
 		{name: "on with an empty list drains only", enabled: "true", want: bucketRollout{Enabled: true}},
@@ -40,6 +41,11 @@ func TestHostingBucketsFromEnv(t *testing.T) {
 			t.Setenv("EVS_HOSTING_BUCKETS_ENABLED", tc.enabled)
 			t.Setenv("EVS_HOSTING_BUCKETS_INSTANCES", tc.list)
 			t.Setenv("EVS_SANDBOX_APPS_CANARY_TENANT", tc.canary)
+			workers := tc.workers
+			if workers == "" {
+				workers = "true"
+			}
+			t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", workers)
 			got, err := hostingBucketsFromEnv(allowed)
 			if tc.err {
 				require.ErrorIs(t, err, errHostingBucketsInstances)
