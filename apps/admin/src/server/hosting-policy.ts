@@ -6,6 +6,31 @@ import { hostingFeatureKeys, type ProjectCapabilities as ParsedCapabilities } fr
 // Fresh API reads always supply the typed feature lookup.
 export type ProjectCapabilities = Omit<ParsedCapabilities, 'feature'> & { feature?: ParsedCapabilities['feature'] }
 
+export function bucketAccess(caps?: ProjectCapabilities) {
+  const read = !!caps?.enabled && caps.redesign && caps.feature?.('buckets') === true
+  const production = read && caps.production
+  const write = production && caps.feature?.('can_write_buckets') === true
+  const deleteFiles = production && caps.feature?.('can_delete_bucket_files') === true
+  const remove = production && caps.remove && caps.feature?.('can_delete_buckets') === true
+  // Never share expanded data with the legacy reader or a previous role.
+  const mode = read ? ['products', production, write, deleteFiles, remove].join('/') : undefined
+  return { read, write, deleteFiles, remove, mode }
+}
+
+// Expanded maps and directory pages can contain several independently gated
+// products. Losing either grant must also retire the combined query.
+export function productAccess(caps?: ProjectCapabilities) {
+  const bucket = bucketAccess(caps)
+  const sites = caps?.enabled === true && caps.redesign && caps.feature?.('product_placements') === true &&
+    caps.feature('sites') === true
+  const canPlaceSites = sites && caps.write && caps.production && caps.place && caps.feature?.('can_place_sites') === true
+  const mode = sites ? ['sites', caps.production, canPlaceSites, caps.remove, bucket.mode].join('/') : bucket.mode
+  const duplicates = sites && caps.feature?.('duplicate_review') === true
+  return { buckets: bucket.read, sites, canPlaceSites, mode, duplicates }
+}
+
+export type ProductAccess = ReturnType<typeof productAccess>
+
 // The first projects API only creates Production. A member can still edit
 // unplaced resources. Match both kind and id (service and machine ids can
 // overlap), and never treat a failed or incomplete read as permission.

@@ -22,8 +22,20 @@ func dropPushSchema(t *testing.T, db *sqlx.DB) {
 	pgscratch.MustExec(t, db, string(schema))
 }
 
+// Bucket placements also reference the Production environment. Drop their
+// dependents first when exercising an explicit project schema downgrade.
+func dropBucketSchema(t *testing.T, db *sqlx.DB) {
+	t.Helper()
+	for _, migration := range []string{"hosting_bucket_fences_20261218064501", "hosting_placement_buckets_20261217153700"} {
+		down, err := os.ReadFile("internal/database/migrations/sql/postgres/" + migration + "/down.sql")
+		require.NoError(t, err)
+		pgscratch.MustExec(t, db, string(down))
+	}
+}
+
 func TestProjectsDownMigration(t *testing.T) {
 	db := migratedpg.New(t, "hosting_down")
+	dropBucketSchema(t, db)
 	dropPushSchema(t, db)
 	overview, err := os.ReadFile("internal/database/migrations/sql/postgres/hosting_overview_20261216081337/down.sql")
 	require.NoError(t, err)
@@ -47,6 +59,7 @@ func TestProjectsDownMigration(t *testing.T) {
 // An UPDATE takes a row lock and conflicts with creation of the placement FK.
 func TestHostingMigrationLockRetry(t *testing.T) {
 	db := migratedpg.New(t, "hosting_retry")
+	dropBucketSchema(t, db)
 	dropPushSchema(t, db)
 	db.SetMaxOpenConns(2)
 	db.SetMaxIdleConns(1)

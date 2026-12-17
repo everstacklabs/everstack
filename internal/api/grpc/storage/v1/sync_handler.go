@@ -89,6 +89,11 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 
 		totalSynced := 0
 		totalObjects := 0
+		var quota *int64
+		if s.uploadLifecycle.SharedQuotaEnabled(tenantID) {
+			current := storageQuotaBytes(r.Context())
+			quota = &current
+		}
 
 		for _, t := range targets {
 			store, cfg, err := s.getStoreForConfig(r.Context(), t.configID, tenantID)
@@ -180,7 +185,8 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 				}
 				actualSize, readErr := io.Copy(hasher, io.LimitReader(reader.Body, readLimit))
 				closeErr := reader.Body.Close()
-				if readErr != nil || closeErr != nil || actualSize != obj.SizeBytes || reader.SizeBytes != obj.SizeBytes {
+				if readErr != nil || closeErr != nil || actualSize != obj.SizeBytes || reader.SizeBytes != obj.SizeBytes ||
+					(quota != nil && reader.Key != obj.Key) {
 					slog.Warn("storage sync: provider object failed size verification", "configID", configID)
 					continue
 				}
@@ -206,8 +212,12 @@ func (s *Server) SyncHandler() http.HandlerFunc {
 					Metadata:       json.RawMessage(`{}`),
 					IdempotencyKey: fmt.Sprintf("import:%x", keyDigest[:]),
 					ImportedAt:     obj.LastModified,
+					QuotaBytes:     quota,
 				})
 				if importErr != nil {
+					if writeSharedQuotaError(w, importErr, quota != nil) {
+						return
+					}
 					slog.Warn("storage sync: failed to import provider object", "configID", configID)
 					continue // skip individual failures
 				}

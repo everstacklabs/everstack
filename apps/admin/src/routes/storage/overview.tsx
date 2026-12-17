@@ -1,4 +1,7 @@
 import { useHostingRedesign } from '@/lib/hosting-redesign'
+import { useQuery } from '@tanstack/react-query'
+import { hostingCapabilitiesQuery, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { bucketAccess } from '@/server/hosting-policy'
 import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { RelativeTime } from '@everstack/admin-core'
 import { ListError } from '@/components/layout/shell/list-error'
@@ -86,6 +89,15 @@ function StoragePage() {
 function LinkedStorage() {
     const hash = useLocation({ select: (location) => location.hash })
     return <Storage hash={hash} />
+}
+
+// Observe the console's existing access decision. The shared quota includes
+// project storage, but those files have their own authorized listing.
+function ProjectBucketUsageNote() {
+    const key = useHostingIdentity()
+    const caps = useQuery({ ...hostingCapabilitiesQuery(key), enabled: false })
+    return key?.[2] && caps.isSuccess && bucketAccess(caps.data).read
+        ? <span className={sub}>Includes project buckets</span> : null
 }
 
 function Storage({ hash }: { hash?: string }) {
@@ -251,6 +263,7 @@ function Storage({ hash }: { hash?: string }) {
                                                         : ' · ' + formatBytes(quota - used) + ' available'
                                                     : ' · No quota reported'}
                                             </span>
+                                            {hash !== undefined && <ProjectBucketUsageNote />}
                                         </div>
                                         <Button
                                             variant="outline"

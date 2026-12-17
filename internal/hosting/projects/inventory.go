@@ -12,6 +12,8 @@ type Resource struct {
 	Name   string `json:"name"`
 	Kind   string `json:"kind"`
 	Status string `json:"status"`
+	// Product is only in an include=products read, for a native kind.
+	Product any `json:"product,omitempty" db:"-"`
 }
 
 type Suggestion struct {
@@ -55,11 +57,16 @@ func (s *Store) Unplaced(ctx context.Context, tenant, after string) (Inventory, 
 	if !validID(tenant) || (after != "" && !validCursor(after)) {
 		return Inventory{}, ErrInvalid
 	}
+	return s.unplaced(ctx, tenant, after, inventorySQL, productView{})
+}
+
+func (s *Store) unplaced(ctx context.Context, tenant, after, query string, v productView) (Inventory, error) {
 	var rows []struct {
 		Resource
 		Cursor, Repository string
+		Summary            *string
 	}
-	if err := s.DB.SelectContext(ctx, &rows, inventorySQL, tenant, after, pageSize+1); err != nil {
+	if err := s.DB.SelectContext(ctx, &rows, query, tenant, after, pageSize+1); err != nil {
 		return Inventory{}, err
 	}
 	out := Inventory{Resources: []Resource{}, Suggestions: []Suggestion{}}
@@ -71,6 +78,13 @@ func (s *Store) Unplaced(ctx context.Context, tenant, after string) (Inventory, 
 	for _, row := range rows {
 		if !validName(row.Name) || strings.ContainsAny(row.Name, ":/@") {
 			row.Name = row.ID
+		}
+		if src, ok := v.source(row.Kind); ok && row.Summary != nil {
+			product, err := src.decode([]byte(*row.Summary))
+			if err != nil {
+				return Inventory{}, err
+			}
+			row.Product = product
 		}
 		out.Resources = append(out.Resources, row.Resource)
 		if row.Repository == "" {

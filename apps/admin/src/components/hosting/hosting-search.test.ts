@@ -28,3 +28,12 @@ it('rejects a partial or encoded path and accepts opaque identifiers', () => {
   for (const key of ['', '.', '..', '%2e%2e', 'a/b', 'a?b', 'a#b', ' id', 'a'.repeat(257)]) expect(resourceId(key)).toBe(false)
   for (const key of ['sbx-abc_0', '14', id]) expect(resourceId(key)).toBe(true)
 })
+
+it('keeps one selection and exposes only Files and Settings for project services', () => {
+  expect(productionSearch.parse({ service: id, tab: 'files', key: 'private' })).toEqual({ service: id, tab: 'files' })
+  expect(productionSearch.parse({ service: id, tab: 'settings' })).toEqual({ service: id, tab: 'settings' })
+  expect(productionSearch.parse({ service: id, tab: 'shell' })).toEqual({ service: id })
+  expect(productionSearch.parse({ service: id, sandbox: 'dev-box', tab: 'settings' })).toEqual({})
+  expect(productionSearch.parse({ service: 'a/b', tab: 'settings' })).toEqual({})
+  expect(productionSearch.parse({ sandbox: 'dev-box', tab: 'files' })).toEqual({ sandbox: 'dev-box' })
+})

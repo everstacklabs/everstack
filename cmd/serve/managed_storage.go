@@ -41,6 +41,9 @@ type managedStorageR2Config struct {
 }
 
 type managedStorageRuntime struct {
+	// cell is the raw private base store, before the tenant wrapper. Only
+	// private Hosting buckets use it; ordinary Storage uses the resolver.
+	cell     managedstorage.Cell
 	cellID   string
 	defaults storagepkg.ManagedDefaultEnsurer
 	resolver storagepkg.ManagedStoreResolver
@@ -186,6 +189,7 @@ func buildManagedStorageRuntime(
 	}
 
 	return &managedStorageRuntime{
+		cell:     managedstorage.Cell{ID: config.CellID, Bucket: config.Bucket, Store: baseStore},
 		cellID:   config.CellID,
 		defaults: defaults,
 		resolver: resolver,

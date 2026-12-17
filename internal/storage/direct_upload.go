@@ -39,7 +39,7 @@ func (u *DirectUploader) Upload(
 		return nil, "", err
 	}
 
-	upload, _, err := u.lifecycle.Initiate(ctx, params)
+	upload, created, err := u.lifecycle.Initiate(ctx, params)
 	if err != nil {
 		return nil, "", err
 	}
@@ -48,6 +48,37 @@ func (u *DirectUploader) Upload(
 	}
 	if upload.ReservationState != ReservationStateReserved {
 		return nil, "", fmt.Errorf("%w: direct upload has no reservation", ErrInvalidUploadState)
+	}
+	if u.lifecycle.SharedQuotaEnabled(upload.TenantID) {
+		if !created || upload.State != UploadStatePending {
+			// A concurrent request, verification or cleanup already owns
+			// this physical key. A replay cannot overwrite it.
+			return nil, "", ErrUploadBusy
+		}
+		ctx, cancel := context.WithTimeout(ctx, directWriteTimeout)
+		defer cancel()
+		blob, err := RequireBlobPlane(u.store)
+		if err != nil {
+			return nil, "", err
+		}
+		options := PutOptions{ContentType: upload.ContentType, ExpectedSize: &upload.ExpectedSizeBytes}
+		if upload.ExpectedChecksumSHA256 != "" {
+			options.Checksum = Checksum{Algorithm: ChecksumSHA256, Value: upload.ExpectedChecksumSHA256}
+		}
+		if err := u.lifecycle.markWriter(ctx, upload, directWriter); err != nil {
+			return nil, "", err
+		}
+		info, err := blob.PutIfAbsent(ctx, u.bucket, upload.Key, body, options)
+		if err != nil || info.Key != upload.Key || info.SizeBytes != upload.ExpectedSizeBytes {
+			// Even a timeout may have written bytes. Keep the reservation
+			// and let the normal expired-upload worker converge it.
+			return nil, "", errors.New("direct provider write could not be confirmed")
+		}
+		ready, err := u.verify(ctx, upload, params.Metadata, time.Now().UTC())
+		if err != nil {
+			return nil, "", err
+		}
+		return ready, info.ETag, nil
 	}
 
 	etag, err := u.store.Put(ctx, u.bucket, upload.Key, upload.ContentType, body)
@@ -86,7 +117,10 @@ func (u *DirectUploader) verify(ctx context.Context, upload *Upload, metadata []
 		u.failVerification(ctx, verifying, UploadStateFailed, code, 0, "", now)
 		return nil, err
 	}
-	if reader == nil || reader.Body == nil {
+	if reader == nil || reader.Body == nil || (u.lifecycle.SharedQuotaEnabled(upload.TenantID) && reader.Key != verifying.Key) {
+		if reader != nil && reader.Body != nil {
+			_ = reader.Body.Close()
+		}
 		u.failVerification(ctx, verifying, UploadStateFailed, "provider_invalid_response", 0, "", now)
 		return nil, errors.New("storage provider returned an invalid object")
 	}

@@ -22,7 +22,11 @@ import (
 // An omitted registrar, a shadowed route or the wrong wrapper must fail.
 func TestHostingRouteBindings(t *testing.T) {
 	router := mux.NewRouter()
-	sets := hostingRouteInstances(projects.Instances{"one": {}, "two": {}}, projects.Instances{"two": {}}, projects.Instances{"one": {}})
+	// Every feature gets its own instance so a route bound to the wrong set fails.
+	all := projects.Instances{"one": {}, "two": {}, "three": {}, "four": {}}
+	sets := hostingRouteInstances(all, projects.Instances{"two": {}}, projects.Instances{"three": {}})
+	sets["buckets"] = projects.Instances{"one": {}}
+	sets["sites"] = projects.Instances{"four": {}}
 	var got, want []string
 	table := agents.NewHostingRoutes()
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {
@@ -50,11 +54,15 @@ func TestHostingRouteBindings(t *testing.T) {
 			continue
 		}
 		want = append(want, line)
-		scope, instances := "tenant", "one,two"
+		scope, instances := "tenant", "four,one,three,two"
 		if strings.HasPrefix(template, "/v1/hosting/apps/") {
 			scope, instances = "sandbox", "two"
-		} else if strings.HasSuffix(template, "/usage") {
+		} else if strings.Contains(template, "/buckets") {
 			instances = "one"
+		} else if strings.HasSuffix(template, "/move") {
+			instances = "four"
+		} else if strings.HasSuffix(template, "/usage") {
+			instances = "three"
 		} else if strings.HasPrefix(template, "/v1/sandbox/") {
 			scope = "sandbox"
 		}
@@ -71,6 +79,8 @@ func TestHostingRouteBindings(t *testing.T) {
 		switch {
 		case strings.HasPrefix(route.Template, "/v1/hosting/apps/"):
 			handler = (*agents.Server).HandlePushDeploy
+		case strings.Contains(route.Template, "/buckets"):
+			handler = (*agents.Server).HandleHostingBuckets
 		case route.Template == "/v1/hosting/prices":
 			handler = (*agents.Server).HandleHostingPrices
 		case strings.HasSuffix(route.Template, "/usage"):
@@ -114,7 +124,10 @@ func TestHostingFeatureRegistration(t *testing.T) {
 		return map[string]bool{"pilot": in.Tenant == "one"}, nil
 	})
 	router := mux.NewRouter()
-	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil, "usage": nil, "pilot": {"one": {}}}
+	// Usage and sites are listed for one, buckets for two, so each feature's
+	// capability keys must appear only for its own instance.
+	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil,
+		"usage": {"one": {}}, "buckets": {"two": {}}, "sites": {"one": {}}, "pilot": {"one": {}}}
 	server.SetSandboxManager(&sandbox.SandboxManager{})
 	server.SetSandboxApps(&apps.Service{Projects: &projects.Store{Instances: sets["projects"]}})
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {
@@ -144,6 +157,10 @@ func TestHostingFeatureRegistration(t *testing.T) {
 		value, present := response["pilot"]
 		require.Equal(t, tenant != "unlisted", present)
 		require.Equal(t, tenant == "one", value)
+		for key, owner := range map[string]string{"usage": "one", "product_placements": "one", "buckets": "two", "can_write_buckets": "two"} {
+			_, present := response[key]
+			require.Equal(t, tenant == owner, present, "%s for %s", key, tenant)
+		}
 	}
 }
 

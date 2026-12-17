@@ -5,10 +5,13 @@ import ubuntu from '@/assets/logos/ubuntu.svg'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import type { ProjectCapabilities } from '@/lib/hosting-capabilities'
 import type { DatabaseKind } from '@/server/app-services'
-import type { ProjectCapabilities as ProjectSnapshot } from '@/server/hosting-policy'
-import type { Resource } from '@/server/hosting-projects'
+import { bucketAccess, productAccess, type ProjectCapabilities as ProjectSnapshot } from '@/server/hosting-policy'
+import type { UnplacedSite } from '@/server/hosting-products'
+import type { Environment, Resource } from '@/server/hosting-projects'
 import { BrandMark } from './brand-mark'
 import { kinds } from './project-model'
+import { StartBucket } from './start-bucket'
+import { StartSite } from './start-site'
 
 export type Repository = { fullName: string; installationId?: number; branch?: string; private?: boolean; language?: string }
 
@@ -18,9 +21,11 @@ export interface StartPages {
   directory: object
   github: { database?: string }
   database: object
+  bucket: object
   empty: object
   sandbox: object
-  existing: { copies?: Resource[]; move?: boolean }
+  existing: { copies?: Resource[]; move?: boolean; sitesOnly?: boolean }
+  site: { site: UnplacedSite; move?: boolean }
   configure: { repo: Repository; database?: string }
   provision: { engine: DatabaseKind }
   place: { resource: Resource; move?: boolean }
@@ -53,19 +58,23 @@ export type StartEntry = {
   pasteOnly?: boolean
 }
 
+type Panel = { environment?: Environment; onBusy: (value: boolean) => void; onClose: () => void }
 export const startPageViews: {
   [K in keyof StartPages]?: {
     allowed: (c: StartContext, page: Page<K>) => boolean
-    view: ComponentType<{ page: Page<K>; next: Start; context: StartContext }>
+    view: ComponentType<Panel & { page: Page<K>; next: Start; context: StartContext }>
   }
-} = {}
+} = {
+  bucket: { allowed: ({ caps }) => bucketAccess(caps).write, view: StartBucket },
+  site: { allowed: ({ caps }) => productAccess(caps).canPlaceSites, view: StartSite },
+}
 
 // Check every render, including subpages and pages opened without the list.
-export function startPageView<K extends keyof StartPages>(page: Page<K>, next: Start, context: StartContext) {
+export function startPageView<K extends keyof StartPages>(page: Page<K>, next: Start, context: StartContext, panel: Panel) {
   const entry = startPageViews[page.kind]
   if (!entry) return
   if (!entry.allowed(context, page)) return null
-  return createElement(entry.view, { page, next, context })
+  return createElement(entry.view, { page, next, context, ...panel })
 }
 
 export function githubLink(input: string) {
@@ -132,7 +141,13 @@ export const startEntries: StartEntry[] = [
   },
   {
     id: 'website', owner: 'placement', order: 70, group: 'main',
-    title: () => 'Website', detail: () => 'A static site from a repository', icon: <Globe size={18} />,
+    title: () => 'Website', icon: <Globe size={18} />,
+    detail: ({ caps }) => productAccess(caps).sites ? 'Choose an existing website' : 'A static site from a repository',
+    page: ({ caps }) => productAccess(caps).sites ? { kind: 'existing', sitesOnly: true } : undefined,
+    disabled: ({ caps }) => {
+      const access = productAccess(caps)
+      return access.sites && !access.canPlaceSites ? 'Sites write access required' : undefined
+    },
   },
   {
     id: 'function', owner: 'placement', order: 80, group: 'more',
@@ -141,6 +156,11 @@ export const startEntries: StartEntry[] = [
   {
     id: 'file-storage', owner: 'placement', order: 90, group: 'more',
     title: () => 'File storage', detail: () => 'A bucket for uploads and files', icon: <FolderOpen size={18} />,
+    page: ({ caps }) => bucketAccess(caps).read ? { kind: 'bucket' } : undefined,
+    disabled: ({ caps }) => {
+      const access = bucketAccess(caps)
+      return access.read && !access.write ? 'Storage write access required' : undefined
+    },
   },
   {
     id: 'sandbox', owner: 'sandbox', order: 100, group: 'more',

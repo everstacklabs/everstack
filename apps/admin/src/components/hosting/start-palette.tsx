@@ -1,19 +1,21 @@
 import { Fragment, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, ArrowUpRight, Search, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, FolderOpen, Globe, Search, Sparkles } from 'lucide-react'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { NavigationOpener } from '@/components/layout/shell/bar-menu'
-import { useHostingInfo } from '@/components/layout/shell/hosting-scope'
+import { useHostingInfo, useHostingKey } from '@/components/layout/shell/hosting-scope'
 import { hostingCommands } from '@/components/layout/shell/hosting-targets'
 import { replayBlock } from '@/lib/replay-privacy'
-import type { ProjectCapabilities } from '@/server/hosting-policy'
+import { productAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment } from '@/server/hosting-projects'
 import { HostingEstimate, legacyDatabaseItem, useHostingPrices } from './hosting-prices'
 import { PlaceResources } from './place-resources'
 import type { FormOrigin } from './project-forms'
-import { kinds, projectMap, serviceNames } from './project-model'
+import { kinds, projectMap, serviceNames, siteStatus } from './project-model'
 import { StartChoice } from './start-choice'
+import { BucketChoicePrice } from './start-bucket'
+import { bucketTarget, siteTarget } from './hosting-search'
 import { StartConfig, useStartDatabases } from './start-config'
 import { DirectoryChoices } from './start-directory'
 import { ExistingChoices, PlaceChoice } from './start-existing'
@@ -42,6 +44,7 @@ function RootChoices({ query, environment, caps, next, close }: {
   query: string; environment?: Environment; caps: ProjectCapabilities; next: Start; close: () => void
 }) {
   const info = useHostingInfo()
+  const user = useHostingKey()[2]
   const inside = !!environment
   const navigate = useNavigate()
   const context = startContext(inside, caps)
@@ -57,7 +60,13 @@ function RootChoices({ query, environment, caps, next, close }: {
       </>
     )
   }
-  const map = term && environment ? projectMap(environment).map : undefined
+  const model = term && environment ? projectMap(environment) : undefined
+  const map = model?.map
+  const access = productAccess(caps)
+  const sites = access.sites ? model?.sites.filter((item) =>
+    [item.name, item.slug, item.product?.slug, 'Website'].some((word) => word?.toLowerCase().includes(term))).slice(0, 10) ?? [] : []
+  const buckets = access.buckets ? model?.buckets.filter((item) =>
+    [item.name, item.slug, 'File storage', 'Bucket'].some((word) => word.toLowerCase().includes(term))).slice(0, 10) ?? [] : []
   const hits = term && info && !!info.project === inside ? hostingCommands(info).flatMap((row) => {
     const { target } = row
     const store = target.to === '/hosting/databases/$databaseId'
@@ -70,7 +79,13 @@ function RootChoices({ query, environment, caps, next, close }: {
   const choices = startChoices(context, term)
   return (
     <>
-      {!!hits.length && <p className="start-note">{inside ? 'In this project' : 'Projects'}</p>}
+      {!!(hits.length || buckets.length || sites.length) && <p className="start-note">{inside ? 'In this project' : 'Projects'}</p>}
+      {environment && sites.map((item) => <StartChoice key={item.id} title={item.name} detail={'Website · ' + siteStatus(item.product)}
+        icon={<Globe size={16} />} hint={<span className="start-meta">Go to</span>}
+        select={() => { close(); void navigate(siteTarget(environment.project.slug, item.id)) }} />)}
+      {environment && buckets.map((item) => <StartChoice key={item.id} title={item.name} detail="File storage"
+        icon={<FolderOpen size={16} />} hint={<span className="start-meta">Go to</span>}
+        select={() => { close(); void navigate(bucketTarget(environment.project.slug, item.id)) }} />)}
       {hits.map((row, index) => <StartChoice key={index} title={row.name} detail={row.detail}
         icon={row.engine ? <DatabaseLogo kind={row.engine} className="size-5" /> : <ArrowUpRight size={16} />}
         hint={<span className="start-meta">Go to</span>} select={() => { close(); void navigate(row.target) }} />)}
@@ -79,10 +94,11 @@ function RootChoices({ query, environment, caps, next, close }: {
         <Fragment key={id + '/' + title}>
           {!term && group === 'more' && choices[index - 1]?.group !== group && <p className="start-note">More</p>}
           <StartChoice title={title} detail={detail} icon={icon} select={page && (() => next(page))}
+            hint={page?.kind === 'bucket' && user && caps.feature?.('show_prices') ? <BucketChoicePrice /> : undefined}
             disabled={disabled} />
         </Fragment>
       ))}
-      {!!term && (choices.length || hits.length ? (
+      {!!term && (choices.length || hits.length || buckets.length || sites.length ? (
         <button type="button" className="start-quiet mt-2" onClick={() => next({ kind: 'directory' })}>
           <Search size={15} aria-hidden /> Search across Hosting
         </button>
@@ -97,6 +113,7 @@ function RootChoices({ query, environment, caps, next, close }: {
 
 const titles: Partial<Record<StartPage['kind'], string>> = {
   directory: 'Search across Hosting',
+  bucket: 'New file storage',
   root: 'Describe what you want to run, or paste a repo or image link', github: 'Search repositories',
   existing: 'Search what exists', database: 'Choose a database', empty: 'Empty project', group: 'Start from a repository',
   place: 'Add an existing one', configure: 'Deploy a GitHub repository', sandbox: 'New sandbox', provision: 'New database',
@@ -115,21 +132,29 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
   const previous = useRef(document.activeElement)
   const opener = useContext(NavigationOpener)
   const inside = !!environment
-  const moving = (page.kind === 'place' || page.kind === 'existing') && page.move
+  const products = productAccess(caps)
+  const initialMode = useRef(products.mode)
+  const choosingSite = page.kind === 'site' || (page.kind === 'existing' && page.sitesOnly)
+  const lost = choosingSite && (!products.canPlaceSites || products.mode !== initialMode.current)
+  useLayoutEffect(() => { if (lost) onClose() }, [lost, onClose])
+  const moving = (page.kind === 'place' || page.kind === 'existing' || page.kind === 'site') && page.move
   const title = page.kind === 'directory' ? titles.directory : environment ? 'Add to ' + environment.project.name :
     moving ? 'Move to project' : 'New project'
-  const wide = page.kind === 'configure' || page.kind === 'provision' || page.kind === 'sandbox'
+  const config = page.kind === 'configure' || page.kind === 'provision' || page.kind === 'sandbox'
+  const wide = config || page.kind === 'bucket' || page.kind === 'site'
   const picker = ['root', 'directory', 'github', 'existing', 'database'].includes(page.kind)
   const allowed = page.kind === 'root' || page.kind === 'directory' ||
     ((page.kind === 'empty' || page.kind === 'group') && !inside ? caps.write : caps.place)
   const heading = page.kind === 'configure' ? 'Deploy ' + page.repo.fullName :
+    page.kind === 'existing' && page.sitesOnly ? 'Choose an existing website' :
+    page.kind === 'site' ? moving ? 'Move website' : 'Add website' :
     page.kind === 'provision' ? 'New ' + kinds[page.engine] :
     page.kind === 'place' && !inside ? (moving ? 'Move ' : 'Start with ') + page.resource.name : titles[page.kind] ?? title
   const next: Start = (value) => {
     setHistory([...history, value])
     if (value.kind !== 'directory') setQuery('')
   }
-  const view = startPageView(page, next, startContext(inside, caps))
+  const view = startPageView(page, next, startContext(inside, caps), { environment, onBusy: setBusy, onClose })
   const back = () => {
     if (!busy && history.length > 1) {
       setHistory(history.slice(0, -1))
@@ -214,24 +239,25 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
                 <kbd>esc</kbd>
               </button>
             </div>
-            {!allowed || view === null ? <p className="start-note" role="alert">Your access changed. Ask an owner or admin to continue.</p> :
+            {!allowed || lost || view === null ? <p className="start-note" role="alert">Your access changed. Ask an owner or admin to continue.</p> :
               view ?? (picker ? <>
                 <div className="start-body" key={page.kind} onMouseMove={(event) => {
                   const target = event.target instanceof Element && event.target.closest('.start-choice:enabled')
                   if (target) highlight(target)
                 }}>
                   {page.kind === 'root' && <RootChoices query={query} environment={environment} caps={caps} next={next} close={close} />}
-                  {page.kind === 'directory' && <DirectoryChoices term={term} close={close} />}
+                  {page.kind === 'directory' && <DirectoryChoices term={term} close={close} access={products} />}
                   {page.kind === 'database' && <DatabaseChoices term={term} inside={inside} next={next} />}
                   {page.kind === 'github' && <GitHubChoices query={query} database={page.database} next={next} focus={() => search.current?.focus()} />}
-                  {page.kind === 'existing' && <ExistingChoices term={term} inside={inside} copies={page.copies} move={page.move} next={next} />}
+                  {page.kind === 'existing' && <ExistingChoices term={term} inside={inside} copies={page.copies} move={page.move}
+                    products={products} sitesOnly={page.sitesOnly} next={next} />}
                 </div>
                 <footer className="start-foot hosting-keys">
                   <span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> choose</span>
                   {page.kind !== 'root' && <span><kbd>⌫</kbd> back</span>}
                   <span className="ml-auto max-[860px]:hidden">{title}</span>
                 </footer>
-              </> : wide ? <StartConfig page={page} environment={environment} onBusy={setBusy} onClose={onClose} />
+              </> : config ? <StartConfig page={page} environment={environment} onBusy={setBusy} onClose={onClose} />
                 : page.kind === 'place' ? <PlaceChoice resource={page.resource} move={page.move} environment={environment}
                   busy={busy} onBusy={setBusy} onClose={onClose} />
                 : page.kind === 'empty' || page.kind === 'group' ? <PlaceResources canPlace={caps.place} repository={page.kind === 'group' ? page.repository : undefined}

@@ -173,6 +173,10 @@ func (s *Server) resolveAndRegister(ctx context.Context, tenantID, ip, requested
 			if existing.Status != "active" || existing.KillSwitch {
 				return "", 0, connect.NewError(connect.CodeFailedPrecondition, errors.New("site is not active"))
 			}
+			// Refuse early, before any upload. Activation checks again under the lock.
+			if err := s.checkPlacement(ctx, existing, "write"); err != nil {
+				return "", 0, err
+			}
 			site = existing
 			if access == "" {
 				access = existing.Access
@@ -484,7 +488,7 @@ func (s *Server) FinalizeSite(ctx context.Context, req *connect.Request[hostingp
 
 	expiresAt, claimToken, err := s.activateVersion(ctx, site, versionID, version, files)
 	if err != nil {
-		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+		if code := connect.CodeOf(err); code == connect.CodeFailedPrecondition || IsProductionPlacement(err) {
 			return nil, err
 		}
 		repairErr := s.repairFailedActivation(ctx, slug)
@@ -545,6 +549,9 @@ func (s *Server) activateVersion(ctx context.Context, site *siteRow, versionID s
 func (s *Server) activateVersionLocked(ctx context.Context, site *siteRow, versionID string, version int32, files []siteFileRow) (*time.Time, string, error) {
 	slug := site.Slug
 	anonymous := site.TenantID == nil
+	if err := s.checkPlacement(ctx, site, "write"); err != nil {
+		return nil, "", err
+	}
 	if err := s.markManifestWrite(ctx, site.ID); err != nil {
 		return nil, "", err
 	}
@@ -846,6 +853,9 @@ func (s *Server) UpdateSite(ctx context.Context, req *connect.Request[hostingpb.
 		if err != nil {
 			return err
 		}
+		if err := s.checkPlacement(lockCtx, current, "write"); err != nil {
+			return err
+		}
 		if req.Msg.SpaFallback != nil {
 			current.SPAFallback = req.Msg.GetSpaFallback()
 		}
@@ -911,8 +921,15 @@ func (s *Server) DeleteSite(ctx context.Context, req *connect.Request[hostingpb.
 		return nil, err
 	}
 	if err := s.withModerationProjectionLock(ctx, site.Slug, func(lockCtx context.Context) error {
+		if err := s.checkPlacement(lockCtx, site, "delete"); err != nil {
+			return err
+		}
 		return s.deleteOwnedSite(lockCtx, site)
 	}); err != nil {
+		var connectErr *connect.Error
+		if errors.As(err, &connectErr) && (IsProductionPlacement(err) || connectErr.Code() == connect.CodeUnavailable) {
+			return nil, connectErr
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete site: %w", err))
 	}
 	return connect.NewResponse(&hostingpb.DeleteSiteResponse{}), nil

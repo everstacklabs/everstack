@@ -2,7 +2,8 @@ SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name, p.rev
        e.id AS production_id, e.name AS environment_name,
        COALESCE(c.id,'') AS id, COALESCE(c.slug,'') AS slug, COALESCE(c.name,'') AS name,
        COALESCE(c.kind,'') AS kind,
-       CASE WHEN s.id IS NOT NULL OR d.id IS NOT NULL THEN 'placed'
+       COALESCE(c.resource_id::text,'') AS bucket_id, COALESCE(c.placement_id::text,'') AS placement_id,
+       CASE WHEN c.resource_id IS NOT NULL OR s.id IS NOT NULL OR d.id IS NOT NULL THEN 'placed'
             WHEN h.sandbox_id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM sandbox_instances old WHERE old.id=h.sandbox_id
                 AND COALESCE(NULLIF(old.instance_id,''),old.tenant_id)=$1
@@ -25,8 +26,9 @@ SELECT p.id AS project_id, p.slug AS project_slug, p.name AS project_name, p.rev
 FROM hosting_projects p
 JOIN hosting_environments e ON e.tenant_id=p.tenant_id AND e.project_id=p.id AND e.kind='production'
 LEFT JOIN LATERAL (
-    SELECT id, slug, name, kind FROM hosting_components
-    WHERE tenant_id=p.tenant_id AND project_id=p.id ORDER BY slug LIMIT $4
+    SELECT * FROM ({{definitions}}) slots
+    WHERE tenant_id=p.tenant_id AND project_id=p.id AND (environment_id IS NULL OR environment_id=e.id)
+    ORDER BY slug,id LIMIT $4
 ) c ON true
 LEFT JOIN hosting_placements h ON h.tenant_id=p.tenant_id AND h.project_id=p.id
     AND h.environment_id=e.id AND h.component_id=c.id AND h.kind=c.kind
@@ -74,4 +76,4 @@ LEFT JOIN LATERAL (
 LEFT JOIN hosting_placements db_placement ON db_placement.tenant_id=$1 AND db_placement.project_id=p.id
     AND db_placement.environment_id=e.id AND db_placement.service_id=links.service_id
 WHERE p.tenant_id=$1 AND p.slug=$2 AND e.slug=$3
-ORDER BY c.slug, links.service_id
+ORDER BY c.slug,c.id,links.service_id

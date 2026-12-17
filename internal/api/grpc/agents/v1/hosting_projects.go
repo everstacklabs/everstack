@@ -70,6 +70,7 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		// Keep the original disabled response identical for callers who cannot
 		// read this instance, even when it has registered feature providers.
+		ctx = bucketCredentialContext(ctx, r, tenant)
 		writeHostingJSON(w, s.HostingCapabilities.Compute(ctx, capabilities.Input{Tenant: tenant, Access: access, Enabled: store != nil && access.Read}))
 		return
 	}
@@ -79,7 +80,7 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 		allowed = access.Read
 	case "POST " + projectsPath, "PATCH " + projectPath:
 		allowed = access.Write
-	case "POST " + placementsPath, "DELETE " + placementPath:
+	case "POST " + placementsPath, "DELETE " + placementPath, "POST " + placementMovePath:
 		allowed = access.Production
 	case "DELETE " + projectPath:
 		allowed = access.Delete
@@ -94,7 +95,7 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 
 	var result any
 	if r.Method == http.MethodGet {
-		result, err = readHosting(ctx, store, r, tenant, template, vars)
+		result, err = s.readHosting(ctx, store, r, tenant, template, vars)
 	} else {
 		result, err = changeHosting(ctx, store, w, r, tenant, template, vars)
 	}
@@ -109,16 +110,19 @@ func (s *Server) HandleHostingProjects(w http.ResponseWriter, r *http.Request) {
 	writeHostingJSON(w, result)
 }
 
-func readHosting(ctx context.Context, store *projects.Store, r *http.Request, tenant, template string, vars map[string]string) (any, error) {
+func (s *Server) readHosting(ctx context.Context, store *projects.Store, r *http.Request, tenant, template string, vars map[string]string) (any, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["after"]) > 1 {
+		return nil, projects.ErrInvalid
+	}
+	if q.Has("include") {
+		return s.readHostingProducts(bucketCredentialContext(ctx, r, tenant), tenant, template, vars, q)
+	}
 	if template == environmentPath {
 		if r.URL.RawQuery != "" {
 			return nil, projects.ErrInvalid
 		}
 		return store.Environment(ctx, tenant, vars["project_slug"], vars["environment_slug"])
-	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q["after"]) > 1 {
-		return nil, projects.ErrInvalid
 	}
 	after := q.Get("after")
 	q.Del("after")
@@ -137,6 +141,9 @@ func readHosting(ctx context.Context, store *projects.Store, r *http.Request, te
 func changeHosting(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant, template string, vars map[string]string) (any, error) {
 	if r.URL.RawQuery != "" {
 		return nil, projects.ErrInvalid
+	}
+	if result, handled, err := changeProduct(ctx, store, w, r, tenant, template, vars); handled {
+		return result, err
 	}
 	decode := func(body any) bool {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))

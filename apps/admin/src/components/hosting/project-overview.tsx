@@ -5,7 +5,7 @@ import { Ellipsis, FolderMinus, Pencil, Plus, Trash2, TriangleAlert } from 'luci
 import { ui } from '@everstack/ui'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
 import { replayMask } from '@/lib/replay-privacy'
-import type { ProjectCapabilities } from '@/server/hosting-policy'
+import { productAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import { ProjectError, type Environment } from '@/server/hosting-projects'
 import { BrandMark } from './brand-mark'
 import { DetailMessage } from './detail-parts'
@@ -21,6 +21,8 @@ import { useStartPalette } from './start-palette'
 import { projectMap } from './project-model'
 import { pendingProject, projectInfo, serviceProject, usePublishProject } from './project-navigation'
 import { ProjectSandbox } from './project-sandbox'
+import { ProjectBucket } from './project-bucket'
+import { ProjectSite } from './project-site'
 import { OverviewUsage } from './usage-summary'
 import { productionQuery, useMachineMarks, useProjectCapabilities, useProjectRelease } from './use-projects'
 
@@ -33,7 +35,8 @@ function ProjectActions({ caps, environment, open, onOpenChange }: {
 }) {
   const [edit, setEdit] = useState<Edit>()
   const settings = useRef<HTMLButtonElement>(null)
-  const canRemove = caps.place && environment.components.length > 0
+  // Buckets and websites have their own removal flows in their Settings.
+  const canRemove = caps.place && environment.components.some((item) => item.kind !== 'bucket' && item.kind !== 'site')
   return (
     <>
       {(caps.write || caps.remove) && (
@@ -66,7 +69,8 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
   const [settings, setSettings] = useState(requested?.id === environment.project.id && requested.scope === JSON.stringify(key))
   const palette = useStartPalette(caps, environment)
   const build = useProjectBuild(environment)
-  const { map, primary, missing, outside } = model
+  const { map, primary, missing, outside, sites } = model
+  const lostSites = sites.filter((item) => item.placement === 'missing')
   const { project, truncated } = environment
   const hint = { id: project.id, slug: project.slug, scope: JSON.stringify(key) }
   const domains = domainsFor(map.apps)
@@ -100,7 +104,7 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
       </header>
       {build && <BuildBanner build={build} />}
       <div className="project-content">
-        {(truncated || !!missing.length || !!outside.length) && (
+        {(truncated || !!missing.length || !!outside.length || !!lostSites.length) && (
           <div role="alert" className="mb-5 flex items-start gap-3 rounded-lg border border-[var(--es-edge)] px-3.5 py-3">
             <TriangleAlert aria-hidden size={16} className="mt-0.5 shrink-0 text-warning" />
             <ul className="grid min-w-0 gap-1.5 break-words text-brand-main-200">
@@ -109,6 +113,9 @@ function ProjectOverview({ environment, caps }: { environment: Environment; caps
                 <li key={item.id}>{item.name} · {item.placement === 'machine_replaced' ? 'Machine replaced' :
                   item.kind === 'postgres' || item.kind === 'redis' ? 'Database missing' : 'Machine missing'}.
                   {caps.place && ' Remove the old entry in Project settings.'}</li>
+              ))}
+              {lostSites.map((item) => (
+                <li key={item.id}>{item.name} · Website missing.{caps.place && ' Remove the old entry in its Settings.'}</li>
               ))}
               {outside.map((link) => (
                 <li key={link.component_id + '/' + link.service_id}>{link.name} has a {link.state === 'both' ? 'saved and live'
@@ -143,8 +150,9 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
   const key = useHostingKey()
   const caps = useProjectCapabilities()
   const available = caps.data?.redesign && caps.data.enabled
+  const access = productAccess(caps.data)
   const result = useQuery({
-    ...productionQuery(key, available ? slug : ''),
+    ...productionQuery(key, available ? slug : '', access),
     refetchInterval: ({ state }) => state.data?.components.some(({ app, database_status }) =>
       app?.pending_release || (app?.serving_release && app.healthy === undefined) || database_status === 'provisioning')
       ? 2500 : 30_000,
@@ -156,6 +164,22 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
     return <DetailMessage title={missing ? 'Project not found' : 'Couldn’t load Production'} retry={missing ? undefined : result.refetch} />
   }
   if (!caps.data || !result.isSuccess) return <ProjectLoading slug={slug} />
+  if (search?.service && (access.buckets || access.sites)) {
+    const item = result.data.components.find((component) => component.id === search.service)
+    const scope = JSON.stringify(key)
+    if (item?.kind === 'site' && access.sites) {
+      return <ProjectSite key={[scope, result.data.project.id, result.data.id, item.id, item.placement_id, access.mode].join('/')}
+        project={serviceProject(result.data, item, caps.data, scope)} item={item} settings={search.tab === 'settings'} />
+    }
+    // One title whatever the reader's grants, so it never hints at a kind.
+    if (!access.buckets || item?.kind !== 'bucket' || item.placement !== 'placed') {
+      return <DetailMessage title="Service not found in Production">
+        <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to project map</Link>
+      </DetailMessage>
+    }
+    return <ProjectBucket key={[result.data.project.id, result.data.id, item.id, item.bucket_id, item.placement_id, access.mode].join('/')}
+      project={serviceProject(result.data, item, caps.data, JSON.stringify(key))} item={item} settings={search.tab === 'settings'} />
+  }
   if (search?.sandbox) {
     const box = result.data.components.find((item) =>
       item.kind === 'sandbox' && item.placement === 'placed' && item.sandbox_id === search.sandbox)

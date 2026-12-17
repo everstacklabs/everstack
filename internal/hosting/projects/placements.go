@@ -2,6 +2,8 @@ package projects
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -109,14 +111,10 @@ func placementComponent(ctx context.Context, tx *sqlx.Tx, tenant, project string
 		}
 		return in.ComponentID, saved, nil
 	}
-	var count int
-	if err := tx.GetContext(ctx, &count, `SELECT count(*) FROM hosting_components WHERE tenant_id=$1 AND project_id=$2`, tenant, project); err != nil {
+	id := uuid.NewString()
+	if err := ClaimComponentTx(ctx, tx, ComponentScope{Tenant: tenant, Project: project}, in.Slug, id); err != nil {
 		return "", "", err
 	}
-	if count >= componentLimit {
-		return "", "", ErrLimit
-	}
-	id := uuid.NewString()
 	_, err := tx.ExecContext(ctx, `INSERT INTO hosting_components(tenant_id,project_id,id,kind,slug,name)
  VALUES($1,$2,$3,$4,$5,$6)`, tenant, project, id, kind, in.Slug, in.Name)
 	return id, kind, err
@@ -240,6 +238,9 @@ func (s *Store) RemoveTx(ctx context.Context, tx *sqlx.Tx, tenant string, p *Pro
  WHERE c.tenant_id=$1 AND c.project_id=$2 AND c.id=$3
  AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.project_id=$2
  AND h.component_id=c.id AND h.environment_id<>$4) FOR UPDATE`, tenant, project, component, environment); err != nil {
+		if errors.Is(err, sql.ErrNoRows) && s.Guards.ProtectsBuckets() {
+			return s.checkBucketDetach(ctx, tx, RemovalCheck{Tenant: tenant, Project: project, Environment: environment, Component: component}, in)
+		}
 		return storeError(err)
 	}
 	if err := s.checkRemoval(ctx, tx, in, RemovalCheck{Tenant: tenant, Project: project, Environment: environment, Component: removed}); err != nil {

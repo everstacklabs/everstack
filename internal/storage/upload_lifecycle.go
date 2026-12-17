@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -152,6 +154,8 @@ type ImportReadyUploadParams struct {
 	Metadata       json.RawMessage
 	IdempotencyKey string
 	ImportedAt     time.Time
+	// A caller can tighten the shared catalog limit, including to zero.
+	QuotaBytes *int64
 }
 
 // VerificationFailure is a safe, retry-visible provider verification result.
@@ -252,7 +256,7 @@ func (p *InitiateUploadParams) normalizeAndValidate() error {
 }
 
 // Initiate creates one pending upload and reserves its expected bytes in the
-// same serializable transaction. A replay of the same tenant/idempotency key
+// same transaction. A replay of the same tenant/idempotency key
 // returns the original row without touching usage or transition history.
 func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateUploadParams) (*Upload, bool, error) {
 	if r == nil || r.db == nil {
@@ -262,11 +266,19 @@ func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateU
 		return nil, false, err
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	q, err := admissionQuota(ctx, r.db, params.TenantID)
+	if err != nil {
+		return nil, false, err
+	}
+	limit, err := q.limit(ctx, params.TenantID, storageauth.ActionUploadInitiate, params.QuotaBytes)
+	if err != nil {
+		return nil, false, err
+	}
+	ctx, tx, finish, err := r.begin(ctx, params.TenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin storage upload initiation: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	columns := uploadLifecycleSelect()
 	insert := `
@@ -307,10 +319,14 @@ func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateU
 		params.Now,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
+		replay := `SELECT ` + columns + ` FROM object_storage_uploads WHERE tenant_id = $1 AND idempotency_key = $2`
+		if q != nil {
+			replay += " FOR UPDATE"
+		}
 		err = tx.GetContext(
 			ctx,
 			&upload,
-			`SELECT `+columns+` FROM object_storage_uploads WHERE tenant_id = $1 AND idempotency_key = $2`,
+			replay,
 			params.TenantID,
 			params.IdempotencyKey,
 		)
@@ -323,49 +339,23 @@ func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateU
 		if upload.RequestFingerprint != params.RequestFingerprint {
 			return nil, false, ErrIdempotencyConflict
 		}
+		if q != nil && upload.State == UploadStatePending {
+			// A pending replay can issue another capability. Check the
+			// current cap without charging the existing reservation twice.
+			usage, err := lockStorageUsage(ctx, tx, params.TenantID)
+			if err != nil || upload.ReservationState != ReservationStateReserved ||
+				usage.ReservedBytes < upload.ExpectedSizeBytes || usage.ReservedObjectCount < 1 {
+				return nil, false, ErrQuotaUnavailable
+			}
+			if err := q.check(usage, 0, limit); err != nil {
+				return nil, false, err
+			}
+		}
 		if upload.State == UploadStateFailed &&
 			upload.ReservationState == ReservationStateReleased &&
 			upload.LastErrorCode == "presign_failed" {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO object_storage_usage (
-					tenant_id, total_bytes, object_count, reserved_bytes,
-					reserved_object_count, updated_at
-				) VALUES ($1, 0, 0, 0, 0, $2)
-				ON CONFLICT (tenant_id) DO NOTHING
-			`, params.TenantID, params.Now); err != nil {
-				return nil, false, fmt.Errorf("initialize retried storage usage: %w", err)
-			}
-
-			var usage struct {
-				TotalBytes          int64 `db:"total_bytes"`
-				ObjectCount         int64 `db:"object_count"`
-				ReservedBytes       int64 `db:"reserved_bytes"`
-				ReservedObjectCount int64 `db:"reserved_object_count"`
-			}
-			if err := tx.GetContext(ctx, &usage, `
-				SELECT total_bytes, object_count, reserved_bytes, reserved_object_count
-				FROM object_storage_usage
-				WHERE tenant_id = $1
-				FOR UPDATE
-			`, params.TenantID); err != nil {
-				return nil, false, fmt.Errorf("lock retried storage usage: %w", err)
-			}
-			if quotaExceeded(usage.TotalBytes, usage.ReservedBytes, upload.ExpectedSizeBytes, params.QuotaBytes) {
-				return nil, false, &QuotaExceededError{
-					LimitBytes:     params.QuotaBytes,
-					CommittedBytes: usage.TotalBytes,
-					ReservedBytes:  usage.ReservedBytes,
-					RequestedBytes: upload.ExpectedSizeBytes,
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE object_storage_usage
-				SET reserved_bytes = reserved_bytes + $2,
-					reserved_object_count = reserved_object_count + 1,
-					updated_at = $3
-				WHERE tenant_id = $1
-			`, params.TenantID, upload.ExpectedSizeBytes, params.Now); err != nil {
-				return nil, false, fmt.Errorf("reserve retried storage usage: %w", err)
+			if err := q.reserve(ctx, tx, upload, limit, params.Now); err != nil {
+				return nil, false, err
 			}
 			if err := recordUploadTransition(
 				ctx,
@@ -408,48 +398,8 @@ func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateU
 		return nil, false, fmt.Errorf("insert storage upload: %w", err)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO object_storage_usage (
-			tenant_id, total_bytes, object_count, reserved_bytes,
-			reserved_object_count, updated_at
-		) VALUES ($1, 0, 0, 0, 0, $2)
-		ON CONFLICT (tenant_id) DO NOTHING
-	`, params.TenantID, params.Now); err != nil {
-		return nil, false, fmt.Errorf("initialize storage usage: %w", err)
-	}
-
-	var usage struct {
-		TotalBytes          int64 `db:"total_bytes"`
-		ObjectCount         int64 `db:"object_count"`
-		ReservedBytes       int64 `db:"reserved_bytes"`
-		ReservedObjectCount int64 `db:"reserved_object_count"`
-	}
-	if err := tx.GetContext(ctx, &usage, `
-		SELECT total_bytes, object_count, reserved_bytes, reserved_object_count
-		FROM object_storage_usage
-		WHERE tenant_id = $1
-		FOR UPDATE
-	`, params.TenantID); err != nil {
-		return nil, false, fmt.Errorf("lock storage usage: %w", err)
-	}
-
-	if quotaExceeded(usage.TotalBytes, usage.ReservedBytes, params.ExpectedSizeBytes, params.QuotaBytes) {
-		return nil, false, &QuotaExceededError{
-			LimitBytes:     params.QuotaBytes,
-			CommittedBytes: usage.TotalBytes,
-			ReservedBytes:  usage.ReservedBytes,
-			RequestedBytes: params.ExpectedSizeBytes,
-		}
-	}
-
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE object_storage_usage
-		SET reserved_bytes = reserved_bytes + $2,
-			reserved_object_count = reserved_object_count + 1,
-			updated_at = $3
-		WHERE tenant_id = $1
-	`, params.TenantID, params.ExpectedSizeBytes, params.Now); err != nil {
-		return nil, false, fmt.Errorf("reserve storage usage: %w", err)
+	if err := q.reserve(ctx, tx, upload, limit, params.Now); err != nil {
+		return nil, false, err
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -464,6 +414,73 @@ func (r *PostgresUploadLifecycle) Initiate(ctx context.Context, params InitiateU
 		return nil, false, fmt.Errorf("commit storage upload initiation: %w", err)
 	}
 	return &upload, true, nil
+}
+
+func (q *managedQuota) reserve(ctx context.Context, tx *sqlx.Tx, upload Upload, limit int64, now time.Time) error {
+	if err := q.checkUsage(ctx, tx, upload, limit, now); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE object_storage_usage
+		SET reserved_bytes = reserved_bytes + $2,
+			reserved_object_count = reserved_object_count + 1,
+			updated_at = $3
+		WHERE tenant_id = $1
+	`, upload.TenantID, upload.ExpectedSizeBytes, now)
+	if err != nil {
+		return fmt.Errorf("reserve storage usage: %w", err)
+	}
+	if q != nil {
+		if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+			return ErrQuotaUnavailable
+		}
+	}
+	return nil
+}
+
+func (q *managedQuota) checkUsage(ctx context.Context, tx *sqlx.Tx, upload Upload, limit int64, now time.Time) error {
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO object_storage_usage (
+			tenant_id, total_bytes, object_count, reserved_bytes,
+			reserved_object_count, updated_at
+		) VALUES ($1, 0, 0, 0, 0, $2)
+		ON CONFLICT (tenant_id) DO NOTHING
+	`, upload.TenantID, now)
+	if err != nil {
+		return fmt.Errorf("initialize storage usage: %w", err)
+	}
+	if q != nil {
+		created, err := result.RowsAffected()
+		if err != nil {
+			return ErrQuotaUnavailable
+		}
+		if created == 1 {
+			// This transaction owns the new shared row. A non-locking
+			// read cannot invert the bucket writer's row-lock order.
+			// Never initialize at zero after a partial restore.
+			if err := verifyEmptyUsage(ctx, tx, upload.TenantID, upload.ObjectID); err != nil {
+				return err
+			}
+		}
+	}
+	usage, err := lockStorageUsage(ctx, tx, upload.TenantID)
+	if err != nil {
+		return err
+	}
+	return q.check(usage, upload.ExpectedSizeBytes, limit)
+}
+
+func lockStorageUsage(ctx context.Context, tx *sqlx.Tx, tenantID string) (Usage, error) {
+	var usage Usage
+	if err := tx.GetContext(ctx, &usage, `
+		SELECT total_bytes, object_count, reserved_bytes, reserved_object_count
+		FROM object_storage_usage
+		WHERE tenant_id = $1
+		FOR UPDATE
+	`, tenantID); err != nil {
+		return Usage{}, fmt.Errorf("lock storage usage: %w", err)
+	}
+	return usage, nil
 }
 
 func quotaExceeded(committed, reserved, requested, limit int64) bool {
@@ -513,14 +530,32 @@ func (r *PostgresUploadLifecycle) ImportReady(ctx context.Context, params Import
 		params.ImportedAt = time.Now().UTC()
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	q, err := admissionQuota(ctx, r.db, params.TenantID)
+	if err != nil {
+		return nil, false, err
+	}
+	current := int64(-1)
+	if params.QuotaBytes != nil {
+		current = *params.QuotaBytes
+	}
+	limit, err := q.limit(ctx, params.TenantID, storageauth.ActionAdminSync, current)
+	if err != nil {
+		return nil, false, err
+	}
+	ctx, tx, finish, err := r.begin(ctx, params.TenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin storage import: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	fingerprint := params.ConfigID + "\x00" + params.Key
 	providerIdentity := params.TenantID + "\x00" + fingerprint
+	if q != nil {
+		// PostgreSQL text cannot contain NUL and a provider key may exceed
+		// the lifecycle fingerprint's 255-character column.
+		fingerprint = fmt.Sprintf("import:%x", sha256.Sum256([]byte(fingerprint)))
+		providerIdentity = params.TenantID + ":" + fingerprint
+	}
 	if _, err := tx.ExecContext(ctx, `
 		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
 	`, providerIdentity); err != nil {
@@ -596,6 +631,16 @@ func (r *PostgresUploadLifecycle) ImportReady(ctx context.Context, params Import
 		return nil, false, fmt.Errorf("insert storage import lifecycle: %w", err)
 	}
 
+	accountedAt := params.ImportedAt
+	if q != nil {
+		// The provider modification timestamp belongs to the object. The
+		// shared reading must reflect when these bytes entered the meter.
+		accountedAt = time.Now().UTC()
+		if err := q.checkUsage(ctx, tx, upload, limit, accountedAt); err != nil {
+			return nil, false, err
+		}
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO object_storage_objects (
 			id, tenant_id, config_id, key, filename, content_type,
@@ -610,7 +655,7 @@ func (r *PostgresUploadLifecycle) ImportReady(ctx context.Context, params Import
 		params.ReferenceID, params.ReferenceType, []byte(params.Metadata), params.ImportedAt); err != nil {
 		return nil, false, fmt.Errorf("publish imported storage object: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO object_storage_usage (
 			tenant_id, total_bytes, object_count, reserved_bytes,
 			reserved_object_count, updated_at
@@ -619,8 +664,14 @@ func (r *PostgresUploadLifecycle) ImportReady(ctx context.Context, params Import
 			total_bytes = object_storage_usage.total_bytes + $2,
 			object_count = object_storage_usage.object_count + 1,
 			updated_at = $3
-	`, params.TenantID, params.SizeBytes, params.ImportedAt); err != nil {
+	`, params.TenantID, params.SizeBytes, accountedAt)
+	if err != nil {
 		return nil, false, fmt.Errorf("account imported storage object: %w", err)
+	}
+	if q != nil {
+		if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+			return nil, false, ErrQuotaUnavailable
+		}
 	}
 	if err := recordUploadTransition(
 		ctx,
@@ -663,11 +714,11 @@ func (r *PostgresUploadLifecycle) BeginVerification(
 		lease = 2 * time.Minute
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin storage upload verification: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -828,11 +879,11 @@ func (r *PostgresUploadLifecycle) CommitVerifiedUpload(
 		verified.Now = time.Now().UTC()
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin verified storage commit: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -970,11 +1021,11 @@ func (r *PostgresUploadLifecycle) FailVerification(
 		failure.RetryAt = failure.Now.Add(time.Minute)
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("begin storage verification failure: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -1044,11 +1095,11 @@ func (r *PostgresUploadLifecycle) BeginDeletion(
 		now = time.Now().UTC()
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin storage deletion: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -1093,6 +1144,22 @@ func (r *PostgresUploadLifecycle) BeginDeletion(
 		RETURNING `+uploadLifecycleSelect(), tenantID, objectID, now); err != nil {
 		return nil, false, fmt.Errorf("mark storage upload deleting: %w", err)
 	}
+	if r.SharedQuotaEnabled(tenantID) {
+		_, until, err := uploadWriter(ctx, tx, upload)
+		if err != nil {
+			return nil, false, err
+		}
+		if until.After(now) {
+			if _, err := tx.ExecContext(ctx, `UPDATE object_storage_uploads SET next_attempt_at=$3
+				WHERE tenant_id=$1 AND id=$2`, tenantID, objectID, until); err != nil {
+				return nil, false, ErrQuotaUnavailable
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, false, ErrQuotaUnavailable
+			}
+			return nil, false, ErrUploadBusy
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("commit storage deletion start: %w", err)
@@ -1119,11 +1186,11 @@ func (r *PostgresUploadLifecycle) CompleteDeletion(
 		now = time.Now().UTC()
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin storage deletion completion: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -1139,7 +1206,26 @@ func (r *PostgresUploadLifecycle) CompleteDeletion(
 		return nil, false, fmt.Errorf("%w: upload is not deleting", ErrInvalidUploadState)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
+	shared := r.SharedQuotaEnabled(tenantID)
+	if shared {
+		if upload.NextAttemptAt.Valid && upload.NextAttemptAt.Time.After(now) {
+			return nil, false, ErrUploadBusy
+		}
+		// A reservation has no published object. Never mark an unrelated
+		// registry row deleted or settle a charge for a replaced object.
+		if upload.ReservationState == ReservationStateCommitted {
+			result, err := tx.ExecContext(ctx, `UPDATE object_storage_objects SET deleted_at = $3
+				WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
+				AND config_id = $4 AND key = $5 AND size_bytes = $6`,
+				tenantID, objectID, now, upload.ConfigID, upload.Key, upload.ActualSizeBytes)
+			if err != nil {
+				return nil, false, err
+			}
+			if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+				return nil, false, ErrInvalidUploadState
+			}
+		}
+	} else if _, err := tx.ExecContext(ctx, `
 		UPDATE object_storage_objects
 		SET deleted_at = COALESCE(deleted_at, $3)
 		WHERE tenant_id = $1 AND id = $2
@@ -1149,13 +1235,16 @@ func (r *PostgresUploadLifecycle) CompleteDeletion(
 
 	switch upload.ReservationState {
 	case ReservationStateCommitted:
-		result, err := tx.ExecContext(ctx, `
+		release := `
 			UPDATE object_storage_usage
 			SET total_bytes = GREATEST(0, total_bytes - $2),
 				object_count = GREATEST(0, object_count - 1),
 				updated_at = $3
-			WHERE tenant_id = $1
-		`, tenantID, upload.ActualSizeBytes, now)
+			WHERE tenant_id = $1`
+		if shared {
+			release += " AND total_bytes >= $2 AND object_count >= 1"
+		}
+		result, err := tx.ExecContext(ctx, release, tenantID, upload.ActualSizeBytes, now)
 		if err != nil {
 			return nil, false, fmt.Errorf("release committed storage usage: %w", err)
 		}
@@ -1163,13 +1252,16 @@ func (r *PostgresUploadLifecycle) CompleteDeletion(
 			return nil, false, errors.New("committed storage usage row was not available")
 		}
 	case ReservationStateReserved:
-		result, err := tx.ExecContext(ctx, `
+		release := `
 			UPDATE object_storage_usage
 			SET reserved_bytes = GREATEST(0, reserved_bytes - $2),
 				reserved_object_count = GREATEST(0, reserved_object_count - 1),
 				updated_at = $3
-			WHERE tenant_id = $1
-		`, tenantID, upload.ExpectedSizeBytes, now)
+			WHERE tenant_id = $1`
+		if shared {
+			release += " AND reserved_bytes >= $2 AND reserved_object_count >= 1"
+		}
+		result, err := tx.ExecContext(ctx, release, tenantID, upload.ExpectedSizeBytes, now)
 		if err != nil {
 			return nil, false, fmt.Errorf("release storage reservation: %w", err)
 		}
@@ -1243,11 +1335,11 @@ func (r *PostgresUploadLifecycle) FailDeletion(
 		retryAt = now.Add(time.Minute)
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("begin storage deletion failure: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -1255,6 +1347,9 @@ func (r *PostgresUploadLifecycle) FailDeletion(
 	}
 	if upload.State != UploadStateDeleting {
 		return nil, fmt.Errorf("%w: upload is not deleting", ErrInvalidUploadState)
+	}
+	if r.SharedQuotaEnabled(tenantID) && upload.NextAttemptAt.Valid && upload.NextAttemptAt.Time.After(retryAt) {
+		retryAt = upload.NextAttemptAt.Time
 	}
 
 	if err := recordUploadTransition(
@@ -1401,11 +1496,11 @@ func (r *PostgresUploadLifecycle) FailInitiation(
 		now = time.Now().UTC()
 	}
 
-	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	ctx, tx, finish, err := r.begin(ctx, tenantID)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin storage initiation failure: %w", err)
 	}
-	defer tx.Rollback()
+	defer finish()
 
 	upload, err := getUploadForUpdate(ctx, tx, tenantID, objectID)
 	if err != nil {
@@ -1419,6 +1514,15 @@ func (r *PostgresUploadLifecycle) FailInitiation(
 	}
 	if upload.State != UploadStatePending || upload.ReservationState != ReservationStateReserved {
 		return nil, false, fmt.Errorf("%w: upload initiation can no longer fail", ErrInvalidUploadState)
+	}
+	if r.SharedQuotaEnabled(tenantID) {
+		writer, _, err := uploadWriter(ctx, tx, upload)
+		if err != nil {
+			return nil, false, err
+		}
+		if writer != "" {
+			return nil, false, ErrUploadBusy
+		}
 	}
 
 	result, err := tx.ExecContext(ctx, `

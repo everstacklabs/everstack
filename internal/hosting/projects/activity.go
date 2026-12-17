@@ -117,8 +117,11 @@ type activityRow struct {
 	Actor string `db:"actor_id"`
 }
 
-func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, variables bool) []activityRow {
+func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, variables bool, view productView) []activityRow {
 	var rows []activityRow
+	kinds := `x.resource_kind IN ('app','worker','sandbox','postgres','redis')`
+	args := []any{tenant, env.Project.ID, env.ID, variables}
+	kinds += view.activity(&args)
 	err := sqlx.SelectContext(ctx, q, &rows, `SELECT x.id::text,x.occurred_at,x.actor_id,x.action,x.component_id,
  x.component_name,x.resource_kind,COALESCE(s.id,'') AS sandbox_id,COALESCE(d.id,'') AS service_id,
  COALESCE(r.id,'') AS release_id,COALESCE(x.variable_name,'') AS variable_name
@@ -132,11 +135,12 @@ func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, e
    AND (h.service_id=d.id OR a.label IS NOT NULL)
  WHERE x.tenant_id=$1 AND x.project_id=$2 AND x.environment_id=$3
    AND ($4 OR x.action<>'variable_changed')
+   AND (`+kinds+`)
    AND NOT EXISTS (SELECT 1 FROM sandbox_instances current_machine
     WHERE current_machine.id=x.sandbox_id AND COALESCE(NULLIF(current_machine.instance_id,''),current_machine.tenant_id)=$1
     AND current_machine.workspace_incarnation IS DISTINCT FROM x.incarnation)
    AND (h.placement_id IS NULL OR (x.occurred_at>=h.placed_at AND (h.service_id IS NOT NULL OR s.id IS NOT NULL)))
- ORDER BY x.occurred_at DESC,x.id DESC LIMIT 5`, tenant, env.Project.ID, env.ID, variables)
+ ORDER BY x.occurred_at DESC,x.id DESC LIMIT 5`, args...)
 	if err != nil {
 		return nil
 	}

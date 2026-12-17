@@ -57,6 +57,8 @@ func NewHostingRoutes() *HostingRoutes {
 	t := &HostingRoutes{}
 	registerHostingPush(t)
 	registerHostingProjects(t)
+	RegisterHostingProductRoutes(t)
+	RegisterHostingBucketRoutes(t)
 	registerHostingPrices(t)
 	registerHostingUsage(t)
 	registerSandboxApps(t)

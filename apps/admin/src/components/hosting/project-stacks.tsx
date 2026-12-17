@@ -5,12 +5,17 @@ import { ChevronRight, Globe, LayoutTemplate, Link as Chain, Lock, Plus, SquareD
 import { databaseStatusText, databaseVariable, DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
 import type { AppDatabase } from '@/server/app-services'
-import type { Project } from '@/server/hosting-projects'
+import type { SiteComponent } from '@/server/hosting-products'
+import { publicAddress } from '@/lib/hosting-address'
+import type { BucketComponent, Project } from '@/server/hosting-projects'
 import { AppCover, AppMark } from './app-card'
 import { BrandMark } from './brand-mark'
+import { bucketSize, fileCount } from './bucket-format'
+import { BucketEstimate, useHostingPrices } from './hosting-prices'
+import { bucketTarget, siteTarget } from './hosting-search'
 import type { AppNode } from './map-model'
 import { BuildPreview, type Build } from './project-build'
-import { kinds, serviceNames, type ProjectMap } from './project-model'
+import { kinds, serviceNames, siteStatus, type ProjectMap } from './project-model'
 import { ResourceMark } from './resource-cards'
 import { ResourceLink } from './resource-link'
 import { platePosition, STACK_COLUMNS, stackLayout, type StackPlate, type StackRow } from './stack-layout'
@@ -21,16 +26,24 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
   const scope = JSON.stringify(useHostingKey())
   const state = { hostingProject: { slug: project.slug, id: project.id, scope } }
   const { apps, databases } = model.map
-  const columns = Math.min(apps.length, STACK_COLUMNS)
-  const row = useMemo(() => stackLayout(apps, databases, columns || 1).rows[0], [apps, databases, columns])
+  const columns = Math.min(apps.length + model.sites.length, STACK_COLUMNS)
+  const row = useMemo(() => stackLayout(apps, databases, columns || 1, model.sites).rows[0], [apps, databases, columns, model.sites])
   const head = databases[0] ?? model.sandboxes[0]
+  const bucket = model.buckets[0]
+  const storage = bucket && <Link {...bucketTarget(project.slug, bucket.id)}
+    className={row || head ? 'mini-plate mini-bucket' : 'mini-head mini-bucket'} aria-label={'Open ' + bucket.name}>
+    <ResourceMark kind="bucket" className={row || head ? 'size-3' : 'size-[22px]'} />
+    <span className="max-w-full truncate">{bucket.name}</span>
+    {model.buckets.length > 1 && <span>+{model.buckets.length - 1}</span>}
+  </Link>
   if (!row) return (
     <div className="mini-stacks">
-      <div className={head ? 'mini-head' : 'mini-empty'}>
+      {(head || !bucket) && <div className={head ? 'mini-head' : 'mini-empty'}>
         {head ? <ResourceMark kind={'kind' in head ? head.kind : 'sandbox'} className="size-[22px]" />
           : <SquareDashed size={22} aria-hidden />}
         <span className="max-w-full truncate">{head?.name || (model.missing.length ? 'Needs attention' : 'No services yet')}</span>
-      </div>
+      </div>}
+      {storage}
     </div>
   )
   return (
@@ -40,6 +53,13 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
           <Link key={app.id} to="/hosting/apps/$sandboxId" params={{ sandboxId: app.id }} state={state}
             aria-label={'Open ' + app.name} className="mini-app" data-docked={row.next[col] > 3}>
             <span aria-hidden><AppCover app={app} /></span>
+          </Link>
+        ))}
+        {row.sites.map((item) => (
+          <Link key={'site/' + item.id} {...siteTarget(project.slug, item.id)} aria-label={'Open ' + item.name}
+            className="mini-app grid place-content-center justify-items-center gap-1 px-1" title={siteStatus(item.product)}>
+            <Globe size={18} aria-hidden />
+            <bdi className="max-w-full truncate text-[11px]">{item.name}</bdi>
           </Link>
         ))}
         {row.plates.map((cell, i) => {
@@ -55,6 +75,7 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
           )
         })}
       </div>
+      {storage}
     </div>
   )
 }
@@ -139,6 +160,37 @@ function StackApp({ app, docked, build, column }: { app: AppNode; docked: boolea
   )
 }
 
+function StackSite({ item, project, column }: { item: SiteComponent; project: string; column: number }) {
+  const { product } = item
+  const status = siteStatus(product)
+  const host = publicAddress(product?.url)?.host
+  const tone = status === 'Published' ? 'live' : product ? 'waiting' : 'error'
+  return <>
+    <div className="stack-address" style={{ gridColumn: column, gridRow: 1 }}>
+      {host ? <Globe size={12} aria-hidden /> : <Lock size={12} aria-hidden />}
+      <span className="truncate">{host || 'No public address'}</span>
+    </div>
+    <article className="hosting-card stack-app" style={{ gridColumn: column, gridRow: 2 }} data-state={tone}>
+      <ResourceLink resource={{ kind: 'project-site', project, id: item.id }} className="stack-link">
+        <div className="hosting-cover grid place-content-center justify-items-center gap-2 px-3">
+          <Globe aria-hidden size={32} strokeWidth={1.4} />
+          <span className="start-meta max-[860px]:hidden">
+            {product ? fileCount(product.file_count) + ' · ' + bucketSize(product.total_bytes) : 'Website missing'}
+          </span>
+        </div>
+        <div className="stack-caption">
+          <ResourceMark kind="site" className="size-[22px] shrink-0" />
+          <div className="grid min-w-0 flex-1">
+            <span className="truncate font-medium text-brand-main-50">{item.name}</span>
+            <span className="start-meta truncate">Website{product?.current_version && ' · v' + product.current_version}</span>
+          </div>
+          <span className="stack-status"><i className="project-dot" data-tone={tone} />{status}</span>
+        </div>
+      </ResourceLink>
+    </article>
+  </>
+}
+
 function DatabaseHead({ database, col, compact }: { database: AppDatabase; col: number; compact?: boolean }) {
   const { id, name, kind, status } = database
   return (
@@ -168,28 +220,50 @@ function grid(columns: number, count: number, mobile: boolean): CSSProperties {
     count === 1 ? 'minmax(0, 520px) minmax(0, 340px)' : 'minmax(0, 520px)' }
 }
 
-function useReturnedCard(project: Project, mobile: boolean) {
+function BucketPlates({ buckets, project }: { buckets: BucketComponent[]; project: Project }) {
+  const book = useHostingPrices()
+  return buckets.map(({ id, name, usage, state }) => (
+    <ResourceLink key={id} resource={{ kind: 'project-bucket', id, project: project.slug }}
+      className="hosting-card stack-store stack-solo stack-bucket">
+      <ResourceMark kind="bucket" className="size-5" />
+      <span className="grid min-w-0 flex-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="stack-name">{name}</span>
+          <span className="start-meta shrink-0">{state === 'closing' ? 'Closing' : 'File storage'}</span>
+        </span>
+        <span className="start-meta">{fileCount(usage.objects)} · {bucketSize(usage.bytes)}</span>
+        <BucketEstimate book={book} bytes={usage.bytes} />
+      </span>
+      <ChevronRight size={14} aria-hidden />
+    </ResourceLink>
+  ))
+}
+
+function useReturnedCard(project: Project, mobile: boolean, { buckets, sites }: ProjectMap) {
   const map = useRef<HTMLElement>(null)
   const scope = JSON.stringify(useHostingKey())
   const target = useRouterState({ select: ({ location }) => location.state.hostingReturn })
-  const [cleared, setCleared] = useState(false)
+  const [cleared, setCleared] = useState<typeof target>()
+  // The current shell prefixes non-database services with "app/".
+  const resource = target?.resource?.replace(/^app\/(?=bucket\/|site\/)/, '')
+  const ready = buckets.some((item) => resource === 'bucket/' + item.id) || sites.some((item) => resource === 'site/' + item.id)
   useLayoutEffect(() => {
-    if (cleared || !map.current || target?.project !== project.id || target.scope !== scope) return
+    if (!resource || cleared === target || !map.current || target?.project !== project.id || target.scope !== scope) return
     const matches = Array.from(map.current.querySelectorAll<HTMLElement>('[data-service]'))
-      .filter((el) => el.dataset.service === target.resource)
+      .filter((el) => el.dataset.service === resource)
     // Shared plates repeat on phones. Restore the exact row if it still exists.
     const card = matches.find((el) => el.dataset.column === target.column) ?? matches[0]
     if (!card) return
     card.dataset.returned = ''
     card.focus({ preventScroll: true })
     card.scrollIntoView?.({ block: 'nearest' })
-    const clear = () => setCleared(true)
+    const clear = () => setCleared(target)
     document.addEventListener('click', clear, true)
     return () => {
       delete card.dataset.returned
       document.removeEventListener('click', clear, true)
     }
-  }, [target, scope, project.id, cleared, mobile])
+  }, [target, scope, project.id, cleared, mobile, resource, ready])
   return map
 }
 
@@ -198,14 +272,14 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
 }) {
   const { width } = useMediaQuery()
   const mobile = width !== undefined && width <= 860
-  const map = useReturnedCard(project, mobile)
-  const { map: { apps, databases }, sandboxes } = model
+  const map = useReturnedCard(project, mobile, model)
+  const { map: { apps, databases }, sandboxes, buckets, sites } = model
   // Animate the first confirmed connection, never an optimistic placement.
   const [initialLinks] = useState(() => new Set(databases.filter((db) => db.linked_apps.length).map((db) => db.id)))
-  const heads = !apps.length && !truncated ? databases.slice(0, mobile ? undefined : STACK_COLUMNS - 1) : []
-  const count = apps.length || heads.length
+  const heads = !apps.length && !sites.length && !truncated ? databases.slice(0, mobile ? undefined : STACK_COLUMNS - 1) : []
+  const count = apps.length + sites.length || heads.length
   const columns = mobile ? 1 : Math.min(STACK_COLUMNS, count + 1)
-  const { rows, loose } = useMemo(() => stackLayout(apps, databases, columns), [apps, databases, columns])
+  const { rows, loose } = useMemo(() => stackLayout(apps, databases, columns, sites), [apps, databases, columns, sites])
   // With no apps, every database is loose and the first ones have their own cards.
   const standalone = loose.slice(heads.length)
   const showSlot = !mobile && count > 0 && count % columns === 0
@@ -218,6 +292,8 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
         <div className="stack-row" key={r} style={style}>
           {row.apps.map((app, col) => <StackApp key={app.id} app={app} column={col + 1} docked={row.next[col] > 3}
             build={build?.sandboxId === app.id ? build : undefined} />)}
+          {row.sites.map((item, col) => <StackSite key={'site/' + item.id} item={item} project={project.slug}
+            column={row.apps.length + col + 1} />)}
           {row.plates.map((cell, i) => cell.kind === 'spacer'
             ? <div key={i} className="stack-plate" style={platePosition(cell, row.next)} />
             : <Plate key={cell.database.id + '/' + cell.col} cell={cell} row={row} mobile={mobile}
@@ -230,14 +306,15 @@ export function ProjectStacks({ model, project, truncated, start, emptyOpen, bui
           <DatabaseHead database={db} col={1} compact />
         </div>
       ))}
-      {!mobile && !apps.length && (!!heads.length || add) && <div className="stack-row" style={style}>
+      {!mobile && !rows.length && (!!heads.length || add) && <div className="stack-row" style={style}>
         {heads.map((db, i) => <DatabaseHead database={db} key={db.id} col={i + 1} />)}
         {add}
       </div>}
-      {(!!standalone.length || !!sandboxes.length || showSlot || (!mobile && !count)) && <div className="stack-shelf">
+      {(!!standalone.length || !!sandboxes.length || !!buckets.length || showSlot || (!mobile && !count)) && <div className="stack-shelf">
         <span className="start-meta">{truncated ? 'Other services' : 'On its own'}</span>
         <div className="grid min-w-0 gap-2">
-          {!standalone.length && !sandboxes.length && <span className="start-meta">Nothing yet</span>}
+          {!standalone.length && !sandboxes.length && !buckets.length && <span className="start-meta">Nothing yet</span>}
+          {!!buckets.length && <BucketPlates buckets={buckets} project={project} />}
           {standalone.map((db) => (
             <article key={db.id} className="hosting-card stack-solo">
               <ResourceLink resource={{ kind: 'database', id: db.id }} className="stack-store">

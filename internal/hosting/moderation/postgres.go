@@ -349,19 +349,30 @@ func (s *PostgresStore) ListPending(ctx context.Context, limit int) ([]Action, e
 	return actions, nil
 }
 
+const projectionKey = `hashtextextended($1, 0)`
+
+// TryProjectionLockTx coordinates grouping edits with native site writes.
+// Never wait here. The native writer may hold the session lock while it
+// checks admission under the shared side of the grouping lock.
+func TryProjectionLockTx(ctx context.Context, tx *sqlx.Tx, slug string) (bool, error) {
+	var locked bool
+	err := tx.GetContext(ctx, &locked, `SELECT pg_try_advisory_xact_lock(`+projectionKey+`)`, slug)
+	return locked, err
+}
+
 func (s *PostgresStore) WithProjectionLock(ctx context.Context, slug string, fn func(context.Context) error) error {
 	conn, err := s.db.Connx(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, slug); err != nil {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(`+projectionKey+`)`, slug); err != nil {
 		return err
 	}
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, slug)
+		_, _ = conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock(`+projectionKey+`)`, slug)
 	}()
 	return fn(ctx)
 }
