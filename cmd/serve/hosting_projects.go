@@ -44,10 +44,11 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-func hostingRouteInstances(allowed, push projects.Instances) map[string]projects.Instances {
+func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
 		"projects": allowed,
 		"push":     push,
+		"usage":    usage,
 	}
 }
 
@@ -86,6 +87,7 @@ func registerHostingRoutes(
 	}
 	return func(server *agents.Server, rawTenantVerified, rawSandboxOwned func(http.HandlerFunc) http.Handler) {
 		server.HostingCapabilities.Provide("prices", []string{"show_prices"}, server.HostingPriceCapabilities)
+		provideHostingUsageCapability(&server.HostingCapabilities, server, sets["usage"])
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {
 			wrap := rawTenantVerified

@@ -53,6 +53,11 @@ func SetAllocationObserver(m *SandboxManager, observer AllocationObserver) {
 	m.allocationObserver.Store(&observer)
 }
 
+// HasAllocationObserver reports whether an optional observer is installed.
+func (m *SandboxManager) HasAllocationObserver() bool {
+	return m.allocationObserver.Load() != nil
+}
+
 func (w pinnedComputeWindow) observe(id string, cfg InstanceConfig) {
 	// A fault in optional telemetry cannot prevent the billing transaction.
 	defer func() { _ = recover() }()

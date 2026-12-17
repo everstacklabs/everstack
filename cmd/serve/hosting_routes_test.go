@@ -22,7 +22,7 @@ import (
 // An omitted registrar, a shadowed route or the wrong wrapper must fail.
 func TestHostingRouteBindings(t *testing.T) {
 	router := mux.NewRouter()
-	sets := hostingRouteInstances(projects.Instances{"one": {}, "two": {}}, projects.Instances{"two": {}})
+	sets := hostingRouteInstances(projects.Instances{"one": {}, "two": {}}, projects.Instances{"two": {}}, projects.Instances{"one": {}})
 	var got, want []string
 	table := agents.NewHostingRoutes()
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {
@@ -53,6 +53,8 @@ func TestHostingRouteBindings(t *testing.T) {
 		scope, instances := "tenant", "one,two"
 		if strings.HasPrefix(template, "/v1/hosting/apps/") {
 			scope, instances = "sandbox", "two"
+		} else if strings.HasSuffix(template, "/usage") {
+			instances = "one"
 		} else if strings.HasPrefix(template, "/v1/sandbox/") {
 			scope = "sandbox"
 		}
@@ -71,6 +73,8 @@ func TestHostingRouteBindings(t *testing.T) {
 			handler = (*agents.Server).HandlePushDeploy
 		case route.Template == "/v1/hosting/prices":
 			handler = (*agents.Server).HandleHostingPrices
+		case strings.HasSuffix(route.Template, "/usage"):
+			handler = (*agents.Server).HandleHostingUsage
 		case strings.HasPrefix(route.Template, "/v1/sandbox/"):
 			handler = (*agents.Server).HandleSandboxApp
 		}
@@ -110,7 +114,7 @@ func TestHostingFeatureRegistration(t *testing.T) {
 		return map[string]bool{"pilot": in.Tenant == "one"}, nil
 	})
 	router := mux.NewRouter()
-	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil, "pilot": {"one": {}}}
+	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil, "usage": nil, "pilot": {"one": {}}}
 	server.SetSandboxManager(&sandbox.SandboxManager{})
 	server.SetSandboxApps(&apps.Service{Projects: &projects.Store{Instances: sets["projects"]}})
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {

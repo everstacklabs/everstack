@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
+	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -75,6 +76,8 @@ type hostingHTTP struct {
 	apps    *apps.Service
 	server  *agentsv1.Server
 	manager *sandbox.SandboxManager
+	// stopUsage is nil unless the fixture enabled the usage gate.
+	stopUsage func(context.Context) error
 }
 
 type hostingTransport struct{ sandbox.ReleaseTransport }
@@ -94,6 +97,13 @@ func hostingFixture(t *testing.T) *hostingHTTP {
 }
 
 func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB) *hostingHTTP {
+	t.Helper()
+	return hostingFixtureWithUsage(t, tokens, policy, nil)
+}
+
+// hostingFixtureWithUsage wires the usage gate exactly as startAPI does. A
+// nil set is the default gate-off gateway.
+func hostingFixtureWithUsage(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage projects.Instances) *hostingHTTP {
 	t.Helper()
 	db := migratedpg.New(t, "hosting_http")
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
@@ -138,13 +148,23 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h).ServeHTTP(w, r) })
 		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, next, instances)).Methods(method)
 	}
-	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), hostingRouteInstances(store.Instances, store.Instances), register)
+	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), hostingRouteInstances(store.Instances, store.Instances, usage), register)
 	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
+	var stopUsage func(context.Context) error
+	if len(usage) > 0 {
+		agents.HostingPrices = pricing.NewCache(db)
+		require.NoError(t, agents.HostingPrices.Reload(t.Context()))
+	}
+	stopUsage, err = installHostingUsage(t.Context(), agents, svc, mgr, db, nil, agents.HostingPrices, usage, func(err error) { t.Log(err) })
+	require.NoError(t, err)
+	if stopUsage != nil {
+		t.Cleanup(func() { require.NoError(t, stopUsage(context.Background())) })
+	}
 	database := rawTenantVerified(agents.HandleAppServices)
 	registerDatabaseRoutes(func(pattern, method, permission string, h *http.Handler) {
 		register(pattern, method, permission, h, store.Instances)
 	}, &database)
-	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr}
+	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr, stopUsage: stopUsage}
 }
 
 func (h *hostingHTTP) call(t *testing.T, ctx context.Context, method, path, body string, want int, headers ...string) string {
