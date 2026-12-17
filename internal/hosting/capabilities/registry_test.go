@@ -101,3 +101,25 @@ func TestRegistrationGuards(t *testing.T) {
 	require.Panics(t, func() { r.Provide("late", []string{"late"}, p) })
 	require.Panics(t, func() { r.Requires("feature", "late") })
 }
+
+func TestScopedProviderLeavesOtherInstancesUnchanged(t *testing.T) {
+	var plain, scoped Registry
+	plain.Freeze()
+	calls := 0
+	scoped.ProvideFor("pilot", []string{"pilot"}, projects.Instances{"one": {}}, func(_ context.Context, in Input) (map[string]bool, error) {
+		calls++
+		require.Equal(t, "one", in.Tenant)
+		return map[string]bool{"pilot": true}, nil
+	})
+	scoped.Freeze()
+	read := projects.Permissions{Read: true}
+	for _, tenant := range []string{"two", "", "ONE"} {
+		in := Input{Tenant: tenant, Enabled: true, Access: read}
+		require.Equal(t, plain.Compute(t.Context(), in), scoped.Compute(t.Context(), in), tenant)
+	}
+	require.Zero(t, calls)
+	got := scoped.Compute(t.Context(), Input{Tenant: "one", Enabled: true, Access: read})
+	require.True(t, got["pilot"])
+	require.Equal(t, 1, calls)
+	require.Panics(t, func() { new(Registry).ProvideFor("pilot", []string{"pilot"}, nil, func(context.Context, Input) (map[string]bool, error) { return nil, nil }) })
+}

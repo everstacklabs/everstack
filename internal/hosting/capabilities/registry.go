@@ -4,6 +4,7 @@ package capabilities
 
 import (
 	"context"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ type Provider func(context.Context, Input) (map[string]bool, error)
 type provider struct {
 	keys []string
 	run  Provider
+	only projects.Instances // nil serves every instance
 }
 
 // The zero value supplies the original six keys. Register features during
@@ -55,6 +57,19 @@ func validateFeature(key string) {
 }
 
 func (r *Registry) Provide(owner string, keys []string, p Provider) {
+	r.provide(owner, keys, p, nil)
+}
+
+// ProvideFor emits the keys only for the listed instances. Every other
+// instance gets the response it had before the feature was registered.
+func (r *Registry) ProvideFor(owner string, keys []string, instances projects.Instances, p Provider) {
+	if len(instances) == 0 {
+		panic("Hosting capability provider without instances: " + owner)
+	}
+	r.provide(owner, keys, p, instances)
+}
+
+func (r *Registry) provide(owner string, keys []string, p Provider, only projects.Instances) {
 	if r.frozen || strings.TrimSpace(owner) == "" || len(keys) == 0 || p == nil {
 		panic("late or invalid Hosting capability provider: " + owner)
 	}
@@ -68,7 +83,7 @@ func (r *Registry) Provide(owner string, keys []string, p Provider) {
 		}
 		r.owners[key] = owner
 	}
-	r.providers = append(r.providers, provider{slices.Clone(keys), p})
+	r.providers = append(r.providers, provider{slices.Clone(keys), p, maps.Clone(only)})
 }
 
 // Requires is independent of registration order. A missing dependency denies
@@ -95,6 +110,9 @@ func (r *Registry) Compute(ctx context.Context, in Input) map[string]bool {
 		return out
 	}
 	for _, p := range r.providers {
+		if p.only != nil && !p.only.Contains(in.Tenant) {
+			continue
+		}
 		var values map[string]bool
 		var err error
 		if in.Access.Read {
