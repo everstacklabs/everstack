@@ -102,6 +102,8 @@ func TestOverviewGroupsAndShadow(t *testing.T) {
 	e.requests(e.a, 5*time.Minute, 100, 40)
 	e.requests(e.a, 3*time.Minute, 100, 0)
 	e.requests(e.a, 45*time.Minute, 500, 500) // before the release: not counted for it
+	e.exec(`UPDATE sandbox_instances SET labels=COALESCE(labels,'{}'::jsonb)||'{"framework":"next"}'
+ WHERE id IN (SELECT sandbox_id FROM hosting_placements WHERE tenant_id=$1 AND kind='app')`, e.a)
 
 	// Shadow: the failing release sits under Changed with its facts.
 	o := e.overview(e.ownerA)
@@ -114,6 +116,7 @@ func TestOverviewGroupsAndShadow(t *testing.T) {
 	require.Equal(t, &Requests{Requests: 200, Failed: 40}, web.SinceRelease)
 	require.Equal(t, &Requests{Requests: 700, Failed: 540}, web.LastHour)
 	require.Equal(t, "rel-"+x, web.Release.ID)
+	require.Equal(t, "next", web.Thing.Framework, "the framework label picks the logo")
 	require.False(t, web.New)
 
 	lone := cardFor(o, "sandbox", "lone-"+x)

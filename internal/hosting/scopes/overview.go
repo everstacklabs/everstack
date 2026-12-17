@@ -58,6 +58,8 @@ type ThingRef struct {
 	// Preview is true for a thing outside Production (a preview environment).
 	Preview bool   `json:"preview,omitempty"`
 	Image   string `json:"image,omitempty"`
+	// Framework is the app's framework label (next, vite), for its logo.
+	Framework string `json:"framework,omitempty"`
 }
 
 type Requests struct {
@@ -280,7 +282,7 @@ func quietChange(t projects.Thing, since time.Time, authors map[string]string) (
 
 func (s *Service) card(t projects.Thing, traffic map[string]appTraffic, now time.Time) Card {
 	c := Card{Group: GroupQuiet, Status: t.Status, Asleep: asleep(t.Kind, t.Status), onset: t.CreatedAt,
-		Thing: ThingRef{Kind: t.Kind, ID: t.ID, Name: t.Name, Image: imageName(t.Image)}}
+		Thing: ThingRef{Kind: t.Kind, ID: t.ID, Name: t.Name, Image: imageName(t.Image), Framework: t.Framework}}
 	if t.ProjectID != "" {
 		c.Thing.Project = &Named{ID: t.ProjectID, Slug: t.ProjectSlug, Name: t.ProjectName}
 		c.Thing.Environment = t.EnvironmentName

@@ -19,20 +19,22 @@ const thingLimit = 500
 // environment of any project or in none. It carries labels and the facts
 // the card rules read, never specs, credentials, variables or addresses.
 type Thing struct {
-	Kind            string     `db:"kind"`
-	ID              string     `db:"id"`
-	Name            string     `db:"name"`
-	ProjectID       string     `db:"project_id"`
-	ProjectSlug     string     `db:"project_slug"`
-	ProjectName     string     `db:"project_name"`
-	EnvironmentKind string     `db:"environment_kind"`
-	EnvironmentName string     `db:"environment_name"`
-	ComponentID     string     `db:"component_id"`
-	PlacementID     string     `db:"placement_id"`
-	Status          string     `db:"status"`
-	Image           string     `db:"image"`
-	CreatedAt       time.Time  `db:"created_at"`
-	LastUsedAt      *time.Time `db:"last_used_at"`
+	Kind            string `db:"kind"`
+	ID              string `db:"id"`
+	Name            string `db:"name"`
+	ProjectID       string `db:"project_id"`
+	ProjectSlug     string `db:"project_slug"`
+	ProjectName     string `db:"project_name"`
+	EnvironmentKind string `db:"environment_kind"`
+	EnvironmentName string `db:"environment_name"`
+	ComponentID     string `db:"component_id"`
+	PlacementID     string `db:"placement_id"`
+	Status          string `db:"status"`
+	Image           string `db:"image"`
+	// Framework is the sandbox's framework label (next, vite), shown as a logo.
+	Framework  string     `db:"framework"`
+	CreatedAt  time.Time  `db:"created_at"`
+	LastUsedAt *time.Time `db:"last_used_at"`
 	// Apps and workers only: the release serving now and the newest one.
 	Label          string     `db:"label"`
 	ServingRelease string     `db:"serving_release"`
@@ -79,7 +81,7 @@ const machineJoins = `
 const placedMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, c.name,
  p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.kind AS environment_kind, e.name AS environment_name,
  c.id AS component_id, h.placement_id::text AS placement_id, left(s.lifecycle_state,32) AS status,
- left(COALESCE(s.image,''),128) AS image, s.created_at, s.last_used_at, ` + machineFacts + `,
+ left(COALESCE(s.image,''),128) AS image, left(COALESCE(s.labels->>'framework',''),40) AS framework, s.created_at, s.last_used_at, ` + machineFacts + `,
  0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
  FROM hosting_placements h
  JOIN hosting_projects p ON p.tenant_id=h.tenant_id AND p.id=h.project_id
@@ -92,7 +94,7 @@ const placedMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, c.name,
 
 const placedServicesSQL = `SELECT d.kind, d.id, c.name,
  p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.kind AS environment_kind, e.name AS environment_name,
- c.id AS component_id, h.placement_id::text AS placement_id, left(d.status,32) AS status, '' AS image,
+ c.id AS component_id, h.placement_id::text AS placement_id, left(d.status,32) AS status, '' AS image, '' AS framework,
  d.created_at, NULL::timestamptz AS last_used_at, '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
  '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview,
  0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
@@ -109,7 +111,7 @@ const placedServicesSQL = `SELECT d.kind, d.id, c.name,
 const loneMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,96) AS name,
  '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_kind, '' AS environment_name,
  '' AS component_id, '' AS placement_id, left(s.lifecycle_state,32) AS status,
- left(COALESCE(s.image,''),128) AS image, s.created_at, s.last_used_at, ` + machineFacts + `,
+ left(COALESCE(s.image,''),128) AS image, left(COALESCE(s.labels->>'framework',''),40) AS framework, s.created_at, s.last_used_at, ` + machineFacts + `,
  0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
  FROM sandbox_instances s` + machineJoins + `
  WHERE ` + ownedMachine + ` AND NOT (` + replica + `)
@@ -119,7 +121,7 @@ const loneMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,9
 
 const loneServicesSQL = `SELECT d.kind, d.id, d.name,
  '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_kind, '' AS environment_name,
- '' AS component_id, '' AS placement_id, left(d.status,32) AS status, '' AS image,
+ '' AS component_id, '' AS placement_id, left(d.status,32) AS status, '' AS image, '' AS framework,
  d.created_at, NULL::timestamptz AS last_used_at, '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
  '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview,
  0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
@@ -131,7 +133,7 @@ const loneServicesSQL = `SELECT d.kind, d.id, d.name,
 // Buckets are never unplaced. $3 is the server-supplied private cell.
 const bucketsSQL = `SELECT 'bucket' AS kind, b.id::text AS id, pp.name,
  p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.kind AS environment_kind, e.name AS environment_name,
- pp.component_id, pp.placement_id::text AS placement_id, '' AS status, '' AS image,
+ pp.component_id, pp.placement_id::text AS placement_id, '' AS status, '' AS image, '' AS framework,
  b.created_at, NULL::timestamptz AS last_used_at, '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
  '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview,
  b.bytes, b.objects, NULL::bytea AS summary
@@ -202,7 +204,7 @@ func (s *Store) DeploymentThings(ctx context.Context, tenant, cell string, a Pro
  COALESCE(p.id,'') AS project_id, COALESCE(p.slug,'') AS project_slug, COALESCE(p.name,'') AS project_name,
  COALESCE(e.kind,'') AS environment_kind, COALESCE(e.name,'') AS environment_name,
  COALESCE(pp.component_id,'') AS component_id, COALESCE(pp.placement_id::text,'') AS placement_id,
- left(r.status,32) AS status, '' AS image, r.created_at, NULL::timestamptz AS last_used_at,
+ left(r.status,32) AS status, '' AS image, '' AS framework, r.created_at, NULL::timestamptz AS last_used_at,
  '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since, '' AS latest_release, '' AS latest_state,
  NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview, 0::bigint AS bytes, 0::bigint AS objects,
  convert_to(r.summary::text,'UTF8') AS summary
