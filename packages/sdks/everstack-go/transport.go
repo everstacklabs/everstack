@@ -73,9 +73,23 @@ func (t *Transport) checkBaseURL() error {
 	return nil
 }
 
+// minRequestTimeoutKey carries a per-call floor for the client timeout.
+type minRequestTimeoutKey struct{}
+
+// withMinRequestTimeout makes one call wait at least d, even when the client's
+// timeout is shorter. It never shortens the timeout, and a client whose timeout
+// is disabled (0) stays disabled.
+func withMinRequestTimeout(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, minRequestTimeoutKey{}, d)
+}
+
 func (t *Transport) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	if t.timeout > 0 {
-		deadline := time.Now().Add(t.timeout)
+		timeout := t.timeout
+		if floor, ok := ctx.Value(minRequestTimeoutKey{}).(time.Duration); ok && floor > timeout {
+			timeout = floor
+		}
+		deadline := time.Now().Add(timeout)
 		if existing, ok := ctx.Deadline(); !ok || deadline.Before(existing) {
 			return context.WithDeadline(ctx, deadline)
 		}
