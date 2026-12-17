@@ -407,22 +407,32 @@ func optionalInput(ctx context.Context, tx *sqlx.Tx, failures *atomic.Uint64, re
 	return err
 }
 
-// Only fixed internal table names and predicates appear in this list.
+// expiry removes one page of rows older than retention from one table.
+// Only fixed internal table names and predicates appear in expiries.
+type expiry struct {
+	table, condition string
+	cutoff           func(at, retained time.Time) any
+}
+
+// Each condition must be able to use an index on tenant_id and its column.
+// An open allocation (no period_end) is read through the IS NULL branch.
+var expiries = []expiry{
+	{"readings", "processed_at<$2", func(at, _ time.Time) any { return at.Add(-48 * time.Hour) }},
+	{"entries", "posted_month<$2", func(_, retained time.Time) any { return retained.Format(time.DateOnly) }},
+	{"builds", "started_at<$2 AND (ended_at IS NULL OR ended_at<$2)", func(_, retained time.Time) any { return retained }},
+	{"bindings", "valid_until<$2", func(_, retained time.Time) any { return retained }},
+	{"allocations", "(period_end<$2 OR (period_end IS NULL AND verified_through<$2))", func(_, retained time.Time) any { return retained }},
+	{"periods", "month<$2", func(_, retained time.Time) any { return retained.Format(time.DateOnly) }},
+}
+
+func (e expiry) page() string {
+	return fmt.Sprintf(`SELECT ctid FROM hosting_usage_%[1]s WHERE tenant_id=$1 AND %[2]s LIMIT $3 FOR UPDATE SKIP LOCKED`, e.table, e.condition)
+}
+
 func expire(ctx context.Context, tx *sqlx.Tx, tenant string, at, retained time.Time) error {
-	for _, item := range []struct {
-		table, condition string
-		cutoff           any
-	}{
-		{"readings", "processed_at<$2", at.Add(-48 * time.Hour)},
-		{"entries", "posted_month<$2", retained.Format(time.DateOnly)},
-		{"builds", "started_at<$2 AND (ended_at IS NULL OR ended_at<$2)", retained},
-		{"bindings", "valid_until<$2", retained},
-		{"allocations", "COALESCE(period_end,verified_through)<$2", retained},
-		{"periods", "month<$2", retained.Format(time.DateOnly)},
-	} {
-		q := fmt.Sprintf(`DELETE FROM hosting_usage_%[1]s WHERE tenant_id=$1 AND ctid IN (
-			SELECT ctid FROM hosting_usage_%[1]s WHERE tenant_id=$1 AND %[2]s LIMIT $3 FOR UPDATE SKIP LOCKED)`, item.table, item.condition)
-		if _, err := tx.ExecContext(ctx, q, tenant, item.cutoff, pageSize); err != nil {
+	for _, item := range expiries {
+		q := fmt.Sprintf(`DELETE FROM hosting_usage_%s WHERE tenant_id=$1 AND ctid IN (%s)`, item.table, item.page())
+		if _, err := tx.ExecContext(ctx, q, tenant, item.cutoff(at, retained), pageSize); err != nil {
 			return err
 		}
 	}
