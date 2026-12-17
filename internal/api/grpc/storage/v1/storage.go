@@ -528,6 +528,13 @@ func (s *Server) DeleteStorageConfig(ctx context.Context, req *connect.Request[s
 	return connect.NewResponse(&storagepb.DeleteStorageConfigResponse{}), nil
 }
 
+func storageQuotaBytes(ctx context.Context) int64 {
+	if limit, capped := enterprise.ResolveEntitlements(ctx, enterprise.LicenseMonitorFromContext(ctx)).Limit(enterprise.UsageTypeStorageBytes); capped {
+		return limit
+	}
+	return -1
+}
+
 func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request[storagepb.GetPresignedUploadURLRequest]) (*connect.Response[storagepb.GetPresignedUploadURLResponse], error) {
 	tenantID, err := s.authorizeStorage(ctx, storageauth.ActionUploadInitiate)
 	if err != nil {
@@ -541,6 +548,12 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 	}
 	if req.Msg.GetSizeBytes() < 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("size_bytes cannot be negative"))
+	}
+	shared := s.uploadLifecycle.SharedQuotaEnabled(tenantID)
+	if shared && req.Msg.GetSizeBytes() == 0 {
+		// The current presigner omits Content-Length for zero. An unbound
+		// PUT cannot be backed by a zero-byte reservation.
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("use direct upload for empty files"))
 	}
 	expectedChecksum := strings.ToLower(strings.TrimSpace(req.Msg.GetExpectedChecksumSha256()))
 	if expectedChecksum != "" {
@@ -573,7 +586,7 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 	purpose := purposeToString(req.Msg.GetPurpose())
 	key := storageObjectKey(cfg, tenantID, purpose, objectID, req.Msg.GetFilename())
 	now := time.Now().UTC()
-	quotaBytes := int64(-1)
+	quotaBytes := storageQuotaBytes(ctx)
 
 	upload, created, err := s.uploadLifecycle.Initiate(ctx, storagepkg.InitiateUploadParams{
 		ObjectID:               objectID,
@@ -599,6 +612,9 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 		ExpiresAt:  now.Add(presignExpiry),
 		Now:        now,
 	})
+	if errors.Is(err, storagepkg.ErrQuotaUnavailable) {
+		return nil, connect.NewError(connect.CodeUnavailable, storagepkg.ErrQuotaUnavailable)
+	}
 	if errors.Is(err, storagepkg.ErrIdempotencyConflict) {
 		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("idempotency key was already used with different upload input"))
 	}
@@ -622,6 +638,9 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 	}
 
 	uploadURLExpiry := upload.ExpiresAt.Sub(now)
+	if shared {
+		uploadURLExpiry = time.Until(upload.ExpiresAt)
+	}
 	if uploadURLExpiry <= 0 {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("upload initiation has expired; use a new idempotency key"))
 	}
@@ -629,15 +648,16 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 		uploadURLExpiry = presignExpiry
 	}
 
-	url, headers, err := store.PutPresignedURL(
-		ctx,
-		bucket,
-		upload.Key,
-		upload.ContentType,
-		upload.ExpectedSizeBytes,
-		uploadURLExpiry,
-	)
+	var url string
+	var headers map[string]string
+	if shared {
+		url, headers, err = s.uploadLifecycle.PresignReserved(ctx, store, bucket, upload, uploadURLExpiry)
+	} else {
+		url, headers, err = store.PutPresignedURL(ctx, bucket, upload.Key, upload.ContentType, upload.ExpectedSizeBytes, uploadURLExpiry)
+	}
 	if err != nil {
+		// FailInitiation takes the upload lock. In shared mode it cannot
+		// refund a capability already issued by a concurrent replay.
 		if created {
 			if _, _, releaseErr := s.uploadLifecycle.FailInitiation(
 				ctx,
@@ -645,7 +665,7 @@ func (s *Server) GetPresignedUploadURL(ctx context.Context, req *connect.Request
 				upload.ObjectID,
 				"presign_failed",
 				time.Now().UTC(),
-			); releaseErr != nil {
+			); releaseErr != nil && !(shared && errors.Is(releaseErr, storagepkg.ErrUploadBusy)) {
 				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to release upload reservation"))
 			}
 		}
@@ -728,7 +748,7 @@ func (s *Server) uploadDirect(ctx context.Context, tenantID string, params direc
 	objectID := uuid.New().String()
 	key := storageObjectKey(cfg, tenantID, params.Purpose, objectID, params.Filename)
 	now := time.Now().UTC()
-	quotaBytes := int64(-1)
+	quotaBytes := storageQuotaBytes(ctx)
 	fingerprintParts := []string{
 		"direct:v1",
 		tenantID,
@@ -854,7 +874,14 @@ func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storag
 	if cfg != nil {
 		bucket = cfg.Bucket
 	}
-	reader, err := blobStore.Get(ctx, bucket, upload.Key)
+	shared := s.uploadLifecycle.SharedQuotaEnabled(tenantID)
+	readCtx := ctx
+	if shared {
+		var cancel context.CancelFunc
+		readCtx, cancel = context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+	}
+	reader, err := blobStore.Get(readCtx, bucket, upload.Key)
 	if err != nil {
 		failureCode := "provider_unavailable"
 		responseCode := connect.CodeUnavailable
@@ -867,7 +894,10 @@ func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storag
 		}
 		return nil, connect.NewError(responseCode, errors.New("uploaded object could not be verified"))
 	}
-	if reader == nil || reader.Body == nil {
+	if reader == nil || reader.Body == nil || (shared && reader.Key != upload.Key) {
+		if reader != nil && reader.Body != nil {
+			_ = reader.Body.Close()
+		}
 		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, "provider_invalid_response", 0, "", now); failureErr != nil {
 			return nil, failureErr
 		}
@@ -882,7 +912,7 @@ func (s *Server) CompleteUpload(ctx context.Context, req *connect.Request[storag
 	}
 	actualSize, readErr := io.Copy(hasher, io.LimitReader(reader.Body, readLimit))
 	actualChecksum := hex.EncodeToString(hasher.Sum(nil))
-	if readErr != nil {
+	if readErr != nil || (shared && readCtx.Err() != nil) {
 		if failureErr := s.recordVerificationFailure(ctx, upload, storagepkg.UploadStateFailed, "provider_read_failed", actualSize, actualChecksum, now); failureErr != nil {
 			return nil, failureErr
 		}
@@ -1098,10 +1128,7 @@ func (s *Server) deleteUploadProviderBytes(ctx context.Context, upload *storagep
 			return err
 		}
 	}
-	if err := store.Delete(ctx, bucket, upload.Key); err != nil && !storagepkg.IsCode(err, storagepkg.ErrorNotFound) {
-		return err
-	}
-	return nil
+	return storagepkg.DeleteUploadBytes(ctx, s.db, store, bucket, upload)
 }
 
 // VerifyUpload implements storage.UploadReconcileExecutor. The regular public
@@ -1247,7 +1274,17 @@ func (s *Server) GetStorageUsage(ctx context.Context, req *connect.Request[stora
 	}
 
 	rm := data.(*storagequery.StorageUsageReadModel)
-	quotaBytes := int64(-1)
+	if rm.UpdatedAt.IsZero() && s.uploadLifecycle.SharedQuotaEnabled(tenantID) {
+		// The query bus supplies zeroes for a missing aggregate. Verify the
+		// instance is genuinely empty before presenting those as free space.
+		if _, err := storagepkg.NewQuotaEnforcer(s.db).GetUsage(ctx, tenantID); err != nil {
+			return nil, connect.NewError(connect.CodeUnavailable, storagepkg.ErrQuotaUnavailable)
+		}
+	}
+	quotaBytes, err := s.uploadLifecycle.QuotaBytes(ctx, tenantID, storageQuotaBytes(ctx))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, storagepkg.ErrQuotaUnavailable)
+	}
 	return connect.NewResponse(&storagepb.GetStorageUsageResponse{
 		Usage: &storagepb.StorageUsage{
 			TenantId:            rm.TenantID,
