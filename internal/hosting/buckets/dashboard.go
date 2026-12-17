@@ -7,9 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
-	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
+	"github.com/everstacklabs/everstack/internal/hosting/authority"
 	"github.com/everstacklabs/everstack/internal/hosting/bucketlifecycle"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/receipts"
@@ -88,36 +87,6 @@ func managedOrigin(raw string) bool {
 	return true
 }
 
-// An active membership alone cannot extend a revoked cookie or an expired
-// device session through a lock wait or file transfer. Recheck the original
-// authenticated login, never a token supplied in the operation's payload.
-func (c DashboardConfig) checkLogin(ctx context.Context, d entryaccess.Decision) error {
-	db := c.Projects.Accounts
-	if db == nil {
-		return ErrUnavailable
-	}
-	if login, ok := deviceauth.VerifiedLogin(ctx, d.InstanceID); ok {
-		if login.UserID != d.UserID || login.OrganizationID != d.OrgID || login.UserID != d.PlatformUserID {
-			return ErrForbidden
-		}
-		revoked, err := deviceauth.CredentialsRevoked(ctx, db, login.UserID, login.IssuedAt)
-		if err != nil {
-			return ErrUnavailable
-		}
-		if revoked {
-			return ErrForbidden
-		}
-		return nil
-	}
-	if err := sessionlive.Recheck(ctx, db, d.UserID); err != nil {
-		if sessionlive.IsRejected(err) {
-			return ErrForbidden
-		}
-		return ErrUnavailable
-	}
-	return nil
-}
-
 func (c DashboardConfig) resolve(ctx context.Context, instance string) (context.Context, entryaccess.Decision, error) {
 	if !c.enabled(instance) || contextkeys.GetTenantID(ctx) != instance {
 		return ctx, entryaccess.Decision{}, ErrNotFound
@@ -134,8 +103,11 @@ func (c DashboardConfig) resolve(ctx context.Context, instance string) (context.
 	if err != nil || !validID(d.PlatformUserID) || !entryaccess.HumanPrincipal(d.PlatformUserID) || !canonicalID(d.OrgID) {
 		return ctx, entryaccess.Decision{}, ErrForbidden
 	}
-	if err := c.checkLogin(ctx, d); err != nil {
-		return ctx, entryaccess.Decision{}, err
+	switch authority.RecheckLogin(ctx, c.Projects.Accounts, d) {
+	case authority.Revoke:
+		return ctx, entryaccess.Decision{}, ErrForbidden
+	case authority.Retry:
+		return ctx, entryaccess.Decision{}, ErrUnavailable
 	}
 	tc, err := c.Lookup(ctx, instance)
 	if err != nil || tc == nil || tc.InstanceID != instance || tc.OrganizationID != d.OrgID ||

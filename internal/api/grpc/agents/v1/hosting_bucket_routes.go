@@ -5,15 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 
-	"github.com/everstacklabs/everstack/internal/api/common"
-	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/hosting/authority"
 	"github.com/everstacklabs/everstack/internal/hosting/buckets"
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
-	"github.com/everstacklabs/everstack/internal/lib/apikey"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 )
 
 const (
@@ -51,18 +47,8 @@ func (s *Server) hostingBucketDashboard(instance string) *buckets.Dashboard {
 type rejectedBucketCredential struct{}
 
 func bucketCredentialContext(ctx context.Context, r *http.Request, instance string) context.Context {
-	for _, header := range []string{common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey, "X-API-Key"} {
-		if len(r.Header.Values(header)) != 0 {
-			return context.WithValue(ctx, rejectedBucketCredential{}, true)
-		}
-	}
-	if values := r.Header.Values(common.Authorization); len(values) != 0 {
-		token, bearer := strings.CutPrefix(values[0], "Bearer ")
-		login, verified := deviceauth.VerifiedLogin(ctx, instance)
-		if len(values) != 1 || !bearer || strings.TrimSpace(token) == "" || apikey.HasIssuedKeyPrefix(strings.TrimSpace(token)) ||
-			!verified || login.UserID != contextkeys.GetAuthenticatedUserID(ctx) {
-			return context.WithValue(ctx, rejectedBucketCredential{}, true)
-		}
+	if !authority.HumanHeaders(ctx, r.Header, instance) {
+		return context.WithValue(ctx, rejectedBucketCredential{}, true)
 	}
 	return ctx
 }
