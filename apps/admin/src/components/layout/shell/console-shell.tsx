@@ -452,7 +452,8 @@ function FrameTabs({
                   {tab.badge}
                 </span>
               )}
-              <NavCount count={tab.count} />
+              {/* In a tab the number sits by its label, not in a right-aligned column. */}
+              <NavCount count={tab.count} className="min-w-0 text-left" />
             </>
           )
           // A page that lives in another app opens there, in a new tab.
