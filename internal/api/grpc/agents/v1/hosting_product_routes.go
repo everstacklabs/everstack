@@ -127,6 +127,15 @@ func changeProduct(ctx context.Context, store *projects.Store, w http.ResponseWr
 			return nil, true, err
 		}
 		if !owned {
+			// A detach for a placement that is gone, moved or foreign looks
+			// missing. Any other body keeps the original removal and errors.
+			named, err := productBody(w, r, "placement_id")
+			if err != nil {
+				return nil, true, err
+			}
+			if named {
+				return nil, true, projects.ErrNotFound
+			}
 			return nil, false, nil
 		}
 	default:

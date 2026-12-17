@@ -270,10 +270,10 @@ func TestHostingPlacedSitesHTTP(t *testing.T) {
 		return fmt.Sprintf(`{"revision":%d,"placement_id":%q}`, revision, placement)
 	}
 	componentPath := envPath(h.second) + "/placements/" + moved.ComponentID
-	// Outside its own environment a placed site is not a placement, so the
-	// legacy route answers exactly as it does for an id that never existed.
-	stray := h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+moved.ComponentID, detach(1, placementID), 400)
-	require.Equal(t, stray, h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+uuid.NewString(), detach(1, placementID), 400))
+	// Outside its own environment a placed site is not a placement, so a
+	// detach answers exactly as it does for an id that never existed.
+	stray := h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+moved.ComponentID, detach(1, placementID), 404)
+	require.Equal(t, stray, h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+uuid.NewString(), detach(1, placementID), 404))
 	h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+moved.ComponentID, `{"revision":1}`, 404)
 	// The stored component chooses detach. A body without the placement is invalid, not a legacy removal.
 	h.call(t, "owner", "DELETE", componentPath, `{"revision":2}`, 400)
@@ -282,6 +282,8 @@ func TestHostingPlacedSitesHTTP(t *testing.T) {
 	h.call(t, "owner", "DELETE", componentPath, `{"revision":2,"placement_id":"`+placementID+`","extra":1}`, 400)
 	project := h.call(t, "owner", "DELETE", componentPath, detach(2, placementID), 200)
 	require.Contains(t, project, `"revision":3`)
+	// A repeated detach finds nothing, like any stale placement.
+	h.call(t, "owner", "DELETE", componentPath, detach(3, placementID), 404)
 	require.Contains(t, h.call(t, "owner", "GET", "/v1/hosting/unplaced?include=products", "", 200), site)
 }
 
