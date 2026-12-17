@@ -167,7 +167,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/internal/usage"
-	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
 	"golang.org/x/net/http2"
@@ -1276,16 +1275,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 
-	registerOptional := func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
-		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if handler := *h; handler != nil {
-				handler.ServeHTTP(w, r)
-			} else {
-				sandboxNotReady.ServeHTTP(w, r)
-			}
-		})
-		router.Handle(pattern, withRawInstancePermission(retentionPolicyDB, pattern, permission, next, instances)).Methods(method)
-	}
+	registerOptional := hostingRouteRegistrar(router, retentionPolicyDB, sandboxNotReady)
 	hostingSets := hostingRouteInstances(projectInstances, pushInstances, usageInstances)
 	hostingSets["buckets"] = bucketRollout.Instances
 	hostingSets["sites"] = siteInstances
@@ -2459,12 +2449,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		rawAuthDB := cookieSessionAuthDB
 		if rawAuthDB == nil {
 			rawAuthDB = agentsDB
-		}
-		rawSandboxOwned := func(h http.HandlerFunc) http.Handler {
-			return withRawDeviceTokenAuth(agentsServer.RequireSandboxOwnership(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
-		}
-		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
-			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
 		bindMachines(agentsServer, rawSandboxOwned)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
@@ -4203,21 +4187,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	registerTenantReadiness(router, cookieSessionAuthDB, primaryDB, managedGateway)
 
 	// SPA catch-all MUST be last — use a MatcherFunc to exclude known API paths
-	spaHandler := ui.NewSPAHandler()
-	router.PathPrefix("/").MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {
-		// Don't match paths handled by explicit routes (OAuth, webhooks, etc.)
-		p := r.URL.Path
-		if strings.HasPrefix(p, "/mcp/oauth/") {
-			return false
-		}
-		if strings.HasPrefix(p, "/api/auth/") {
-			return false
-		}
-		if strings.HasPrefix(p, "/oauth/") || p == "/.well-known/oauth-authorization-server" {
-			return false
-		}
-		return true
-	}).Handler(spaHandler)
+	mountSPAFallback(router)
 
 	// Watch the config file and hot-reload gateway/features without restart
 	startConfigWatcher(ctx, configPath, gwServer)

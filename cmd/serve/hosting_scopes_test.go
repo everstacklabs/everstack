@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"testing"
 
+	agentsv1 "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,11 +83,15 @@ func TestHostingScopesGateOffMatchesMaster(t *testing.T) {
 		for _, tenant := range []string{"one", "two", "unlisted"} {
 			t.Run(caller.name+"/"+tenant, func(t *testing.T) {
 				ctx := caller.context(t.Context(), tenant)
+				master := answer(off, ctx, http.MethodGet, hostingRoot+"/scopes/never-registered")
+				require.Equal(t, routerAnswer{Code: http.StatusNotFound, Body: "404 page not found\n",
+					Type: "text/plain; charset=utf-8"}, master)
 				for _, path := range paths {
-					got := off.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound)
-					require.Equal(t, "404 page not found\n", got)
+					// Off, the route is not registered: master's answer, headers included.
+					require.Equal(t, master, answer(off, ctx, http.MethodGet, path), path)
+					// On, an unlisted instance gets the same 404 before dispatch.
 					if tenant != "one" {
-						require.Equal(t, got, on.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound))
+						require.Equal(t, master.Body, on.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound))
 					}
 				}
 			})
@@ -159,4 +165,90 @@ func TestHostingScopesResolveRoute(t *testing.T) {
 		require.Equal(t, http.StatusMethodNotAllowed, w.Code, method)
 		require.NotContains(t, w.Body.String(), p.ID)
 	}
+}
+
+// productionHostingRouter builds the Hosting part of the gateway router
+// with the same registrar, authentication wrappers and UI catch-all that
+// startAPI uses.
+func productionHostingRouter(scoped projects.Instances) http.Handler {
+	router := mux.NewRouter()
+	server := agentsv1.CreateServer()
+	all := projects.Instances{"one": {}, "two": {}}
+	sets := hostingRouteInstances(all, all, nil)
+	sets["scopes"] = scoped
+	notReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
+	})
+	bind := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, hostingRouteRegistrar(router, nil, notReady))
+	tenantVerified, sandboxOwned := rawHostingAuth(server, nil, nil, nil)
+	bind(server, tenantVerified, sandboxOwned)
+	mountSPAFallback(router)
+	return router
+}
+
+type routerAnswer struct {
+	Code                     int
+	Body, Type, Cache, Allow string
+}
+
+func answer(h http.Handler, ctx context.Context, method, path string) routerAnswer {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, method, path, nil))
+	return routerAnswer{Code: w.Code, Body: w.Body.String(), Type: w.Header().Get("Content-Type"),
+		Cache: w.Header().Get("Cache-Control"), Allow: w.Header().Get("Allow")}
+}
+
+// Security L1: with the switch off, the gateway router answers the scopes
+// paths exactly as it answers a path that was never registered, which is
+// master's answer: every method, every caller, signed in or not.
+func TestHostingScopesOffMatchesMasterOnGatewayRouter(t *testing.T) {
+	off := productionHostingRouter(nil)
+	on := productionHostingRouter(projects.Instances{"one": {}})
+	callers := map[string]func(tenant string) context.Context{
+		"unauthenticated": func(string) context.Context { return t.Context() },
+	}
+	for _, c := range hostingCallers {
+		callers[c.name] = func(tenant string) context.Context { return c.context(t.Context(), tenant) }
+	}
+	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}
+	differs := 0
+	for name, ctxFor := range callers {
+		for _, tenant := range []string{"one", "two", "unlisted"} {
+			ctx := ctxFor(tenant)
+			for _, method := range methods {
+				for _, query := range []string{"", "?project=shop-one", "?bogus=1"} {
+					master := answer(off, ctx, method, hostingRoot+"/scopes/never-registered"+query)
+					got := answer(off, ctx, method, scopesRoot+query)
+					require.Equal(t, master, got, "%s %s %s%s", name, tenant, method, query)
+					if answer(on, ctx, method, scopesRoot+query) != master {
+						differs++
+					}
+				}
+			}
+		}
+	}
+	// The same harness tells a registered route apart, so a regression in
+	// the switch would fail above.
+	require.Positive(t, differs)
+}
+
+// Security L2: with the switch off, a gateway that runs app workers still
+// sweeps history past retention, without serving or registering anything.
+func TestHostingScopesOffStillSweeps(t *testing.T) {
+	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "")
+	h := hostingFixture(t)
+	require.Nil(t, h.stopScopes)
+	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "true")
+	stop, err := installHostingScopes(t.Context(), h.server, h.apps, nil)
+	require.NoError(t, err)
+	require.NotNil(t, stop)
+	t.Cleanup(func() { require.NoError(t, stop(context.Background())) })
+	ctx := hostingCallers[0].context(t.Context(), "one")
+	require.Equal(t, answer(h, ctx, http.MethodGet, hostingRoot+"/scopes/never-registered"),
+		answer(h, ctx, http.MethodGet, scopesRoot+"?project=shop-one"))
+
+	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "")
+	standby, err := installHostingScopes(t.Context(), h.server, h.apps, nil)
+	require.NoError(t, err)
+	require.Nil(t, standby, "standby and recovery gateways run nothing")
 }

@@ -53,18 +53,27 @@ func hostingScopesInstancesFromEnv(allowed projects.Instances) (projects.Instanc
 }
 
 // installHostingScopes gives the resolver to the route and starts the
-// reconciler and rollup worker. An empty set installs nothing and starts
-// nothing; the triggers still record history on every install. The returned
-// stop cancels and joins the worker.
+// reconciler and rollup worker for a non-empty set. With an empty set the
+// route is not registered and nothing is installed, but where app workers
+// run the worker still sweeps history past retention, because the triggers
+// record it on every install. The returned stop cancels and joins the worker.
 func installHostingScopes(ctx context.Context, server *agents.Server, app *sandboxapps.Service, instances projects.Instances) (func(context.Context) error, error) {
-	if len(instances) == 0 {
+	var service *scopes.Service
+	switch {
+	case len(instances) > 0:
+		if app == nil || app.Projects == nil || app.Projects.DB == nil {
+			return nil, errors.New("hosting scoped reads require Hosting projects and the gateway database")
+		}
+		service = scopes.New(app.Projects.DB, instances, app.Projects)
+		server.SetHostingScopes(service)
+	case app != nil && app.DB != nil:
+		if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
+			return nil, nil
+		}
+		service = scopes.New(app.DB, nil, nil)
+	default:
 		return nil, nil
 	}
-	if app == nil || app.Projects == nil || app.Projects.DB == nil {
-		return nil, errors.New("hosting scoped reads require Hosting projects and the gateway database")
-	}
-	service := scopes.New(app.Projects.DB, instances, app.Projects)
-	server.SetHostingScopes(service)
 	workerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var wg sync.WaitGroup
 	wg.Add(1)
