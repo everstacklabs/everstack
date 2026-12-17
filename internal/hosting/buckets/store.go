@@ -43,6 +43,7 @@ var (
 	ErrChanged     = errors.New("project changed")
 	ErrNotEmpty    = errors.New("bucket contains files")
 	ErrPending     = errors.New("bucket has unfinished operations")
+	ErrBusy        = errors.New("project is busy")
 	ErrQuota       = errors.New("storage limit reached")
 	ErrThrottled   = errors.New("too many file requests")
 	ErrUnavailable = errors.New("bucket service unavailable")
@@ -60,6 +61,7 @@ type Scope struct {
 // canary, origin readiness and projects.Access for the current request.
 type Access struct {
 	Enabled, Read, Production, Delete bool
+	Unavailable                       bool
 }
 
 // A Reading is emitted after commit, or after a complete response. An object
@@ -144,7 +146,7 @@ func (s *Store) transaction(ctx context.Context, tenant string, fn func(*sqlx.Tx
 func safeError(err error) error {
 	switch err {
 	case nil, ErrInvalid, ErrTooLarge, ErrChecksum, ErrNotFound, ErrForbidden, ErrConflict,
-		ErrRequestUsed, ErrChanged, ErrNotEmpty, ErrPending, ErrQuota, ErrThrottled, ErrUnavailable:
+		ErrRequestUsed, ErrChanged, ErrNotEmpty, ErrPending, ErrBusy, ErrQuota, ErrThrottled, ErrUnavailable:
 		return err
 	}
 	if errors.Is(err, sql.ErrNoRows) {

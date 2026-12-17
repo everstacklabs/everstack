@@ -69,6 +69,9 @@ func (s *Store) check(ctx context.Context, scope Scope, op operation) (entryacce
 		return entryaccess.Decision{}, ErrForbidden
 	}
 	a := s.access(ctx, scope.Tenant)
+	if a.Unavailable {
+		return entryaccess.Decision{}, ErrUnavailable
+	}
 	if !a.Enabled {
 		return entryaccess.Decision{}, ErrNotFound
 	}
@@ -89,23 +92,44 @@ func (s *Store) check(ctx context.Context, scope Scope, op operation) (entryacce
 	return d, nil
 }
 
-// authorize runs after waits, including after blob I/O. A replacement
-// membership cannot finish an earlier approval even for the same user.
-func (s *Store) authorize(ctx context.Context, tx *sqlx.Tx, scope Scope, op operation) (int64, error) {
-	d, err := s.check(ctx, scope, op)
-	if err != nil {
-		return 0, err
-	}
-	fresh := s.membership(ctx, s.accounts, scope.Actor, entryaccess.Target{
-		InstanceID: scope.Tenant, OrganizationID: d.OrgID,
+func (s *Store) freshMembership(ctx context.Context, d entryaccess.Decision) (entryaccess.Decision, error) {
+	fresh := s.membership(ctx, s.accounts, d.PlatformUserID, entryaccess.Target{
+		InstanceID: d.InstanceID, OrganizationID: d.OrgID,
 	})
 	if ctx.Err() != nil || fresh.Unavailable || !fresh.Known ||
 		(fresh.Mode != entryaccess.Enforce && fresh.Mode != entryaccess.Shadow) {
-		return 0, ErrUnavailable
+		return entryaccess.Decision{}, ErrUnavailable
 	}
-	if !fresh.VerifiedFor(scope.Tenant) || fresh.OrgID != d.OrgID || fresh.PlatformUserID != scope.Actor ||
-		fresh.UserID != scope.Actor || fresh.MembershipID != scope.Membership || !permitted(fresh, op) {
-		return 0, ErrForbidden
+	if !fresh.VerifiedFor(d.InstanceID) || fresh.OrgID != d.OrgID || fresh.PlatformUserID != d.PlatformUserID ||
+		fresh.UserID != d.PlatformUserID || !validID(fresh.MembershipID) ||
+		d.MembershipID != "" && d.MembershipID != fresh.MembershipID ||
+		d.WorkspaceID != "" && d.WorkspaceID != fresh.WorkspaceID {
+		return entryaccess.Decision{}, ErrForbidden
+	}
+	return fresh, nil
+}
+
+func (s *Store) checkMembership(ctx context.Context, scope Scope, op operation) (entryaccess.Decision, error) {
+	d, err := s.check(ctx, scope, op)
+	if err != nil {
+		return entryaccess.Decision{}, err
+	}
+	fresh, err := s.freshMembership(ctx, d)
+	if err != nil {
+		return entryaccess.Decision{}, err
+	}
+	if fresh.MembershipID != scope.Membership || !permitted(fresh, op) {
+		return entryaccess.Decision{}, ErrForbidden
+	}
+	return d, nil
+}
+
+// authorize runs after waits, including after blob I/O. A replacement
+// membership cannot finish an earlier approval even for the same user.
+func (s *Store) authorize(ctx context.Context, tx *sqlx.Tx, scope Scope, op operation) (int64, error) {
+	d, err := s.checkMembership(ctx, scope, op)
+	if err != nil {
+		return 0, err
 	}
 	plan, err := planBytes(ctx, scope.Tenant, d.OrgID)
 	if err != nil {

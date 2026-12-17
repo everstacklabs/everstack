@@ -53,6 +53,12 @@ type ClaimComponent func(ctx context.Context, tx *sqlx.Tx, scope Scope, slug, co
 
 var slugPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,46}[a-z0-9]$`)
 
+func (in Create) valid() bool {
+	return canonicalID(in.RequestID) && in.Revision > 0 && slugPattern.MatchString(in.Slug) &&
+		len(in.Name) > 0 && len(in.Name) <= 96 && utf8.ValidString(in.Name) && strings.TrimSpace(in.Name) == in.Name &&
+		strings.IndexFunc(in.Name, unicode.IsControl) < 0
+}
+
 func (s *Store) limits() Limits {
 	return Limits{FileBytes: MaxFileBytes, BucketObjects: s.maxBucketObjects,
 		InstanceBytes: MaxInstanceBytes, InstanceObjects: MaxInstanceObjects}
@@ -78,9 +84,7 @@ func (s *Store) CreateTx(ctx context.Context, tx *sqlx.Tx, p Scope, in Create, c
 	if _, err := s.check(ctx, p, create); err != nil {
 		return Bucket{}, err
 	}
-	if p.Bucket != "" || !canonicalID(in.RequestID) || in.Revision < 1 || !slugPattern.MatchString(in.Slug) ||
-		len(in.Name) == 0 || len(in.Name) > 96 || !utf8.ValidString(in.Name) || strings.TrimSpace(in.Name) != in.Name ||
-		strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
+	if p.Bucket != "" || !in.valid() {
 		return Bucket{}, ErrInvalid
 	}
 	if claim == nil {
