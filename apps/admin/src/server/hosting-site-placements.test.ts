@@ -65,6 +65,16 @@ describe('access', () => {
     expect(modes.has(undefined)).toBe(false)
     expect(productAccess(caps({ duplicate_review: true }))).toMatchObject({ duplicates: false, mode: undefined })
   })
+
+  // No backend serves include=duplicates yet. Only an explicit
+  // duplicate_review capability may ever ask for it.
+  it('asks for duplicates only with duplicate_review', async () => {
+    expect(productAccess(caps({ product_placements: true, sites: true })).duplicates).toBe(false)
+    expect(productAccess(caps({ product_placements: true, sites: true, duplicate_review: true })).duplicates).toBe(true)
+    json({ resources: [loose], suggestions: [] })
+    await unplacedProducts(signal, productAccess(caps({ product_placements: true, sites: true, can_place_sites: true })).duplicates)
+    expect(calls().map((call) => call.path)).toEqual(['unplaced?include=products'])
+  })
 })
 
 describe('reads', () => {

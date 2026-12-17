@@ -49,6 +49,10 @@ const messages = {
 }
 type Code = keyof typeof messages
 
+// A used request id on upload. The draft gets a new id, since retrying the
+// same one can only repeat this answer. Existing files are never replaced.
+export const uploadRequestUsed = 'This upload request was already used. Check the file list, then upload again.'
+
 export class BucketError extends ProjectError {
   constructor(readonly code: Code) {
     super(messages[code], code === 'forbidden' ? 'denied' : code === 'not_found' ? 'missing'

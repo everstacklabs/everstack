@@ -135,6 +135,16 @@ afterEach(() => {
   setActiveOrgId(null)
 })
 
+it('shows one neutral title for an unknown service whatever the reader can see', async () => {
+  const unknown = '12345678-1234-4234-8234-999999999999'
+  setup('overview', { selected: unknown })
+  await screen.findByText('Service not found in Production')
+  cleanup()
+  setup('overview', { selected: unknown, caps: { buckets: true } })
+  await screen.findByText('Service not found in Production')
+  expect(screen.queryByText(/Website not found|File storage not found/)).toBeNull()
+})
+
 it('keeps the original reads and the old Website entry without product placements', async () => {
   const { calls } = setup('home', { caps: { product_placements: false } })
   await screen.findByRole('link', { name: 'Shop' })

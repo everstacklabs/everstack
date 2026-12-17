@@ -188,7 +188,7 @@ it('does not fetch products outside the confirmed console rollout', async () => 
 
 it('requires a matching component in this Production before reading files', async () => {
   const { requests } = setup('files', { selected: item.bucket_id })
-  await screen.findByText('File storage not found in Production')
+  await screen.findByText('Service not found in Production')
   expect(requests(bucket)).toHaveLength(0)
 })
 
@@ -331,6 +331,24 @@ it('stops a batch after a quota error and lets the user retry the remaining file
   expect(screen.getByLabelText('File name 2')).toBeTruthy()
 })
 
+it('explains a used upload request and retries it under a new request id', async () => {
+  const { requests } = setup('files', { route(path) {
+    if (path === files) return requests(files).length === 1 ? json({ code: 'request_used' }, 409) : json(file, 201)
+  } })
+  await list()
+  change(new File([bytes], 'oat.jpg'))
+  fill('File name 1', file.key)
+  click('Upload 1 file')
+  await screen.findByText('This upload request was already used. Check the file list, then upload again.')
+  expect(screen.queryByText(/creating another bucket/)).toBeNull()
+  expect(screen.getByLabelText<HTMLInputElement>('File name 1').readOnly).toBe(false)
+  click('Upload 1 file')
+  await screen.findByText('1 file uploaded.')
+  const [first, retry] = requests(files)
+  expect(new Headers(retry.headers).get('Idempotency-Key')).not.toBe(new Headers(first.headers).get('Idempotency-Key'))
+  expect(retry.body).toBe(first.body)
+})
+
 it('downloads verified bytes through a temporary local URL with only the final name', async () => {
   const create = vi.fn(() => 'blob:local')
   const revoke = vi.fn()
@@ -450,7 +468,7 @@ it('cancels a download on selection change and never opens a local URL for the s
   click('Download ' + file.key)
   await screen.findByText('Downloading file…')
   rerender(uuid(100))
-  await screen.findByText('File storage not found in Production')
+  await screen.findByText('Service not found in Production')
   expect(requests(object)[0].signal?.aborted).toBe(true)
   await act(async () => { resolve(binary()); await pending })
   expect(create).not.toHaveBeenCalled()

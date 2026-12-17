@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { BucketError, uploadBucketFile, validFileKey, type Upload } from '@/server/hosting-buckets'
+import { BucketError, uploadBucketFile, uploadRequestUsed, validFileKey, type Upload } from '@/server/hosting-buckets'
 import type { FileProps } from './bucket-files'
 import { bucketSize, fileCount } from './bucket-format'
 
@@ -54,6 +54,10 @@ export function BucketUploads({ view, change, input, canUpload }: FileProps) {
             if (error.reason === 'denied' || error.reason === 'missing') {
               setQueue([])
               throw error
+            }
+            if (error.code === 'request_used' && !draft.pendingId) {
+              remaining.push({ key: draft.key, body: draft.body, requestId: crypto.randomUUID(), problem: uploadRequestUsed })
+              continue
             }
             const locked = !!draft.pendingId || ['unknown', 'unavailable', 'pending', 'busy', 'throttled'].includes(error.code)
             remaining.push({ ...draft, problem: error.message, locked })

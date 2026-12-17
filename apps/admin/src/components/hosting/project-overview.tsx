@@ -169,12 +169,12 @@ export function ProductionPage({ slug, search }: { slug: string; search?: Produc
       return <ProjectSite key={[scope, result.data.project.id, result.data.id, item.id, item.placement_id, access.mode].join('/')}
         project={serviceProject(result.data, item, caps.data, scope)} item={item} settings={search.tab === 'settings'} />
     }
-    if (!access.buckets) return <DetailMessage title="Website not found in Production">
-      <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to project map</Link>
-    </DetailMessage>
-    if (item?.kind !== 'bucket' || item.placement !== 'placed') return <DetailMessage title="File storage not found in Production">
-      <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to project map</Link>
-    </DetailMessage>
+    // One title whatever the reader's grants, so it never hints at a kind.
+    if (!access.buckets || item?.kind !== 'bucket' || item.placement !== 'placed') {
+      return <DetailMessage title="Service not found in Production">
+        <Link className="hd-link" to="/hosting/$project/production" params={{ project: slug }}>Back to project map</Link>
+      </DetailMessage>
+    }
     return <ProjectBucket key={[result.data.project.id, result.data.id, item.id, item.bucket_id, item.placement_id, access.mode].join('/')}
       project={serviceProject(result.data, item, caps.data, JSON.stringify(key))} item={item} settings={search.tab === 'settings'} />
   }
