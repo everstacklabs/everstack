@@ -36,6 +36,16 @@ type Report struct {
 	// Display metadata is derived from the same authorized snapshot as Rows.
 	names    map[Scope]string
 	projects map[string]*projectStats
+	peaks    peaks
+}
+
+type service struct{ project, env, component string }
+
+// peaks are the highest concurrent copies of each visible service, and of
+// each project over the services the query selects.
+type peaks struct {
+	services map[service]int
+	projects map[string]int
 }
 
 type projectStats struct {
@@ -66,11 +76,15 @@ func (q Query) valid() bool {
 	return true
 }
 
+// fact is one SQL group: all slices of one machine incarnation, metric,
+// dimension, quality and usage month. Start and End are the earliest start
+// and latest end. Spans marks a group with a positive interval in the
+// posted month; the peak copies come from peakSQL, which keeps intervals.
 type fact struct {
 	owner
 	Metric, Dimension, Quantity, Quality, Month, Name string
 	Start, End                                        time.Time
-	Active, Current                                   bool
+	Active, Current, Spans                            bool
 }
 
 func (f fact) scope() Scope { return Scope{f.Project, f.Environment, f.Component, f.Kind} }
@@ -95,25 +109,37 @@ func (l *Ledger) Read(ctx context.Context, tenant string, q Query) (Report, erro
 
 // EnabledFor reports whether this ledger can serve reads for the instance.
 func (l *Ledger) EnabledFor(tenant string) bool {
-	return l.enabled(tenant) && l.canAccess != nil
+	return l.enabled(tenant) && l.machines != nil
 }
+
+const (
+	// Inside the handler's five second budget.
+	readStatementTimeout = "SET LOCAL statement_timeout = '4s'"
+	visibilityPage       = 1000
+)
 
 func (l *Ledger) read(ctx context.Context, tenant string, q Query, clock time.Time) (Report, error) {
 	if !l.enabled(tenant) {
 		return Report{}, projects.ErrNotFound
 	}
 	access := projects.Access(ctx, tenant)
-	if !access.Read || l.canAccess == nil {
+	if !access.Read || l.machines == nil {
 		return Report{}, projects.ErrForbidden
 	}
 	if !q.valid() {
 		return Report{}, projects.ErrInvalid
 	}
+	// The tenant-wide grant may use the same pool. Decide it before the
+	// snapshot holds a connection; machine markers are read inside it.
+	all := l.machines.AllMachines(ctx, tenant)
 	tx, err := l.db.BeginTxx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return Report{}, err
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, readStatementTimeout); err != nil {
+		return Report{}, err
+	}
 	if clock.IsZero() {
 		if err = tx.GetContext(ctx, &clock, "SELECT transaction_timestamp()"); err != nil {
 			return Report{}, err
@@ -153,10 +179,24 @@ func (l *Ledger) read(ctx context.Context, tenant string, q Query, clock time.Ti
 	if err != nil {
 		return Report{}, err
 	}
-	var facts []fact
+	var authorized []fact
 	if !month.Before(current.AddDate(0, -12, 0)) {
-		err = tx.SelectContext(ctx, &facts, reportSQL, tenant, month.Format(time.DateOnly), q.ProjectID, month, month.AddDate(0, 1, 0), month.Equal(current))
+		posted, projectIDs := month.Format(time.DateOnly), pq.Array(result.Projects)
+		err = tx.SelectContext(ctx, &authorized, reportSQL, tenant, posted, projectIDs, month, month.AddDate(0, 1, 0), month.Equal(current))
 		if err != nil {
+			return Report{}, err
+		}
+		// Members see only machines that still exist with the same
+		// incarnation, in this snapshot. Visibility uses the same snapshot.
+		if !access.Production {
+			authorized = slices.DeleteFunc(authorized, func(f fact) bool { return !f.Current })
+		}
+		hidden, err := l.hiddenMachines(ctx, tx, authorized, all)
+		if err != nil {
+			return Report{}, err
+		}
+		authorized = slices.DeleteFunc(authorized, func(f fact) bool { return hidden[f.Origin] || hidden[f.Machine] })
+		if result.peaks, err = readPeaks(ctx, tx, tenant, posted, projectIDs, hidden, access.Production, q); err != nil {
 			return Report{}, err
 		}
 	}
@@ -164,15 +204,9 @@ func (l *Ledger) read(ctx context.Context, tenant string, q Query, clock time.Ti
 		return Report{}, err
 	}
 
-	// CanAccessMachine may use the same pool. Release the snapshot first.
-	authorized, err := l.authorizeFacts(ctx, tenant, facts, access.Production)
-	if err != nil {
-		return Report{}, err
-	}
 	// A placed sandbox can become an app without changing component ID.
 	// Use the latest authorized classification for that service, including
 	// when its observations span several pool generations.
-	type service struct{ project, env, component string }
 	kinds := make(map[service]fact)
 	for _, f := range authorized {
 		key := service{f.Project, f.Environment, f.Component}
@@ -214,44 +248,93 @@ func (l *Ledger) read(ctx context.Context, tenant string, q Query, clock time.Ti
 	return result, nil
 }
 
-func (l *Ledger) authorizeFacts(ctx context.Context, tenant string, facts []fact, production bool) ([]fact, error) {
-	allowed := make(map[string]bool)
+// hiddenMachines returns the machine IDs this reader must not see, checked
+// as a set in pages inside the read snapshot. A failed check fails the read
+// rather than dropping that machine's usage from totals that look complete.
+func (l *Ledger) hiddenMachines(ctx context.Context, tx *sqlx.Tx, facts []fact, all bool) (map[string]bool, error) {
+	hidden := make(map[string]bool)
+	if all {
+		return hidden, nil
+	}
+	seen := make(map[string]bool)
 	var ids []string
-	visible := func(id string) bool {
-		if ok, seen := allowed[id]; seen {
-			return ok
+	for _, f := range facts {
+		for _, id := range []string{f.Origin, f.Machine} {
+			if id == "" {
+				hidden[id] = true // UnrestrictedMachine never allows an empty ID.
+			} else if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
 		}
-		ok := l.canAccess(ctx, tenant, id)
-		allowed[id] = ok
-		if ok && !production {
-			ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for page := range slices.Chunk(ids, visibilityPage) {
+		private, err := l.machines.PrivateMachines(ctx, tx, page)
+		if err != nil {
+			return nil, err
 		}
-		return ok
+		for id, ok := range private {
+			if ok {
+				hidden[id] = true
+			}
+		}
 	}
-	facts = slices.DeleteFunc(facts, func(f fact) bool {
-		return (!f.Current && !production) || !visible(f.Origin) || !visible(f.Machine)
-	})
-	if production || len(facts) == 0 {
-		return facts, ctx.Err()
-	}
-	// The callback checks the current machine by ID. A guest removed or
-	// replaced since the snapshot may have lost its private marker before
-	// that check. Confirm both incarnations in one tenant-scoped read.
-	var live []struct{ ID, Inc string }
-	err := l.db.SelectContext(ctx, &live, `SELECT id, workspace_incarnation AS inc
-		FROM sandbox_instances WHERE COALESCE(NULLIF(instance_id,''),tenant_id)=$1
-		AND id=ANY($2::text[]) AND destroyed_at IS NULL`, tenant, pq.Array(ids))
-	if err != nil {
-		return nil, err
-	}
-	current := make(map[string]string, len(live))
-	for _, machine := range live {
-		current[machine.ID] = machine.Inc
-	}
-	return slices.DeleteFunc(facts, func(f fact) bool {
-		return current[f.Origin] != f.OriginInc || current[f.Machine] != f.Inc
-	}), nil
+	return hidden, nil
 }
+
+// readPeaks sweeps the visible compute intervals in SQL, so Go holds one row
+// per service instead of every slice. Ties end before they start, as in a
+// sorted sweep. The project peak covers only the services q selects.
+func readPeaks(ctx context.Context, tx *sqlx.Tx, tenant, posted string, projectIDs any, hidden map[string]bool, production bool, q Query) (peaks, error) {
+	ids := make([]string, 0, len(hidden))
+	for id := range hidden {
+		ids = append(ids, id)
+	}
+	var rows []struct {
+		Project, Environment, Component string
+		Service, ProjectPeak            int
+	}
+	err := tx.SelectContext(ctx, &rows, peakSQL, tenant, posted, projectIDs, pq.Array(ids), production, q.EnvironmentID, q.ComponentID)
+	if err != nil {
+		return peaks{}, err
+	}
+	p := peaks{services: make(map[service]int, len(rows)), projects: make(map[string]int)}
+	for _, row := range rows {
+		p.services[service{row.Project, row.Environment, row.Component}] = row.Service
+		p.projects[row.Project] = max(p.projects[row.Project], row.ProjectPeak)
+	}
+	return p, nil
+}
+
+const machineCurrent = `EXISTS (SELECT 1 FROM sandbox_instances o WHERE o.id=e.origin_id AND o.workspace_incarnation=e.origin_incarnation
+   AND COALESCE(NULLIF(o.instance_id,''),o.tenant_id)=$1 AND o.destroyed_at IS NULL)
+ AND EXISTS (SELECT 1 FROM sandbox_instances s WHERE s.id=e.sandbox_id AND s.workspace_incarnation=e.incarnation
+   AND COALESCE(NULLIF(s.instance_id,''),s.tenant_id)=$1 AND s.destroyed_at IS NULL)`
+
+// The same compute facts aggregate() would sweep: posted in their own
+// month, a positive interval, a reading, a listed project and a visible,
+// and for members current, origin and machine.
+const peakSQL = `WITH visible AS (
+ SELECT e.project_id,e.environment_id,e.component_id,e.slice_start,e.slice_end FROM hosting_usage_entries e
+ WHERE e.tenant_id=$1 AND e.posted_month=$2 AND e.usage_month=$2 AND e.project_id=ANY($3::text[])
+   AND e.metric='compute' AND e.quality<>'unavailable' AND e.slice_end>e.slice_start
+   AND NOT (e.origin_id=ANY($4::text[]) OR e.sandbox_id=ANY($4::text[]))
+   AND ($5 OR (` + machineCurrent + `))
+), edges AS (
+ SELECT project_id,environment_id,component_id,slice_start AS at,1 AS delta FROM visible
+ UNION ALL
+ SELECT project_id,environment_id,component_id,slice_end,-1 FROM visible
+), running AS (
+ SELECT project_id,environment_id,component_id,
+   sum(delta) OVER (PARTITION BY project_id,environment_id,component_id ORDER BY at,delta ROWS UNBOUNDED PRECEDING) AS service,
+   sum(CASE WHEN ($6='' OR environment_id=$6) AND ($7='' OR component_id=$7) THEN delta ELSE 0 END)
+     OVER (PARTITION BY project_id ORDER BY at,delta ROWS UNBOUNDED PRECEDING) AS project
+ FROM edges
+)
+SELECT project_id AS project,environment_id AS environment,component_id AS component,
+ max(service) AS service,max(project) AS projectpeak
+FROM running GROUP BY project_id,environment_id,component_id`
 
 func (l *Ledger) reportMonths(ctx context.Context, tx *sqlx.Tx, tenant string, current time.Time, r *Report) (map[string]*pricing.Book, error) {
 	var periods []struct {
@@ -318,32 +401,39 @@ func (l *Ledger) reportMonths(ctx context.Context, tx *sqlx.Tx, tenant string, c
 
 // A display name requires the same live placement and origin incarnation.
 // Never substitute a replacement service's name for historical ownership.
+// Entries are summed per machine incarnation in SQL, so the rows that reach
+// Go grow with services and machines, not with slices.
 const reportSQL = liveMembers + `, facts AS (
  SELECT project_id,environment_id,component_id,placement_id::text,kind,origin_id,origin_incarnation,sandbox_id,incarnation,
-   metric,dimension,quantity::text AS quantity,quality,to_char(usage_month,'YYYY-MM') AS month,slice_start AS start,slice_end AS "end",active
- FROM hosting_usage_entries WHERE tenant_id=$1 AND posted_month=$2 AND ($3='' OR project_id=$3)
+   metric,dimension,sum(quantity)::text AS quantity,quality,to_char(usage_month,'YYYY-MM') AS month,
+   min(slice_start) AS start,max(slice_end) AS "end",bool_or(active) AS active,
+   bool_or(usage_month=posted_month AND slice_end>slice_start) AS spans
+ FROM hosting_usage_entries WHERE tenant_id=$1 AND posted_month=$2 AND project_id=ANY($3::text[])
+ GROUP BY project_id,environment_id,component_id,placement_id,kind,origin_id,origin_incarnation,sandbox_id,incarnation,
+   metric,dimension,quality,usage_month
  UNION ALL
  SELECT project_id,environment_id,component_id,placement_id,kind,origin_id,origin_incarnation,sandbox_id,incarnation,
-   'scope','','','','',$4,$4,false FROM members WHERE role='origin' AND $6 AND ($3='' OR project_id=$3)
+   'scope','','','','',$4,$4,false,false FROM members WHERE role='origin' AND $6 AND project_id=ANY($3::text[])
  UNION ALL
  SELECT b.project_id,b.environment_id,b.component_id,b.placement_id::text,b.kind,b.origin_id,b.origin_incarnation,
    b.sandbox_id,b.incarnation,'copy_observation','','','','',b.valid_from,b.verified_through,
    EXISTS (SELECT 1 FROM hosting_usage_allocations a
      WHERE a.tenant_id=$1 AND a.meter_tenant_id=b.meter_tenant_id AND a.sandbox_id=b.sandbox_id
        AND a.incarnation=b.incarnation AND a.basis='sandbox' AND a.period_start<=b.verified_through
-       AND a.verified_through>=b.verified_through AND (a.period_end IS NULL OR a.period_end>b.verified_through))
+       AND a.verified_through>=b.verified_through AND (a.period_end IS NULL OR a.period_end>b.verified_through)),false
  FROM hosting_usage_bindings b JOIN hosting_usage_periods p ON p.tenant_id=$1 AND p.month=$2
- WHERE b.tenant_id=$1 AND $6 AND ($3='' OR b.project_id=$3) AND b.valid_until IS NULL
+ WHERE b.tenant_id=$1 AND $6 AND b.project_id=ANY($3::text[]) AND b.valid_until IS NULL
    AND b.verified_through BETWEEN $4 AND p.through
  UNION ALL
  SELECT project_id,environment_id,component_id,placement_id::text,kind,origin_id,origin_incarnation,sandbox_id,incarnation,
-   'build_incomplete','','','','',started_at,started_at,false
- FROM hosting_usage_builds WHERE tenant_id=$1 AND ($3='' OR project_id=$3) AND started_at>=$4 AND started_at<$5
+   'build_incomplete','','','','',min(started_at),max(started_at),false,false
+ FROM hosting_usage_builds WHERE tenant_id=$1 AND project_id=ANY($3::text[]) AND started_at>=$4 AND started_at<$5
    AND (outcome='incomplete' OR (ended_at IS NOT NULL AND NOT verified_end))
+ GROUP BY project_id,environment_id,component_id,placement_id,kind,origin_id,origin_incarnation,sandbox_id,incarnation
  UNION ALL
  SELECT project_id,environment_id,component_id,placement_id::text,kind,origin_id,origin_incarnation,sandbox_id,incarnation,
-   'membership_gap','','','','',valid_from,verified_through,false
- FROM hosting_usage_bindings WHERE tenant_id=$1 AND ($3='' OR project_id=$3) AND uncertain
+   'membership_gap','','','','',valid_from,verified_through,false,false
+ FROM hosting_usage_bindings WHERE tenant_id=$1 AND project_id=ANY($3::text[]) AND uncertain
    AND valid_from<$5 AND verified_through>=$4
 )
 SELECT f.*,o.id IS NOT NULL AND s.id IS NOT NULL AS current,COALESCE(c.name,'') AS name FROM facts f
@@ -373,21 +463,6 @@ type subtotal struct {
 	quality  string
 }
 
-type edge struct {
-	at    time.Time
-	delta int
-}
-
-func peak(edges []edge) int {
-	slices.SortFunc(edges, func(a, b edge) int { return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.delta, b.delta)) })
-	running, highest := 0, 0
-	for _, e := range edges {
-		running += e.delta
-		highest = max(highest, running)
-	}
-	return highest
-}
-
 func compactGaps(gaps []string) []string {
 	if slices.Contains(gaps, "network_partial") {
 		gaps = slices.DeleteFunc(gaps, func(s string) bool { return s == "network_unavailable" })
@@ -399,7 +474,8 @@ func compactGaps(gaps []string) []string {
 func (r *Report) aggregate(facts []fact, q Query, books map[string]*pricing.Book) {
 	totals := map[rowKey]*subtotal{}
 	missing := map[rowKey]bool{}
-	edges := map[Scope][]edge{}
+	// Services with copy evidence: an observation or a compute interval.
+	copies := map[Scope]bool{}
 	running := map[Scope]int{}
 	stale := map[Scope]bool{}
 	var placed []Scope
@@ -435,9 +511,7 @@ func (r *Report) aggregate(facts []fact, q Query, books map[string]*pricing.Book
 				selected(s, "copies_stale")
 				continue
 			}
-			if _, ok := edges[s]; !ok {
-				edges[s] = nil
-			}
+			copies[s] = true
 			if _, ok := running[s]; !ok {
 				running[s] = 0 // Explicit evidence, including a sleeping guest.
 			}
@@ -489,8 +563,8 @@ func (r *Report) aggregate(facts []fact, q Query, books map[string]*pricing.Book
 			if f.Dimension == "unknown" {
 				selected(s, "shape_unavailable")
 			}
-			if f.Month == r.Month && f.End.After(f.Start) {
-				edges[s] = append(edges[s], edge{f.Start, 1}, edge{f.End, -1})
+			if f.Month == r.Month && f.Spans {
+				copies[s] = true
 			}
 		}
 		t := totals[k]
@@ -514,23 +588,23 @@ func (r *Report) aggregate(facts []fact, q Query, books map[string]*pricing.Book
 	}
 	// A project peak requires a second sweep over overlapping intervals.
 	// Two services can each peak at one at completely different times.
-	projectEdges := map[string][]edge{}
+	// readPeaks ran both sweeps in SQL over the same visible intervals.
 	active := map[string]int{}
-	for s, e := range edges {
+	for s := range copies {
 		if s.matches(q) {
-			projectEdges[s.ProjectID] = append(projectEdges[s.ProjectID], e...)
 			active[s.ProjectID] += running[s]
 		}
 		_, observed := running[s]
-		for metric, v := range map[string]int{"copies.current": running[s], "copies.peak": max(peak(e), running[s])} {
+		highest := max(r.peaks.services[service{s.ProjectID, s.EnvironmentID, s.ComponentID}], running[s])
+		for metric, v := range map[string]int{"copies.current": running[s], "copies.peak": highest} {
 			if metric == "copies.current" && (r.Closed || stale[s] || !observed) {
 				continue
 			}
 			totals[rowKey{s, metric, "", r.Month}] = &subtotal{quantity: *big.NewInt(int64(v)), quality: "measured"}
 		}
 	}
-	for id, e := range projectEdges {
-		r.projects[id].peak = max(peak(e), active[id])
+	for id, n := range active {
+		r.projects[id].peak = max(r.peaks.projects[id], n)
 	}
 	for k, t := range totals {
 		if missing[k] {

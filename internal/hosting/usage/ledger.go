@@ -36,7 +36,7 @@ type Ledger struct {
 	db                 *sqlx.DB
 	instances          projects.Instances
 	prices             *pricing.Cache
-	canAccess          func(context.Context, string, string) bool
+	machines           Machines
 	queues             map[string]*proofQueue
 	wake               chan struct{}
 	failures           atomic.Uint64
@@ -51,10 +51,20 @@ type Ledger struct {
 	expired            atomic.Uint64
 }
 
-// New takes the exact intersection of the usage and Hosting gates. The
-// callback is the existing CanAccessMachine check, required only for reads.
-func New(db *sqlx.DB, instances projects.Instances, prices *pricing.Cache, canAccess func(context.Context, string, string) bool) *Ledger {
-	l := &Ledger{db: db, instances: maps.Clone(instances), prices: prices, canAccess: canAccess,
+// Machines resolves machine visibility for one verified reader, with the
+// same rules as the existing CanAccessMachine check. AllMachines runs before
+// the read snapshot opens and may use any pool. PrivateMachines runs inside
+// the snapshot, through q, and returns the IDs a reader without the
+// tenant-wide grant must not see. Its error fails the read.
+type Machines interface {
+	AllMachines(ctx context.Context, tenant string) bool
+	PrivateMachines(ctx context.Context, q sqlx.QueryerContext, ids []string) (map[string]bool, error)
+}
+
+// New takes the exact intersection of the usage and Hosting gates.
+// Machines is required only for reads.
+func New(db *sqlx.DB, instances projects.Instances, prices *pricing.Cache, machines Machines) *Ledger {
+	l := &Ledger{db: db, instances: maps.Clone(instances), prices: prices, machines: machines,
 		queues: make(map[string]*proofQueue), wake: make(chan struct{}, 1)}
 	for _, tenant := range instances.IDs() {
 		if tenant != "" {

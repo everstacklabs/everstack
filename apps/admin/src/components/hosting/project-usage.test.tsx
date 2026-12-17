@@ -459,6 +459,34 @@ it('expires the December report at midnight UTC and requests January without a m
   expect(document.body.textContent).not.toContain('$')
 })
 
+// Each refresh is a full ledger read. A slow one must not overlap the next
+// minute, and a failure must not repeat the same read every minute.
+it('never stacks a slow refresh and backs off for five minutes after a failed one', async () => {
+  vi.useRealTimers()
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-17T00:00:00Z'))
+  const { reads, controls } = setup()
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  for (let step = 0; step < 6; step++) await advance(50)
+  expect(document.body.textContent).toContain('$24.78')
+  let finish!: (response: Response) => void
+  controls.respond = () => new Promise((resolve) => { finish = resolve })
+  await advance(60_000)
+  expect(reads()).toHaveLength(2)
+  await advance(60_000)
+  expect(reads()).toHaveLength(2)
+  finish(Response.json({}, { status: 503 }))
+  await advance(50)
+  expect(document.body.textContent).toContain('Couldn’t load usage.')
+  controls.respond = () => Response.json(project)
+  await advance(60_000)
+  expect(reads()).toHaveLength(2)
+  await advance(240_100)
+  await advance(50)
+  expect(reads()).toHaveLength(3)
+  expect(document.body.textContent).toContain('$24.78')
+})
+
 it('rechecks a warm slug and a cached report before exposing any names, readings or amounts', async () => {
   const key = [session.base, session.org, session.user]
   let confirmProject!: (value: Response) => void

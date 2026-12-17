@@ -10,7 +10,9 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -134,7 +136,11 @@ func TestUsageProjectionPeaksAndScopedCoverage(t *testing.T) {
 	facts = append(facts, fact{owner: facts[0].owner, Metric: "network.rx", Month: "2027-02", Quantity: "48", Quality: "measured"},
 		fact{owner: facts[0].owner, Metric: "build_incomplete"},
 		fact{owner: facts[0].owner, Metric: "compute.cpu", Month: "2027-02", Quantity: "0", Quality: "unavailable"})
+	// readPeaks sweeps the intervals in SQL (TestPGPeaksSweepIntervalsInSQL);
+	// aggregate only attaches them to the services that ran this month.
 	r := newReport()
+	one := map[service]int{{"a", "e", "first"}: 1, {"a", "e", "second"}: 1, {"a", "e", "third"}: 1, {"b", "e", "overlap"}: 1, {"b", "e", "peer"}: 1}
+	r.peaks = peaks{services: one, projects: map[string]int{"a": 1, "b": 2}}
 	r.aggregate(facts, Query{}, nil)
 	home := r.Home(false, nil)
 	a, b, c := home.Projects[0], home.Projects[1], home.Projects[2]
@@ -152,6 +158,7 @@ func TestUsageProjectionPeaksAndScopedCoverage(t *testing.T) {
 	require.Nil(t, c.Totals.SandboxChargeMicros)
 	filtered := newReport()
 	filtered.Projects = []string{"b"}
+	filtered.peaks = peaks{services: one, projects: map[string]int{"b": 1}}
 	filtered.aggregate(facts, Query{ProjectID: "b", ComponentID: "peer"}, nil)
 	require.Equal(t, "1", *findLine(t, filtered.Home(false, nil).Projects[0].Totals, "copies.peak", r.Month).Quantity)
 }
@@ -233,17 +240,19 @@ func TestPGUsageProjectionPrivateMachineReplacedDuringRead(t *testing.T) {
 	svc := &apps.Service{DB: f.db, AllowVariables: func(context.Context, string) bool { return false }}
 	ctx := reader(t, "one", "member")
 	require.False(t, svc.CanAccessMachine(ctx, "one", "protected"))
+	// Replace the machine from another connection after the snapshot has
+	// started. By ID it is now unrestricted, but the read must judge the
+	// protected incarnation its facts belong to.
+	writer := pgscratch.Reopen(t, f.db, nil)
 	replaced := false
-	l := New(f.db, f.store.Instances, f.cache, func(ctx context.Context, tenant, id string) bool {
-		// The old snapshot still has the protected incarnation. The
-		// callback can only see its unrestricted replacement by ID.
+	l := New(f.db, f.store.Instances, f.cache, replacingMachines{Service: svc, replace: func() {
 		if !replaced {
-			f.exec(t, `UPDATE sandbox_instances SET workspace_incarnation='replacement',instance_id='two'
+			_, err := writer.Exec(`UPDATE sandbox_instances SET workspace_incarnation='replacement',instance_id='two'
 				WHERE id='protected' AND instance_id='one'`)
+			require.NoError(t, err)
 			replaced = true
 		}
-		return svc.CanAccessMachine(ctx, tenant, id)
-	})
+	}})
 	r, err := l.read(ctx, "one", Query{ProjectID: p.ID}, at.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, replaced)
@@ -251,4 +260,14 @@ func TestPGUsageProjectionPrivateMachineReplacedDuringRead(t *testing.T) {
 	require.Len(t, r.Scopes, 1)
 	_, err = l.read(ctx, "one", Query{ProjectID: p.ID, ComponentID: item.ComponentID}, at.Add(time.Minute))
 	require.ErrorIs(t, err, projects.ErrNotFound)
+}
+
+type replacingMachines struct {
+	*apps.Service
+	replace func()
+}
+
+func (m replacingMachines) PrivateMachines(ctx context.Context, q sqlx.QueryerContext, ids []string) (map[string]bool, error) {
+	m.replace()
+	return m.Service.PrivateMachines(ctx, q, ids)
 }

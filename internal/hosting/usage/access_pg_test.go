@@ -30,7 +30,7 @@ func TestPGVisibleSnapshotsAndParentIsolation(t *testing.T) {
 	// meter alias, organization, project slug and a single DB connection.
 	f.db.SetMaxOpenConns(1)
 	svc := &apps.Service{DB: f.db, AllowVariables: func(ctx context.Context, tenant string) bool { return projects.Access(ctx, tenant).Production }}
-	l := New(f.db, f.store.Instances, f.cache, svc.CanAccessMachine)
+	l := New(f.db, f.store.Instances, f.cache, svc)
 	cutoff := at.Add(time.Minute)
 	for _, id := range []string{"one", "two"} {
 		f.sweep(t, id, cutoff)

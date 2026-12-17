@@ -87,7 +87,6 @@ func TestProportionalBuildMillisecondsAndBoundaryOrder(t *testing.T) {
 	require.Equal(t, "2085", p.rows[1].Quantity)
 	require.Equal(t, "2028-02-01", p.rows[0].Month)
 	require.Equal(t, "2028-03-01", p.rows[1].Month)
-	require.Equal(t, 1, peak([]edge{{start, 1}, {start.Add(time.Second), 1}, {start.Add(time.Second), -1}, {start.Add(2 * time.Second), -1}}))
 }
 
 func TestLargestRemainderAndReversal(t *testing.T) {

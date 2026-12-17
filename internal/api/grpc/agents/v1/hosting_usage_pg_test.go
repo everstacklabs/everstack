@@ -42,7 +42,7 @@ func newUsageHTTP(t *testing.T) usageHTTPFixture {
 	}}
 	server := &Server{sandboxApps: app, HostingPrices: pricing.NewCache(db)}
 	require.NoError(t, server.HostingPrices.Reload(t.Context()))
-	server.SetHostingUsage(usage.New(db, store.Instances, server.HostingPrices, app.CanAccessMachine), nil)
+	server.SetHostingUsage(usage.New(db, store.Instances, server.HostingPrices, app), nil)
 	create := func(tenant string) projects.Project {
 		p, err := store.Create(t.Context(), tenant, "actor", "same-slug", "Example")
 		require.NoError(t, err)

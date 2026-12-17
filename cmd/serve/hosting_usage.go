@@ -79,7 +79,7 @@ func installHostingUsage(
 	if app == nil || app.Projects == nil || manager == nil || primary == nil || prices == nil {
 		return nil, errors.New("hosting usage requires Hosting projects, sandbox apps, the gateway database and the price book")
 	}
-	ledger := usage.New(primary, instances, prices, app.CanAccessMachine)
+	ledger := usage.New(primary, instances, prices, app)
 	// Observers first, so no controller can run before the ledger listens.
 	app.Projects.Membership = append(app.Projects.Membership, ledger)
 	app.Observers = append(app.Observers, ledger)

@@ -269,7 +269,7 @@ func TestPGElectedWorkersResumePagedMidnightCutoff(t *testing.T) {
 	// Their first proof is enough to establish the tail to midnight.
 	f.sweep(t, "one", start)
 	f.sweep(t, "one", start)
-	other := New(f.db, f.store.Instances, f.cache, f.ledger.canAccess)
+	other := New(f.db, f.store.Instances, f.cache, f.ledger.machines)
 	f.ledger.ObserveAllocation(sandbox.AllocationProof{InstanceID: "one", MeterTenantID: "legacy", SandboxID: "unplaced",
 		Incarnation: "none", Start: boundary, End: boundary.Add(time.Second)})
 	at := boundary.Add(10 * time.Second)

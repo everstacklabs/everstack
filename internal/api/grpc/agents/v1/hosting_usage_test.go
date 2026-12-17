@@ -82,7 +82,7 @@ func TestHostingUsageGatesAndDecisions(t *testing.T) {
 		server.SetHostingUsage(nil, nil)
 		require.False(t, server.HostingUsageEnabled("one"))
 		getUsage(t, router, ctx, path, 404)
-		server.SetHostingUsage(usage.New(db, projects.Instances{"one": {}}, nil, app.CanAccessMachine), db)
+		server.SetHostingUsage(usage.New(db, projects.Instances{"one": {}}, nil, app), db)
 		server.sandboxApps = nil
 		getUsage(t, router, ctx, path, 404)
 		server.sandboxApps = app
@@ -134,7 +134,7 @@ func TestHostingUsageRequestValidation(t *testing.T) {
 	db := &sqlx.DB{}
 	ids := projects.Instances{"one": {}}
 	server := &Server{sandboxApps: &apps.Service{Projects: &projects.Store{Instances: ids}}}
-	server.SetHostingUsage(usage.New(db, ids, nil, server.sandboxApps.CanAccessMachine), db)
+	server.SetHostingUsage(usage.New(db, ids, nil, server.sandboxApps), db)
 	router := usageRouter(t, server)
 	ctx := usageUser(t, "one", "shared", "member")
 	for _, q := range []string{

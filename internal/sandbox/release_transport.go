@@ -9,6 +9,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/pushauth"
 	"github.com/everstacklabs/everstack/internal/sandbox/toolbox"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // SetReleaseAccess is configured before starting any scheduler or request
@@ -29,6 +30,27 @@ func UnrestrictedMachine(ctx context.Context, db *sqlx.DB, id string) bool {
 	err := db.GetContext(ctx, &protected, `SELECT EXISTS(SELECT 1 FROM sandbox_app_private_machines p
  JOIN sandbox_instances s ON s.id=p.sandbox_id AND s.workspace_incarnation=p.incarnation WHERE p.sandbox_id=$1)`, id)
 	return err == nil && !protected
+}
+
+// PrivateMachines applies UnrestrictedMachine's predicate to many IDs in
+// one query on the caller's connection or snapshot. It returns the IDs
+// whose current incarnation is private. Unlike the single check, a failed
+// read is an error, never a silent answer.
+func PrivateMachines(ctx context.Context, q sqlx.QueryerContext, ids []string) (map[string]bool, error) {
+	private := make(map[string]bool)
+	if len(ids) == 0 {
+		return private, nil
+	}
+	var found []string
+	err := sqlx.SelectContext(ctx, q, &found, `SELECT DISTINCT p.sandbox_id FROM sandbox_app_private_machines p
+ JOIN sandbox_instances s ON s.id=p.sandbox_id AND s.workspace_incarnation=p.incarnation WHERE p.sandbox_id=ANY($1::text[])`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		private[id] = true
+	}
+	return private, nil
 }
 
 func (m *SandboxManager) CanAccessMachine(ctx context.Context, tenant, id string) bool {

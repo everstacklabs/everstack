@@ -52,6 +52,14 @@ export function useUsageAccess(load = false) {
   return { key, scope, caps, pending }
 }
 
+// Every refresh is a full ledger read. TanStack never starts a second
+// fetch while one is in flight, and a hidden tab does not poll. After a
+// failure, wait five minutes (or Try again, or focus) instead of repeating
+// the same read every minute.
+function refetchInterval({ state }: { state: { status: string } }) {
+  return state.status === 'error' ? 300_000 : 60_000
+}
+
 function options(scope: UsageScope) {
   const nextMonth = monthEnd(scope.currentMonth)
   return {
@@ -59,7 +67,7 @@ function options(scope: UsageScope) {
     gcTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
-    refetchInterval: 60_000,
+    refetchInterval,
     staleTime: ({ state }: { state: { dataUpdatedAt: number } }) => Math.min(75_000, nextMonth - state.dataUpdatedAt),
   } as const
 }

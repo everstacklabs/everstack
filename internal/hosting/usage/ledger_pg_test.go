@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,13 +41,48 @@ type fixture struct {
 	cache  *pricing.Cache
 }
 
+// everyMachine is a reader with the tenant-wide machine grant.
+type everyMachine struct{}
+
+func (everyMachine) AllMachines(context.Context, string) bool { return true }
+func (everyMachine) PrivateMachines(context.Context, sqlx.QueryerContext, []string) (map[string]bool, error) {
+	return nil, nil
+}
+
+// ownMachines hides every machine that is not the tenant's own. The grant
+// reads through the pool, so with one connection it must run before the
+// read snapshot opens; the markers are read through the snapshot.
+type ownMachines struct {
+	t      *testing.T
+	f      *fixture
+	tenant string
+}
+
+func (m ownMachines) AllMachines(ctx context.Context, tenant string) bool {
+	// A pool read. With one connection it would block on an open snapshot.
+	_ = m.f.count(m.t, `SELECT count(*) FROM sandbox_instances WHERE instance_id=$1`, tenant)
+	return false
+}
+
+func (m ownMachines) PrivateMachines(ctx context.Context, q sqlx.QueryerContext, ids []string) (map[string]bool, error) {
+	var own []string
+	if err := sqlx.SelectContext(ctx, q, &own, `SELECT id FROM sandbox_instances WHERE id=ANY($1::text[]) AND instance_id=$2`, pq.Array(ids), m.tenant); err != nil {
+		return nil, err
+	}
+	hidden := make(map[string]bool)
+	for _, id := range ids {
+		hidden[id] = !slices.Contains(own, id)
+	}
+	return hidden, nil
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := migratedpg.New(t, "hosting_usage")
 	cache := pricing.NewCache(db)
 	require.NoError(t, cache.Reload(t.Context()))
 	instances := projects.Instances{"one": {}, "two": {}}
-	ledger := New(db, instances, cache, func(context.Context, string, string) bool { return true })
+	ledger := New(db, instances, cache, everyMachine{})
 	return &fixture{db, ledger, &projects.Store{DB: db, Instances: instances, Membership: []projects.MembershipHook{ledger}}, cache}
 }
 
@@ -106,9 +143,7 @@ func TestPGMembershipAndMeter(t *testing.T) {
 	require.EqualValues(t, 0, f.count(t, `SELECT count(*) FROM sandbox_usage_records`))
 	require.EqualValues(t, 0, f.count(t, `SELECT count(*) FROM billing_usage_records`))
 	f.db.SetMaxOpenConns(1)
-	l := New(f.db, f.store.Instances, f.cache, func(ctx context.Context, tenant, id string) bool {
-		return f.count(t, `SELECT count(*) FROM sandbox_instances WHERE id=$1 AND instance_id=$2`, id, tenant) == 1
-	})
+	l := New(f.db, f.store.Instances, f.cache, ownMachines{t: t, f: f, tenant: "one"})
 	ctx, cancel := context.WithTimeout(reader(t, "one", "member"), 2*time.Second)
 	defer cancel()
 	r, err := l.read(ctx, "one", Query{ProjectID: p.ID}, at)
