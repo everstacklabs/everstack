@@ -2377,6 +2377,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 
 	defer m.touchLastUsed(sessionID)
 	stopKeepAwake := m.keepAwakeDuringExec(inst.ID)
+	defer stopKeepAwake() // also on panic; stop is idempotent
 	start := time.Now()
 	result, err := m.execWithGitCredentialGuard(execCtx, inst.ID, req)
 	stopKeepAwake()
