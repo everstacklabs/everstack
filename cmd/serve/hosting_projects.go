@@ -46,10 +46,11 @@ func hostingOnlyRoute(template string) bool {
 
 // "buckets" and "sites" start empty: startup fills them from their own
 // switches, so an instance not listed there sees exactly master.
-func hostingRouteInstances(allowed, push projects.Instances) map[string]projects.Instances {
+func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
 		"projects": allowed,
 		"push":     push,
+		"usage":    usage,
 		"buckets":  nil,
 		"sites":    nil,
 	}
@@ -90,6 +91,7 @@ func registerHostingRoutes(
 	}
 	return func(server *agents.Server, rawTenantVerified, rawSandboxOwned func(http.HandlerFunc) http.Handler) {
 		server.HostingCapabilities.Provide("prices", []string{"show_prices"}, server.HostingPriceCapabilities)
+		provideHostingUsageCapability(&server.HostingCapabilities, server, sets["usage"])
 		server.RegisterHostingProductCapabilitiesFor(sets["sites"])
 		server.RegisterHostingBucketCapabilitiesFor(sets["buckets"])
 		registerHostingCapabilities(&server.HostingCapabilities)

@@ -133,6 +133,7 @@ type SandboxManager struct {
 	// concept.
 	tenantTierResolver  atomic.Pointer[func(tenantID string) string]
 	computeTierResolver atomic.Pointer[func(context.Context, string) (string, error)]
+	allocationObserver  atomic.Pointer[AllocationObserver]
 
 	// tenantScopeResolver widens the CONCURRENT_SANDBOXES count from one
 	// tenant id to its whole organization on a managed gateway. Nil counts

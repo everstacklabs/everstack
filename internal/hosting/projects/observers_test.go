@@ -94,3 +94,47 @@ func TestMembershipHookSavepoints(t *testing.T) {
 	require.NoError(t, s.DB.Get(&count, "SELECT count(*) FROM hook_probes"))
 	require.Equal(t, 3, count, "a rolled back writer cannot leave a committed usage change")
 }
+
+type tenantHook struct {
+	tenant string
+	calls  int
+}
+
+func (h *tenantHook) ObservesTenant(tenant string) bool { return tenant == h.tenant }
+func (h *tenantHook) ChangeTx(context.Context, *sqlx.Tx, time.Time, MembershipChange) error {
+	h.calls++
+	return nil
+}
+
+// A hook that records only some Hosting tenants must leave every other
+// tenant's writer exactly as it is without hooks: no savepoint, timestamp
+// or placement lookup. A nil transaction panics on the first statement.
+func TestMembershipHooksSkipUnobservedTenantsBeforeSQL(t *testing.T) {
+	hook := &tenantHook{tenant: "one"}
+	s := &Store{Instances: Instances{"one": {}, "two": {}}, Membership: []MembershipHook{hook}}
+	ctx := t.Context()
+	require.NotPanics(t, func() {
+		s.MembershipTx(ctx, nil, MembershipChange{Tenant: "two", Kind: MembershipProjectDeleted, Project: "p"})
+		s.placementMembershipTx(ctx, nil, MembershipChange{Tenant: "two", Kind: MembershipPlaced, Project: "p", Environment: "e", Component: "c"}, "")
+		s.AppMembershipTx(ctx, nil, "two", "label", MembershipPromoted)
+		s.AppMembershipTx(ctx, nil, "two", "label", MembershipUnpublished)
+	})
+	require.Zero(t, hook.calls)
+	require.True(t, Observes(hook, "one"))
+	require.False(t, Observes(hook, "two"))
+	require.True(t, Observes(membershipHookFunc(nil), "two"), "hooks without a filter see every Hosting tenant")
+	// The listed tenant still reaches the hook through a real savepoint.
+	require.Panics(t, func() { s.MembershipTx(ctx, nil, MembershipChange{Tenant: "one"}) })
+}
+
+func TestPGMembershipHookFilterKeepsListedTenant(t *testing.T) {
+	s, p, in := groupingFixture(t)
+	listed, other := &tenantHook{tenant: "one"}, &tenantHook{tenant: "two"}
+	s.Membership = []MembershipHook{other, listed}
+	placed, err := s.Place(t.Context(), "one", p.ID, p.ProductionID, in)
+	require.NoError(t, err)
+	_, err = s.Remove(t.Context(), "one", p.ID, p.ProductionID, placed.ComponentID, Removal{Revision: placed.Revision})
+	require.NoError(t, err)
+	require.Equal(t, 2, listed.calls)
+	require.Zero(t, other.calls)
+}

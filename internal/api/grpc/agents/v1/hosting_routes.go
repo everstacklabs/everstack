@@ -60,6 +60,7 @@ func NewHostingRoutes() *HostingRoutes {
 	RegisterHostingProductRoutes(t)
 	RegisterHostingBucketRoutes(t)
 	registerHostingPrices(t)
+	registerHostingUsage(t)
 	registerSandboxApps(t)
 	return t
 }

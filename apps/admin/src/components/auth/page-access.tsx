@@ -9,10 +9,13 @@ export function PageAccess({ pathname, children }: { pathname: string; children:
   const { data } = useMyAccess()
   const hosting = useHostingRedesign()
   const hostingRoute = useRouterState({
-    select: (s) => s.matches.some((match) => /^\/hosting(?:\/|$)/.test(match.routeId)),
+    select: (s) => s.matches.find((match) => /^\/hosting(?:\/|$)/.test(match.routeId))?.routeId,
   })
   if (hostingRoute && !hosting) return <DefaultGlobalNotFound />
   if (canViewPath(data, pathname)) return children
+  // A role notice would reveal the gated Usage route before its own
+  // capability and read checks can run.
+  if (hostingRoute === '/hosting/$project/usage') return <DefaultGlobalNotFound />
   return (
     <p role="alert">
       Your role cannot view this page. <Link to="/">Return home</Link>

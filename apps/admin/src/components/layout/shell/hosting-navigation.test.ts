@@ -128,3 +128,18 @@ it('keeps project pickers separate from instance shortcuts, including standalone
   })
   expect(commands.find((row) => row.label === 'App')?.target).toMatchObject({ state: { hostingProject: project } })
 })
+
+it('opens Project Usage only when the verified project grants usage', () => {
+  const all = [...products, settings]
+  const usage = (extra: object) => hostingGroups(all, { ...projectInfo, ...extra })
+    .flatMap(({ links }) => links).find((link) => link.label === 'Usage')
+  expect(usage({})).toMatchObject({ href: '', disabled: 'Coming soon' })
+  expect(usage({ usage: false })).toMatchObject({ disabled: 'Coming soon' })
+  expect(usage({ usage: false })?.page).toBeUndefined()
+  const granted = usage({ usage: true })
+  expect(granted).toMatchObject({ page: 'usage', href: '' })
+  expect(granted?.disabled).toBeUndefined()
+  expect(granted?.instance).toBeUndefined()
+  // A project still being verified never offers the page.
+  expect(usage({ project: undefined, pendingProject: true })).toMatchObject({ disabled: 'Coming soon' })
+})

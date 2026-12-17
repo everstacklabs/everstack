@@ -38,7 +38,7 @@ func TestUnlistedHostingEndpoints(t *testing.T) {
 	const release = "/v1/sandbox/instances/one-main/app/releases/absent"
 	const placements = projectRoot + "/p/environments/e/placements"
 	routes := []struct{ method, path string }{
-		{"GET", hostingRoot + "/prices"},
+		{"GET", hostingRoot + "/prices"}, {"GET", hostingRoot + "/usage"}, {"GET", projectRoot + "/p/usage?month=2026-12"},
 		{"GET", projectRoot}, {"POST", projectRoot}, {"PATCH", projectRoot + "/p"}, {"DELETE", projectRoot + "/p"},
 		{"GET", projectRoot + "/shop/environments/production"}, {"POST", placements}, {"DELETE", placements + "/component"},
 		{"GET", hostingRoot + "/unplaced"}, {"GET", release + "/preview"}, {"GET", release + "/icon"},

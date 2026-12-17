@@ -14,6 +14,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
+	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -75,6 +76,8 @@ type hostingHTTP struct {
 	apps    *apps.Service
 	server  *agentsv1.Server
 	manager *sandbox.SandboxManager
+	// stopUsage is nil unless the fixture enabled the usage gate.
+	stopUsage func(context.Context) error
 }
 
 type hostingTransport struct{ sandbox.ReleaseTransport }
@@ -95,7 +98,24 @@ func hostingFixture(t *testing.T) *hostingHTTP {
 
 func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB) *hostingHTTP {
 	t.Helper()
+	return hostingFixtureWithUsage(t, tokens, policy, nil)
+}
+
+// hostingFixtureWithUsage wires the usage gate exactly as startAPI does. A
+// nil set is the default gate-off gateway.
+func hostingFixtureWithUsage(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage projects.Instances) *hostingHTTP {
+	t.Helper()
+	return hostingFixtureOn(t, tokens, policy, usage, nil)
+}
+
+// hostingFixtureOn lets a test swap the migrated pool before anything uses
+// it, for example for a pool that records every statement.
+func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage projects.Instances, pool func(*sqlx.DB) *sqlx.DB) *hostingHTTP {
+	t.Helper()
 	db := migratedpg.New(t, "hosting_http")
+	if pool != nil {
+		db = pool(db)
+	}
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	t.Cleanup(guest.Close)
 	store := &projects.Store{Instances: projects.Instances{"one": {}, "two": {}}, DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
@@ -121,6 +141,8 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 	}
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_app_services(id,tenant_id,kind,name,credential,volume_uid,status)
  SELECT gen_random_uuid()::text,tenant,'postgres','store','DO_NOT_RETURN','uid-'||tenant,'ready' FROM unnest(ARRAY['one','two']) tenant`)
+	// Startup order: the ledger listens before the manager gets its database.
+	ledger := listenHostingUsage(mgr, db, usage)
 	mgr.SetDBForTest(db)
 	mgr.SeedLiveInstancesForTest(live)
 	mgr.SetReleaseAccess(canManageAppVariables)
@@ -138,13 +160,23 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h).ServeHTTP(w, r) })
 		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, next, instances)).Methods(method)
 	}
-	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), hostingRouteInstances(store.Instances, store.Instances), register)
+	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), hostingRouteInstances(store.Instances, store.Instances, usage), register)
 	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
+	var stopUsage func(context.Context) error
+	if len(usage) > 0 {
+		agents.HostingPrices = pricing.NewCache(db)
+		require.NoError(t, agents.HostingPrices.Reload(t.Context()))
+	}
+	stopUsage, err = installHostingUsage(t.Context(), agents, svc, ledger, nil, agents.HostingPrices, usage, func(err error) { t.Log(err) })
+	require.NoError(t, err)
+	if stopUsage != nil {
+		t.Cleanup(func() { require.NoError(t, stopUsage(context.Background())) })
+	}
 	database := rawTenantVerified(agents.HandleAppServices)
 	registerDatabaseRoutes(func(pattern, method, permission string, h *http.Handler) {
 		register(pattern, method, permission, h, store.Instances)
 	}, &database)
-	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr}
+	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr, stopUsage: stopUsage}
 }
 
 func (h *hostingHTTP) call(t *testing.T, ctx context.Context, method, path, body string, want int, headers ...string) string {
