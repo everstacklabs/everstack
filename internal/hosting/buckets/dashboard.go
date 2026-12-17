@@ -51,6 +51,10 @@ func NewDashboard(engine *Store, c DashboardConfig) (*Dashboard, error) {
 			return nil, ErrUnavailable
 		}
 	}
+	// The rechecks after upload I/O and after a download read go through the
+	// engine's callback. Install this dashboard's own, so they never depend
+	// on how the engine was built. Call before the engine serves anything.
+	engine.access = c.Access
 	return &Dashboard{Store: engine, config: c}, nil
 }
 
