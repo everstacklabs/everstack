@@ -68,12 +68,22 @@ func (s *Store) verifyAdmission(ctx context.Context, tx *sqlx.Tx, tenant, org st
 		}
 		return ErrUnavailable
 	}
-	r, err := bucketlifecycle.Lookup(ctx, s.accounts, tenant)
+	lookup := bucketlifecycle.Lookup
+	if check == cleanupClaim {
+		// Releasing reservations and removing files must keep working on a
+		// paused or stopped instance. New files still need an active one.
+		lookup = custodyOf
+	}
+	r, err := lookup(ctx, s.accounts, tenant)
 	if err != nil || r.Location != l || r.Request != "" || r.Drained ||
 		(check != cleanupClaim && r.Organization != org) {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+func custodyOf(ctx context.Context, db *sqlx.DB, instance string) (bucketlifecycle.Registration, error) {
+	return bucketlifecycle.Custody(ctx, db, instance)
 }
 
 func workerContext(ctx context.Context) bool {
@@ -126,7 +136,7 @@ func (s *Store) Maintain(ctx context.Context, instance string, limit int) (Sweep
 	if err != nil {
 		return Sweep{}, err
 	}
-	r, err := bucketlifecycle.Lookup(ctx, s.accounts, instance)
+	r, err := bucketlifecycle.Custody(ctx, s.accounts, instance)
 	if err != nil || r.Location != l {
 		return Sweep{}, ErrUnavailable
 	}
@@ -216,7 +226,7 @@ func (s *Store) permanent(ctx context.Context, tx *sqlx.Tx, instance, request st
 	if err != nil {
 		return false
 	}
-	r, err := bucketlifecycle.Lookup(ctx, s.accounts, instance)
+	r, err := bucketlifecycle.Custody(ctx, s.accounts, instance)
 	return err == nil && r.Request == request && r.Location == l && !r.Drained
 }
 
@@ -250,7 +260,7 @@ func (s *Store) acknowledge(ctx context.Context, instance string, expected bucke
 	if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
 		return ErrUnavailable
 	}
-	r, err := bucketlifecycle.Lock(ctx, tx, instance)
+	r, err := bucketlifecycle.LockCustody(ctx, tx, instance)
 	if err != nil || r.Request == "" || r.Request != expected.Request || r.Location != expected.Location ||
 		r.Organization != expected.Organization || r.Workspace != expected.Workspace {
 		return ErrUnavailable
