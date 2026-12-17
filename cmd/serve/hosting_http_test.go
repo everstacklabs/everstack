@@ -105,7 +105,17 @@ func hostingFixtureWithTokens(t *testing.T, tokens *deviceauth.TokenManager, pol
 // nil set is the default gate-off gateway.
 func hostingFixtureWithUsage(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage projects.Instances) *hostingHTTP {
 	t.Helper()
+	return hostingFixtureOn(t, tokens, policy, usage, nil)
+}
+
+// hostingFixtureOn lets a test swap the migrated pool before anything uses
+// it, for example for a pool that records every statement.
+func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage projects.Instances, pool func(*sqlx.DB) *sqlx.DB) *hostingHTTP {
+	t.Helper()
 	db := migratedpg.New(t, "hosting_http")
+	if pool != nil {
+		db = pool(db)
+	}
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	t.Cleanup(guest.Close)
 	store := &projects.Store{Instances: projects.Instances{"one": {}, "two": {}}, DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}

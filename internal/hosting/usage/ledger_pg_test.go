@@ -127,3 +127,13 @@ func TestPGMembershipAndMeter(t *testing.T) {
 	_, err = l.read(reader(t, "two", "member"), "two", Query{ProjectID: p.ID}, at)
 	require.ErrorIs(t, err, projects.ErrNotFound)
 }
+
+// The ledger is the filter every writer consults before any statement.
+func TestLedgerObservesOnlyListedTenants(t *testing.T) {
+	l := New(&sqlx.DB{}, projects.Instances{"one": {}}, nil, nil)
+	require.True(t, l.ObservesTenant("one"))
+	require.False(t, l.ObservesTenant("two"))
+	require.False(t, (*Ledger)(nil).ObservesTenant("one"))
+	require.False(t, New(nil, projects.Instances{"one": {}}, nil, nil).ObservesTenant("one"))
+	var _ projects.TenantHook = l
+}

@@ -38,6 +38,20 @@ type MembershipHook interface {
 	ChangeTx(ctx context.Context, tx *sqlx.Tx, at time.Time, c MembershipChange) error
 }
 
+// TenantHook is optional for membership hooks and release observers. A
+// hook that records only some Hosting tenants is skipped for every other
+// tenant before any savepoint, timestamp or placement lookup runs.
+type TenantHook interface {
+	ObservesTenant(tenant string) bool
+}
+
+// Observes reports whether hook records the tenant. A hook without the
+// optional filter observes every Hosting tenant.
+func Observes(hook any, tenant string) bool {
+	h, ok := hook.(TenantHook)
+	return !ok || h.ObservesTenant(tenant)
+}
+
 // Each observer owns only its savepoint. Roll back partial writes even if the
 // callback returns a Go error without putting Postgres in the failed state.
 func membershipSavepoint(ctx context.Context, tx *sqlx.Tx, run func() error) bool {
@@ -56,15 +70,24 @@ func membershipSavepoint(ctx context.Context, tx *sqlx.Tx, run func() error) boo
 	return false
 }
 
+// observed reports whether any hook records the tenant. Without one the
+// writer runs exactly as it does with no hooks installed.
+func (s *Store) observed(tenant string) bool {
+	return s.EnabledFor(tenant) && slices.ContainsFunc(s.Membership, func(hook MembershipHook) bool { return Observes(hook, tenant) })
+}
+
 // MembershipTx reports the post-change members. Empty Machines closes the
 // binding. Project deletion is one project-wide event. An observer must
 // verify its own coverage because metering failures do not veto the writer.
 func (s *Store) MembershipTx(ctx context.Context, tx *sqlx.Tx, c MembershipChange) {
-	if !s.EnabledFor(c.Tenant) || len(s.Membership) == 0 {
+	if !s.observed(c.Tenant) {
 		return
 	}
 	var at time.Time
 	for _, hook := range s.Membership {
+		if !Observes(hook, c.Tenant) {
+			continue
+		}
 		membershipSavepoint(ctx, tx, func() error {
 			if at.IsZero() {
 				if err := tx.GetContext(ctx, &at, "SELECT transaction_timestamp()"); err != nil {
@@ -92,7 +115,7 @@ func (s *Store) AppMembershipTx(ctx context.Context, tx *sqlx.Tx, tenant, label 
 // Resolve only the current incarnation and committed active pool. A pending
 // candidate, a reused ID or an unplaced app cannot supply members.
 func (s *Store) placementMembershipTx(ctx context.Context, tx *sqlx.Tx, c MembershipChange, label string) {
-	if !s.EnabledFor(c.Tenant) || len(s.Membership) == 0 {
+	if !s.observed(c.Tenant) {
 		return
 	}
 	ok := membershipSavepoint(ctx, tx, func() error {

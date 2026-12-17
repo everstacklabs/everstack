@@ -1,12 +1,18 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
+	"github.com/jackc/pgx/v5"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -153,4 +159,75 @@ func mapKeys(m map[string]bool) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// statementLog records the SQL text of every statement a pool runs while on.
+type statementLog struct {
+	mu  sync.Mutex
+	on  bool
+	sql []string
+}
+
+func (l *statementLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.on {
+		l.sql = append(l.sql, strings.Join(strings.Fields(d.SQL), " "))
+	}
+	return ctx
+}
+
+func (*statementLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (l *statementLog) record(run func()) []string {
+	l.mu.Lock()
+	l.on, l.sql = true, nil
+	l.mu.Unlock()
+	run()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.on = false
+	return l.sql
+}
+
+// With usage on for one instance, every other Hosting instance must run the
+// exact statements master runs: no savepoint, timestamp or placement lookup
+// for the ledger. The control run proves the log sees the ledger's work.
+func TestHostingUsageAddsNoStatementsForUnlistedTenant(t *testing.T) {
+	traced := func(usage projects.Instances) (*hostingHTTP, *statementLog) {
+		log := &statementLog{}
+		h := hostingFixtureOn(t, nil, nil, usage, func(db *sqlx.DB) *sqlx.DB { return pgscratch.Reopen(t, db, log) })
+		if h.server.HostingPrices == nil {
+			h.server.HostingPrices = pricing.NewCache(h.store.DB)
+			require.NoError(t, h.server.HostingPrices.Reload(t.Context()))
+		}
+		// The worker shares the pool. Placement hooks run in the writer.
+		if h.stopUsage != nil {
+			require.NoError(t, h.stopUsage(t.Context()))
+		}
+		return h, log
+	}
+	lifecycle := func(h *hostingHTTP, tenant string) func() {
+		return func() {
+			p := h.create(t, tenant)
+			placed := h.place(t, tenant, p)
+			out, err := h.store.Remove(t.Context(), tenant, p.ID, p.ProductionID, placed.ComponentID, projects.Removal{Revision: placed.Revision})
+			require.NoError(t, err)
+			require.NoError(t, h.store.Delete(t.Context(), tenant, p.ID, projects.Removal{Revision: out.Revision}))
+		}
+	}
+	off, offLog := traced(nil)
+	on, onLog := traced(projects.Instances{"one": {}})
+	require.Len(t, on.store.Membership, 1)
+	master := offLog.record(lifecycle(off, "two"))
+	gated := onLog.record(lifecycle(on, "two"))
+	require.NotEmpty(t, master)
+	require.Equal(t, master, gated, "an unlisted tenant runs exactly master's statements")
+	for _, statement := range gated {
+		require.NotContains(t, statement, "evs_membership_hook")
+		require.NotContains(t, statement, "hosting_usage_")
+	}
+	listed := onLog.record(lifecycle(on, "one"))
+	require.Contains(t, listed, "SAVEPOINT evs_membership_hook")
+	require.Greater(t, len(listed), len(master))
 }

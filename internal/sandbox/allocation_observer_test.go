@@ -52,3 +52,27 @@ func TestAllocationObserverNilAndFaultIsolation(t *testing.T) {
 	SetAllocationObserver(m, nil)
 	require.Nil(t, m.allocationObserver.Load())
 }
+
+type tenantAllocationObserver struct {
+	tenant string
+	proofs []AllocationProof
+}
+
+func (o *tenantAllocationObserver) ObservesTenant(tenant string) bool { return tenant == o.tenant }
+func (o *tenantAllocationObserver) ObserveAllocation(p AllocationProof) {
+	o.proofs = append(o.proofs, p)
+}
+
+// A settlement for an instance the observer does not record derives no
+// resources and hands over no proof.
+func TestAllocationObserverSkipsUnobservedInstances(t *testing.T) {
+	o := &tenantAllocationObserver{tenant: "one"}
+	start := time.Date(2028, time.February, 1, 0, 0, 0, 0, time.UTC)
+	w := pinnedComputeWindow{observer: o, InstanceID: "two", TenantID: "legacy", Incarnation: "inc", Start: start, End: start.Add(time.Hour)}
+	w.observe("id", InstanceConfig{CPULimit: 1, MemoryMB: 512})
+	require.Empty(t, o.proofs)
+	w.InstanceID = "one"
+	w.observe("id", InstanceConfig{CPULimit: 1, MemoryMB: 512})
+	require.Len(t, o.proofs, 1)
+	require.Equal(t, "one", o.proofs[0].InstanceID)
+}

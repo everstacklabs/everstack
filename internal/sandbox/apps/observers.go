@@ -2,8 +2,10 @@ package apps
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/registry"
 	"github.com/google/uuid"
 )
@@ -32,8 +34,11 @@ func (j job) releaseEvent() ReleaseEvent {
 	return ReleaseEvent{Tenant: j.Tenant, Label: j.Label, ReleaseID: j.Key, Origin: j.ID, Action: ActionDeploy}
 }
 
+// observing is false unless an observer records the tenant, so every other
+// tenant keeps the plain build path and runs no placement lookup.
 func (s *Service) observing(tenant string) bool {
-	return len(s.Observers) != 0 && s.Projects.EnabledFor(tenant)
+	return len(s.Observers) != 0 && s.Projects.EnabledFor(tenant) &&
+		slices.ContainsFunc(s.Observers, func(o ReleaseObserver) bool { return projects.Observes(o, tenant) })
 }
 
 // Resolve missing attribution only after the writer commits. An unavailable
@@ -54,6 +59,9 @@ func (s *Service) observe(parent context.Context, event *ReleaseEvent, send func
 	for _, observer := range s.Observers {
 		if ctx.Err() != nil {
 			return
+		}
+		if !projects.Observes(observer, event.Tenant) {
+			continue
 		}
 		_ = registry.Observe(ctx, func(clean context.Context) error {
 			send(clean, observer)

@@ -68,7 +68,7 @@ func (s *Service) checkRelease(ctx context.Context, tx *sqlx.Tx, q *releaseSubmi
 			return ErrScaleOverridden
 		}
 	}
-	if len(s.ReleaseGuards.guards) == 0 && len(s.Observers) == 0 {
+	if len(s.ReleaseGuards.guards) == 0 && !s.observing(q.tenant) {
 		return nil
 	}
 	action := q.request.action

@@ -68,6 +68,12 @@ func (l *Ledger) enabled(tenant string) bool {
 	return l != nil && l.db != nil && l.instances.Contains(tenant)
 }
 
+// ObservesTenant lets the project writer, release controller and sandbox
+// manager skip every tenant outside the usage list before any SQL runs.
+func (l *Ledger) ObservesTenant(tenant string) bool {
+	return l.enabled(tenant)
+}
+
 // Counters are process totals. Never put customer or resource identifiers
 // in metric labels or in observer errors.
 func (l *Ledger) Counters() (failed, dropped uint64) {

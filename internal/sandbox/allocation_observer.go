@@ -43,6 +43,12 @@ type AllocationObserver interface {
 	ObserveAllocation(AllocationProof)
 }
 
+// An observer may also report which managed instances it records. Every
+// other settlement derives no resources and hands over no proof.
+type tenantAllocationFilter interface {
+	ObservesTenant(instanceID string) bool
+}
+
 // SetAllocationObserver installs an optional observer. A nil observer keeps
 // the original pin query and performs no extra work at settlement.
 func SetAllocationObserver(m *SandboxManager, observer AllocationObserver) {
@@ -61,6 +67,9 @@ func (m *SandboxManager) HasAllocationObserver() bool {
 func (w pinnedComputeWindow) observe(id string, cfg InstanceConfig) {
 	// A fault in optional telemetry cannot prevent the billing transaction.
 	defer func() { _ = recover() }()
+	if f, ok := w.observer.(tenantAllocationFilter); ok && !f.ObservesTenant(w.InstanceID) {
+		return
+	}
 	w.observer.ObserveAllocation(AllocationProof{
 		InstanceID: w.InstanceID, MeterTenantID: w.TenantID, SandboxID: id, Incarnation: w.Incarnation,
 		Start: w.Start, End: w.End, Resources: ObservedResources(cfg, w.Backend, w.Terms),
