@@ -12,6 +12,8 @@ type Destination = {
   href: string
   Icon: LucideIcon
   picker?: Picker
+  /** A project page outside the pickers, opened for the current project. */
+  page?: 'usage'
   count?: number
   disabled?: string
   instance?: boolean
@@ -59,7 +61,7 @@ export function hostingGroups(products: Product[], info?: HostingInfo) {
     ] },
     { name: 'Project', links: [
       { label: 'Integrations', href: '/settings/integrations', Icon: Plug },
-      soon('Usage', ChartNoAxesCombined),
+      info.usage ? { label: 'Usage', href: '', Icon: ChartNoAxesCombined, page: 'usage' } : soon('Usage', ChartNoAxesCombined),
       { label: 'Activity', href: '/settings/events', Icon: History },
       { label: 'Settings', href: '', Icon: Settings, action: info.settings, disabled: info.settings ? undefined : 'Read only' },
     ] },

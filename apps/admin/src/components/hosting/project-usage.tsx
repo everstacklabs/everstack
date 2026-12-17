@@ -113,7 +113,7 @@ function UsageContent({ environment, scope, caps, search, onChange }: Filters & 
   const model = useMemo(() => projectMap(environment), [environment])
   const hint = { slug: project.slug, id: project.id, scope: JSON.stringify(key) }
   const creation = usePublishProject({
-    ...projectInfo(environment, model, caps, hint.scope), crumb: 'Usage',
+    ...projectInfo(environment, model, caps, hint.scope), active: 'usage', crumb: 'Usage',
     start: () => setPalette((open) => !open),
     settings: caps.write || caps.remove ? () => void navigate({
       to: '/hosting/$project/production', params: { project: project.slug }, state: { hostingSettings: hint },

@@ -15,7 +15,7 @@ declare module '@tanstack/react-router' {
   }
 }
 
-export type HostingSection = 'overview' | 'deployments' | 'variables' | 'domains' | 'stores'
+export type HostingSection = 'overview' | 'deployments' | 'variables' | 'domains' | 'stores' | 'usage'
 export type HostingInfo = {
   name: string
   project?: ProjectHint
@@ -25,6 +25,8 @@ export type HostingInfo = {
   environmentSwitcher?: ReactNode
   start?: () => void
   settings?: () => void
+  /** The verified caller may open this project's usage page. */
+  usage?: boolean
   projects?: Array<{ id: string; name: string; slug: string }>
   databases: boolean
   stores: HostingChoice[]

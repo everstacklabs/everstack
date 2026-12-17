@@ -107,6 +107,7 @@ export function projectInfo(environment: Environment, { map, sandboxes }: Projec
       .map(({ id, name, domain, host }) => ({ id, name, domain: domain || host })),
     variables: caps.production ? apps : [],
     sites: false,
+    usage: caps.feature?.('usage') === true,
   }
 }
 
