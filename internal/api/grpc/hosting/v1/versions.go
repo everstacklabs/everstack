@@ -122,6 +122,9 @@ func (s *Server) RollbackSite(ctx context.Context, req *connect.Request[pb.Rollb
 		if !eligible(current) {
 			return versionConflict()
 		}
+		if err := s.checkPlacement(locked, current, "write"); err != nil {
+			return err
+		}
 		if err = s.markManifestWrite(locked, current.ID); err != nil {
 			return err
 		}
@@ -188,6 +191,9 @@ func (s *Server) DeleteSiteVersion(ctx context.Context, req *connect.Request[pb.
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("version is required"))
 	}
 	err = s.withModerationProjectionLock(ctx, site.Slug, func(locked context.Context) error {
+		if err := s.checkPlacement(locked, site, "delete"); err != nil {
+			return err
+		}
 		result, err := s.db.ExecContext(locked, `UPDATE site_versions v SET retire_requested_at=COALESCE(v.retire_requested_at,now())
   FROM sites s WHERE v.site_id=s.id AND s.id=$1 AND s.tenant_id=$2 AND v.version=$3 AND v.status='finalized'
   AND s.current_version<>v.version AND s.status='active' AND NOT s.kill_switch`, site.ID, *site.TenantID, req.Msg.Version)

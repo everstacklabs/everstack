@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/hosting"
 	"github.com/everstacklabs/everstack/internal/hosting/moderation"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/storage"
 	hostingpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1"
@@ -90,6 +91,8 @@ type Server struct {
 	sendCode CodeSender
 	// provisionOwner finds or creates the user+org for a verified email.
 	provisionOwner OwnerProvisioner
+	// placements is set only where Websites can be placed in projects.
+	placements *projects.Products
 }
 
 // KeyIssuer mints a permanent API key for an org and returns the raw key.
