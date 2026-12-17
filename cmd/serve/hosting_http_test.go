@@ -78,6 +78,8 @@ type hostingHTTP struct {
 	manager *sandbox.SandboxManager
 	// stopUsage is nil unless the fixture enabled the usage gate.
 	stopUsage func(context.Context) error
+	// stopScopes is nil unless the fixture enabled the scoped-read gate.
+	stopScopes func(context.Context) error
 }
 
 type hostingTransport struct{ sandbox.ReleaseTransport }
@@ -111,6 +113,13 @@ func hostingFixtureWithUsage(t *testing.T, tokens *deviceauth.TokenManager, poli
 // hostingFixtureOn lets a test swap the migrated pool before anything uses
 // it, for example for a pool that records every statement.
 func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage projects.Instances, pool func(*sqlx.DB) *sqlx.DB) *hostingHTTP {
+	t.Helper()
+	return hostingFixtureScoped(t, tokens, policy, usage, nil, pool)
+}
+
+// hostingFixtureScoped also wires the scoped-read gate as startAPI does. A
+// nil scopes set is the default gate-off gateway.
+func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage, scoped projects.Instances, pool func(*sqlx.DB) *sqlx.DB) *hostingHTTP {
 	t.Helper()
 	db := migratedpg.New(t, "hosting_http")
 	if pool != nil {
@@ -160,7 +169,9 @@ func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sql
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h).ServeHTTP(w, r) })
 		router.Handle(pattern, withRawInstancePermission(policy, pattern, permission, next, instances)).Methods(method)
 	}
-	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), hostingRouteInstances(store.Instances, store.Instances, usage), register)
+	sets := hostingRouteInstances(store.Instances, store.Instances, usage)
+	sets["scopes"] = scoped
+	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, register)
 	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
 	var stopUsage func(context.Context) error
 	if len(usage) > 0 {
@@ -172,11 +183,16 @@ func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sql
 	if stopUsage != nil {
 		t.Cleanup(func() { require.NoError(t, stopUsage(context.Background())) })
 	}
+	stopScopes, err := installHostingScopes(t.Context(), agents, svc, scoped)
+	require.NoError(t, err)
+	if stopScopes != nil {
+		t.Cleanup(func() { require.NoError(t, stopScopes(context.Background())) })
+	}
 	database := rawTenantVerified(agents.HandleAppServices)
 	registerDatabaseRoutes(func(pattern, method, permission string, h *http.Handler) {
 		register(pattern, method, permission, h, store.Instances)
 	}, &database)
-	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr, stopUsage: stopUsage}
+	return &hostingHTTP{Handler: router, store: store, apps: svc, server: agents, manager: mgr, stopUsage: stopUsage, stopScopes: stopScopes}
 }
 
 func (h *hostingHTTP) call(t *testing.T, ctx context.Context, method, path, body string, want int, headers ...string) string {

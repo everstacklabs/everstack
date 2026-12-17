@@ -44,8 +44,8 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-// "buckets" and "sites" start empty: startup fills them from their own
-// switches, so an instance not listed there sees exactly master.
+// "buckets", "sites" and "scopes" start empty: startup fills them from
+// their own switches, so an instance not listed there sees exactly master.
 func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
 		"projects": allowed,
@@ -53,6 +53,7 @@ func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]p
 		"usage":    usage,
 		"buckets":  nil,
 		"sites":    nil,
+		"scopes":   nil,
 	}
 }
 

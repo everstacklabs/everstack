@@ -193,6 +193,7 @@ var (
 	globalSandboxLogsShutdown    func(context.Context) error
 	globalSandboxProxyShutdown   func(context.Context) error
 	globalHostingUsageShutdown   func(context.Context) error
+	globalHostingScopesShutdown  func(context.Context) error
 )
 
 // cookieSessionAuthDB is the DB pool used by cookieSessionAuthMiddleware
@@ -550,6 +551,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	usageInstances, usageErr := hostingUsageInstancesFromEnv(projectInstances)
 	if usageErr != nil {
 		return nil, usageErr
+	}
+	scopesInstances, scopesErr := hostingScopesInstancesFromEnv(projectInstances)
+	if scopesErr != nil {
+		return nil, scopesErr
 	}
 	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
@@ -1284,6 +1289,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	hostingSets := hostingRouteInstances(projectInstances, pushInstances, usageInstances)
 	hostingSets["buckets"] = bucketRollout.Instances
 	hostingSets["sites"] = siteInstances
+	hostingSets["scopes"] = scopesInstances
 	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingSets, registerOptional)
 	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
 		registerOptional(pattern, method, permission, h, projectInstances)
@@ -2685,6 +2691,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					return nil, usageErr
 				}
 				globalHostingUsageShutdown = stopUsage
+				stopScopes, scopesErr := installHostingScopes(ctx, agentsServer, appService, scopesInstances)
+				if scopesErr != nil {
+					return nil, scopesErr
+				}
+				globalHostingScopesShutdown = stopScopes
 				if appService != nil {
 					go appService.Run(ctx)
 				}

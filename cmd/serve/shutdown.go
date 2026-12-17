@@ -171,6 +171,9 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 	if globalSandboxLogsShutdown != nil {
 		flushes = append(flushes, shutdownStep{name: "sandbox log history", budget: eventsDrainTimeout, run: globalSandboxLogsShutdown})
 	}
+	if globalHostingScopesShutdown != nil {
+		flushes = append(flushes, shutdownStep{name: "hosting scopes", budget: hostingScopesShutdownTimeout, run: globalHostingScopesShutdown})
+	}
 	// Usage proofs come from settlement and the sandbox writers, so the
 	// ledger drains only after they have stopped.
 	if globalHostingUsageShutdown != nil {

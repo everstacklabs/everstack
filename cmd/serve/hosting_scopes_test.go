@@ -1,0 +1,162 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/stretchr/testify/require"
+)
+
+const scopesRoot = hostingRoot + "/scopes/resolve"
+
+func TestHostingScopesInstancesFromEnv(t *testing.T) {
+	allowed := projects.Instances{"one": {}, "two": {}}
+	for _, tc := range []struct {
+		name, enabled, ids, canary string
+		standby                    bool
+		allowed                    projects.Instances
+		want                       []string
+		err                        string
+	}{
+		{name: "unset", ids: "one", allowed: allowed},
+		{name: "off", enabled: "false", ids: "one", allowed: allowed},
+		{name: "projects off", enabled: "true", ids: "one"},
+		{name: "listed", enabled: "true", ids: " one ,", allowed: allowed, want: []string{"one"}},
+		{name: "both", enabled: "true", ids: "two,one", allowed: allowed, want: []string{"one", "two"}},
+		{name: "empty", enabled: "true", allowed: allowed, err: "EVS_HOSTING_SCOPES_INSTANCES"},
+		{name: "wildcard", enabled: "true", ids: "*", allowed: allowed, err: "EVS_HOSTING_SCOPES_INSTANCES"},
+		{name: "outside projects", enabled: "true", ids: "one,three", allowed: allowed, err: "subset"},
+		{name: "canary listed", enabled: "true", ids: "one,two", canary: "two", allowed: allowed, want: []string{"two"}},
+		{name: "canary unlisted", enabled: "true", ids: "one", canary: "two", allowed: allowed},
+		{name: "standby", enabled: "true", ids: "one,two", standby: true, allowed: allowed},
+		{name: "standby never fails startup", enabled: "true", ids: "*", standby: true, allowed: allowed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("EVS_HOSTING_SCOPES_ENABLED", tc.enabled)
+			t.Setenv("EVS_HOSTING_SCOPES_INSTANCES", tc.ids)
+			t.Setenv("EVS_SANDBOX_APPS_CANARY_TENANT", tc.canary)
+			t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", map[bool]string{false: "true", true: ""}[tc.standby])
+			got, err := hostingScopesInstancesFromEnv(tc.allowed)
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				require.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.Empty(t, got)
+				return
+			}
+			require.Equal(t, tc.want, got.IDs())
+		})
+	}
+}
+
+// The default gateway, and every instance outside the scopes list on a
+// gateway with the gate on, must answer exactly as master does: the
+// router's 404 before any handler runs.
+func TestHostingScopesGateOffMatchesMaster(t *testing.T) {
+	stop, err := installHostingScopes(t.Context(), nil, nil, nil)
+	require.NoError(t, err)
+	require.Nil(t, stop)
+
+	off := hostingFixture(t)
+	require.Nil(t, off.stopScopes)
+	on := hostingFixtureScoped(t, nil, nil, nil, projects.Instances{"one": {}}, nil)
+	require.NotNil(t, on.stopScopes)
+	for _, h := range []*hostingHTTP{off, on} {
+		for _, tenant := range []string{"one", "two"} {
+			h.create(t, tenant)
+		}
+	}
+	paths := []string{scopesRoot + "?project=shop-one", scopesRoot + "?project=shop-two", scopesRoot, scopesRoot + "?bogus=1"}
+	for _, caller := range hostingCallers {
+		for _, tenant := range []string{"one", "two", "unlisted"} {
+			t.Run(caller.name+"/"+tenant, func(t *testing.T) {
+				ctx := caller.context(t.Context(), tenant)
+				for _, path := range paths {
+					got := off.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound)
+					require.Equal(t, "404 page not found\n", got)
+					if tenant != "one" {
+						require.Equal(t, got, on.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound))
+					}
+				}
+			})
+		}
+	}
+	// Stopping twice is safe, as shutdown and test cleanup may both run it.
+	require.NoError(t, on.stopScopes(t.Context()))
+	require.NoError(t, on.stopScopes(t.Context()))
+}
+
+// With the gate on, the route runs through the real raw permission wrapper
+// and verified-tenant authentication.
+func TestHostingScopesResolveRoute(t *testing.T) {
+	h := hostingFixtureScoped(t, nil, nil, nil, projects.Instances{"one": {}}, nil)
+	p := h.create(t, "one")
+	placed := h.place(t, "one", p)
+	foreign := h.create(t, "two")
+	gone, err := h.store.Create(t.Context(), "one", "user", "gone", "Gone")
+	require.NoError(t, err)
+	require.NoError(t, h.store.Delete(t.Context(), "one", gone.ID, projects.Removal{Revision: gone.Revision}))
+	owner := hostingCallers[0].context(t.Context(), "one")
+
+	var env string
+	require.NoError(t, h.store.DB.GetContext(t.Context(), &env, `SELECT slug FROM hosting_environments WHERE tenant_id='one' AND id=$1`, p.ProductionID))
+
+	body := h.call(t, owner, http.MethodGet, scopesRoot+"?project=shop-one", "", http.StatusOK)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &out))
+	require.Equal(t, "/deployments/projects/shop-one", out["path"])
+	require.Equal(t, map[string]any{"level": "project", "project_id": p.ID}, out["scope"])
+	require.NotContains(t, body, "members")
+
+	q := url.Values{"project": {p.ID}, "env": {env}, "kind": {placed.Kind}, "id": {placed.ComponentID}}
+	body = h.call(t, owner, http.MethodGet, scopesRoot+"?"+q.Encode(), "", http.StatusOK)
+	require.NoError(t, json.Unmarshal([]byte(body), &out))
+	require.Equal(t, "/deployments/projects/shop-one/"+env+"/services/web", out["path"])
+
+	// Foreign, missing, deleted and malformed-but-valid ids share one answer.
+	missing := h.call(t, owner, http.MethodGet, scopesRoot+"?project=nope", "", http.StatusNotFound)
+	for _, query := range []url.Values{
+		{"project": {foreign.ID}},
+		{"project": {"shop-two"}},
+		{"project": {gone.ID}},
+		{"project": {"gone"}},
+		{"project": {p.ID}, "env": {"nope"}},
+		{"project": {p.ID}, "env": {env}, "kind": {placed.Kind}, "id": {"nope"}},
+		{"project": {p.ID}, "env": {env}, "kind": {"bucket"}, "id": {placed.ComponentID}},
+		{"project": {p.ID}, "env": {env}, "kind": {placed.Kind}},
+		{"env": {env}},
+	} {
+		require.Equal(t, missing, h.call(t, owner, http.MethodGet, scopesRoot+"?"+query.Encode(), "", http.StatusNotFound), query.Encode())
+	}
+
+	for _, query := range []string{"?project=a&project=b", "?project=a&extra=1", "?project=", "?project=%zz", "?project=a%00b"} {
+		h.call(t, owner, http.MethodGet, scopesRoot+query, "", http.StatusBadRequest)
+	}
+
+	// Only a person on the dashboard reads scopes: an API key, an agent hop
+	// and an agent sandbox are refused before any lookup.
+	for name, ctx := range map[string]context.Context{
+		"key":           hostingCallers[4].context(t.Context(), "one"),
+		"agent hop":     contextkeys.WithAgentHop(owner, 1),
+		"agent sandbox": sandbox.WithAgentSandbox(owner),
+	} {
+		got := h.call(t, ctx, http.MethodGet, scopesRoot+"?project=shop-one", "", http.StatusForbidden)
+		require.NotContains(t, got, p.ID, name)
+	}
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(owner, method, scopesRoot+"?project=shop-one", nil))
+		require.Equal(t, http.StatusMethodNotAllowed, w.Code, method)
+		require.NotContains(t, w.Body.String(), p.ID)
+	}
+}
