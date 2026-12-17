@@ -26,6 +26,7 @@ type Store struct {
 	LiveControlPort func(tenant, id string, port int) (bool, error)
 	PushEnabled     func(tenant string) bool
 	Guards          Guards
+	Products        *Products
 	Membership      []MembershipHook
 }
 
