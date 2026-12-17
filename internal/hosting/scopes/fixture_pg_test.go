@@ -76,23 +76,25 @@ func (f *fixture) component(tenant, project, id, kind, slug string) {
 	f.exec(`INSERT INTO hosting_components(id,tenant_id,project_id,kind,slug,name) VALUES($1,$2,$3,$4,$5,$5)`, id, tenant, project, kind, slug)
 }
 
-// place mirrors placements.go: a plain INSERT with a fresh placement id.
+// place mirrors placements.go:181 (PlaceTx): a plain INSERT that leaves the
+// placement id to the column default and reads it back.
 func (f *fixture) place(tenant, project, env, component, kind, sandbox string) string {
 	f.t.Helper()
-	id := uuid.NewString()
-	f.exec(`INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,placement_id)
- VALUES($1,$2,$3,$4,$5,$6::text,(SELECT workspace_incarnation FROM sandbox_instances WHERE id=$6::text),$7)`,
-		tenant, project, env, component, kind, sandbox, id)
+	var id string
+	require.NoError(f.t, f.db.Get(&id, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
+ VALUES($1,$2,$3,$4,$5,$6::text,(SELECT workspace_incarnation FROM sandbox_instances WHERE id=$6::text),NULL)
+ RETURNING placement_id::text`, tenant, project, env, component, kind, sandbox))
 	return id
 }
 
+// placeService is the same PlaceTx insert for a service placement.
 func (f *fixture) placeService(tenant, project, env, component, kind, service string) string {
 	f.t.Helper()
 	f.exec(`INSERT INTO sandbox_app_services(id,tenant_id,kind,name,credential) VALUES($1,$2,$3,$1,'sealed')
  ON CONFLICT DO NOTHING`, service, tenant, kind)
-	id := uuid.NewString()
-	f.exec(`INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,service_id,placement_id)
- VALUES($1,$2,$3,$4,$5,$6,$7)`, tenant, project, env, component, kind, service, id)
+	var id string
+	require.NoError(f.t, f.db.Get(&id, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
+ VALUES($1,$2,$3,$4,$5,NULL,NULL,$6) RETURNING placement_id::text`, tenant, project, env, component, kind, service))
 	return id
 }
 
@@ -145,7 +147,7 @@ func (f *fixture) unpublish(sandbox, tenant string) {
  DELETE FROM sandbox_app_targets WHERE release_id IN (SELECT id FROM retired)`, sandbox, tenant)
 }
 
-// marker mirrors variables.go:349-353.
+// marker mirrors variables.go:351-352.
 func (f *fixture) marker(sandbox, tenant string) {
 	f.exec(`INSERT INTO sandbox_app_private_machines(sandbox_id,incarnation,tenant_id)
  VALUES($1::text,(SELECT workspace_incarnation FROM sandbox_instances WHERE id=$1::text),$2) ON CONFLICT DO NOTHING`, sandbox, tenant)

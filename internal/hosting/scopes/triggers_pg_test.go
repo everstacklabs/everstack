@@ -23,12 +23,17 @@ func TestWritePathsMatchPlacementHistory(t *testing.T) {
 	f.consistent(tenantA)
 	require.Equal(t, []interval{{web, true, false, false, "aprod", "web-1", "inc-1"}}, f.intervals(web))
 
-	// move: delete and insert in one transaction, as placements.go does
+	// move: there is no move writer. Store.Remove deletes the component
+	// (placements.go:253), which cascades to its placement, then Store.Place
+	// claims a new component and inserts a placement with a new id
+	// (placements.go:118,181). Run both in one transaction, the stricter case
+	// of the two separate requests.
 	tx := f.db.MustBegin()
-	tx.MustExec(`DELETE FROM hosting_placements WHERE tenant_id=$1 AND placement_id=$2`, tenantA, web)
-	moved := uuid.NewString()
-	tx.MustExec(`INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,placement_id)
- VALUES($1,'ap','astage','aweb','app','web-1','inc-1',$2)`, tenantA, moved)
+	tx.MustExec(`DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id='ap' AND id='aweb'`, tenantA)
+	tx.MustExec(`INSERT INTO hosting_components(tenant_id,project_id,id,kind,slug,name) VALUES($1,'ap','aweb2','app','web','web')`, tenantA)
+	var moved string
+	require.NoError(t, tx.Get(&moved, `INSERT INTO hosting_placements(tenant_id,project_id,environment_id,component_id,kind,sandbox_id,incarnation,service_id)
+ VALUES($1,'ap','astage','aweb2','app','web-1','inc-1',NULL) RETURNING placement_id::text`, tenantA))
 	require.NoError(t, tx.Commit())
 	f.consistent(tenantA)
 	require.Equal(t, []interval{{web, false, false, false, "aprod", "web-1", "inc-1"}}, f.intervals(web))
@@ -44,8 +49,8 @@ func TestWritePathsMatchPlacementHistory(t *testing.T) {
 	require.Equal(t, "aprod", got[1].Environment)
 	require.True(t, got[1].Open)
 
-	// remove
-	f.exec(`DELETE FROM hosting_placements WHERE placement_id=$1`, db)
+	// remove: Store.Remove deletes the component and the FK cascades
+	f.exec(`DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id='ap' AND id='adb'`, tenantA)
 	f.consistent(tenantA)
 	require.False(t, f.intervals(db)[0].Open)
 	require.False(t, f.intervals(db)[0].Uncertain)
@@ -126,7 +131,8 @@ func TestMachineAndCascadeWritePaths(t *testing.T) {
 		require.False(t, got[0].Uncertain, p)
 	}
 
-	// The writer then re-points the placement at the new incarnation.
+	// No Go writer updates a placement in place today; this covers the
+	// trigger's UPDATE path for a re-pointed incarnation.
 	f.exec(`UPDATE hosting_placements SET incarnation='inc-2' WHERE placement_id=$1`, inc)
 	f.consistent(tenantA)
 	require.True(t, f.intervals(inc)[1].Open)
@@ -154,7 +160,9 @@ func TestProductWritePaths(t *testing.T) {
 	f.exec(`DELETE FROM hosting_product_placements WHERE tenant_id=$1 AND project_id='ap' AND environment_id='aprod'
  AND component_id='fc' AND placement_id=$2 AND kind='function'`, tenantA, pf)
 	// bucket remove (buckets/remove.go:94)
-	f.exec(`DELETE FROM hosting_product_placements WHERE tenant_id=$1 AND placement_id=$2 AND kind='bucket'`, tenantA, pb)
+	f.exec(`DELETE FROM hosting_product_placements
+ WHERE tenant_id=$1 AND project_id='ap' AND environment_id='aprod' AND kind='bucket' AND resource_id=$2
+ AND component_id='bc' AND placement_id=$3`, tenantA, bucket, pb)
 	f.consistent(tenantA)
 	require.False(t, f.intervals(pf)[0].Open)
 	require.False(t, f.intervals(pb)[0].Open)
@@ -213,7 +221,7 @@ func TestFailingTriggerLetsWriteCommit(t *testing.T) {
 	p := f.place(tenantA, "ap", "aprod", "aweb", "app", "m")
 	// Make every close fail: a closed row is rejected.
 	f.exec(`ALTER TABLE hosting_placement_intervals ADD CONSTRAINT test_no_close CHECK (valid_until IS NULL) NOT VALID`)
-	f.exec(`DELETE FROM hosting_placements WHERE placement_id=$1`, p)
+	f.exec(`DELETE FROM hosting_components WHERE tenant_id=$1 AND project_id='ap' AND id='aweb'`, tenantA)
 	var n int
 	require.NoError(t, f.db.Get(&n, `SELECT count(*) FROM hosting_placements WHERE placement_id=$1`, p))
 	require.Zero(t, n, "the write committed")
@@ -232,7 +240,8 @@ func TestFailingTriggerLetsWriteCommit(t *testing.T) {
 
 	// Make every open fail: a failed insert leaves the placement unrecorded.
 	f.exec(`ALTER TABLE hosting_placement_intervals ADD CONSTRAINT test_no_open CHECK (valid_until IS NOT NULL) NOT VALID`)
-	p2 := f.place(tenantA, "ap", "astage", "aweb", "app", "m")
+	f.component(tenantA, "ap", "aweb2", "app", "web")
+	p2 := f.place(tenantA, "ap", "astage", "aweb2", "app", "m")
 	require.Empty(t, f.intervals(p2))
 	f.exec(`ALTER TABLE hosting_placement_intervals DROP CONSTRAINT test_no_open`)
 
@@ -242,6 +251,9 @@ func TestFailingTriggerLetsWriteCommit(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, pass.Won)
 	require.Equal(t, 2, pass.Repairs)
+	t.Logf("causes %v", pass.Causes)
+	require.Equal(t, map[string]int{CauseOpenMissed: 1, CauseCloseMissed: 1}, pass.Causes)
+	require.Equal(t, 2, pass.Drift())
 	f.consistent(tenantA)
 	require.True(t, f.intervals(p)[0].Uncertain)
 	require.True(t, f.intervals(p2)[0].Uncertain)
@@ -309,7 +321,7 @@ func TestRollbackKeepsMarkerTrigger(t *testing.T) {
 		Enabled string `db:"tgenabled"`
 	}
 	require.NoError(t, f.db.Select(&states, `SELECT tgname,tgenabled::text FROM pg_trigger WHERE tgname LIKE 'hosting_intervals_%' ORDER BY 1`))
-	require.Len(t, states, 5)
+	require.Len(t, states, 6)
 	for _, s := range states {
 		if s.Name == "hosting_intervals_marker" {
 			require.Equal(t, "O", s.Enabled, s.Name)
@@ -362,6 +374,8 @@ func TestOwnerChangeBackNeedsReconciler(t *testing.T) {
 	pass, err := f.service(tenantA).Reconcile(t.Context(), tenantA)
 	require.NoError(t, err)
 	require.Equal(t, 1, pass.Repairs)
+	require.Equal(t, map[string]int{CauseReopen: 1}, pass.Causes)
+	require.Zero(t, pass.Drift(), "a return of ownership is normal operation, not drift")
 	got := f.intervals(p)
 	require.Len(t, got, 2)
 	require.False(t, got[0].Uncertain)

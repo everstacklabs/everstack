@@ -154,6 +154,46 @@ func TestRollup(t *testing.T) {
 	require.Zero(t, other)
 }
 
+// Code review F1: removing a resource and placing it again cascades the old
+// placement's minutes away. A recount of the same bucket must not shrink
+// what an earlier pass stored.
+func TestRollupKeepsCountsAcrossRemoveAndPlace(t *testing.T) {
+	f := newFixture(t, "rollup_replace")
+	f.stack(tenantA, "a")
+	f.machine("web-1", tenantA)
+	p := f.place(tenantA, "ap", "aprod", "aweb", "app", "web-1")
+	var now time.Time
+	require.NoError(t, f.db.Get(&now, `SELECT now()`))
+	bucket := floorBucket(now).Add(-30 * time.Minute)
+	f.requests(tenantA, p, bucket.Add(time.Minute), 100, 4)
+	svc := f.service(tenantA)
+	require.NoError(t, svc.Rollup(t.Context(), tenantA))
+	value := func(metric string) float64 {
+		var v float64
+		require.NoError(t, f.db.Get(&v, `SELECT value FROM hosting_resource_series
+ WHERE tenant_id=$1 AND kind='app' AND resource_id='web-1' AND metric=$2 AND bucket=$3`, tenantA, metric, bucket))
+		return v
+	}
+	require.Equal(t, 100.0, value("requests"))
+
+	// RemoveTx deletes the component; the placement and its minutes cascade.
+	f.exec(`DELETE FROM hosting_components WHERE tenant_id=$1 AND id='aweb'`, tenantA)
+	f.component(tenantA, "ap", "aweb", "app", "web")
+	p2 := f.place(tenantA, "ap", "aprod", "aweb", "app", "web-1")
+	require.NotEqual(t, p, p2)
+	f.requests(tenantA, p2, bucket.Add(2*time.Minute), 20, 1)
+	f.watermark(tenantA, "request_minutes", bucket.Add(-15*time.Minute))
+	require.NoError(t, svc.Rollup(t.Context(), tenantA))
+	require.Equal(t, 100.0, value("requests"), "a recount never shrinks a stored bucket")
+	require.Equal(t, 4.0, value("failed_requests"))
+
+	// Counts above the stored value still land.
+	f.requests(tenantA, p2, bucket.Add(3*time.Minute), 200, 0)
+	f.watermark(tenantA, "request_minutes", bucket.Add(-15*time.Minute))
+	require.NoError(t, svc.Rollup(t.Context(), tenantA))
+	require.Equal(t, 220.0, value("requests"))
+}
+
 func TestRollupRange(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 7, 30, 0, time.UTC)
 	from, to, next := rollupRange(time.Date(2026, 12, 18, 9, 45, 0, 0, time.UTC), now)

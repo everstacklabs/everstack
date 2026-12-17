@@ -36,6 +36,12 @@ var seriesSources = []seriesSource{
 	{
 		// hosting_request_minutes is per placement and cascades with it.
 		// Write it under the placement's resource, so a move keeps history.
+		// A recount only grows a bucket: removing and placing a resource
+		// again deletes the old placement's minutes, and a recount of the
+		// same bucket must not drop what an earlier pass counted. Requests
+		// that arrive after that pass on the new placement are then counted
+		// only where they exceed the stored value, an undercount, never a
+		// loss. Buckets leave only through expiry.
 		name: "request_minutes",
 		sql: `INSERT INTO hosting_resource_series (tenant_id,kind,resource_id,metric,bucket,value)
  SELECT $1,x.kind,x.resource_id,m.metric,x.bucket,m.value FROM (
@@ -47,7 +53,7 @@ var seriesSources = []seriesSource{
   WHERE r.tenant_id=$1 AND r.minute>=$2 AND r.minute<$3
   GROUP BY 1,2,3
  ) x CROSS JOIN LATERAL (VALUES ('requests',x.requests),('failed_requests',x.failed)) m(metric,value)
- ON CONFLICT (tenant_id,kind,resource_id,metric,bucket) DO UPDATE SET value=EXCLUDED.value`,
+ ON CONFLICT (tenant_id,kind,resource_id,metric,bucket) DO UPDATE SET value=GREATEST(hosting_resource_series.value,EXCLUDED.value)`,
 	},
 	{
 		// function_executions.tenant_id is the instance id as a uuid. A call

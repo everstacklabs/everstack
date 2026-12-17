@@ -7,13 +7,17 @@ package scopes
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -28,6 +32,7 @@ const (
 	productsPage  = 500
 	retentionDays = 90
 	sweepLimit    = 1000
+	sweepEvery    = time.Hour
 )
 
 // electionSQL elects one reconciler per tenant across gateways.
@@ -65,12 +70,13 @@ func (s *Service) EnabledFor(tenant string) bool {
 }
 
 // Stats are process totals, free of customer and resource identifiers.
-// BindingDifference is the sum over listed instances of the last measured
+// BindingDifference is the sum over measured instances of the last measured
 // difference between open Production machine intervals and open usage
 // bindings. It is a metric only; nothing repairs the ledger from it.
 type Stats struct {
 	Repairs, Skips, Failures, Swept uint64
 	BindingDifference               int64
+	BindingMeasured                 int
 }
 
 func (s *Service) Stats() Stats {
@@ -78,35 +84,112 @@ func (s *Service) Stats() Stats {
 	s.mu.Lock()
 	for _, d := range s.diffs {
 		st.BindingDifference += d
+		st.BindingMeasured++
 	}
 	s.mu.Unlock()
 	return st
 }
 
-// Run reconciles, rolls up and sweeps every listed instance every five
-// minutes until ctx ends. An empty set returns at once.
+// passReport is one tenant-free summary of a pass over every listed instance.
+type passReport struct {
+	tenants, won, skips, failures int
+	causes                        map[string]int
+	classes                       map[string]struct{}
+	swept                         int64
+}
+
+func (r *passReport) fail(err error) {
+	r.failures++
+	r.classes[errorClass(err)] = struct{}{}
+}
+
+// errorClass names an error without its text, which can carry identifiers.
+func errorClass(err error) string {
+	var pg *pgconn.PgError
+	switch {
+	case errors.As(err, &pg):
+		return "sqlstate_" + pg.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "other"
+	}
+}
+
+// log writes one INFO line per pass: repairs by cause, normal causes
+// separate from drift, skips, failures by class and the binding difference.
+// No tenant ids, no resource ids, no error text.
+func (r *passReport) log(st Stats) {
+	drift, normal := 0, 0
+	args := []any{"instances", r.tenants, "won", r.won}
+	for _, cause := range Causes {
+		n := r.causes[cause]
+		if NormalCause(cause) {
+			normal += n
+		} else {
+			drift += n
+		}
+		args = append(args, "repairs_"+cause, n)
+	}
+	classes := make([]string, 0, len(r.classes))
+	for c := range r.classes {
+		classes = append(classes, c)
+	}
+	slices.Sort(classes)
+	args = append(args, "repairs_drift", drift, "repairs_normal", normal, "skips", r.skips,
+		"failures", r.failures, "failure_classes", strings.Join(classes, ","),
+		"binding_difference", st.BindingDifference, "binding_measured", st.BindingMeasured, "swept", r.swept)
+	slog.Info("hosting scopes: reconciler pass", args...)
+}
+
+// Run reconciles and rolls up every listed instance every five minutes, and
+// sweeps expired history hourly, until ctx ends. With an empty set it only
+// sweeps: the triggers write history on every install.
 func (s *Service) Run(ctx context.Context) {
-	if s == nil || s.db == nil || len(s.instances) == 0 {
+	if s == nil || s.db == nil {
 		return
 	}
 	tenants := s.instances.IDs()
+	var lastSweep time.Time
 	pass := func() {
+		r := passReport{tenants: len(tenants), causes: map[string]int{}, classes: map[string]struct{}{}}
 		for _, tenant := range tenants {
 			if ctx.Err() != nil {
 				return
 			}
-			before := s.repairs.Load()
-			if _, err := s.Reconcile(ctx, tenant); err != nil && ctx.Err() == nil {
-				s.failures.Add(1)
-				slog.Warn("hosting scopes: reconcile pass failed and will retry")
+			p, err := s.Reconcile(ctx, tenant)
+			if p.Won {
+				r.won++
 			}
-			if n := s.repairs.Load() - before; n > 0 {
-				slog.Warn("hosting scopes: reconciler repaired placement history", "repairs", n)
+			r.skips += p.Skipped
+			for cause, n := range p.Causes {
+				r.causes[cause] += n
+			}
+			s.repairs.Add(uint64(p.Repairs))
+			s.skips.Add(uint64(p.Skipped))
+			if err != nil && ctx.Err() == nil {
+				s.failures.Add(1)
+				r.fail(err)
 			}
 			if err := s.Rollup(ctx, tenant); err != nil && ctx.Err() == nil {
 				s.failures.Add(1)
-				slog.Warn("hosting scopes: series rollup failed and will retry")
+				r.fail(err)
 			}
+		}
+		if time.Since(lastSweep) >= sweepEvery && ctx.Err() == nil {
+			n, err := s.sweepIntervals(ctx)
+			r.swept = n
+			if err != nil && ctx.Err() == nil {
+				s.failures.Add(1)
+				r.fail(err)
+			} else {
+				lastSweep = time.Now()
+			}
+		}
+		if len(tenants) > 0 && ctx.Err() == nil {
+			r.log(s.Stats())
 		}
 	}
 	ticker := time.NewTicker(cadence)

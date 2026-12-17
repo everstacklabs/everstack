@@ -14,9 +14,62 @@ import (
 
 // Pass reports one reconciler pass for one tenant. Won is false when another
 // gateway holds the tenant election; nothing is read or written then.
+// Repairs is the total over Causes.
 type Pass struct {
 	Won              bool
 	Repairs, Skipped int
+	Causes           map[string]int
+}
+
+// Repair causes. Reopen and close_unverified happen in normal operation;
+// every other cause means a trigger missed a write (drift), which is what
+// the Phase 1 gate of zero repairs is about.
+const (
+	// The machine is live again for the tenant after an observed close, as
+	// when ownership moves away and back (the machine trigger only closes).
+	CauseReopen = "reopen"
+	// An interval uncertain from its open and never verified live: its
+	// trigger opened it on a machine that was not live, or a repair open
+	// raced a delete. A missed close of any other interval is drift.
+	CauseCloseUnverified = "close_unverified"
+	// A live row with no interval, open or closed: a trigger open was lost.
+	CauseOpenMissed = "open_missed"
+	// An interval verified live earlier whose close was lost.
+	CauseCloseMissed = "close_missed"
+	// A private marker whose restriction was lost.
+	CauseRestrict = "restrict"
+	// Another tenant's open target on a machine now live for this tenant.
+	CauseClipForeign = "clip_foreign"
+)
+
+// Causes lists every cause, normal ones first.
+var Causes = []string{CauseReopen, CauseCloseUnverified, CauseOpenMissed, CauseCloseMissed, CauseRestrict, CauseClipForeign}
+
+// NormalCause reports whether a repair of this cause is expected without
+// any trigger failure.
+func NormalCause(cause string) bool {
+	return cause == CauseReopen || cause == CauseCloseUnverified
+}
+
+// Drift is the number of repairs that mean a trigger missed a write.
+func (p Pass) Drift() int {
+	n := 0
+	for cause, c := range p.Causes {
+		if !NormalCause(cause) {
+			n += c
+		}
+	}
+	return n
+}
+
+func (p *Pass) add(causes map[string]int) {
+	if p.Causes == nil {
+		p.Causes = make(map[string]int)
+	}
+	for cause, n := range causes {
+		p.Causes[cause] += n
+		p.Repairs += n
+	}
 }
 
 // The reconciler repairs what a swallowed trigger error or a missed write
@@ -32,11 +85,11 @@ type Pass struct {
 // is skipped until the next pass, so the reconciler never holds two machine
 // locks and cannot form a cycle with a deploy that inserts markers.
 
-// repair is one statement of a repair transaction. Only statements that
-// close, open or restrict count as repairs; advancing verified_through does not.
+// repair is one statement of a repair transaction. Only statements with a
+// cause count as repairs; advancing verified_through does not.
 type repair struct {
-	sql    string
-	counts bool
+	sql   string
+	cause string
 }
 
 // placementRepairs builds the statements for one page of placement
@@ -46,20 +99,52 @@ func placementRepairs(onI, onL string) []repair {
 	return []repair{
 		{sql: `UPDATE hosting_placement_intervals i SET verified_through=GREATEST(i.verified_through,now())
  WHERE i.tenant_id=$1 AND ` + onI + ` AND i.valid_until IS NULL AND EXISTS (` + live + `)`},
-		{counts: true, sql: `UPDATE hosting_placement_intervals i SET valid_until=i.verified_through,uncertain=true
+		{cause: CauseCloseUnverified, sql: `UPDATE hosting_placement_intervals i SET valid_until=i.verified_through,uncertain=true
+ WHERE i.tenant_id=$1 AND ` + onI + ` AND i.valid_until IS NULL AND i.uncertain AND i.verified_through=i.valid_from AND NOT EXISTS (` + live + `)`},
+		{cause: CauseCloseMissed, sql: `UPDATE hosting_placement_intervals i SET valid_until=i.verified_through,uncertain=true
  WHERE i.tenant_id=$1 AND ` + onI + ` AND i.valid_until IS NULL AND NOT EXISTS (` + live + `)`},
-		{counts: true, sql: `INSERT INTO hosting_placement_intervals (tenant_id,placement_id,project_id,environment_id,
+		{cause: CauseReopen, sql: placementOpen(onL, true)},
+		{cause: CauseOpenMissed, sql: placementOpen(onL, false)},
+		{cause: CauseRestrict, sql: `UPDATE hosting_placement_intervals i SET restricted=true
+ WHERE i.tenant_id=$1 AND ` + onI + ` AND i.sandbox_id IS NOT NULL AND NOT i.restricted
+ AND EXISTS (SELECT 1 FROM sandbox_app_private_machines m WHERE m.sandbox_id=i.sandbox_id AND m.incarnation=i.incarnation)`},
+	}
+}
+
+// placementOpen opens an uncertain interval from now for every live row
+// with no open interval. seen selects rows that had an interval before.
+func placementOpen(onL string, seen bool) string {
+	had := `NOT EXISTS`
+	if seen {
+		had = `EXISTS`
+	}
+	return `INSERT INTO hosting_placement_intervals (tenant_id,placement_id,project_id,environment_id,
  component_id,kind,resource_id,sandbox_id,incarnation,machine_tenant,restricted,valid_from,verified_through,uncertain)
  SELECT l.tenant_id,l.placement_id,l.project_id,l.environment_id,l.component_id,l.kind,l.resource_id,
  l.sandbox_id,l.incarnation,l.machine_tenant,
  l.sandbox_id IS NOT NULL AND hosting_interval_restricted(l.sandbox_id,l.incarnation),now(),now(),true
  FROM (` + livePlacements + `) l WHERE l.tenant_id=$1 AND ` + onL + `
  AND NOT EXISTS (SELECT 1 FROM hosting_placement_intervals i WHERE i.tenant_id=$1 AND i.valid_until IS NULL AND ` + placementIdentity + `)
- ON CONFLICT (tenant_id,placement_id) WHERE valid_until IS NULL DO NOTHING`},
-		{counts: true, sql: `UPDATE hosting_placement_intervals i SET restricted=true
- WHERE i.tenant_id=$1 AND ` + onI + ` AND i.sandbox_id IS NOT NULL AND NOT i.restricted
- AND EXISTS (SELECT 1 FROM sandbox_app_private_machines m WHERE m.sandbox_id=i.sandbox_id AND m.incarnation=i.incarnation)`},
+ AND ` + had + ` (SELECT 1 FROM hosting_placement_intervals i WHERE i.tenant_id=$1 AND i.placement_id=l.placement_id
+  AND i.valid_until IS NOT NULL)
+ ON CONFLICT (tenant_id,placement_id) WHERE valid_until IS NULL DO NOTHING`
+}
+
+// targetOpen is placementOpen for the target intervals of machine $2.
+func targetOpen(seen bool) string {
+	had := `NOT EXISTS`
+	if seen {
+		had = `EXISTS`
 	}
+	return `INSERT INTO hosting_app_target_intervals (tenant_id,origin_sandbox_id,origin_incarnation,
+ release_id,position,sandbox_id,incarnation,machine_tenant,restricted,valid_from,verified_through,uncertain)
+ SELECT l.tenant_id,l.origin_sandbox_id,l.origin_incarnation,l.release_id,l.position,l.sandbox_id,l.incarnation,
+ l.machine_tenant,hosting_interval_restricted(l.sandbox_id,l.incarnation),now(),now(),true
+ FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND l.sandbox_id=$2
+ AND NOT EXISTS (SELECT 1 FROM hosting_app_target_intervals i WHERE i.tenant_id=$1 AND i.valid_until IS NULL AND ` + targetIdentity + `)
+ AND ` + had + ` (SELECT 1 FROM hosting_app_target_intervals i WHERE i.tenant_id=$1 AND i.sandbox_id=l.sandbox_id
+  AND i.release_id=l.release_id AND i.incarnation=l.incarnation AND i.valid_until IS NOT NULL)
+ ON CONFLICT (sandbox_id) WHERE valid_until IS NULL DO NOTHING`
 }
 
 // targetRepairs builds the statements for the target intervals of machine $2.
@@ -68,22 +153,19 @@ func targetRepairs() []repair {
 	return []repair{
 		{sql: `UPDATE hosting_app_target_intervals i SET verified_through=GREATEST(i.verified_through,now())
  WHERE i.tenant_id=$1 AND i.sandbox_id=$2 AND i.valid_until IS NULL AND EXISTS (` + live + `)`},
-		{counts: true, sql: `UPDATE hosting_app_target_intervals i SET valid_until=i.verified_through,uncertain=true
+		{cause: CauseCloseUnverified, sql: `UPDATE hosting_app_target_intervals i SET valid_until=i.verified_through,uncertain=true
+ WHERE i.tenant_id=$1 AND i.sandbox_id=$2 AND i.valid_until IS NULL AND i.uncertain AND i.verified_through=i.valid_from AND NOT EXISTS (` + live + `)`},
+		{cause: CauseCloseMissed, sql: `UPDATE hosting_app_target_intervals i SET valid_until=i.verified_through,uncertain=true
  WHERE i.tenant_id=$1 AND i.sandbox_id=$2 AND i.valid_until IS NULL AND NOT EXISTS (` + live + `)`},
 		// A stale pool of a former owner: the machine is live for $1 now, so
 		// no other tenant can still be serving from it. This only clips, as
 		// the target trigger does when it opens over a stale row.
-		{counts: true, sql: `UPDATE hosting_app_target_intervals i SET valid_until=i.verified_through,uncertain=true
+		{cause: CauseClipForeign, sql: `UPDATE hosting_app_target_intervals i SET valid_until=i.verified_through,uncertain=true
  WHERE i.sandbox_id=$2 AND i.tenant_id<>$1 AND i.valid_until IS NULL
  AND EXISTS (SELECT 1 FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND l.sandbox_id=$2)`},
-		{counts: true, sql: `INSERT INTO hosting_app_target_intervals (tenant_id,origin_sandbox_id,origin_incarnation,
- release_id,position,sandbox_id,incarnation,machine_tenant,restricted,valid_from,verified_through,uncertain)
- SELECT l.tenant_id,l.origin_sandbox_id,l.origin_incarnation,l.release_id,l.position,l.sandbox_id,l.incarnation,
- l.machine_tenant,hosting_interval_restricted(l.sandbox_id,l.incarnation),now(),now(),true
- FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND l.sandbox_id=$2
- AND NOT EXISTS (SELECT 1 FROM hosting_app_target_intervals i WHERE i.tenant_id=$1 AND i.valid_until IS NULL AND ` + targetIdentity + `)
- ON CONFLICT (sandbox_id) WHERE valid_until IS NULL DO NOTHING`},
-		{counts: true, sql: `UPDATE hosting_app_target_intervals i SET restricted=true
+		{cause: CauseReopen, sql: targetOpen(true)},
+		{cause: CauseOpenMissed, sql: targetOpen(false)},
+		{cause: CauseRestrict, sql: `UPDATE hosting_app_target_intervals i SET restricted=true
  WHERE i.tenant_id=$1 AND i.sandbox_id=$2 AND NOT i.restricted
  AND EXISTS (SELECT 1 FROM sandbox_app_private_machines m WHERE m.sandbox_id=i.sandbox_id AND m.incarnation=i.incarnation)`},
 	}
@@ -143,15 +225,14 @@ func (s *Service) Reconcile(ctx context.Context, tenant string) (Pass, error) {
 		return p, err
 	}
 	if len(ids) > 0 {
-		n, err := s.repairTx(ctx, tenant, nil, productRepairs, pq.Array(ids))
+		causes, err := s.repairTx(ctx, tenant, nil, productRepairs, pq.Array(ids))
 		switch {
 		case errors.Is(err, errBusy):
 			p.Skipped++
-			s.skips.Add(1)
 		case err != nil:
 			return p, err
 		}
-		p.Repairs += n
+		p.add(causes)
 	}
 	cur.placement = nextCursor(ids, productsPage)
 
@@ -160,25 +241,19 @@ func (s *Service) Reconcile(ctx context.Context, tenant string) (Pass, error) {
 		return p, err
 	}
 	for _, id := range ids {
-		n, err := s.repairMachine(ctx, tenant, id)
+		causes, err := s.repairMachine(ctx, tenant, id)
 		switch {
 		case errors.Is(err, errBusy):
 			p.Skipped++
-			s.skips.Add(1)
 		case err != nil:
 			return p, err
 		default:
-			p.Repairs += n
+			p.add(causes)
 		}
 	}
 	cur.machine = nextCursor(ids, machinesPage)
 	s.setCursor(tenant, cur)
-	s.repairs.Add(uint64(p.Repairs))
-
-	if err = s.measureBindings(ctx, tenant); err != nil {
-		return p, err
-	}
-	return p, s.sweepIntervals(ctx, tenant)
+	return p, s.measureBindings(ctx, tenant)
 }
 
 func nextCursor(ids []string, page int) string {
@@ -191,7 +266,7 @@ func nextCursor(ids []string, page int) string {
 var errBusy = errors.New("machine busy")
 
 // repairMachine takes exactly one machine lock, without waiting.
-func (s *Service) repairMachine(ctx context.Context, tenant, sandboxID string) (int, error) {
+func (s *Service) repairMachine(ctx context.Context, tenant, sandboxID string) (map[string]int, error) {
 	lock := func(ctx context.Context, tx *sqlx.Tx) error {
 		var ok bool
 		if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock($1,hashtext($2))`, LockClass, sandboxID).Scan(&ok); err != nil {
@@ -205,21 +280,21 @@ func (s *Service) repairMachine(ctx context.Context, tenant, sandboxID string) (
 	return s.repairTx(ctx, tenant, lock, machineRepairs, sandboxID)
 }
 
-func (s *Service) repairTx(ctx context.Context, tenant string, lock func(context.Context, *sqlx.Tx) error, stmts []repair, arg any) (int, error) {
+func (s *Service) repairTx(ctx context.Context, tenant string, lock func(context.Context, *sqlx.Tx) error, stmts []repair, arg any) (map[string]int, error) {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, "SET LOCAL lock_timeout='250ms'"); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if lock != nil {
 		if err = lock(ctx, tx); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	repairs := 0
+	causes := map[string]int{}
 	for _, q := range stmts {
 		res, err := tx.ExecContext(ctx, q.sql, tenant, arg)
 		if err != nil {
@@ -227,20 +302,22 @@ func (s *Service) repairTx(ctx context.Context, tenant string, lock func(context
 			// lock). Yield within lock_timeout, well under deadlock_timeout,
 			// so a deploy is never the victim, and retry next pass.
 			if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "55P03" {
-				return 0, errBusy
+				return nil, errBusy
 			}
-			return 0, err
+			return nil, err
 		}
-		if !q.counts {
+		if q.cause == "" {
 			continue
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		repairs += int(n)
+		if n > 0 {
+			causes[q.cause] += int(n)
+		}
 	}
-	return repairs, tx.Commit()
+	return causes, tx.Commit()
 }
 
 func (s *Service) cursor(tenant string) cursor {
@@ -280,29 +357,41 @@ SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM hosting_usage_bindings WHERE tenant_i
 		return err
 	}
 	s.mu.Lock()
-	s.diffs[tenant] = diff.Int64
+	if diff.Valid {
+		s.diffs[tenant] = diff.Int64
+	} else {
+		delete(s.diffs, tenant)
+	}
 	s.mu.Unlock()
 	return nil
 }
 
-// BindingDifference is the last measured difference for one tenant.
-func (s *Service) BindingDifference(tenant string) int64 {
+// BindingDifference is the last measured difference for one tenant. ok is
+// false when the tenant has never recorded a usage binding.
+func (s *Service) BindingDifference(tenant string) (diff int64, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.diffs[tenant]
+	diff, ok = s.diffs[tenant]
+	return diff, ok
 }
 
-// sweepIntervals removes intervals closed more than 90 days ago, bounded.
-func (s *Service) sweepIntervals(ctx context.Context, tenant string) error {
+// sweepIntervals removes intervals closed more than 90 days ago, bounded,
+// on every install, whatever the scopes switch says: history is written by
+// the triggers everywhere. It is the one statement here not scoped by
+// tenant. It only deletes rows past retention, never reads them out, and
+// applies the same age rule to every tenant.
+func (s *Service) sweepIntervals(ctx context.Context) (int64, error) {
+	var swept int64
 	for _, table := range []string{"hosting_placement_intervals", "hosting_app_target_intervals"} {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE tenant_id=$1 AND ctid IN (
- SELECT ctid FROM `+table+` WHERE tenant_id=$1 AND valid_until<now()-make_interval(days=>$2)
- LIMIT $3 FOR UPDATE SKIP LOCKED)`, tenant, retentionDays, sweepLimit)
+		res, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE ctid IN (
+ SELECT ctid FROM `+table+` WHERE valid_until<now()-make_interval(days=>$1)
+ LIMIT $2 FOR UPDATE SKIP LOCKED)`, retentionDays, sweepLimit)
 		if err != nil {
-			return err
+			return swept, err
 		}
 		n, _ := res.RowsAffected()
-		s.swept.Add(uint64(n))
+		swept += n
 	}
-	return nil
+	s.swept.Add(uint64(swept))
+	return swept, nil
 }

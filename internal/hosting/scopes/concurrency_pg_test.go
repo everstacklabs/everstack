@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,8 +166,10 @@ func TestReconcilerDeployPromotionTogether(t *testing.T) {
 	}
 	run("deploy", deploy("app-a", "a", true))
 	run("promotion", deploy("app-b", "b", false))
+	var skipped atomic.Int64
 	run("reconciler", func(int) error {
-		_, err := svc.Reconcile(ctx, tenantA)
+		p, err := svc.Reconcile(ctx, tenantA)
+		skipped.Add(int64(p.Skipped))
 		return err
 	})
 	wg.Wait()
@@ -179,7 +182,7 @@ func TestReconcilerDeployPromotionTogether(t *testing.T) {
 	require.Positive(t, deploys["promotion"])
 	require.Positive(t, deploys["reconciler"])
 	t.Logf("deploys %d, promotions %d, reconciler passes %d, skipped %d", deploys["deploy"], deploys["promotion"],
-		deploys["reconciler"], svc.Stats().Skips)
+		deploys["reconciler"], skipped.Load())
 	f.t = t
 	f.consistent(tenantA)
 }
