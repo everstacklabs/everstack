@@ -74,6 +74,13 @@ func New(db *sqlx.DB, instances projects.Instances, prices *pricing.Cache, machi
 	return l
 }
 
+// Attach completes a ledger that New made for collection only, so the
+// gateway can queue sandbox settlements before prices and machine
+// visibility exist. Call it once, before Run and before any read is served.
+func (l *Ledger) Attach(prices *pricing.Cache, machines Machines) {
+	l.prices, l.machines = prices, machines
+}
+
 func (l *Ledger) enabled(tenant string) bool {
 	return l != nil && l.db != nil && l.instances.Contains(tenant)
 }

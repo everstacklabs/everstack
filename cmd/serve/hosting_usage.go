@@ -59,16 +59,31 @@ func provideHostingUsageCapability(r *capabilities.Registry, server *agents.Serv
 	})
 }
 
-// installHostingUsage registers one shared ledger on every writer that
-// reports usage, gives the same ledger to the read API and starts its worker.
-// It does nothing for an empty set. The returned stop cancels and joins the
+// listenHostingUsage creates the ledger and lets it queue sandbox
+// settlements as soon as the manager exists. A run settles only once the
+// manager has its database, so call it before SetDB: boot recovery,
+// workspace maintenance, the reaper and the health sweeper then cannot
+// settle a run the ledger misses. Nothing drains the queue until
+// installHostingUsage starts the worker. An empty set installs nothing.
+func listenHostingUsage(manager *sandbox.SandboxManager, primary *sqlx.DB, instances projects.Instances) *usage.Ledger {
+	if len(instances) == 0 || manager == nil || primary == nil {
+		return nil
+	}
+	ledger := usage.New(primary, instances, nil, nil)
+	sandbox.SetAllocationObserver(manager, ledger)
+	return ledger
+}
+
+// installHostingUsage registers the listening ledger on every other writer
+// that reports usage, gives it to the read API and starts its worker. It
+// does nothing for an empty set. The returned stop cancels and joins the
 // worker; call it after the sandbox and billing writers have shut down.
 func installHostingUsage(
 	ctx context.Context,
 	server *agents.Server,
 	app *sandboxapps.Service,
-	manager *sandbox.SandboxManager,
-	primary, accounts *sqlx.DB,
+	ledger *usage.Ledger,
+	accounts *sqlx.DB,
 	prices *pricing.Cache,
 	instances projects.Instances,
 	report func(error),
@@ -76,14 +91,13 @@ func installHostingUsage(
 	if len(instances) == 0 {
 		return nil, nil
 	}
-	if app == nil || app.Projects == nil || manager == nil || primary == nil || prices == nil {
+	if app == nil || app.Projects == nil || ledger == nil || prices == nil {
 		return nil, errors.New("hosting usage requires Hosting projects, sandbox apps, the gateway database and the price book")
 	}
-	ledger := usage.New(primary, instances, prices, app)
+	ledger.Attach(prices, app)
 	// Observers first, so no controller can run before the ledger listens.
 	app.Projects.Membership = append(app.Projects.Membership, ledger)
 	app.Observers = append(app.Observers, ledger)
-	sandbox.SetAllocationObserver(manager, ledger)
 	server.SetHostingUsage(ledger, accounts)
 
 	// The gateway context ends before shutdown drains the writers that post

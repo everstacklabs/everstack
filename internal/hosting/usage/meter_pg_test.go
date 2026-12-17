@@ -255,3 +255,28 @@ func TestPGPinnedStopSurvivesSettlementFailureAndConcurrentRetry(t *testing.T) {
 	require.Equal(t, after.Seconds, f.total(t, "one", "compute"))
 	require.Equal(t, after.TotalMicros, f.total(t, "one", "compute.sandbox_charge"))
 }
+
+// At boot the gateway listens before prices and machine visibility exist,
+// so a run that recovery settles then is queued and recorded once the
+// ledger is attached, never dropped.
+func TestPGSettlementBeforeAttachIsRecorded(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	start := time.Date(2027, time.March, 3, 10, 0, 0, 0, time.UTC)
+	end := start.Add(5500 * time.Millisecond)
+	f.clock(start.Add(-time.Minute))
+	f.machine(t, "one", "boot", start)
+	f.place(t, "one", "boot", "boot")
+	f.ledger.prices, f.ledger.machines = nil, nil
+	require.False(t, f.ledger.EnabledFor("one"), "no reads before the ledger is attached")
+	m := &sandbox.SandboxManager{}
+	sandbox.SetAllocationObserver(m, f.ledger)
+	m.SetDBForTest(f.db)
+	require.NoError(t, m.CloseMissingCompute(ctx, "boot", "gone", start, end))
+	f.ledger.Attach(f.cache, everyMachine{})
+	require.True(t, f.ledger.EnabledFor("one"))
+	f.sweep(t, "one", end.Add(time.Second))
+	require.EqualValues(t, 6, f.total(t, "one", "compute"))
+	require.EqualValues(t, 1, f.count(t, `SELECT count(*) FROM hosting_usage_allocations WHERE usage_record_id IS NOT NULL`))
+	require.Zero(t, f.ledger.Stats().DroppedProofs)
+}

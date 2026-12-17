@@ -1869,6 +1869,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if projectsEnabled && sandboxMgr == nil {
 		return nil, errors.New("hosting projects require a sandbox manager")
 	}
+	// Hosting usage listens before SetDB lets any sandbox run settle.
+	usageLedger := listenHostingUsage(sandboxMgr, agentsDB, usageInstances)
 	var appServiceBilling func(context.Context, string) (bool, error)
 	if gwServer.UsesSandboxIsolationBackend() {
 		toolLoopMgr := gwServer.GetToolLoopManager()
@@ -2654,7 +2656,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				if managedGateway {
 					usageAccounts = cookieSessionAuthDB
 				}
-				stopUsage, usageErr := installHostingUsage(ctx, agentsServer, appService, sandboxMgr, agentsDB, usageAccounts,
+				stopUsage, usageErr := installHostingUsage(ctx, agentsServer, appService, usageLedger, usageAccounts,
 					agentsServer.HostingPrices, usageInstances, func(error) {
 						logger.Warn("hosting: usage collection is behind and will retry")
 					})

@@ -141,6 +141,8 @@ func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sql
 	}
 	pgscratch.MustExec(t, db, `INSERT INTO sandbox_app_services(id,tenant_id,kind,name,credential,volume_uid,status)
  SELECT gen_random_uuid()::text,tenant,'postgres','store','DO_NOT_RETURN','uid-'||tenant,'ready' FROM unnest(ARRAY['one','two']) tenant`)
+	// Startup order: the ledger listens before the manager gets its database.
+	ledger := listenHostingUsage(mgr, db, usage)
 	mgr.SetDBForTest(db)
 	mgr.SeedLiveInstancesForTest(live)
 	mgr.SetReleaseAccess(canManageAppVariables)
@@ -165,7 +167,7 @@ func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sql
 		agents.HostingPrices = pricing.NewCache(db)
 		require.NoError(t, agents.HostingPrices.Reload(t.Context()))
 	}
-	stopUsage, err = installHostingUsage(t.Context(), agents, svc, mgr, db, nil, agents.HostingPrices, usage, func(err error) { t.Log(err) })
+	stopUsage, err = installHostingUsage(t.Context(), agents, svc, ledger, nil, agents.HostingPrices, usage, func(err error) { t.Log(err) })
 	require.NoError(t, err)
 	if stopUsage != nil {
 		t.Cleanup(func() { require.NoError(t, stopUsage(context.Background())) })
