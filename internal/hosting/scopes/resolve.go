@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/lib/pq"
 )
 
@@ -21,7 +23,6 @@ const MaxMembers = 1000
 var (
 	machineKinds = []string{"app", "worker", "sandbox", "postgres", "redis"}
 	productKinds = []string{"function", "site", "agent"}
-	allKinds     = append(append(slices.Clone(machineKinds), productKinds...), "bucket")
 )
 
 // ScopeRef is the scope named by the browser: slugs or ids, resolved on the
@@ -121,6 +122,12 @@ func bucketCell(ctx context.Context) string {
 // bucket view (sandboxes.read, storage.read, no agent, no zero retention)
 // for buckets. A failed check reads as "not readable", never as an error.
 func (s *Service) readable(ctx context.Context, tenant string) ([]string, Can) {
+	// projects.Access alone does not refuse agents. Scoped reads never
+	// serve an agent hop, an agent sandbox or an API key.
+	if !contextkeys.IsDashboardUser(ctx) || contextkeys.AgentHop(ctx) != 0 || sandbox.IsAgentSandbox(ctx) ||
+		contextkeys.GetTenantID(ctx) != tenant {
+		return nil, Can{}
+	}
 	access := projects.Access(ctx, tenant)
 	can := Can{Read: access.Read, Write: access.Write, Production: access.Production, Delete: access.Delete}
 	var kinds []string
@@ -156,7 +163,7 @@ func (s *Service) Resolve(ctx context.Context, tenant string, ref ScopeRef, w Wi
 	// unreadable id do the same work before the same answer.
 	kinds, can := s.readable(ctx, tenant)
 	resource := ref.Kind != "" || ref.ID != ""
-	if ref.Project == "" || (resource && (ref.Environment == "" || ref.Kind == "" || ref.ID == "")) {
+	if !can.Read || ref.Project == "" || (resource && (ref.Environment == "" || ref.Kind == "" || ref.ID == "")) {
 		return Resolved{}, ErrNotFound
 	}
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -253,8 +260,8 @@ func notFound(err error) error {
 // and filtered to the kinds the caller may read; a bucket must also sit in
 // the caller's private cell.
 //
-// $1 tenant, $2 project, $3 environment or '', $4 kind or '', $5 resource
-// id or '', $6 readable kinds, $7 from, $8 to or NULL for now, $9 bucket
+// $1 tenant, $2 project, $3 environment or ”, $4 kind or ”, $5 resource
+// id or ”, $6 readable kinds, $7 from, $8 to or NULL for now, $9 bucket
 // cell, $10 limit.
 var membersSQL = `WITH lp AS (
  SELECT * FROM (` + livePlacements + `) l WHERE l.tenant_id=$1 AND l.project_id=$2
