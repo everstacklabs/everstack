@@ -151,7 +151,10 @@ function layout(count: number) {
   return count === 1 ? 'solo' : count === 2 ? 'pair' : 'many'
 }
 
-function Group({ title, count, extra, children }: { title: string; count: number; extra?: ReactNode; children: ReactNode }) {
+// Group names are fixed product text, never customer content.
+type GroupTitle = 'Needs you' | 'Changed since your last visit' | 'Changed in the last 24 hours' | 'Running quietly'
+
+function Group({ title, count, extra, children }: { title: GroupTitle; count: number; extra?: ReactNode; children: ReactNode }) {
   return (
     <section className="dl-group" aria-label={title}>
       <h2><span>{title}</span><span className="dl-count">{count}</span>{extra}</h2>
