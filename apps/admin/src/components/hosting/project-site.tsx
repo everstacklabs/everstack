@@ -71,9 +71,9 @@ function SiteOverview({ item }: { item: SiteComponent }) {
       <div><dt>Files</dt><dd>{product.file_count.toLocaleString('en-GB')}</dd></div>
       <div><dt>Size</dt><dd>{bucketSize(product.total_bytes)}</dd></div>
     </dl>
-    <section className="hd-section">
-      <h2>Website</h2>
-      <div className="service-settings">
+    <div className="service-settings">
+      <section className="hd-section">
+        <h2>Website</h2>
         {[
           ['Status', product.status === 'disabled' ? 'Disabled. Visitors can’t open it.' : product.current_version
             ? 'Published' : 'Not published yet. Publish a version in Sites.'],
@@ -90,8 +90,8 @@ function SiteOverview({ item }: { item: SiteComponent }) {
             <Link className="hd-link" {...nativeSite(product.slug, 'settings')}>Site settings</Link>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </>
 }
 
