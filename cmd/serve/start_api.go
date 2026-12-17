@@ -1167,7 +1167,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	siteInstances, sitesErr := placedSitesInstances(ctx, hostingDB, projectInstances)
 	if sitesErr != nil {
-		logger.WithError(sitesErr).Warn("hosting: could not read placed Websites; using EVS_HOSTING_PLACED_SITES_ENABLED only")
+		logger.WithError(sitesErr).Error("hosting: could not read placed Websites; placed sites outside EVS_HOSTING_PLACED_SITES_ENABLED lose their write refusal until restart")
 	}
 	var pushApps *sandboxapps.Service
 	var appServicesHandler http.Handler
