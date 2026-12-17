@@ -2376,8 +2376,10 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	span.SetAttributes(attribute.String(attrs.SandboxCommand, truncateForAttr(cmdStr, maxSandboxCmdAttr)))
 
 	defer m.touchLastUsed(sessionID)
+	stopKeepAwake := m.keepAwakeDuringExec(inst.ID)
 	start := time.Now()
 	result, err := m.execWithGitCredentialGuard(execCtx, inst.ID, req)
+	stopKeepAwake()
 
 	durationMs := time.Since(start).Milliseconds()
 	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, err)
@@ -2894,6 +2896,34 @@ func (m *SandboxManager) TouchActivityBySandboxID(sandboxID, reason string) {
 	}
 	m.mu.Unlock()
 	m.writeThroughLastUsed(sandboxID)
+}
+
+// execKeepAliveInterval is how often a running command refreshes its
+// sandbox's activity: well inside the shortest idle window (1 minute) and the
+// idle checker's 15 s tick, so a command in flight never reads as idle.
+var execKeepAliveInterval = 20 * time.Second
+
+// keepAwakeDuringExec counts a running command as activity. It touches the
+// sandbox now and every execKeepAliveInterval until stop is called. Activity
+// used to be recorded only when a command started or ended, so a command
+// longer than auto_stop_minutes had its sandbox stopped under it.
+func (m *SandboxManager) keepAwakeDuringExec(sandboxID string) (stop func()) {
+	m.TouchActivityBySandboxID(sandboxID, "exec")
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(execKeepAliveInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				m.TouchActivityBySandboxID(sandboxID, "exec_running")
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
 }
 
 // writeThroughLastUsed pushes last_used_at to the DB at most once per

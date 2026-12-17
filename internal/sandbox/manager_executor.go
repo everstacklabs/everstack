@@ -648,9 +648,10 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	if err != nil {
 		return nil, err
 	}
-	m.TouchActivityBySandboxID(sandboxID, "exec")
+	stopKeepAwake := m.keepAwakeDuringExec(sandboxID)
 	start := time.Now()
 	result, execErr := m.execWithGitCredentialGuard(ctx, sandboxID, req)
+	stopKeepAwake()
 	durationMs := time.Since(start).Milliseconds()
 	cmdStr := m.execTelemetryCommand(req.Command)
 	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, execErr)
