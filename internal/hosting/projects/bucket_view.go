@@ -38,6 +38,24 @@ const visibleDefinitions = `
   AND b.environment_id=c.environment_id AND b.id=c.resource_id AND b.created_at=c.resource_created_at AND b.cell_id=$5
  WHERE c.environment_id IS NULL OR b.id IS NOT NULL`
 
+// A historical label must not disclose an inaccessible current target.
+// After removal, retain only events for a tombstoned component of this
+// exact project and environment. Filter before the overview's LIMIT.
+const visibleBucketActivity = `(x.resource_kind='bucket'
+ AND x.action IN ('resource_added','resource_removed')
+ AND x.sandbox_id IS NULL AND x.service_id IS NULL AND x.release_id IS NULL AND x.variable_name IS NULL
+ AND (EXISTS (
+   SELECT 1 FROM hosting_product_placements p
+   JOIN hosting_buckets b ON b.tenant_id=p.tenant_id AND b.project_id=p.project_id
+    AND b.environment_id=p.environment_id AND b.id=p.resource_id AND b.created_at=p.resource_created_at
+   WHERE p.tenant_id=x.tenant_id AND p.project_id=x.project_id AND p.environment_id=x.environment_id
+    AND p.kind='bucket' AND p.component_id=x.component_id AND p.placement_id=x.placement_id
+    AND p.placed_at<=x.occurred_at AND b.cell_id=$5)
+ OR EXISTS (
+   SELECT 1 FROM hosting_bucket_creates c
+   WHERE c.tenant_id=x.tenant_id AND c.project_id=x.project_id AND c.environment_id=x.environment_id
+    AND c.component_id=x.component_id AND c.deleted_at IS NOT NULL AND c.created_at<=x.occurred_at)))`
+
 type BucketUsage struct {
 	Bytes           int64     `db:"bytes" json:"bytes"`
 	Objects         int64     `db:"objects" json:"objects"`

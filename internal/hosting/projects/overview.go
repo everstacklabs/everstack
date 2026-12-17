@@ -64,7 +64,7 @@ func (s *Store) environment(ctx context.Context, tenant, project, environment, c
 	defer cancel()
 	var activity []activityRow
 	if keep {
-		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"), cell != "")
+		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"), cell)
 		if s.PushEnabled != nil && s.PushEnabled(tenant) {
 			activity = withPushActivity(panels, tx, tenant, &env, activity)
 		}

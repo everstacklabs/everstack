@@ -40,7 +40,10 @@ INSERT INTO hosting_bucket_objects (tenant_id,project_id,environment_id,bucket_i
  FROM hosting_product_placements WHERE slug='files';
 INSERT INTO hosting_activity(tenant_id,project_id,environment_id,placement_id,actor_id,action,component_id,component_name,resource_kind)
  SELECT tenant_id,project_id,environment_id,placement_id,'user','resource_added',component_id,'files','bucket'
- FROM hosting_product_placements CROSS JOIN generate_series(1,5) WHERE slug='files';`)
+ FROM hosting_product_placements CROSS JOIN generate_series(1,5) WHERE slug='files';
+INSERT INTO hosting_activity(tenant_id,project_id,environment_id,placement_id,actor_id,action,component_id,component_name,resource_kind)
+ SELECT tenant_id,project_id,environment_id,placement_id,'user','resource_added',component_id,name,'bucket'
+ FROM hosting_product_placements CROSS JOIN generate_series(1,5) WHERE slug IN ('wrong','stale');`)
 
 	old, err := s.Environment(reader, "one", p.Slug, "production")
 	require.NoError(t, err)
@@ -56,6 +59,9 @@ INSERT INTO hosting_activity(tenant_id,project_id,environment_id,placement_id,ac
 	require.NoError(t, err)
 	require.Len(t, expanded.Components, 2)
 	require.Len(t, expanded.Activity, 5)
+	for _, event := range expanded.Activity {
+		require.Equal(t, "files", event.ComponentID)
+	}
 	require.Equal(t, old.Components[0], expanded.Components[1])
 	c := expanded.Components[0]
 	require.Equal(t, "files", c.ID)
@@ -146,28 +152,30 @@ INSERT INTO hosting_components(id,tenant_id,project_id,kind,slug,name)
 	// A database and a machine competing for the 200th slot cannot both
 	// win. The second request observes the prior committed definition.
 	edits := make(chan error, 2)
+	place := func(edit Placement) error {
+		tx, err := BeginReservationTx(ctx, s.DB)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = LockGroupingTx(ctx, tx, "one"); err != nil {
+			return err
+		}
+		var revision int64
+		if err = tx.Get(&revision, "SELECT revision FROM hosting_projects WHERE tenant_id='one' AND id=$1", p.ID); err != nil {
+			return err
+		}
+		project, err := s.EditTx(ctx, tx, "one", p.ID, revision)
+		if err != nil {
+			return err
+		}
+		if _, err = s.PlaceTx(ctx, tx, "one", &project, p.ProductionID, edit); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	for _, edit := range []Placement{in, {Name: "Data", Slug: "database", ServiceID: "pg"}} {
-		go func() {
-			tx, err := BeginReservationTx(ctx, s.DB)
-			if err != nil {
-				edits <- err
-				return
-			}
-			defer tx.Rollback()
-			if err = LockGroupingTx(ctx, tx, "one"); err == nil {
-				var revision int64
-				if err = tx.Get(&revision, "SELECT revision FROM hosting_projects WHERE tenant_id='one' AND id=$1", p.ID); err == nil {
-					var project Project
-					if project, err = s.EditTx(ctx, tx, "one", p.ID, revision); err == nil {
-						_, err = s.PlaceTx(ctx, tx, "one", &project, p.ProductionID, edit)
-					}
-				}
-			}
-			if err == nil {
-				err = tx.Commit()
-			}
-			edits <- err
-		}()
+		go func() { edits <- place(edit) }()
 	}
 	a, b := <-edits, <-edits
 	require.True(t, a == nil && errors.Is(b, ErrLimit) || b == nil && errors.Is(a, ErrLimit), "%v / %v", a, b)
