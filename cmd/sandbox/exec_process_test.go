@@ -34,6 +34,7 @@ type processServer struct {
 	execStatus   int
 	execStarted  chan struct{}
 	blockExec    bool
+	execDelay    time.Duration
 	status       map[string]interface{}
 	logs         string
 }
@@ -66,6 +67,7 @@ func (s *processServer) handler(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			return
 		}
+		time.Sleep(s.execDelay)
 		if s.execStatus != 0 {
 			http.Error(w, `{"error":"exec failed"}`, s.execStatus)
 			return
@@ -336,5 +338,28 @@ func TestExecJSONPreservesRemoteExitCode(t *testing.T) {
 	var exitErr *cmdutil.ExitCodeError
 	if !errors.As(err, &exitErr) || exitErr.Code != 3 {
 		t.Fatalf("exec error = %v, want exit code 3", err)
+	}
+}
+
+// A synchronous exec answers only when the command ends, so --timeout (the HTTP
+// timeout, 30 s by default) must not cut off a command given longer with
+// --timeout-seconds.
+func TestExecOutlastsAShorterRequestTimeout(t *testing.T) {
+	fake := &processServer{
+		t:         t,
+		execDelay: 300 * time.Millisecond,
+		execResponse: map[string]interface{}{
+			"output": "built\n", "exit_code": 0, "timed_out": false, "duration_ms": 300,
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	t.Cleanup(server.Close)
+
+	stdout, _, err := runSandboxExec(t, server.URL, "--timeout", "50ms", "--timeout-seconds", "1", "--", "make")
+	if err != nil {
+		t.Fatalf("exec with --timeout-seconds longer than --timeout: %v", err)
+	}
+	if stdout != "built\n" {
+		t.Fatalf("stdout = %q", stdout)
 	}
 }

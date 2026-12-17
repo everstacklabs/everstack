@@ -13,7 +13,7 @@
  *       const res = await client.agents.definitions.create({ tenantId: "...", ... });
  */
 
-import { restFetch, type RestFetchOptions } from "../env.js";
+import { restFetch, restFetchLong, type RestFetchOptions } from "../env.js";
 import type { Client } from "@connectrpc/connect";
 import type { JsonObject } from "@bufbuild/protobuf";
 import { AgentsService } from "@everstack/proto/everstack/agents/v1/agents_service_pb.js";
@@ -524,6 +524,18 @@ function classifyEvent(raw: ProtoAgentEvent): AgentStreamEvent {
  * const turn = await stream.finalTurn();
  * ```
  */
+// The gateway runs a synchronous exec for timeout_seconds (60 s when unset, at
+// most an hour) and replies when it ends; the request needs that plus a margin.
+const EXEC_DEFAULT_SECONDS = 60;
+const EXEC_MAX_SECONDS = 3600;
+const EXEC_GRACE_MS = 60_000;
+
+/** @internal */
+export function execDeadlineMs(timeoutSeconds?: number): number {
+  const seconds = timeoutSeconds && timeoutSeconds > 0 ? timeoutSeconds : EXEC_DEFAULT_SECONDS;
+  return Math.min(seconds, EXEC_MAX_SECONDS) * 1000 + EXEC_GRACE_MS;
+}
+
 export class AgentStream implements AsyncIterable<AgentStreamEvent> {
   private _raw: AsyncIterable<ProtoAgentEvent>;
   private _buffer: AgentStreamEvent[] = [];
@@ -954,6 +966,8 @@ export class Agents {
               env: opts?.env,
               cwd: opts?.cwd,
             },
+            // A synchronous exec answers only when the command ends.
+            deadlineMs: opts?.runAsync ? undefined : execDeadlineMs(opts?.timeoutSeconds),
           },
         ) as unknown as Promise<SandboxSessionCommandResult>,
       getCommandStatus: (sandboxId: string, sessionId: string, commandId: string) =>
@@ -1219,7 +1233,7 @@ export class Agents {
   private async _restFetch(
     method: string,
     path: string,
-    opts?: { json?: unknown; rawBody?: Uint8Array },
+    opts?: { json?: unknown; rawBody?: Uint8Array; deadlineMs?: number },
   ): Promise<Response> {
     if (!this._rest) {
       throw new Error(
@@ -1243,7 +1257,11 @@ export class Agents {
       headers["Content-Type"] = "application/octet-stream";
       body = opts.rawBody as unknown as BodyInit;
     }
-    const res = await restFetch(this._rest, `${this._rest.baseUrl}${path}`, { method, headers, body });
+    const url = `${this._rest.baseUrl}${path}`;
+    const res =
+      opts?.deadlineMs !== undefined
+        ? await restFetchLong(this._rest, url, { method, headers, body }, opts.deadlineMs)
+        : await restFetch(this._rest, url, { method, headers, body });
     if (!res.ok) {
       let detail = "";
       try {
@@ -1260,7 +1278,7 @@ export class Agents {
   private async _restJSON(
     method: string,
     path: string,
-    opts?: { json?: unknown; rawBody?: Uint8Array },
+    opts?: { json?: unknown; rawBody?: Uint8Array; deadlineMs?: number },
   ): Promise<Record<string, unknown>> {
     const res = await this._restFetch(method, path, opts);
     return (await res.json()) as Record<string, unknown>;

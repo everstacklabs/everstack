@@ -587,8 +587,35 @@ func (c *Client) ExecProcessSessionCommand(sandboxID, sessionID, command, cwd st
 	}
 	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions/" + url.PathEscape(sessionID) + "/exec"
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodPost, path, nil, c.processRequestBody(body), &out)
+	_, err := c.doJSONWith(c.execHTTPClient(timeoutSeconds), http.MethodPost, path, nil, c.processRequestBody(body), &out)
 	return out, err
+}
+
+// The gateway answers a synchronous exec only when the command ends. It runs a
+// command for timeout_seconds (60 s when unset, at most an hour).
+const (
+	execDefaultSeconds = 60
+	execMaxSeconds     = 3600
+	execGrace          = time.Minute
+)
+
+// execHTTPClient returns the HTTP client for a synchronous exec: the usual one,
+// with its timeout raised to outlast the command when --timeout is shorter.
+func (c *Client) execHTTPClient(timeoutSeconds int) *http.Client {
+	seconds := timeoutSeconds
+	if seconds <= 0 {
+		seconds = execDefaultSeconds
+	}
+	if seconds > execMaxSeconds {
+		seconds = execMaxSeconds
+	}
+	need := time.Duration(seconds)*time.Second + execGrace
+	if c.httpClient == nil || c.httpClient.Timeout <= 0 || c.httpClient.Timeout >= need {
+		return c.httpClient
+	}
+	longer := *c.httpClient
+	longer.Timeout = need
+	return &longer
 }
 
 func (c *Client) GetProcessCommand(ctx context.Context, sandboxID, sessionID, commandID string) (map[string]interface{}, error) {

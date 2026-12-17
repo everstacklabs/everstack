@@ -550,3 +550,23 @@ async def test_issue_get_forwards_query_fields(client, httpx_mock):
 
     assert_request(httpx_mock, "GET", "/v1/issues/fp%2F1?interval=1h&from=2026-11-01")
     assert result == {"issue": {"fingerprint": "fp/1"}}
+
+
+EXEC_URL = "https://instance.test/v1/sandbox/instances/sbx_1/process/sessions/ps_1/exec"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "read"),
+    [
+        ({"timeout_seconds": 1200}, 1260.0),  # a 20 minute command, plus a minute for the round trip
+        ({"timeout_seconds": 7200}, 3660.0),  # the gateway runs a command for an hour at most
+        ({}, 120.0),  # the gateway's 60 s default, plus the margin
+        ({"run_async": True, "timeout_seconds": 1200}, 60.0),  # async returns at once: client default
+    ],
+)
+async def test_sync_exec_read_timeout_outlasts_the_command(client, httpx_mock, kwargs, read):
+    httpx_mock.add_response(method="POST", url=EXEC_URL, json={"exit_code": 0})
+    await call(client.agents.sandboxes.process.execute_session_command, "sbx_1", "ps_1", "make", **kwargs)
+    timeout = httpx_mock.get_request().extensions["timeout"]
+    assert timeout["read"] == read
+    assert timeout["connect"] == 60.0
