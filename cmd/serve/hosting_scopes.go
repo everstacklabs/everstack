@@ -52,12 +52,46 @@ func hostingScopesInstancesFromEnv(allowed projects.Instances) (projects.Instanc
 	return listed, nil
 }
 
+var errHostingDeploymentsInstances = errors.New("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES of explicit comma-separated instance IDs")
+
+// hostingDeployments is the Deployments nav set, a subset of the scopes set,
+// and whether its Needs you rules order the entry instead of running in
+// shadow. Off, or scopes off for this gateway, it is empty and every
+// instance keeps master's console.
+type hostingDeployments struct {
+	instances projects.Instances
+	rulesLive bool
+}
+
+func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, error) {
+	if enabled, _ := envBoolValue("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED"); !enabled || len(scoped) == 0 {
+		return hostingDeployments{}, nil
+	}
+	listed, err := projects.ParseInstances(os.Getenv("EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES"))
+	if err != nil {
+		return hostingDeployments{}, errHostingDeploymentsInstances
+	}
+	// Helm requires the list inside the scopes list. Here an id outside the
+	// effective scopes set (the app canary narrows it) keeps master's console.
+	set := projects.Instances{}
+	for id := range listed {
+		if scoped.Contains(id) {
+			set[id] = struct{}{}
+		}
+	}
+	live, _ := envBoolValue("EVS_HOSTING_DEPLOYMENTS_RULES_LIVE")
+	if len(set) == 0 {
+		return hostingDeployments{}, nil
+	}
+	return hostingDeployments{instances: set, rulesLive: live}, nil
+}
+
 // installHostingScopes gives the resolver to the route and starts the
 // reconciler and rollup worker for a non-empty set. With an empty set the
 // route is not registered and nothing is installed, but where app workers
 // run the worker still sweeps history past retention, because the triggers
 // record it on every install. The returned stop cancels and joins the worker.
-func installHostingScopes(ctx context.Context, server *agents.Server, app *sandboxapps.Service, instances projects.Instances) (func(context.Context) error, error) {
+func installHostingScopes(ctx context.Context, server *agents.Server, app *sandboxapps.Service, instances projects.Instances, deployments hostingDeployments) (func(context.Context) error, error) {
 	var service *scopes.Service
 	switch {
 	case len(instances) > 0:
@@ -65,6 +99,7 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 			return nil, errors.New("hosting scoped reads require Hosting projects and the gateway database")
 		}
 		service = scopes.New(app.Projects.DB, instances, app.Projects)
+		service.EnableDeployments(deployments.instances, deployments.rulesLive)
 		server.SetHostingScopes(service)
 	case app != nil && app.DB != nil:
 		if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {

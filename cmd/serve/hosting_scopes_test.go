@@ -65,7 +65,7 @@ func TestHostingScopesInstancesFromEnv(t *testing.T) {
 // gateway with the gate on, must answer exactly as master does: the
 // router's 404 before any handler runs.
 func TestHostingScopesGateOffMatchesMaster(t *testing.T) {
-	stop, err := installHostingScopes(t.Context(), nil, nil, nil)
+	stop, err := installHostingScopes(t.Context(), nil, nil, nil, hostingDeployments{})
 	require.NoError(t, err)
 	require.Nil(t, stop)
 
@@ -258,7 +258,7 @@ func TestHostingScopesOffStillSweeps(t *testing.T) {
 	h := hostingFixture(t)
 	require.Nil(t, h.stopScopes)
 	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "true")
-	stop, err := installHostingScopes(t.Context(), h.server, h.apps, nil)
+	stop, err := installHostingScopes(t.Context(), h.server, h.apps, nil, hostingDeployments{})
 	require.NoError(t, err)
 	require.NotNil(t, stop)
 	t.Cleanup(func() { require.NoError(t, stop(context.Background())) })
@@ -267,7 +267,7 @@ func TestHostingScopesOffStillSweeps(t *testing.T) {
 		answer(h, ctx, http.MethodGet, scopesRoot+"?project=shop-one"))
 
 	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "")
-	standby, err := installHostingScopes(t.Context(), h.server, h.apps, nil)
+	standby, err := installHostingScopes(t.Context(), h.server, h.apps, nil, hostingDeployments{})
 	require.NoError(t, err)
 	require.Nil(t, standby, "standby and recovery gateways run nothing")
 }

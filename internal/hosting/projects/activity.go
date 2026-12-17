@@ -148,6 +148,11 @@ func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, e
 }
 
 func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) []Activity {
+	return s.nameActorsN(ctx, org, rows, 5)
+}
+
+// nameActorsN names at most limit distinct actors.
+func (s *Store) nameActorsN(ctx context.Context, org string, rows []activityRow, limit int) []Activity {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -157,7 +162,7 @@ func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) 
 			ids = append(ids, r.Actor)
 		}
 	}
-	names := s.actorNames(ctx, org, ids)
+	names := s.actorNamesN(ctx, org, ids, limit)
 	events := make([]Activity, 0, len(rows))
 	for _, r := range rows {
 		r.ComponentName = loghistory.RedactJobText(r.ComponentName)
@@ -178,14 +183,14 @@ func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) 
 	return events
 }
 
-func (s *Store) actorNames(ctx context.Context, org string, ids []string) map[string]string {
+func (s *Store) actorNamesN(ctx context.Context, org string, ids []string, limit int) map[string]string {
 	if s.Accounts == nil || org == "" || len(ids) == 0 {
 		return nil
 	}
 	var rows []struct{ ID, Name string }
 	err := s.Accounts.SelectContext(ctx, &rows, `SELECT u.id::text,COALESCE(u.name,'') AS name
  FROM everstack.organization_members m JOIN everstack.users u ON u.id=m.user_id
- WHERE m.organization_id=$1 AND u.id::text=ANY($2::text[]) LIMIT 5`, org, pq.Array(ids))
+ WHERE m.organization_id=$1 AND u.id::text=ANY($2::text[]) LIMIT $3`, org, pq.Array(ids), max(limit, 1))
 	if err != nil {
 		return nil
 	}

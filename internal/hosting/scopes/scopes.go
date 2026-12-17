@@ -45,9 +45,15 @@ type Service struct {
 	instances projects.Instances
 	store     *projects.Store
 
-	mu      sync.Mutex
-	cursors map[string]cursor
-	diffs   map[string]int64
+	// deployments is the Deployments nav set; rulesLive lets R1 order the
+	// entry instead of running in shadow. Set once before serving.
+	deployments projects.Instances
+	rulesLive   bool
+
+	mu       sync.Mutex
+	cursors  map[string]cursor
+	diffs    map[string]int64
+	shadowed map[string]time.Time
 
 	repairs  atomic.Uint64
 	skips    atomic.Uint64

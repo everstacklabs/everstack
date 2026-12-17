@@ -13,7 +13,7 @@ const purgePage = 1000
 
 var purgeTables = []string{
 	"hosting_placement_intervals", "hosting_app_target_intervals",
-	"hosting_resource_series", "hosting_series_watermarks",
+	"hosting_resource_series", "hosting_series_watermarks", "hosting_user_visits",
 }
 
 // PurgeDeleted is for a trusted control-plane cleanup caller only, with the
