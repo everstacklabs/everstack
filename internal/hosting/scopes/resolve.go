@@ -269,8 +269,8 @@ func notFound(err error) error {
 // and filtered to the kinds the caller may read; a bucket must also sit in
 // the caller's private cell.
 //
-// $1 tenant, $2 project or '' for every project of the tenant (instance
-// reads only), $3 environment or '', $4 kind or '', $5 resource id or '',
+// $1 tenant, $2 project or ” for every project of the tenant (instance
+// reads only), $3 environment or ”, $4 kind or ”, $5 resource id or ”,
 // $6 readable kinds, $7 from, $8 to or NULL for now, $9 bucket cell,
 // $10 limit.
 var membersSQL = `WITH lp AS (

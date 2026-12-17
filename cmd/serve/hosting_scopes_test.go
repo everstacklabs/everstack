@@ -271,3 +271,42 @@ func TestHostingScopesOffStillSweeps(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, standby, "standby and recovery gateways run nothing")
 }
+
+// The Phase 2 read routes follow the same switch: off, every new path
+// answers as a path that was never registered; on, an instance outside the
+// list gets that same 404 before any handler runs (unauthenticated callers
+// name no instance, so they get 401 either way once the route exists).
+func TestHostingScopeReadsOffMatchesMaster(t *testing.T) {
+	off := productionHostingRouter(nil)
+	on := productionHostingRouter(projects.Instances{"one": {}})
+	paths := []string{"logs/list", "logs/count", "logs/stream", "instance-logs/list", "instance-logs/count",
+		"activity/list", "metrics/series", "usage/list"}
+	callers := map[string]func(tenant string) context.Context{
+		"unauthenticated": func(string) context.Context { return t.Context() },
+	}
+	for _, c := range hostingCallers {
+		callers[c.name] = func(tenant string) context.Context { return c.context(t.Context(), tenant) }
+	}
+	differs := 0
+	for name, ctxFor := range callers {
+		for _, tenant := range []string{"one", "two", "unlisted"} {
+			ctx := ctxFor(tenant)
+			for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+				master := answer(off, ctx, method, hostingRoot+"/scopes/never-registered")
+				for _, p := range paths {
+					path := hostingRoot + "/scopes/" + p
+					require.Equal(t, master, answer(off, ctx, method, path), "%s %s %s %s", name, tenant, method, p)
+					got := answer(on, ctx, method, path)
+					if name != "unauthenticated" && tenant != "one" && method == http.MethodPost {
+						require.Equal(t, master.Code, got.Code, "%s %s %s", name, tenant, p)
+						require.Equal(t, master.Body, got.Body, "%s %s %s", name, tenant, p)
+					}
+					if got != master {
+						differs++
+					}
+				}
+			}
+		}
+	}
+	require.Positive(t, differs, "the harness tells a registered route apart")
+}

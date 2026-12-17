@@ -58,8 +58,8 @@ func ClickHouse(t *testing.T) (*loghistory.ClickHouseStore, driver.Conn) {
 // day after TS.
 type Line struct {
 	Tenant, Sandbox, Block, Source, Stream, Level, Text string
-	Seq                                                uint32
-	TS, Ingested, Expires                              time.Time
+	Seq                                                 uint32
+	TS, Ingested, Expires                               time.Time
 }
 
 // Insert writes rows directly, bypassing the recorder.
