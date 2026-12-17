@@ -3,9 +3,11 @@ package scopes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -142,7 +144,11 @@ func (s *Service) Reconcile(ctx context.Context, tenant string) (Pass, error) {
 	}
 	if len(ids) > 0 {
 		n, err := s.repairTx(ctx, tenant, nil, productRepairs, pq.Array(ids))
-		if err != nil {
+		switch {
+		case errors.Is(err, errBusy):
+			p.Skipped++
+			s.skips.Add(1)
+		case err != nil:
 			return p, err
 		}
 		p.Repairs += n
@@ -156,7 +162,7 @@ func (s *Service) Reconcile(ctx context.Context, tenant string) (Pass, error) {
 	for _, id := range ids {
 		n, err := s.repairMachine(ctx, tenant, id)
 		switch {
-		case err == errBusy:
+		case errors.Is(err, errBusy):
 			p.Skipped++
 			s.skips.Add(1)
 		case err != nil:
@@ -182,7 +188,7 @@ func nextCursor(ids []string, page int) string {
 	return ids[len(ids)-1]
 }
 
-var errBusy = fmt.Errorf("machine busy")
+var errBusy = errors.New("machine busy")
 
 // repairMachine takes exactly one machine lock, without waiting.
 func (s *Service) repairMachine(ctx context.Context, tenant, sandboxID string) (int, error) {
@@ -217,6 +223,12 @@ func (s *Service) repairTx(ctx context.Context, tenant string, lock func(context
 	for _, q := range stmts {
 		res, err := tx.ExecContext(ctx, q.sql, tenant, arg)
 		if err != nil {
+			// A writer holds a row of this page (a close takes no machine
+			// lock). Yield within lock_timeout, well under deadlock_timeout,
+			// so a deploy is never the victim, and retry next pass.
+			if pg := (*pgconn.PgError)(nil); errors.As(err, &pg) && pg.Code == "55P03" {
+				return 0, errBusy
+			}
 			return 0, err
 		}
 		if !q.counts {

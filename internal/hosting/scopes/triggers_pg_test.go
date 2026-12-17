@@ -346,3 +346,26 @@ func TestIntervalsDownMigrationRefusesHistory(t *testing.T) {
 	require.NoError(t, f.db.Get(&n, `SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'hosting_intervals_%'`))
 	require.Zero(t, n)
 }
+
+// The machine trigger only closes. A machine that leaves its owner and comes
+// back without a placement write is live again with no open interval; the
+// reconciler opens it from now, uncertain, never bridging the gap.
+func TestOwnerChangeBackNeedsReconciler(t *testing.T) {
+	f := newFixture(t, "owner_back")
+	f.stack(tenantA, "a")
+	f.machine("m", tenantA)
+	p := f.place(tenantA, "ap", "aprod", "aweb", "app", "m")
+	f.exec(`UPDATE sandbox_instances SET instance_id='someone-else' WHERE id='m'`)
+	f.exec(`UPDATE sandbox_instances SET instance_id=$1 WHERE id='m'`, tenantA)
+	require.Len(t, f.intervals(p), 1)
+	require.False(t, f.intervals(p)[0].Open)
+	pass, err := f.service(tenantA).Reconcile(t.Context(), tenantA)
+	require.NoError(t, err)
+	require.Equal(t, 1, pass.Repairs)
+	got := f.intervals(p)
+	require.Len(t, got, 2)
+	require.False(t, got[0].Uncertain)
+	require.True(t, got[1].Open)
+	require.True(t, got[1].Uncertain)
+	f.consistent(tenantA)
+}
