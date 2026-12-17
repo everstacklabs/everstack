@@ -98,6 +98,7 @@ type Server struct {
 
 	HostingCapabilities    capabilities.Registry
 	HostingPrices          *pricing.Cache
+	hostingUsage           hostingUsageReader
 	sandboxApps            *apps.Service
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS

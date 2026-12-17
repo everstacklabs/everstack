@@ -197,10 +197,23 @@ func (s *Service) CanManagePushVariables(proof *pushauth.PushAuthority, tenant, 
 // tree, snapshots or shell. Keep its administrative surface scoped to users
 // authorized to deploy code with those credentials, including after unlink.
 func (s *Service) CanAccessMachine(ctx context.Context, tenant, id string) bool {
-	if s == nil || s.AllowVariables == nil || s.AllowVariables(ctx, tenant) {
+	if s.AllMachines(ctx, tenant) {
 		return true
 	}
 	return sandbox.UnrestrictedMachine(ctx, s.DB, id)
+}
+
+// AllMachines is CanAccessMachine's tenant-wide grant. It needs no machine
+// ID, so a reader can decide it before opening a snapshot.
+func (s *Service) AllMachines(ctx context.Context, tenant string) bool {
+	return s == nil || s.AllowVariables == nil || s.AllowVariables(ctx, tenant)
+}
+
+// PrivateMachines is CanAccessMachine's per-machine rule for many IDs at
+// once, read through q so it can share the caller's snapshot. Callers
+// without AllMachines must not see the returned IDs.
+func (s *Service) PrivateMachines(ctx context.Context, q sqlx.QueryerContext, ids []string) (map[string]bool, error) {
+	return sandbox.PrivateMachines(ctx, q, ids)
 }
 
 func (s *Service) Variables(ctx context.Context, tenant, id string) (Variables, error) {

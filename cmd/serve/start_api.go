@@ -188,6 +188,7 @@ var (
 	globalEventsShutdown       func(context.Context) error
 	globalSandboxLogsShutdown  func(context.Context) error
 	globalSandboxProxyShutdown func(context.Context) error
+	globalHostingUsageShutdown func(context.Context) error
 )
 
 // cookieSessionAuthDB is the DB pool used by cookieSessionAuthMiddleware
@@ -542,6 +543,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, rolloutErr
 	}
 	projectsEnabled := len(projectInstances) > 0
+	usageInstances, usageErr := hostingUsageInstancesFromEnv(projectInstances)
+	if usageErr != nil {
+		return nil, usageErr
+	}
 	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
@@ -1260,7 +1265,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		})
 		router.Handle(pattern, withRawInstancePermission(retentionPolicyDB, pattern, permission, next, instances)).Methods(method)
 	}
-	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingRouteInstances(projectInstances, pushInstances), registerOptional)
+	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingRouteInstances(projectInstances, pushInstances, usageInstances), registerOptional)
 	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
 		registerOptional(pattern, method, permission, h, projectInstances)
 	}
@@ -1864,6 +1869,8 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if projectsEnabled && sandboxMgr == nil {
 		return nil, errors.New("hosting projects require a sandbox manager")
 	}
+	// Hosting usage listens before SetDB lets any sandbox run settle.
+	usageLedger := listenHostingUsage(sandboxMgr, agentsDB, usageInstances)
 	var appServiceBilling func(context.Context, string) (bool, error)
 	if gwServer.UsesSandboxIsolationBackend() {
 		toolLoopMgr := gwServer.GetToolLoopManager()
@@ -2644,6 +2651,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						logger.Warn("hosting: could not refresh the tentative price book")
 					})
 				}
+				// The ledger must listen before the release controllers start below.
+				var usageAccounts *sqlx.DB
+				if managedGateway {
+					usageAccounts = cookieSessionAuthDB
+				}
+				stopUsage, usageErr := installHostingUsage(ctx, agentsServer, appService, usageLedger, usageAccounts,
+					agentsServer.HostingPrices, usageInstances, func(error) {
+						logger.Warn("hosting: usage collection is behind and will retry")
+					})
+				if usageErr != nil {
+					return nil, usageErr
+				}
+				globalHostingUsageShutdown = stopUsage
 				if appService != nil {
 					go appService.Run(ctx)
 				}

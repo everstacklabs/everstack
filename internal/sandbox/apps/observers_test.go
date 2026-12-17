@@ -208,3 +208,38 @@ func TestPGPushObservers(t *testing.T) {
 	require.Equal(t, []string{"succeeded", "failed"}, o.builds)
 	require.Equal(t, o.starts, o.ends)
 }
+
+type tenantObserver struct {
+	ReleaseObserver
+	tenant string
+	calls  int
+}
+
+func (o *tenantObserver) ObservesTenant(tenant string) bool           { return tenant == o.tenant }
+func (o *tenantObserver) ReleaseQueued(context.Context, ReleaseEvent) { o.calls++ }
+func (o *tenantObserver) ReleaseFinished(context.Context, ReleaseEvent, string) {
+	o.calls++
+}
+
+// An observer for other tenants must not move an unlisted tenant off the
+// plain build path or add a placement lookup. A nil database panics on the
+// first query, so passing proves no statement ran.
+func TestReleaseObserversSkipUnobservedTenantsBeforeLookup(t *testing.T) {
+	o := &tenantObserver{tenant: "one"}
+	s := &Service{Projects: &projects.Store{Instances: projects.Instances{"one": {}, "two": {}}}, Observers: []ReleaseObserver{o}}
+	require.True(t, s.observing("one"))
+	require.False(t, s.observing("two"))
+	require.False(t, s.observing("unlisted"))
+	require.NotPanics(t, func() {
+		s.observeQueued(t.Context(), ReleaseEvent{Tenant: "two", Label: "l", Origin: "o", ReleaseID: "r"})
+		s.observeFinished(t.Context(), ReleaseEvent{Tenant: "two", Label: "l", Origin: "o", ReleaseID: "r"}, "live")
+	})
+	require.Zero(t, o.calls)
+	// The listed tenant still resolves its placement first.
+	require.Panics(t, func() {
+		s.observeQueued(t.Context(), ReleaseEvent{Tenant: "one", Label: "l", Origin: "o", ReleaseID: "r"})
+	})
+	// An event that already carries its placement needs no lookup.
+	s.observeQueued(t.Context(), ReleaseEvent{Tenant: "one", Label: "l", Origin: "o", ReleaseID: "r", Placement: "p"})
+	require.Equal(t, 1, o.calls)
+}

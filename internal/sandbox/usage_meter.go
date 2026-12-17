@@ -266,6 +266,9 @@ func (m *SandboxManager) recordUsageSnapshot(
 	}
 	sessionID, tenantID, backend := window.SessionID, window.TenantID, window.Backend
 	periodStart, periodEnd = window.Start, window.End
+	if window.observer != nil && periodEnd.After(periodStart) {
+		window.observe(sandboxID, cfg)
+	}
 
 	terms, err := m.termsForMeter(ctx, m.db, sandboxID, tenantID, periodStart, window.Terms)
 	if err != nil {
@@ -486,14 +489,17 @@ func (m *SandboxManager) recordUsageSnapshot(
 }
 
 type pinnedComputeWindow struct {
-	Start     time.Time `db:"billing_started_at"`
-	End       time.Time `db:"billing_ended_at"`
-	SessionID string    `db:"session_id"`
-	TenantID  string    `db:"tenant_id"`
-	Backend   string    `db:"backend"`
-	Config    []byte    `db:"config"`
-	Terms     []byte    `db:"billing_terms"`
-	Settled   bool
+	InstanceID  string `db:"instance_id"`
+	Incarnation string `db:"workspace_incarnation"`
+	observer    AllocationObserver
+	Start       time.Time `db:"billing_started_at"`
+	End         time.Time `db:"billing_ended_at"`
+	SessionID   string    `db:"session_id"`
+	TenantID    string    `db:"tenant_id"`
+	Backend     string    `db:"backend"`
+	Config      []byte    `db:"config"`
+	Terms       []byte    `db:"billing_terms"`
+	Settled     bool
 }
 
 // pinBillingWindowEnd persists the first confirmed end before the ledger
@@ -501,6 +507,17 @@ type pinnedComputeWindow struct {
 // at that boundary, including its PostgreSQL timestamp precision.
 func (m *SandboxManager) pinBillingWindowEnd(ctx context.Context, sandboxID string, periodStart, observedEnd time.Time) (pinnedComputeWindow, error) {
 	var window pinnedComputeWindow
+	const pin = `
+   UPDATE sandbox_instances
+   SET billing_ended_at = COALESCE(billing_ended_at, $3)
+   WHERE id=$1 AND billing_started_at=$2
+   RETURNING billing_ended_at, billing_started_at, tenant_id, session_id, backend, config, billing_terms`
+	query := pin
+	if observer := m.allocationObserver.Load(); observer != nil {
+		window.observer = *observer
+		query += `, COALESCE(NULLIF(instance_id,''),tenant_id) AS instance_id, workspace_incarnation`
+	}
+	err := m.db.GetContext(ctx, &window, query, sandboxID, periodStart.UTC(), observedEnd.UTC())
 	if errors.Is(err, sql.ErrNoRows) {
 		// A prior closer may already have committed the ledger and cleared
 		// this window. Never substitute the next run's price or ownership.

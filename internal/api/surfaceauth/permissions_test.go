@@ -171,6 +171,8 @@ func TestSandboxProcedureForLogin(t *testing.T) {
 		{"POST", "/v1/hosting/projects/p/environments/e/placements", ""},
 		{"DELETE", "/v1/hosting/projects/p/environments/e/placements/c", ""},
 		{"GET", "/v1/hosting/unplaced", ""},
+		{"GET", "/v1/hosting/usage", ""},
+		{"GET", "/v1/hosting/projects/p/usage", ""},
 		{"GET", "/v1/sandbox/instances/sbx_1/app/releases/release/preview", ""},
 		{"GET", "/v1/sandbox/instances/sbx_1/app/releases/release/icon", ""},
 		{"POST", "/v1/sandbox/app-services/db/probe", ""},

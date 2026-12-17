@@ -9,6 +9,7 @@ import { useHostingKey, usePublishHosting } from '@/components/layout/shell/host
 import { replayMask } from '@/lib/replay-privacy'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
+import type { UsageHome } from '@/server/hosting-usage'
 import { AppMark } from './app-card'
 import { Retry } from './detail-parts'
 import { InventoryPages } from './hosting-header'
@@ -21,6 +22,8 @@ import { ResourceMark } from './resource-cards'
 import { MiniStacks } from './project-stacks'
 import { githubLink, starts, TemplateMark, type Start } from './start-options'
 import { useStartPalette } from './start-palette'
+import { HomeUsageLink, HomeUsageNote, UsageAllowances } from './usage-summary'
+import { useHomeUsage } from './use-usage'
 import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
 import './project-home.css'
 
@@ -124,13 +127,15 @@ function LastChange({ entry }: { entry: Entry }) {
     {when && <span className="shrink-0">{releaseAge(when)}</span>}</>
 }
 
-function ProjectRows({ entries, favourite, toggle, grid }: {
+function ProjectRows({ entries, favourite, toggle, grid, usage }: {
   entries: Entry[]; favourite: Set<string>; toggle: (id: string) => void; grid: boolean
+  usage?: UsageHome
 }) {
   const rows = entries.map((entry) => {
     const { project, model, environment, pending } = entry
     const { id, slug, name } = project
     const status = <Status environment={environment} model={model} />
+    const month = usage && environment && <HomeUsageLink data={usage} project={project} />
     const app = model?.primary ?? model?.map.apps[0]
     const star = <button type="button" aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
       onClick={() => toggle(id)}><Star size={15} aria-hidden /></button>
@@ -145,6 +150,7 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
               app?.worker ? 'Runs in the background' : app?.domain || app?.host || model.map.databases[0]?.name || model.sandboxes[0]?.name || 'Empty'}</span>
           </div>
         </div></td>
+        {usage && <td>{month}</td>}
         <td>{pending ? 'Loading…' : status}</td>
         <td><div className="flex items-center gap-1">
           {environment?.components.length ? environment.components.slice(0, 7).map((item) => {
@@ -169,6 +175,7 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
         <div className="flex items-center gap-[11px] px-3.5 py-3">
           <CoverMark model={model} size="size-[22px] shrink-0" />
           <div className="grid min-w-0 flex-1 gap-0.5">{link}{status}</div>
+          {month}
           {star}
         </div>
         <div className="start-meta flex gap-3 border-t border-[var(--es-edge)] px-3.5 py-[9px]"><LastChange entry={entry} /></div>
@@ -176,8 +183,8 @@ function ProjectRows({ entries, favourite, toggle, grid }: {
     )
   })
   return grid ? <div className="project-grid">{rows}</div> : (
-    <table className="project-table">
-      <thead><tr><th aria-label="Favourite" /><th>Name</th><th>Status</th><th>Services</th>
+    <table className="project-table" data-usage={usage ? '' : undefined}>
+      <thead><tr><th aria-label="Favourite" /><th>Name</th>{usage && <th>This month</th>}<th>Status</th><th>Services</th>
         <th>Last change</th></tr></thead>
       <tbody>{rows}</tbody>
     </table>
@@ -207,6 +214,7 @@ export function ProjectList({ caps, page, onPage }: {
   caps: ProjectCapabilities; page: number; onPage: (page: number) => void
 }) {
   const list = useProjects()
+  const usage = useHomeUsage(list.isSuccess && caps.feature?.('usage') === true)
   const showUnplaced = useRouterState({ select: (state) => state.location.hash === 'unplaced' })
   const key = useHostingKey()
   const [grid, setGrid] = useState(true)
@@ -254,7 +262,7 @@ export function ProjectList({ caps, page, onPage }: {
         </header>
         {list.isError ? <Retry onRetry={list.refetch}>Couldn’t load projects.</Retry>
           : list.isPending ? <div className="project-grid">{[1, 2, 3].map((n) => <AppSkeleton key={n} />)}</div>
-          : !projects.length ? <FirstProject start={palette.open} caps={caps} /> : (
+          : !projects.length ? <><FirstProject start={palette.open} caps={caps} /><UsageAllowances data={usage?.data} expanded /></> : (
             <>
               <div className="project-toolbar">
                 <span className="flex items-center gap-1"><LayoutGrid size={14} aria-hidden />{matching.length} {matching.length === 1 ? 'project' : 'projects'}</span>
@@ -273,8 +281,9 @@ export function ProjectList({ caps, page, onPage }: {
                   <button type="button" aria-label="List" aria-pressed={!grid} onClick={() => setGrid(false)}><List size={14} /></button>
                 </div>
               </div>
+              <HomeUsageNote usage={usage} />
               <InventoryPages label="Projects" page={page} next={page < last} onPage={onPage} />
-              {matching.length ? <ProjectRows entries={entries} grid={grid} favourite={favourite} toggle={toggle} />
+              {matching.length ? <ProjectRows entries={entries} grid={grid} favourite={favourite} toggle={toggle} usage={usage?.data} />
                 : <p role="status" className="py-6 text-brand-main-300">No matching projects.</p>}
             </>
           )}

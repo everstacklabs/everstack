@@ -800,8 +800,8 @@ function ProjectLinks({ nav, rail = false, onNavigate }: {
                 </button>
               </Label>)}
           <div className={rail ? 'flex flex-col gap-1' : 'flex flex-col gap-px'}>
-            {links.map(({ Icon, label, href, picker, count, disabled, instance, action }) => {
-              const on = section === 'overview' ? href === '/hosting' : picker === section
+            {links.map(({ Icon, label, href, picker, page, count, disabled, instance, action }) => {
+              const on = section === 'overview' ? href === '/hosting' : (picker ?? page) === section
               if (!rail && closed[name] && !on) return null
               const content = (
                 <>
@@ -826,6 +826,11 @@ function ProjectLinks({ nav, rail = false, onNavigate }: {
                 </HostingPicker>
               ) : instance ? (
                 <Link to={href as never} className={className} onClick={onNavigate} title={label + ' for this instance'}>
+                  {content}
+                </Link>
+              ) : page === 'usage' ? (
+                <Link to="/hosting/$project/usage" params={{ project: project.slug }}
+                  aria-current={on ? 'page' : undefined} className={className} onClick={onNavigate}>
                   {content}
                 </Link>
               ) : (

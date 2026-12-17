@@ -35,8 +35,10 @@ GET /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.read
 GET /v1/hosting/capabilities sandboxes.read
 GET /v1/hosting/prices sandboxes.read
 GET /v1/hosting/projects sandboxes.read
+GET /v1/hosting/projects/{project_id}/usage sandboxes.read
 GET /v1/hosting/projects/{project_slug}/environments/{environment_slug} sandboxes.read
 GET /v1/hosting/unplaced sandboxes.read
+GET /v1/hosting/usage sandboxes.read
 GET /v1/integrations/github/tree manual
 GET /v1/sandbox-webhooks sandboxes.view
 GET /v1/sandbox-webhooks/{webhook_id}/deliveries sandboxes.view
