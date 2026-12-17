@@ -110,7 +110,7 @@ func TestHostingUsageGateOffMatchesMaster(t *testing.T) {
 // With the gate on, both routes reach the shared ledger through the real
 // raw permission wrapper and verified-tenant authentication.
 func TestHostingUsageGateOnServesListedInstance(t *testing.T) {
-	h := hostingFixtureWithUsage(t, nil, nil, projects.Instances{"one": {}})
+	h := hostingFixtureWithUsage(t, nil, nil, projects.Instances{"one": {}, "two": {}})
 	owner := hostingCallers[0].context(t.Context(), "one")
 	home := h.call(t, owner, http.MethodGet, hostingRoot+"/usage", "", http.StatusOK)
 	var snapshot struct {
@@ -127,6 +127,21 @@ func TestHostingUsageGateOnServesListedInstance(t *testing.T) {
 	// API keys cannot read usage, and query errors are rejected.
 	h.call(t, hostingCallers[4].context(t.Context(), "one"), http.MethodGet, hostingRoot+"/usage", "", http.StatusForbidden)
 	h.call(t, owner, http.MethodGet, hostingRoot+"/usage?month=2026-12", "", http.StatusBadRequest)
+	// A placement written over HTTP reaches the same ledger the reader uses.
+	p := h.create(t, "one")
+	h.call(t, owner, http.MethodPost, projectRoot+"/"+p.ID+"/environments/"+p.ProductionID+"/placements",
+		`{"name":"Web","slug":"web","sandbox_id":"one-main","revision":1}`, http.StatusOK)
+	var bindings int
+	require.NoError(t, h.store.DB.Get(&bindings, `SELECT count(*) FROM hosting_usage_bindings`))
+	require.Positive(t, bindings)
+	detail := h.call(t, owner, http.MethodGet, projectRoot+"/"+p.ID+"/usage", "", http.StatusOK)
+	require.Contains(t, detail, `"project_id":"`+p.ID+`"`)
+	require.Contains(t, detail, p.ProductionID)
+	require.Contains(t, home, `"projects"`)
+	// Another listed tenant cannot see the project: it looks missing.
+	other := hostingCallers[0].context(t.Context(), "two")
+	h.call(t, other, http.MethodGet, projectRoot+"/"+p.ID+"/usage", "", http.StatusNotFound)
+	require.NotContains(t, h.call(t, other, http.MethodGet, hostingRoot+"/usage", "", http.StatusOK), p.ID)
 	// The worker stops and joins when shutdown runs, and stopping twice is safe.
 	require.NoError(t, h.stopUsage(t.Context()))
 	require.NoError(t, h.stopUsage(t.Context()))
