@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/producttest"
@@ -86,6 +87,8 @@ func newScopeHTTP(t *testing.T) *scopeHTTP {
 
 	instances := projects.Instances{s.a: {}, s.b: {}}
 	s.server = &Server{}
+	// The same predicate as cmd/serve's canManageAppVariables (appservices.Use):
+	// a verified dashboard decision holding sandboxes.write.
 	s.server.sandboxApps = &apps.Service{DB: db, Projects: pf.Store, AllowVariables: func(ctx context.Context, id string) bool {
 		return projects.Access(ctx, id).Write
 	}}
@@ -223,6 +226,12 @@ func TestHostingScopeLogsHTTP(t *testing.T) {
 	require.Equal(t, []string{"secret env line"}, list(s.owner, `{"project":"shop",`+s.resource(s.secret)+`}`))
 	require.Equal(t, []string{"web error line"}, list(viewer, `{"project":"shop","errors_only":true}`))
 	require.Equal(t, []string{"web exec line"}, list(viewer, `{"project":"shop","search":"EXEC"}`))
+
+	// The interval flag outlives the marker: removing the marker (as a
+	// deleted private copy's cascade does) does not reveal the old output.
+	_, err := s.pf.Store.DB.Exec(`DELETE FROM sandbox_app_private_machines WHERE sandbox_id=$1`, s.secID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"web error line", "web exec line", "web app line"}, list(viewer, `{"project":"shop"}`))
 
 	// Instance Logs is the caller's whole visible set, the same filters.
 	require.Equal(t, owner, texts(t, s.post(t, s.owner, scopeInstanceListPath, `{}`, http.StatusOK)))
@@ -529,6 +538,9 @@ func TestHostingScopeActivity(t *testing.T) {
 	db := s.pf.Store.DB
 	_, err := db.Exec(`DELETE FROM hosting_activity`)
 	require.NoError(t, err)
+	// Rows before a placement are not its activity; place everything an hour ago.
+	_, err = db.Exec(`UPDATE hosting_placements SET placed_at=placed_at-interval '1 hour'`)
+	require.NoError(t, err)
 	activity := func(tenant string, p projects.Project, sandboxID string, ago int) {
 		_, err := db.Exec(`INSERT INTO hosting_activity(tenant_id,project_id,environment_id,placement_id,occurred_at,actor_id,action,
  component_id,component_name,resource_kind,sandbox_id,incarnation)
@@ -547,6 +559,18 @@ func TestHostingScopeActivity(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(s.post(t, s.owner, scopeActivityPath,
 		`{"project":"shop",`+s.resource(s.web)+`,"before":"`+first.Before+`"}`, http.StatusOK)), &second))
 	require.Len(t, second.Rows, 5)
+	var project scopeActivityPage
+	require.NoError(t, json.Unmarshal([]byte(s.post(t, s.owner, scopeActivityPath, `{"project":"shop"}`, http.StatusOK)), &project))
+	require.NotEmpty(t, project.Rows)
+	raw, err := json.Marshal(project.Rows)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), s.foreignMachine)
+	var foreign scopeActivityPage
+	require.NoError(t, json.Unmarshal([]byte(s.post(t, s.login(s.pf.Login(t, s.b)), scopeActivityPath, `{"project":"shop"}`, http.StatusOK)), &foreign))
+	raw, err = json.Marshal(foreign.Rows)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), s.webID)
+	require.NotEmpty(t, foreign.Rows)
 	var none scopeActivityPage
 	require.NoError(t, json.Unmarshal([]byte(s.post(t, s.owner, scopeActivityPath, `{"project":"shop",`+s.resource(s.secret)+`}`, http.StatusOK)), &none))
 	require.Empty(t, none.Rows)
@@ -605,4 +629,93 @@ func TestHostingScopeUsage(t *testing.T) {
 	require.Equal(t, []string{"7"}, quantities(read("other")))
 	// A product resource has no ledger rows: available, nothing to show.
 	s.post(t, s.owner, scopeUsagePath, `{"project":"`+s.foreign.ID+`"}`, http.StatusNotFound)
+}
+
+// The fresh decision comes from the platform database, not the request: a
+// role change, a removed membership and a revoked device credential all take
+// effect on the next read. Owner decision 2 (recommended default): a member
+// reads Production Logs. The private right is the plan's (5.2), Write and
+// AllowVariables on both decisions, which a built-in member holds, exactly as
+// master's CanAccessMachine; a viewer does not.
+func TestHostingScopeReadsLiveRole(t *testing.T) {
+	s := newScopeHTTP(t)
+	s.seedLines(t)
+	role := func(r string) {
+		s.pf.Platform.Exec(t, `UPDATE everstack.organization_members SET role=$1 WHERE user_id=$2 AND organization_id=$3`,
+			r, s.pf.Platform.UserID, s.pf.Org)
+	}
+	all := []string{"secret env line", "web error line", "web exec line", "web app line"}
+	public := []string{"web error line", "web exec line", "web app line"}
+	read := func(ctx context.Context) ([]string, map[string]float64) {
+		lines := texts(t, s.post(t, ctx, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK))
+		inst := texts(t, s.post(t, ctx, scopeInstanceListPath, `{}`, http.StatusOK))
+		require.Equal(t, lines, inst)
+		var c countsJSON
+		require.NoError(t, json.Unmarshal([]byte(s.post(t, ctx, scopeLogsCountPath, `{"project":"shop"}`, http.StatusOK)), &c))
+		require.Equal(t, uint64(len(lines)), *c.Counts[0].Count)
+		var m scopeMetricsPage
+		require.NoError(t, json.Unmarshal([]byte(s.post(t, ctx, scopeMetricsPath, `{"project":"shop"}`, http.StatusOK)), &m))
+		machines := map[string]float64{}
+		for _, n := range m.Machines {
+			machines[n.SandboxID] = n.CPUPercent
+		}
+		return lines, machines
+	}
+	_, err := s.pf.Store.DB.Exec(`INSERT INTO sandbox_metrics_history(sandbox_id,tenant_id,cpu_percent,collected_at) VALUES
+ ($1,$3,11,now()-interval '5 minutes'),($2,$3,22,now()-interval '5 minutes')`, s.webID, s.secID, "backend-"+s.a[:8])
+	require.NoError(t, err)
+
+	role("member")
+	member := s.login(s.pf.Login(t, s.a))
+	d, _ := entryaccess.RequestDecision(member)
+	require.Equal(t, "member", d.Role)
+	lines, machines := read(member)
+	require.Equal(t, all, lines)
+	require.Len(t, machines, 2)
+
+	role("viewer")
+	viewer := s.login(s.pf.Login(t, s.a))
+	lines, machines = read(viewer)
+	require.Equal(t, public, lines)
+	require.Equal(t, map[string]float64{s.webID: 11}, machines)
+
+	// An owner demoted after the request was admitted reads as the viewer.
+	role("owner")
+	owner := s.login(s.pf.Login(t, s.a))
+	var page scopePageJSON
+	require.NoError(t, json.Unmarshal([]byte(s.post(t, owner, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)), &page))
+	require.Equal(t, all, texts(t, s.post(t, owner, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)))
+	role("viewer")
+	require.Equal(t, public, texts(t, s.post(t, owner, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)))
+	// The owner's resume token no longer fits the demoted view.
+	s.post(t, owner, scopeLogsStreamPath, `{"project":"shop","resume":"`+page.Resume+`"}`, http.StatusConflict)
+
+	// A removed membership reads nothing.
+	s.pf.Platform.Exec(t, `DELETE FROM everstack.organization_members WHERE user_id=$1`, s.pf.Platform.UserID)
+	for _, path := range []string{scopeLogsListPath, scopeLogsCountPath, scopeMetricsPath, scopeLogsStreamPath} {
+		s.post(t, owner, path, `{"project":"shop"}`, http.StatusNotFound)
+	}
+	s.post(t, owner, scopeInstanceListPath, `{}`, http.StatusNotFound)
+}
+
+// A device (CLI) login is re-checked against the credential revocation list
+// and its own expiry instead of the cookie session.
+func TestHostingScopeReadsDeviceLogin(t *testing.T) {
+	s := newScopeHTTP(t)
+	s.seedLines(t)
+	user := s.pf.Platform.UserID.String()
+	login := func(expires time.Time) context.Context {
+		return deviceauth.WithVerifiedLogin(s.owner, deviceauth.Login{UserID: user, InstanceID: s.a, OrganizationID: s.pf.Org,
+			IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: expires})
+	}
+	cli := login(time.Now().Add(time.Hour))
+	require.Len(t, texts(t, s.post(t, cli, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)), 4)
+	s.post(t, login(time.Now().Add(-time.Minute)), scopeLogsListPath, `{"project":"shop"}`, http.StatusNotFound)
+	other := deviceauth.WithVerifiedLogin(s.owner, deviceauth.Login{UserID: "20000000-0000-4000-8000-000000000009", InstanceID: s.a,
+		OrganizationID: s.pf.Org, IssuedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)})
+	s.post(t, other, scopeLogsListPath, `{"project":"shop"}`, http.StatusNotFound)
+	s.pf.Platform.Exec(t, `INSERT INTO everstack.user_credential_revocations(user_id,revoked_at) VALUES($1,now())`, user)
+	for _, path := range []string{scopeLogsListPath, scopeLogsCountPath, scopeMetricsPath, scopeLogsStreamPath} {
+		s.post(t, cli, path, `{"project":"shop"}`, http.StatusNotFound)
+	}
 }
