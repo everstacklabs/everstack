@@ -11,6 +11,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 type Environment struct {
@@ -35,6 +36,8 @@ type Component struct {
 	Placement      string       `json:"placement"`
 	BucketID       string       `json:"bucket_id,omitempty" db:"bucket_id"`
 	PlacementID    string       `json:"placement_id,omitempty" db:"placement_id"`
+	ProductID      string       `json:"product_id,omitempty" db:"-"`
+	Product        any          `json:"product,omitempty" db:"-"`
 	State          string       `json:"state,omitempty" db:"-"`
 	Usage          *BucketUsage `json:"usage,omitempty" db:"-"`
 	SandboxID      string       `json:"sandbox_id,omitempty" db:"sandbox_id"`
@@ -114,13 +117,13 @@ func publicURL(config previewurl.Config, label string) string {
 
 // Limit components before expanding saved and serving references so no
 // component is split at the cap.
-func (s *Store) environmentMap(ctx context.Context, db sqlx.QueryerContext, tenant, project, environment, cell string) (Environment, error) {
+func (s *Store) environmentMap(ctx context.Context, db sqlx.QueryerContext, tenant, project, environment string, view productView) (Environment, error) {
 	out := Environment{Slug: environment, Kind: "production", Components: []Component{}, Links: []Link{}}
 	query := environmentSQL
 	args := []any{tenant, project, environment, componentLimit + 1}
-	if cell != "" {
+	if view.on() {
 		query = bucketEnvironmentSQL
-		args = append(args, cell)
+		args = append(args, view.cell, pq.Array(view.kinds()))
 	}
 	rows, err := db.QueryxContext(ctx, query, args...)
 	if err != nil {

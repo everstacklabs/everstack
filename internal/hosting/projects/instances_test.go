@@ -49,6 +49,12 @@ func TestHostingUnlistedStore(t *testing.T) {
 	check("DirectoryWithBuckets", func() error { _, e := s.DirectoryWithBuckets(ctx, other, "", "cell"); return e }, ErrNotFound)
 	check("EnvironmentWithBuckets", func() error { _, e := s.EnvironmentWithBuckets(ctx, other, "shop", "production", "cell"); return e }, ErrNotFound)
 	check("Directory", func() error { _, e := s.Directory(ctx, other, ""); return e }, ErrNotFound)
+	check("DirectoryWithProducts", func() error { _, e := s.DirectoryWithProducts(ctx, other, "", "cell", ProductAccess{}); return e }, ErrNotFound)
+	check("EnvironmentWithProducts", func() error {
+		_, e := s.EnvironmentWithProducts(ctx, other, "shop", "production", "cell", ProductAccess{})
+		return e
+	}, ErrNotFound)
+	check("UnplacedWithProducts", func() error { _, e := s.UnplacedWithProducts(ctx, other, "", ProductAccess{}); return e }, ErrNotFound)
 	check("Rename", func() error { _, e := s.Rename(ctx, other, "id", 1, "new", "New"); return e }, ErrNotFound)
 	check("Delete", func() error { return s.Delete(ctx, other, "id", Removal{Revision: 1}) }, ErrNotFound)
 	check("Place", func() error {

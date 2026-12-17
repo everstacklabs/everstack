@@ -31,12 +31,14 @@ func (s *Store) checkBucketView(ctx context.Context, tenant, cell string) error 
 
 // A product is visible only in the original placement, environment, cell
 // and incarnation. This filter runs before both the map and directory caps.
-// $5 is a server-supplied cell ID, never a client filter.
+// $5 is a server-supplied cell ID, never a client filter, and may be empty.
+// $6 are the native kinds this caller may read. A native placement stays
+// visible after its target is gone, so the map can offer to detach it.
 const visibleDefinitions = `
  SELECT c.* FROM (` + componentDefinitions + `) c
  LEFT JOIN hosting_buckets b ON c.kind='bucket' AND b.tenant_id=c.tenant_id AND b.project_id=c.project_id
   AND b.environment_id=c.environment_id AND b.id=c.resource_id AND b.created_at=c.resource_created_at AND b.cell_id=$5
- WHERE c.environment_id IS NULL OR b.id IS NOT NULL`
+ WHERE c.environment_id IS NULL OR b.id IS NOT NULL OR (c.kind<>'bucket' AND c.kind=ANY($6::text[]))`
 
 // A historical label must not disclose an inaccessible current target.
 // After removal, retain only events for a tombstoned component of this

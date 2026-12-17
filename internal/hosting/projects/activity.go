@@ -117,14 +117,11 @@ type activityRow struct {
 	Actor string `db:"actor_id"`
 }
 
-func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, variables bool, cell string) []activityRow {
+func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, env *Environment, variables bool, view productView) []activityRow {
 	var rows []activityRow
 	kinds := `x.resource_kind IN ('app','worker','sandbox','postgres','redis')`
 	args := []any{tenant, env.Project.ID, env.ID, variables}
-	if cell != "" {
-		kinds += " OR " + visibleBucketActivity
-		args = append(args, cell)
-	}
+	kinds += view.activity(&args)
 	err := sqlx.SelectContext(ctx, q, &rows, `SELECT x.id::text,x.occurred_at,x.actor_id,x.action,x.component_id,
  x.component_name,x.resource_kind,COALESCE(s.id,'') AS sandbox_id,COALESCE(d.id,'') AS service_id,
  COALESCE(r.id,'') AS release_id,COALESCE(x.variable_name,'') AS variable_name

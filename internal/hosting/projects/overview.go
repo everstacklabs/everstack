@@ -13,7 +13,7 @@ import (
 // Environment uses one snapshot for the map, placement intervals and
 // aggregates. Internal map-only reads never acquire access to the panels.
 func (s *Store) Environment(ctx context.Context, tenant, project, environment string) (Environment, error) {
-	return s.environment(ctx, tenant, project, environment, "")
+	return s.environment(ctx, tenant, project, environment, productView{})
 }
 
 // EnvironmentWithBuckets is an opt-in read for the dashboard. The ordinary
@@ -22,10 +22,10 @@ func (s *Store) EnvironmentWithBuckets(ctx context.Context, tenant, project, env
 	if err := s.checkBucketView(ctx, tenant, cell); err != nil {
 		return Environment{}, err
 	}
-	return s.environment(ctx, tenant, project, environment, cell)
+	return s.environment(ctx, tenant, project, environment, productView{cell: cell})
 }
 
-func (s *Store) environment(ctx context.Context, tenant, project, environment, cell string) (Environment, error) {
+func (s *Store) environment(ctx context.Context, tenant, project, environment string, view productView) (Environment, error) {
 	if s.For(tenant) == nil {
 		return Environment{}, ErrNotFound
 	}
@@ -39,7 +39,10 @@ func (s *Store) environment(ctx context.Context, tenant, project, environment, c
 		ok = false
 	}
 	if !ok || !d.Perms.Has("sandboxes.read") {
-		return s.environmentMap(ctx, s.DB, tenant, project, environment, "")
+		if view.on() {
+			return Environment{}, ErrForbidden
+		}
+		return s.environmentMap(ctx, s.DB, tenant, project, environment, productView{})
 	}
 	keep := !retention.Enabled(contextkeys.WithTenantID(ctx, tenant))
 	tx, err := s.DB.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -48,13 +51,18 @@ func (s *Store) environment(ctx context.Context, tenant, project, environment, c
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC()
-	env, err := s.environmentMap(ctx, tx, tenant, project, environment, cell)
+	env, err := s.environmentMap(ctx, tx, tenant, project, environment, view)
 	if err != nil {
 		return Environment{}, err
 	}
 
-	if cell != "" {
-		if err := loadBucketUsage(ctx, tx, tenant, cell, &env); err != nil {
+	if view.cell != "" {
+		if err := loadBucketUsage(ctx, tx, tenant, view.cell, &env); err != nil {
+			return Environment{}, err
+		}
+	}
+	if view.on() {
+		if err := loadProducts(ctx, tx, tenant, view, &env); err != nil {
 			return Environment{}, err
 		}
 	}
@@ -64,7 +72,7 @@ func (s *Store) environment(ctx context.Context, tenant, project, environment, c
 	defer cancel()
 	var activity []activityRow
 	if keep {
-		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"), cell)
+		activity = recentActivity(panels, tx, tenant, &env, d.Perms.Has("sandboxes.write"), view)
 		if s.PushEnabled != nil && s.PushEnabled(tenant) {
 			activity = withPushActivity(panels, tx, tenant, &env, activity)
 		}
