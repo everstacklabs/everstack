@@ -29,6 +29,8 @@ CREATE UNIQUE INDEX hosting_intervals_open ON hosting_placement_intervals (tenan
 CREATE INDEX hosting_intervals_by_resource ON hosting_placement_intervals (tenant_id, kind, resource_id, valid_from);
 CREATE INDEX hosting_intervals_by_env ON hosting_placement_intervals (tenant_id, project_id, environment_id, valid_from);
 CREATE INDEX hosting_intervals_by_machine ON hosting_placement_intervals (sandbox_id, incarnation) WHERE sandbox_id IS NOT NULL;
+-- The retention sweep's lookup.
+CREATE INDEX hosting_intervals_expiry ON hosting_placement_intervals (valid_until) WHERE valid_until IS NOT NULL;
 
 -- Promotion deletes every target of an app and inserts the new set in one
 -- transaction, so the same machine and release can close and reopen.
@@ -55,6 +57,7 @@ CREATE UNIQUE INDEX hosting_targets_open ON hosting_app_target_intervals (sandbo
 CREATE INDEX hosting_targets_by_origin ON hosting_app_target_intervals (tenant_id, origin_sandbox_id, valid_from);
 -- The marker trigger runs inside a deploy and needs this lookup.
 CREATE INDEX hosting_targets_by_machine ON hosting_app_target_intervals (sandbox_id, incarnation);
+CREATE INDEX hosting_targets_expiry ON hosting_app_target_intervals (valid_until) WHERE valid_until IS NOT NULL;
 
 -- Unknown counts as private. A failed lookup never opens a public interval.
 CREATE FUNCTION hosting_interval_restricted(p_sandbox text, p_incarnation text) RETURNS boolean
@@ -231,7 +234,7 @@ $$;
 
 -- Decides from OLD, the machine as it was just before the event: an
 -- interval closes at now only if OLD was live for its tenant and
--- incarnation. Runs AFTER an owner, incarnation or termination change and
+-- incarnation and its placement or target row still exists. Runs AFTER an owner, incarnation or termination change and
 -- BEFORE a hard delete, so the delete's cascades find nothing open.
 CREATE FUNCTION hosting_intervals_on_machine() RETURNS trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT SET lock_timeout = '500ms' AS $$
@@ -242,19 +245,26 @@ DECLARE
     owner text := COALESCE(NULLIF(OLD.instance_id, ''), OLD.tenant_id);
 BEGIN
     BEGIN
+        -- Certain only when OLD was live for the interval and its placement
+        -- or target row still exists: an interval whose row was already
+        -- removed lost its close, and the time since then was not observed.
+        UPDATE hosting_placement_intervals i
+           SET valid_until = GREATEST(i.valid_from, ts_now), verified_through = GREATEST(i.valid_from, ts_now)
+         WHERE i.sandbox_id = OLD.id AND i.valid_until IS NULL
+           AND was_live AND i.incarnation = OLD.workspace_incarnation AND i.tenant_id = owner
+           AND EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id = i.tenant_id
+               AND h.placement_id = i.placement_id AND h.sandbox_id = i.sandbox_id AND h.incarnation = i.incarnation);
         UPDATE hosting_placement_intervals
-           SET valid_until = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
-                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
-               verified_through = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
-                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
-               uncertain = uncertain OR NOT COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
+           SET valid_until = verified_through, uncertain = true
          WHERE sandbox_id = OLD.id AND valid_until IS NULL;
+        UPDATE hosting_app_target_intervals i
+           SET valid_until = GREATEST(i.valid_from, ts_now), verified_through = GREATEST(i.valid_from, ts_now)
+         WHERE i.sandbox_id = OLD.id AND i.valid_until IS NULL
+           AND was_live AND i.incarnation = OLD.workspace_incarnation AND i.tenant_id = owner
+           AND EXISTS (SELECT 1 FROM sandbox_app_targets t WHERE t.sandbox_id = i.sandbox_id
+               AND t.release_id = i.release_id AND t.incarnation = i.incarnation);
         UPDATE hosting_app_target_intervals
-           SET valid_until = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
-                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
-               verified_through = CASE WHEN COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
-                   THEN GREATEST(valid_from, ts_now) ELSE verified_through END,
-               uncertain = uncertain OR NOT COALESCE(was_live AND incarnation = OLD.workspace_incarnation AND tenant_id = owner, false)
+           SET valid_until = verified_through, uncertain = true
          WHERE sandbox_id = OLD.id AND valid_until IS NULL;
     EXCEPTION WHEN OTHERS THEN
         RAISE WARNING 'hosting machine interval close failed: % %', SQLSTATE, SQLERRM;

@@ -2,6 +2,7 @@ package scopes
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,4 +201,64 @@ func TestTriggerLockWaitNeverFailsTheWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{CauseOpenMissed: 1}, pass.Causes)
 	f.consistent(tenantA)
+}
+
+// Security recheck R1: a placement or target close that was missed is not
+// rescued by a later machine event. The machine is still live for the same
+// tenant and incarnation, but the row is gone, so the interval closes at its
+// last verified point, uncertain, never at the machine event.
+func TestMissedParentCloseThenMachineEvent(t *testing.T) {
+	events := map[string]string{
+		"destroy":        `UPDATE sandbox_instances SET destroyed_at=now() WHERE id='m'`,
+		"re-incarnate":   `UPDATE sandbox_instances SET workspace_incarnation='inc-2' WHERE id='m'`,
+		"hard delete":    `DELETE FROM sandbox_instances WHERE id='m'`,
+		"owner change":   `UPDATE sandbox_instances SET instance_id='someone-else' WHERE id='m'`,
+		"terminate":      `UPDATE sandbox_instances SET desired_state='terminated' WHERE id='m'`,
+		"lifecycle stop": `UPDATE sandbox_instances SET lifecycle_state='terminated' WHERE id='m'`,
+	}
+	for name, event := range events {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "missed_parent")
+			f.stack(tenantA, "a")
+			f.machine("m", tenantA)
+			f.app("m", tenantA, "web-a")
+			f.release("r1", "web-a")
+			f.promote("web-a", "r1", "m")
+			p := f.place(tenantA, "ap", "aprod", "aweb", "app", "m")
+			placementVerified := f.placementRow(p).Verified
+			targetVerified := f.targetRow("m").Verified
+
+			// Both row closes are lost, as a timed-out close would leave them.
+			f.exec(`ALTER TABLE hosting_placements DISABLE TRIGGER hosting_intervals_placement`)
+			f.exec(`ALTER TABLE sandbox_app_targets DISABLE TRIGGER hosting_intervals_target`)
+			f.exec(`DELETE FROM hosting_components WHERE id='aweb'`)
+			f.unpublish("m", tenantA)
+			f.exec(`ALTER TABLE hosting_placements ENABLE TRIGGER hosting_intervals_placement`)
+			f.exec(`ALTER TABLE sandbox_app_targets ENABLE TRIGGER hosting_intervals_target`)
+			var removedAt time.Time
+			require.NoError(t, f.db.Get(&removedAt, `SELECT now()`))
+			time.Sleep(30 * time.Millisecond)
+
+			f.exec(event)
+			requireNoBridge(t, f.placementRow(p), placementVerified, removedAt)
+			requireNoBridge(t, f.targetRow("m"), targetVerified, removedAt)
+		})
+	}
+}
+
+// The retention sweep can use the partial valid_until indexes.
+func TestSweepUsesExpiryIndexes(t *testing.T) {
+	f := newFixture(t, "sweep_index")
+	tx := f.db.MustBegin()
+	defer tx.Rollback()
+	tx.MustExec(`SET LOCAL enable_seqscan=off`)
+	for table, index := range map[string]string{
+		"hosting_placement_intervals":  "hosting_intervals_expiry",
+		"hosting_app_target_intervals": "hosting_targets_expiry",
+	} {
+		var plan []string
+		require.NoError(t, tx.Select(&plan, `EXPLAIN DELETE FROM `+table+` WHERE ctid IN (
+ SELECT ctid FROM `+table+` WHERE valid_until<now()-make_interval(days=>90) LIMIT 1000 FOR UPDATE SKIP LOCKED)`))
+		require.Contains(t, strings.Join(plan, "\n"), index, table)
+	}
 }
