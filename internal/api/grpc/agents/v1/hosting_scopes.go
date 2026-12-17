@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/scopes"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -25,6 +26,7 @@ const scopesResolvePath = "/v1/hosting/scopes/resolve"
 func registerHostingScopes(t *HostingRoutes) {
 	add := t.group(HostingRoute{Owner: "scopes", Instances: "scopes", Auth: AuthTenantVerified, Handle: (*Server).HandleHostingScopes})
 	add(http.MethodGet, scopesResolvePath, "sandboxes.read")
+	registerHostingScopeReads(t)
 }
 
 // SetHostingScopes installs the shared scopes service before serving.
@@ -133,4 +135,20 @@ func parseScopeRef(r *http.Request) (scopes.ScopeRef, error) {
 
 func validScopeValue(v string) bool {
 	return v != "" && len(v) <= 255 && utf8.ValidString(v) && strings.IndexFunc(v, unicode.IsControl) < 0
+}
+
+// RegisterHostingScopeCapabilitiesFor emits scoped_features only for the
+// scopes set. An empty set registers nothing (ProvideFor panics on one), so
+// every other instance keeps its capability response exactly.
+func (s *Server) RegisterHostingScopeCapabilitiesFor(instances projects.Instances) {
+	if len(instances) == 0 {
+		return
+	}
+	s.HostingCapabilities.ProvideFor("scopes", []string{"scoped_features"}, instances, s.hostingScopeCapabilities)
+}
+
+// Capabilities only decide whether UI shows. They never make a request safe.
+func (s *Server) hostingScopeCapabilities(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
+	on := in.Enabled && in.Access.Read && s.hostingScopesFor(in.Tenant) != nil && hostingScopeReader(ctx, in.Tenant)
+	return map[string]bool{"scoped_features": on}, nil
 }
