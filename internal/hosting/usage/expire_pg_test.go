@@ -47,7 +47,8 @@ func TestPGAllocationCleanupUsesItsIndex(t *testing.T) {
 	tx := f.db.MustBegin()
 	defer func() { _ = tx.Rollback() }()
 	var raw []byte
-	require.NoError(t, tx.Get(&raw, `EXPLAIN (ANALYZE, FORMAT JSON) `+item.page(), "one", item.cutoff(now, retained), pageSize))
+	// The statement the worker runs, rolled back with the transaction.
+	require.NoError(t, tx.Get(&raw, `EXPLAIN (ANALYZE, FORMAT JSON) `+item.delete(), "one", item.cutoff(now, retained), pageSize))
 	var plans []struct {
 		Plan map[string]any `json:"Plan"`
 	}

@@ -425,14 +425,14 @@ var expiries = []expiry{
 	{"periods", "month<$2", func(_, retained time.Time) any { return retained.Format(time.DateOnly) }},
 }
 
-func (e expiry) page() string {
-	return fmt.Sprintf(`SELECT ctid FROM hosting_usage_%[1]s WHERE tenant_id=$1 AND %[2]s LIMIT $3 FOR UPDATE SKIP LOCKED`, e.table, e.condition)
+func (e expiry) delete() string {
+	return fmt.Sprintf(`DELETE FROM hosting_usage_%[1]s WHERE tenant_id=$1 AND ctid IN (
+		SELECT ctid FROM hosting_usage_%[1]s WHERE tenant_id=$1 AND %[2]s LIMIT $3 FOR UPDATE SKIP LOCKED)`, e.table, e.condition)
 }
 
 func expire(ctx context.Context, tx *sqlx.Tx, tenant string, at, retained time.Time) error {
 	for _, item := range expiries {
-		q := fmt.Sprintf(`DELETE FROM hosting_usage_%s WHERE tenant_id=$1 AND ctid IN (%s)`, item.table, item.page())
-		if _, err := tx.ExecContext(ctx, q, tenant, item.cutoff(at, retained), pageSize); err != nil {
+		if _, err := tx.ExecContext(ctx, item.delete(), tenant, item.cutoff(at, retained), pageSize); err != nil {
 			return err
 		}
 	}

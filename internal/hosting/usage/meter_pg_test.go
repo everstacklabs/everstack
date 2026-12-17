@@ -2,10 +2,13 @@ package usage
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
@@ -279,4 +282,49 @@ func TestPGSettlementBeforeAttachIsRecorded(t *testing.T) {
 	require.EqualValues(t, 6, f.total(t, "one", "compute"))
 	require.EqualValues(t, 1, f.count(t, `SELECT count(*) FROM hosting_usage_allocations WHERE usage_record_id IS NOT NULL`))
 	require.Zero(t, f.ledger.Stats().DroppedProofs)
+}
+
+// A settlement for an instance outside the usage list runs the same
+// statements as with no observer, and hands the ledger nothing. The one
+// difference left: the manager does not know a run's instance until the pin
+// returns it, so the pin's RETURNING list carries two more columns of the
+// same row whenever an observer is installed.
+func TestPGUnlistedSettlementRunsMastersStatements(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	start := time.Date(2027, time.March, 3, 10, 0, 0, 0, time.UTC)
+	end := start.Add(5500 * time.Millisecond)
+	f.clock(start.Add(-time.Minute))
+	f.machine(t, "two", "plain", start)
+	f.machine(t, "two", "watched", start)
+	log := &queryLog{}
+	traced := pgscratch.Reopen(t, f.db, log)
+	settle := func(id string, observer sandbox.AllocationObserver) []string {
+		m := &sandbox.SandboxManager{}
+		if observer != nil {
+			sandbox.SetAllocationObserver(m, observer)
+		}
+		m.SetDBForTest(traced)
+		log.record(func() { require.NoError(t, m.CloseMissingCompute(ctx, id, "gone", start, end)) })
+		return slices.Clone(log.sql)
+	}
+	master := settle("plain", nil)
+	listed := New(f.db, projects.Instances{"one": {}}, nil, nil)
+	got := settle("watched", listed)
+	require.Len(t, got, len(master))
+	widened := 0
+	for i := range master {
+		if got[i] != master[i] {
+			require.Truef(t, strings.HasPrefix(master[i], "UPDATE sandbox_instances SET billing_ended_at"), "statement %d differs: %s", i, got[i])
+			require.Equal(t, master[i]+", COALESCE(NULLIF(instance_id,''),tenant_id) AS instance_id, workspace_incarnation", got[i])
+			widened++
+		}
+	}
+	require.Equal(t, 1, widened)
+	require.Equal(t, f.count(t, `SELECT count(*) FROM sandbox_usage_records WHERE sandbox_id='plain'`),
+		f.count(t, `SELECT count(*) FROM sandbox_usage_records WHERE sandbox_id='watched'`))
+	pending, lost := listed.queues["one"].page()
+	require.Empty(t, pending)
+	require.Zero(t, lost)
+	require.Zero(t, listed.Stats().DroppedProofs)
 }
