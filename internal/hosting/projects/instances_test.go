@@ -70,6 +70,10 @@ func TestHostingUnlistedStore(t *testing.T) {
 	}, ErrNotFound)
 	check("RemoveTx", func() error { return s.RemoveTx(ctx, nil, other, nil, "env", "comp", Removal{}) }, ErrNotFound)
 	check("Unplaced", func() error { _, e := s.Unplaced(ctx, other, ""); return e }, ErrNotFound)
+	check("ScopeActivity", func() error {
+		_, e := s.ScopeActivity(ctx, other, ActivityScope{Project: "id"}, ProductAccess{}, "cell")
+		return e
+	}, ErrNotFound)
 	check("Environment", func() error { _, e := s.Environment(ctx, other, "shop", "production"); return e }, ErrNotFound)
 	check("CheckBucketView", func() error { return s.CheckBucketView(ctx, other, "cell") }, ErrNotFound)
 	check("CheckMachines", func() error { return s.CheckMachines(ctx, other, ids, true) }, nil)
