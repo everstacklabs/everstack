@@ -118,6 +118,7 @@ export function HomeUsageNote({ usage }: { usage: ReturnType<typeof useHomeUsage
   return (
     <div className="usage-home-note start-meta">
       <span>This month · <UsageCutoff data={data} /></span>
+      {data.projects_truncated && <span>Usage here covers 100 projects. Open any other project to see its usage.</span>}
       {data.pricing && <span>Sandbox charges are before allowances and credits. Tentative Hosting estimates aren’t charged.</span>}
       <UsageAllowances data={data} />
     </div>
@@ -126,11 +127,12 @@ export function HomeUsageNote({ usage }: { usage: ReturnType<typeof useHomeUsage
 
 export function HomeUsageLink({ data, project }: { data: UsageHome; project: Project }) {
   const item = data.projects.find((row) => row.project_id === project.id)
-  if (!item) return null
+  // Past 100 projects Home leaves some out. Say so instead of a blank cell.
+  if (!item && !data.projects_truncated) return null
   return (
     <Link to="/hosting/$project/usage" params={{ project: project.slug }} className="usage-home-link">
       <span className="sr-only">Usage for {project.name} this month.</span>
-      {data.as_of ? <CompactUsage data={item} month={data.month} /> : 'No readings yet'}
+      {!item ? 'See usage' : data.as_of ? <CompactUsage data={item} month={data.month} /> : 'No readings yet'}
     </Link>
   )
 }

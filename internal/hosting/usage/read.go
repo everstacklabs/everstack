@@ -29,9 +29,11 @@ type Report struct {
 	Pricing         *pricing.Pin
 	Gaps            []string
 	Projects        []string
-	Months          []string
-	Scopes          []Scope
-	Rows            []Row
+	// ProjectsTruncated says Projects stopped at homeProjects.
+	ProjectsTruncated bool
+	Months            []string
+	Scopes            []Scope
+	Rows              []Row
 
 	// Display metadata is derived from the same authorized snapshot as Rows.
 	names    map[Scope]string
@@ -116,6 +118,8 @@ const (
 	// Inside the handler's five second budget.
 	readStatementTimeout = "SET LOCAL statement_timeout = '4s'"
 	visibilityPage       = 1000
+	// Home reads at most this many projects and says when it stopped.
+	homeProjects = 100
 )
 
 func (l *Ledger) read(ctx context.Context, tenant string, q Query, clock time.Time) (Report, error) {
@@ -158,9 +162,12 @@ func (l *Ledger) read(ctx context.Context, tenant string, q Query, clock time.Ti
 	var envs []struct{ Project, Environment, Name string }
 	err = tx.SelectContext(ctx, &envs, `SELECT p.id AS project,e.id AS environment,e.name FROM hosting_projects p
 		JOIN hosting_environments e ON e.tenant_id=p.tenant_id AND e.project_id=p.id AND e.kind='production'
-		WHERE p.tenant_id=$1 AND ($2='' OR p.id=$2) ORDER BY p.id,e.id LIMIT 100`, tenant, q.ProjectID)
+		WHERE p.tenant_id=$1 AND ($2='' OR p.id=$2) ORDER BY p.id,e.id LIMIT $3`, tenant, q.ProjectID, homeProjects+1)
 	if err != nil {
 		return Report{}, err
+	}
+	if len(envs) > homeProjects {
+		envs, result.ProjectsTruncated = envs[:homeProjects], true
 	}
 	if q.ProjectID != "" && len(envs) == 0 {
 		return Report{}, projects.ErrNotFound

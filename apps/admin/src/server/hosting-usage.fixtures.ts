@@ -11,7 +11,7 @@ export const summary: UsageSummary = { project_id: 'project1',
   gaps: ['database_unavailable','domain_unavailable','network_unavailable','preview_unavailable','public_http_unavailable','storage_unavailable'],
   totals: { metrics: [compute, charge], sandbox_charge_micros: '24775200', sandbox_quality: 'estimated',
     estimate_micros: '10000000', estimate_quality: 'estimated' } }
-export const home: UsageHome = { ...snapshot, projects: [summary] }
+export const home: UsageHome = { ...snapshot, projects: [summary], projects_truncated: false }
 export const service = { environment_id: 'env1', component_id: 'web', kind: 'app' as const }
 export const project: ProjectUsage = { ...snapshot, ...summary, months: [snapshot.month],
   environments: [{ environment_id: 'env1', name: 'Production' }], components: [{ ...service, name: 'Web' }],

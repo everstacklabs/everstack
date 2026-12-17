@@ -76,7 +76,7 @@ const snapshot = z.object({
   month, started_at: timestamp.nullable(), as_of: timestamp.nullable(), closed: z.boolean(),
   revision: digest, pricing: pricing.nullable(), allowances: z.array(allowance),
 })
-const home = snapshot.extend({ projects: z.array(summary) })
+const home = snapshot.extend({ projects: z.array(summary), projects_truncated: z.boolean() })
 const report = snapshot.merge(summary).extend({
   months: z.array(month), environments: z.array(z.object({ environment_id: id, name })),
   components: z.array(service.extend({ name })), rows: z.array(row).max(100), next: cursor.nullable(),

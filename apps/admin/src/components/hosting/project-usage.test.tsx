@@ -180,6 +180,19 @@ it('uses one home snapshot across grid and list, and goes to the project with no
   expect(reads().map((call) => call.path)).toEqual(['/v1/hosting/usage', api])
 })
 
+it('says when Home stopped at 100 projects and still links a project it left out', async () => {
+  const { reads, controls, refresh } = setup({ start: '/hosting', respond: () => Response.json({ ...home, projects: [], projects_truncated: true }) })
+  const link = await screen.findByRole('link', { name: /Usage for Shop/ })
+  expect(link.getAttribute('href')).toBe(path)
+  expect(link.textContent).toContain('See usage')
+  expect(screen.getByText('Usage here covers 100 projects. Open any other project to see its usage.')).toBeTruthy()
+  controls.respond = () => Response.json({ ...home, projects: [] })
+  await refresh()
+  await waitFor(() => expect(screen.queryByText(/covers 100 projects/)).toBeNull())
+  expect(screen.queryByRole('link', { name: /Usage for Shop/ })).toBeNull()
+  expect(reads().every((item) => item.path === '/v1/hosting/usage')).toBe(true)
+})
+
 it('shows only confirmed shared capacity on a new account without estimating a remaining balance', async () => {
   const { reads } = setup({ start: '/hosting', projects: [], respond: () => Response.json({
     ...home, projects: [], allowances: [{ scope: 'org', metric: 'sandbox.memory', unit: 'gib_second',

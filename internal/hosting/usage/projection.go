@@ -46,6 +46,9 @@ type Allowance struct {
 type Home struct {
 	Snapshot
 	Projects []Summary `json:"projects"`
+	// ProjectsTruncated is true when Home stopped at 100 projects. Open a
+	// project left out to read its own usage.
+	ProjectsTruncated bool `json:"projects_truncated"`
 }
 
 type Project struct {
@@ -122,6 +125,7 @@ func (r Report) snapshot(showPrices bool, allowances []Allowance) Snapshot {
 
 // Home consumes one ledger read, including projects with no observations.
 func (r Report) Home(showPrices bool, allowances []Allowance) Home {
+	out := Home{Snapshot: r.snapshot(showPrices, allowances), Projects: []Summary{}, ProjectsTruncated: r.ProjectsTruncated}
 	rows := r.Rows // Both lists are in project ID order.
 	for _, id := range r.Projects {
 		n := 0
