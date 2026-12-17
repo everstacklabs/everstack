@@ -78,6 +78,9 @@ func (s *Store) Reconcile(ctx context.Context, instance string, limit int) (Swee
 	if s == nil || s.db == nil || !validID(instance) || limit < 1 || limit > 100 {
 		return Sweep{}, ErrInvalid
 	}
+	if err := s.compact(ctx, instance); err != nil {
+		return Sweep{}, err
+	}
 	var due []struct {
 		Project     string `db:"project_id"`
 		Environment string `db:"environment_id"`
@@ -118,6 +121,23 @@ func (s *Store) Reconcile(ctx context.Context, instance string, limit int) (Swee
 		}
 	}
 	return report, err
+}
+
+// tombstoneRetention is the upload replay window. A request retried within
+// it still finds its deleted file and cannot create it again. Reusing the
+// same request id after the window uploads a new file.
+const tombstoneRetention = "7 days"
+
+// compact removes at most 512 deleted-file records of this instance that
+// are past the replay window and have no pending work.
+func (s *Store) compact(ctx context.Context, instance string) error {
+	return s.transaction(ctx, instance, func(tx *sqlx.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM hosting_bucket_objects WHERE tenant_id=$1 AND (bucket_id,id) IN (
+ SELECT bucket_id,id FROM hosting_bucket_objects WHERE tenant_id=$1 AND state='deleted' AND retry_at IS NULL
+ AND lease_id IS NULL AND changed_at<statement_timestamp()-interval '`+tombstoneRetention+`'
+ AND created_at<statement_timestamp()-interval '`+tombstoneRetention+`' LIMIT 512)`, instance)
+		return err
+	})
 }
 
 // Each claim is a compare-and-swap in bucket-first lock order. Advancing

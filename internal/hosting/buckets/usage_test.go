@@ -188,7 +188,7 @@ func TestUploadAdmission(t *testing.T) {
 		}
 	}()
 	for _, tenant := range []string{"one", "two"} {
-		for range maxInstanceUploads {
+		for range maxInstanceTransfers {
 			release, err := s.admit(tenant, true)
 			require.NoError(t, err)
 			active = append(active, release)
@@ -196,12 +196,18 @@ func TestUploadAdmission(t *testing.T) {
 		_, err := s.admit(tenant, true)
 		require.ErrorIs(t, err, ErrThrottled)
 	}
+	// Two busy instances leave room for a third.
+	for range maxUploads - 2*maxInstanceTransfers {
+		release, err := s.admit("three", true)
+		require.NoError(t, err)
+		active = append(active, release)
+	}
 	second := &Store{traffic: make(map[string]*traffic)}
-	_, err := second.admit("three", true)
+	_, err := second.admit("four", true)
 	require.ErrorIs(t, err, ErrThrottled)
 	active[0]()
 	active = active[1:]
-	release, err := second.admit("three", true)
+	release, err := second.admit("four", true)
 	require.NoError(t, err)
 	release()
 	require.False(t, fits(math.MaxInt64-5, 6, 1, math.MaxInt64))

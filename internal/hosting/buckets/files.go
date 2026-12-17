@@ -139,8 +139,6 @@ func (s *Store) ready(ctx context.Context, p Scope, id string) (File, error) {
 	return f, nil
 }
 
-var downloads = make(chan struct{}, 8)
-
 // Download verifies before starting the response. An unlinked, size-bounded
 // temporary file keeps corrupt bytes out of the response without holding the
 // file in memory. The caller sets fixed attachment headers inside start.
@@ -153,15 +151,11 @@ func (s *Store) Download(ctx context.Context, p Scope, id string, start func(Fil
 	if start == nil || !canonicalID(id) {
 		return ErrInvalid
 	}
-	if _, err := s.admit(p.Tenant, false); err != nil {
+	readDone, done, err := s.admitDownload(p.Tenant)
+	if err != nil {
 		return err
 	}
-	select {
-	case downloads <- struct{}{}:
-		defer func() { <-downloads }()
-	default:
-		return ErrThrottled
-	}
+	defer done()
 	f, err := s.ready(ctx, p, id)
 	if err != nil {
 		return err
@@ -179,6 +173,7 @@ func (s *Store) Download(ctx context.Context, p Scope, id string, start func(Fil
 	readCtx, stop := context.WithTimeout(ctx, blobTimeout)
 	err = s.blobs.read(readCtx, ref{p, s.blobs.id, id}, f, tmp)
 	stop()
+	readDone()
 	if err != nil {
 		return ErrUnavailable
 	}

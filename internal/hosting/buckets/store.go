@@ -24,10 +24,13 @@ const (
 	MaxInstanceObjects   int64 = 10000
 	DefaultBucketObjects int64 = 5000
 	maxUploads                 = 8
-	maxInstanceUploads         = 4
-	requestTimeout             = 60 * time.Second
-	blobTimeout                = 45 * time.Second
-	leaseDuration              = 2 * time.Minute
+	maxDownloads               = 8
+	// Per instance and direction, below half of the shared slots, so no two
+	// instances together can take every slot from the others.
+	maxInstanceTransfers = 3
+	requestTimeout       = 60 * time.Second
+	blobTimeout          = 45 * time.Second
+	leaseDuration        = 2 * time.Minute
 )
 
 // The public error boundary intentionally excludes SQL details, filenames,
@@ -190,10 +193,48 @@ func (s *Store) emit(scope Scope, id string, r Reading) {
 // the number of concurrent uploads on the gateway.
 var uploads = make(chan struct{}, maxUploads)
 
+// Downloads hold a shared slot only while reading from the provider. The
+// per-instance slot is held until the response is written, so a slow reader
+// can delay only its own instance.
+var downloads = make(chan struct{}, maxDownloads)
+
 type traffic struct {
-	limiter *rate.Limiter
-	active  int
-	last    time.Time
+	limiter   *rate.Limiter
+	active    int
+	streaming int
+	last      time.Time
+}
+
+// admitDownload takes this instance's download slot and then a shared one.
+// Call read to release the shared slot once the provider read is done, and
+// done (always) when the response is finished.
+func (s *Store) admitDownload(tenant string) (read, done func(), err error) {
+	if _, err := s.admit(tenant, false); err != nil {
+		return nil, nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.traffic[tenant]
+	if t.streaming >= maxInstanceTransfers {
+		return nil, nil, ErrThrottled
+	}
+	select {
+	case downloads <- struct{}{}:
+	default:
+		return nil, nil, ErrThrottled
+	}
+	t.streaming++
+	var shared, own sync.Once
+	read = func() { shared.Do(func() { <-downloads }) }
+	done = func() {
+		read()
+		own.Do(func() {
+			s.mu.Lock()
+			t.streaming--
+			s.mu.Unlock()
+		})
+	}
+	return read, done, nil
 }
 
 // Only called with an authenticated, listed instance. The route also applies
@@ -204,7 +245,7 @@ func (s *Store) admit(tenant string, upload bool) (func(), error) {
 	now := time.Now()
 	if now.Sub(s.lastSweep) > time.Minute {
 		for id, t := range s.traffic {
-			if t.active == 0 && now.Sub(t.last) > time.Minute {
+			if t.active == 0 && t.streaming == 0 && now.Sub(t.last) > time.Minute {
 				delete(s.traffic, id)
 			}
 		}
@@ -222,7 +263,7 @@ func (s *Store) admit(tenant string, upload bool) (func(), error) {
 	if !upload {
 		return func() {}, nil
 	}
-	if t.active >= maxInstanceUploads {
+	if t.active >= maxInstanceTransfers {
 		return nil, ErrThrottled
 	}
 	select {
