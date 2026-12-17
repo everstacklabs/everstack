@@ -16,9 +16,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
+	"github.com/everstacklabs/everstack/internal/hosting/buckets"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/hosting/receipts"
 	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
+	"github.com/everstacklabs/everstack/internal/storage/managed"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
@@ -37,7 +40,7 @@ type sitesHTTP struct {
 
 // newSitesHTTP wires placed Websites exactly as startup does, then serves the
 // project routes through the real cookie, device and instance wrappers.
-func newSitesHTTP(t *testing.T, enabled bool) *sitesHTTP {
+func newSitesHTTP(t *testing.T, enabled, withBuckets bool) *sitesHTTP {
 	t.Helper()
 	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
 	t.Setenv("EVS_HOSTING_PROJECTS_ENABLED", "true")
@@ -82,6 +85,20 @@ func newSitesHTTP(t *testing.T, enabled bool) *sitesHTTP {
 	require.NoError(t, placedSites{Agents: s, Sites: sites, Ready: true, Instances: placedSitesInstancesFromEnv(h.store.Instances),
 		Platform: h.platform.DB, Cipher: cipher, Retention: func(context.Context) (bool, error) { return false, nil }}.wire())
 	require.Equal(t, enabled, h.store.Products != nil)
+	table := &agents.HostingRoutes{}
+	if withBuckets {
+		cfg := buckets.DashboardConfig{
+			Projects: h.store, Instances: h.store.Instances, Receipts: &receipts.Store{DB: h.db, Cipher: cipher},
+			Lookup: placedSitesTenantConfig(h.platform.DB), Retention: func(context.Context) (bool, error) { return false, nil },
+		}
+		engine, err := buckets.New(buckets.Config{DB: h.db, Accounts: h.platform.DB, Private: true, Access: cfg.Access,
+			Cell: managed.Cell{ID: "eu-one", Bucket: "private-test", Store: &dashboardCell{}}})
+		require.NoError(t, err)
+		s.HostingBuckets, err = buckets.NewDashboard(engine, cfg)
+		require.NoError(t, err)
+		s.RegisterHostingBucketCapabilities()
+		agents.RegisterHostingBucketRoutes(table)
+	}
 	s.RegisterHostingProductCapabilities()
 	registerHostingCapabilities(&s.HostingCapabilities)
 
@@ -89,9 +106,11 @@ func newSitesHTTP(t *testing.T, enabled bool) *sitesHTTP {
 	require.NoError(t, err)
 	router := mux.NewRouter()
 	for _, row := range agents.NewHostingRoutes().Freeze() {
-		if row.Owner != "projects" {
-			continue
+		if row.Owner == "projects" {
+			table.Add(row)
 		}
+	}
+	for _, row := range table.Freeze() {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { row.Handle(s, w, r) })
 		next := withRawDeviceTokenAuth(s.RequireVerifiedTenant(handler), tokens, h.platform.DB, h.platform.DB)
 		router.Handle(row.Template, withRawInstancePermission(h.platform.DB, row.Template, row.Permission, next, h.store.Instances)).Methods(row.Method)
@@ -144,7 +163,7 @@ func envPath(p projects.Project) string {
 const productKeys = "product_placements sites can_place_sites functions can_place_functions agents can_place_agents"
 
 func TestHostingPlacedSitesHTTP(t *testing.T) {
-	h := newSitesHTTP(t, true)
+	h := newSitesHTTP(t, true, false)
 	var flags map[string]bool
 	require.NoError(t, json.Unmarshal([]byte(h.call(t, "owner", "GET", "/v1/hosting/capabilities", "", 200)), &flags))
 	want := map[string]bool{"product_placements": true, "sites": true, "can_place_sites": true}
@@ -251,7 +270,13 @@ func TestHostingPlacedSitesHTTP(t *testing.T) {
 		return fmt.Sprintf(`{"revision":%d,"placement_id":%q}`, revision, placement)
 	}
 	componentPath := envPath(h.second) + "/placements/" + moved.ComponentID
-	h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+moved.ComponentID, detach(1, placementID), 404)
+	// Outside its own environment a placed site is not a placement, so the
+	// legacy route answers exactly as it does for an id that never existed.
+	stray := h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+moved.ComponentID, detach(1, placementID), 400)
+	require.Equal(t, stray, h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+uuid.NewString(), detach(1, placementID), 400))
+	h.call(t, "owner", "DELETE", envPath(h.b.project)+"/placements/"+moved.ComponentID, `{"revision":1}`, 404)
+	// The stored component chooses detach. A body without the placement is invalid, not a legacy removal.
+	h.call(t, "owner", "DELETE", componentPath, `{"revision":2}`, 400)
 	h.call(t, "owner", "DELETE", componentPath, detach(2, uuid.NewString()), 404)
 	h.call(t, "member", "DELETE", componentPath, detach(2, placementID), 403)
 	h.call(t, "owner", "DELETE", componentPath, `{"revision":2,"placement_id":"`+placementID+`","extra":1}`, 400)
@@ -262,7 +287,7 @@ func TestHostingPlacedSitesHTTP(t *testing.T) {
 
 // With the switch off every response matches the original contract.
 func TestHostingPlacedSitesOff(t *testing.T) {
-	h := newSitesHTTP(t, false)
+	h := newSitesHTTP(t, false, false)
 	var flags map[string]bool
 	require.NoError(t, json.Unmarshal([]byte(h.call(t, "owner", "GET", "/v1/hosting/capabilities", "", 200)), &flags))
 	for _, key := range strings.Fields(productKeys) {
@@ -276,4 +301,50 @@ func TestHostingPlacedSitesOff(t *testing.T) {
 	h.call(t, "owner", "DELETE", envPath(h.a.project)+"/placements/"+uuid.NewString(), fmt.Sprintf(`{"revision":1,"placement_id":%q}`, uuid.NewString()), 400)
 	h.call(t, "owner", "GET", "/v1/hosting/unplaced?include=products", "", 400)
 	require.JSONEq(t, `{"resources":[],"suggestions":[]}`, h.call(t, "owner", "GET", "/v1/hosting/unplaced", "", 200))
+}
+
+// The owner organization reads buckets and Websites together. Each keeps its
+// own visibility rule, and both views share one map, directory and history.
+func TestHostingPlacedSitesWithBuckets(t *testing.T) {
+	h := newSitesHTTP(t, true, true)
+	var flags map[string]bool
+	require.NoError(t, json.Unmarshal([]byte(h.call(t, "owner", "GET", "/v1/hosting/capabilities", "", 200)), &flags))
+	require.True(t, flags["buckets"])
+	require.True(t, flags["sites"])
+	bucket := h.call(t, "owner", "POST", envPath(h.a.project)+"/buckets",
+		fmt.Sprintf(`{"request_id":%q,"revision":1,"slug":"photos","name":"Photos"}`, uuid.NewString()), 201)
+	var created buckets.Created
+	require.NoError(t, json.Unmarshal([]byte(bucket), &created))
+	site := h.site(t, h.a.id, "landing")
+	h.call(t, "owner", "POST", envPath(h.a.project)+"/placements",
+		fmt.Sprintf(`{"request_id":%q,"revision":2,"site_id":%q,"slug":"web","name":"Web","automation_acknowledged":true}`, uuid.NewString(), site), 200)
+
+	var view struct {
+		Components []struct {
+			Kind, Placement, BucketID, ProductID string
+		} `json:"components"`
+		Activity []struct {
+			ResourceKind string `json:"resource_kind"`
+		} `json:"activity"`
+	}
+	env := h.call(t, "owner", "GET", "/v1/hosting/projects/shop/environments/production?include=products", "", 200)
+	require.NoError(t, json.Unmarshal([]byte(env), &view))
+	require.Len(t, view.Components, 2)
+	kinds := map[string]bool{}
+	for _, c := range view.Components {
+		kinds[c.Kind] = c.Placement == "placed"
+	}
+	require.Equal(t, map[string]bool{"bucket": true, "site": true}, kinds)
+	require.Contains(t, env, `"bucket_id":"`+created.BucketID+`"`)
+	require.Contains(t, env, `"product_id":"`+site+`"`)
+	require.Contains(t, env, `"usage":`)
+	history := map[string]bool{}
+	for _, a := range view.Activity {
+		history[a.ResourceKind] = true
+	}
+	require.Equal(t, map[string]bool{"bucket": true, "site": true}, history)
+	dir := h.call(t, "owner", "GET", "/v1/hosting/projects?view=services&include=products", "", 200)
+	require.Contains(t, dir, `"kind":"bucket"`)
+	require.Contains(t, dir, `"kind":"site"`)
+
 }

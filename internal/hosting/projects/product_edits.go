@@ -151,6 +151,20 @@ func (p *Products) Detach(ctx context.Context, scope ComponentScope, component s
 	return project, nil
 }
 
+// Owns reports whether component is a native product placement in this
+// exact scope. Transports dispatch on it, never on a client-supplied kind or
+// field. Buckets, legacy components and foreign IDs answer false.
+func (p *Products) Owns(ctx context.Context, scope ComponentScope, component string) (bool, error) {
+	if !p.Available(scope.Tenant) || !productUUID(scope.Project) || !productUUID(scope.Environment) || !productUUID(component) {
+		return false, nil
+	}
+	var owned bool
+	err := p.config.Projects.DB.GetContext(ctx, &owned, `SELECT EXISTS (SELECT 1 FROM hosting_product_placements
+ WHERE tenant_id=$1 AND project_id=$2 AND environment_id=$3 AND component_id=$4 AND kind<>'bucket')`,
+		scope.Tenant, scope.Project, scope.Environment, component)
+	return owned, err
+}
+
 // edit orders receipt -> grouping -> all parents by ID. Resolve both
 // Production environments before comparing revisions or returning conflicts.
 func (p *Products) edit(ctx context.Context, scope ComponentScope, dest *ComponentScope, request string, claim receipts.Claim, change func(*productEditor) error) error {

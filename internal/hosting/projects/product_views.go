@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -113,7 +114,7 @@ func loadProducts(ctx context.Context, tx *sqlx.Tx, tenant string, v productView
 	placements := make(map[string][]string)
 	for i := range env.Components {
 		c := &env.Components[i]
-		if c.Kind == "bucket" || c.PlacementID == "" {
+		if !slices.Contains(productKinds[:], c.Kind) || c.PlacementID == "" {
 			continue
 		}
 		// The map's own SQL only knows that a resource ID was recorded.

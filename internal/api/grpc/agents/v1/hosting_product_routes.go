@@ -102,33 +102,40 @@ func decodeProductJSON(w http.ResponseWriter, r *http.Request, fields map[string
 func changeProduct(ctx context.Context, store *projects.Store, w http.ResponseWriter, r *http.Request, tenant, template string, vars map[string]string) (any, bool, error) {
 	p := store.Products
 	enabled := p != nil && p.Available(tenant)
-	var field string
+	scope := projects.ComponentScope{Tenant: tenant, Project: vars["project_id"], Environment: vars["environment_id"]}
 	switch r.Method + " " + template {
 	case "POST " + placementMovePath:
 		if !enabled {
 			return nil, true, projects.ErrNotFound
 		}
 	case "POST " + placementsPath:
-		field = "site_id"
-	case "DELETE " + placementPath:
-		field = "placement_id"
-	default:
-		return nil, false, nil
-	}
-	if !enabled {
-		return nil, false, nil
-	}
-	if field != "" {
-		named, err := productBody(w, r, field)
+		// A new placement names its target type by the one target field.
+		if !enabled {
+			return nil, false, nil
+		}
+		named, err := productBody(w, r, "site_id")
 		if err != nil || !named {
 			return nil, err != nil, err
 		}
+	case "DELETE " + placementPath:
+		// Detach follows the stored component, never the request body.
+		if !enabled {
+			return nil, false, nil
+		}
+		owned, err := p.Owns(ctx, scope, vars["component_id"])
+		if err != nil {
+			return nil, true, err
+		}
+		if !owned {
+			return nil, false, nil
+		}
+	default:
+		return nil, false, nil
 	}
 	// Never accept a bearer or device identity mixed with the dashboard cookie.
 	if !authority.HumanHeaders(ctx, r.Header, tenant) {
 		return nil, true, projects.ErrForbidden
 	}
-	scope := projects.ComponentScope{Tenant: tenant, Project: vars["project_id"], Environment: vars["environment_id"]}
 	switch template {
 	case placementsPath:
 		in := projects.ProductPlacement{Kind: "site"}

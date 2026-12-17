@@ -145,9 +145,25 @@ func TestProductScopeBeforeConflictsAndDisabledRemoval(t *testing.T) {
 		require.ErrorIs(t, err, projects.ErrForbidden)
 		require.ErrorIs(t, f.Delete(denied, f.Instance, a.Project, projects.Removal{Revision: 2}), projects.ErrForbidden)
 	}
+	// Dispatch follows the stored placement in its exact scope.
+	for scope, want := range map[projects.ComponentScope]bool{a: true, b: false, foreign: false,
+		{Tenant: f.Sibling, Project: a.Project, Environment: a.Environment}: false} {
+		owned, err := f.Products.Owns(ctx, scope, p.ComponentID)
+		require.NoError(t, err)
+		require.Equal(t, want, owned, scope)
+	}
 	disabled := &projects.Store{DB: f.DB, Instances: f.Instances, Accounts: f.Accounts}
 	projects.RegisterBucketGuard(&disabled.Guards)
 	projects.RegisterProductGuard(disabled)
+	// The legacy component removal never reaches a placed Website, with or
+	// without the placement switch.
+	for _, store := range []*projects.Store{f.Store, disabled} {
+		_, err = store.Remove(ctx, f.Instance, a.Project, a.Environment, p.ComponentID, projects.Removal{Revision: 2})
+		require.ErrorIs(t, err, projects.ErrNotFound)
+	}
+	var placed int
+	require.NoError(t, f.DB.Get(&placed, `SELECT count(*) FROM hosting_product_placements WHERE component_id=$1`, p.ComponentID))
+	require.Equal(t, 1, placed)
 	_, err = disabled.Products.Place(ctx, b, producttest.Placement(other))
 	require.ErrorIs(t, err, projects.ErrNotFound)
 	_, err = disabled.Products.Detach(ctx, a, p.ComponentID, projects.ProductRemoval{PlacementID: p.PlacementID, Revision: 2})
