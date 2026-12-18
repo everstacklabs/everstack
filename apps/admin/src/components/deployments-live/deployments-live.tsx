@@ -16,15 +16,31 @@ import { cn } from '@/lib/utils'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
 import type { DeploymentCard, DeploymentsOverview } from '@/server/hosting-deployments'
 import { releaseImageUrl } from '@/server/sandbox-app'
-import { chip, grouped, links, number, sentence, subline, summary, target, when, where, type Grouped } from './copy'
+import { asleepTitle, chip, copies, grouped, links, number, sentence, subline, summary, target, when, where, type Grouped } from './copy'
 import { useDeploymentsEntry } from './use-deployments'
 import '@/components/hosting/hosting-page.css'
 import './deployments-live.css'
 
 const closed: ProjectCapabilities = { redesign: false, enabled: false, write: false, production: false, place: false, remove: false }
 
-/** A thing's real logo: the framework or image it runs, or its service. */
+/**
+ * A thing's real logo: the app's own icon from its release when it stored
+ * one, else the framework or image it runs, or its service.
+ */
 export function ThingMark({ card, size = 20 }: { card: DeploymentCard; size?: number }) {
+  const fallback = <BaseMark card={card} size={size} />
+  const iconUrl = card.icon_release && (card.thing.kind === 'app' || card.thing.kind === 'worker')
+    ? releaseImageUrl(card.thing.id, card.icon_release, 'icon') : undefined
+  if (!iconUrl) return fallback
+  const org = getActiveOrgId()
+  return (
+    <span style={{ width: size, height: size }} className="dl-icon relative grid shrink-0 place-items-center overflow-hidden">
+      <ReleaseImage key={`${org}:${iconUrl}`} url={iconUrl} org={org} icon>{fallback}</ReleaseImage>
+    </span>
+  )
+}
+
+function BaseMark({ card, size }: { card: DeploymentCard; size: number }) {
   const { kind, image, framework: label } = card.thing
   const className = 'shrink-0'
   const style = { width: size, height: size }
@@ -91,6 +107,7 @@ export function DeployCard({ card, now, solo = false }: { card: DeploymentCard; 
     </header>
   )
   const figure = number(card, now)
+  const served = copies(card)
   const face = needs ? (
     preview ? (
       <div className="dl-face">
@@ -99,9 +116,15 @@ export function DeployCard({ card, now, solo = false }: { card: DeploymentCard; 
           <span className="dl-number">{figure}</span>
           {/* The header already names the project; a failing number already says when. */}
           {card.release && card.rule !== 'failing' && <span className="dl-meta">Live since {when(card.release.at, now)}</span>}
+          {served && <span className="dl-meta">{served}</span>}
         </div>
       </div>
-    ) : <p className="dl-number dl-big">{figure}</p>
+    ) : (
+      <div className="dl-facts">
+        <p className="dl-number dl-big">{figure}</p>
+        {served && <span className="dl-meta">{served}</span>}
+      </div>
+    )
   ) : <p className="dl-number">{figure}</p>
   const say = sentence(card, now)
   const words = needs ? (
@@ -132,14 +155,27 @@ function QuietCard({ card, now }: { card: DeploymentCard; now: Date }) {
   )
 }
 
+/** Sandboxes asleep all live on the Sandboxes page; a mix has no one page. */
+function asleepPage(cards: DeploymentCard[]) {
+  return cards.every((card) => card.thing.kind === 'sandbox') ? '/deployments/sandboxes' : undefined
+}
+
 function AsleepCard({ cards }: { cards: DeploymentCard[] }) {
+  const page = asleepPage(cards)
+  const title = asleepTitle(cards)
   return (
     <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">
       <header className="dl-head">
         <span className="dl-stack">{cards.slice(0, 3).map((card) => <ThingMark key={card.thing.id} card={card} size={16} />)}</span>
         <div className="dl-name">
-          <span className="dl-title"><Link to="/deployments/sandboxes" className="dl-open">{cards.length} sandboxes asleep</Link></span>
-          <span className="dl-meta">{cards.map((card) => card.thing.name).join(', ')}</span>
+          <span className="dl-title">{page ? <Link to={page} className="dl-open">{title}</Link> : title}</span>
+          <span className="dl-meta">
+            {cards.map((card, i) => (
+              <span key={card.thing.kind + '/' + card.thing.id}>
+                {i > 0 && ', '}<Link to={target(card) as never} className="dl-inline">{card.thing.name}</Link>
+              </span>
+            ))}
+          </span>
         </div>
         <span className="dl-figure">Disk only</span>
       </header>
@@ -187,10 +223,22 @@ function Quiet({ cards, now }: { cards: DeploymentCard[]; now: Date }) {
         </div>
       ) : (
         <div className="dl-names">
-          {cards.map((card) => (
+          {awake.map((card) => (
             <Link key={card.thing.kind + '/' + card.thing.id} to={target(card) as never} className="dl-name-chip">
-              <ThingMark card={card} size={16} /><span>{card.thing.name}</span>{card.asleep && <span className="dl-meta">asleep</span>}
+              <ThingMark card={card} size={16} /><span>{card.thing.name}</span>
             </Link>
+          ))}
+          {/* Sleeping things fold into one entry, last. */}
+          {!!asleep.length && (asleepPage(asleep) ? (
+            <Link to="/deployments/sandboxes" className="dl-name-chip" data-testid="asleep-fold">
+              <span className="dl-stack">{asleep.slice(0, 3).map((card) => <ThingMark key={card.thing.id} card={card} size={16} />)}</span>
+              <span>{asleepTitle(asleep)}</span>
+            </Link>
+          ) : (
+            <button type="button" className="dl-name-chip" data-testid="asleep-fold" onClick={() => setOpen(true)}>
+              <span className="dl-stack">{asleep.slice(0, 3).map((card) => <ThingMark key={card.thing.id} card={card} size={16} />)}</span>
+              <span>{asleepTitle(asleep)}</span>
+            </button>
           ))}
         </div>
       )}

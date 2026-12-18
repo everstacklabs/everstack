@@ -27,6 +27,8 @@ export function NavCount({ count, className }: { count?: PageCount; className?: 
       className={cn('es-tone-bad shrink-0 rounded-full bg-(--tone-soft) px-1.5 text-center text-xs leading-[18px] font-medium text-(--tone) tabular-nums', className)}
     >
       {count.n}
+      {/* Colour alone tells "need you" from a plain count; say it to a screen reader too. */}
+      <span className="sr-only"> need you</span>
     </span>
   ) : (
     <span className={cn('min-w-4.5 shrink-0 text-right text-xs text-brand-main-400 tabular-nums', className)}>{count.n}</span>

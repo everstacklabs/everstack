@@ -22,7 +22,7 @@ export function n(value: number) {
   return value >= 100_000 ? compact.format(value) : count.format(value)
 }
 
-function plural(value: number, one: string, many = one + 's') {
+export function plural(value: number, one: string, many = one + 's') {
   return `${n(value)} ${value === 1 ? one : many}`
 }
 
@@ -176,9 +176,29 @@ export function target(card: DeploymentCard): string {
       return '/sites'
     case 'bucket':
       return '/storage/overview'
+    case 'function':
+      return '/deployments/functions'
     default:
       return '/deployments'
   }
+}
+
+/** "2 copies" under a failing number: how many machines serve the release. */
+export function copies(card: DeploymentCard): string | undefined {
+  if (card.rule !== 'failing' || !card.copies) return undefined
+  return plural(card.copies, 'copy', 'copies')
+}
+
+/**
+ * The folded sleeping things in Running quietly: "3 sandboxes asleep" when
+ * they are all one kind, else "4 asleep".
+ */
+export function asleepTitle(cards: DeploymentCard[]): string {
+  const kinds = new Set(cards.map((card) => card.thing.kind))
+  if (kinds.size !== 1) return `${n(cards.length)} asleep`
+  const kind = cards[0].thing.kind
+  const noun = kind === 'sandbox' ? ['sandbox', 'sandboxes'] : [kindLabel(kind).toLowerCase(), kindLabel(kind).toLowerCase() + 's']
+  return `${plural(cards.length, noun[0], noun[1])} asleep`
 }
 
 /** At most two links, each naming where it lands. */
@@ -224,14 +244,21 @@ function list(parts: string[]) {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
-function needPhrase(card: DeploymentCard) {
-  if (card.rule === 'failing' && card.since_release)
-    return `${card.thing.name} has failed ${plural(card.since_release.failed, 'request')} since its last release`
+/** R1's two cases, in the summary, whichever group the card sits in. */
+function failPhrase(card: DeploymentCard) {
+  if (card.rule === 'failing')
+    return card.since_release
+      ? `${card.thing.name} has failed ${plural(card.since_release.failed, 'request')} since its last release`
+      : `requests to ${card.thing.name} are failing`
   return `a release of ${card.thing.name} failed`
 }
 
+const isFailure = (card: DeploymentCard) => card.rule === 'failing' || card.rule === 'release_failed'
+
+
 function changePhrase(card: DeploymentCard) {
   const name = card.thing.name
+  if (isFailure(card)) return failPhrase(card)
   switch (card.rule) {
     case 'shipped': return card.actor ? `${card.actor} shipped ${name}` : `${name} shipped`
     case 'published': return `${name} was published`
@@ -239,7 +266,8 @@ function changePhrase(card: DeploymentCard) {
     case 'added': return `${name} was added`
     case 'linked': return `${name} got a database`
     case 'unlinked': return `${name} lost a database`
-    default: return `${name} was created`
+    case 'created': return `${name} was created`
+    default: return `${name} changed`
   }
 }
 
@@ -248,15 +276,20 @@ export function summary(groups: Grouped): { lead: string; rest: string } {
   const { needs, changed } = groups
   if (needs.length) {
     const lead = needs.length === 1 ? '1 thing needs you.' : `${n(needs.length)} things need you.`
-    const shown = needs.slice(0, 3).map(needPhrase)
+    const shown = needs.slice(0, 3).map(failPhrase)
     if (needs.length > 3) shown.push(`${n(needs.length - 3)} more`)
     const rest = list(shown)
     return { lead, rest: rest[0].toUpperCase() + rest.slice(1) + '.' }
   }
   if (!changed.length) return { lead: '', rest: 'Nothing needs you, and nothing changed.' }
-  const shown = changed.slice(0, 2).map(changePhrase)
+  // While R1 runs in shadow its cards sit under Changed: lead with them,
+  // and never open with "Nothing needs you" over a failing app.
+  const ordered = [...changed.filter(isFailure), ...changed.filter((card) => !isFailure(card))]
+  const shown = ordered.slice(0, 2).map(changePhrase)
   const more = changed.length > 2 ? `, and ${n(changed.length - 2)} more changed` : ''
-  return { lead: '', rest: `Nothing needs you. ${list(shown)}${more}; everything else ran as usual.` }
+  const text = `${list(shown)}${more}; everything else ran as usual.`
+  if (changed.some(isFailure)) return { lead: '', rest: text[0].toUpperCase() + text.slice(1) }
+  return { lead: '', rest: `Nothing needs you. ${text}` }
 }
 
 /** "5 changed since your last visit, yesterday at 18:40. 9 running quietly." */

@@ -12,7 +12,9 @@ const state = vi.hoisted(() => ({
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => <a href={to} className={className}>{children}</a>,
 }))
-vi.mock('@/components/hosting/app-card', () => ({ ReleaseImage: () => <img alt="" data-preview /> }))
+vi.mock('@/components/hosting/app-card', () => ({
+  ReleaseImage: ({ icon }: { icon?: boolean }) => (icon ? <img alt="" data-icon /> : <img alt="" data-preview />),
+}))
 vi.mock('@/components/hosting/start-palette', () => ({ useStartPalette: () => ({ open: state.open, toggle: vi.fn(), dialog: null }) }))
 vi.mock('@/components/hosting/start-github', () => ({
   useInstallations: () => ({ list: { data: [{ installationId: 7, accountLogin: 'acme' }] } }),
@@ -89,14 +91,53 @@ describe('Deployments cards', () => {
     expect(grids[1].className).toContain('dl-pair')
   })
 
-  it('folds Running quietly into one row of names, sleeping sandboxes into one card', () => {
-    render(<Board overview={overview([orders, calm1, calm2])} groups={grouped([orders, calm1, calm2])} now={now} />)
+  it('folds sleeping sandboxes into one entry, last, in the names row and as cards', () => {
+    // The server sorts quiet cards by name, so a sleeping one can come first.
+    const aard: DeploymentCard = { ...calm1, thing: thing('sandbox', 'aardvark', { image: 'ubuntu' }) }
+    const cards = [aard, orders, calm1, calm2]
+    render(<Board overview={overview(cards)} groups={grouped(cards)} now={now} />)
     const quiet = screen.getByRole('region', { name: 'Running quietly' })
     expect(within(quiet).queryAllByTestId('deploy-card')).toHaveLength(0)
-    expect(within(quiet).getAllByRole('link').map((a) => a.textContent)).toEqual(['orders', 'calm-sealasleep', 'fond-foxasleep'])
+    const names = within(quiet).getAllByRole('link')
+    expect(names.map((a) => a.textContent)).toEqual(['orders', '3 sandboxes asleep'])
+    expect(names[1].getAttribute('href')).toBe('/deployments/sandboxes')
     fireEvent.click(within(quiet).getByRole('button', { name: 'Show as cards' }))
-    expect(within(quiet).getAllByTestId('deploy-card')).toHaveLength(2)
-    expect(within(quiet).getByText('2 sandboxes asleep')).toBeTruthy()
+    const shown = within(quiet).getAllByTestId('deploy-card')
+    expect(shown).toHaveLength(2)
+    expect(within(shown[1]).getByText('3 sandboxes asleep')).toBeTruthy()
+  })
+
+  it('says one sleeping sandbox in the singular, and a mix of kinds without a noun', () => {
+    render(<Board overview={overview([orders, calm1])} groups={grouped([orders, calm1])} now={now} />)
+    expect(screen.getByText('1 sandbox asleep')).toBeTruthy()
+    cleanup()
+    const app: DeploymentCard = { group: 'quiet', asleep: true, status: 'stopped', thing: thing('app', 'blog') }
+    render(<Board overview={overview([app, orders, calm1])} groups={grouped([app, orders, calm1])} now={now} />)
+    const quiet = screen.getByRole('region', { name: 'Running quietly' })
+    // A mix has no one page: the entry opens the cards, which link each name.
+    fireEvent.click(within(quiet).getByRole('button', { name: '2 asleep' }))
+    const fold = within(quiet).getAllByTestId('deploy-card')[1]
+    expect(within(fold).getByText('2 asleep')).toBeTruthy()
+    expect(within(fold).getAllByRole('link').map((a) => a.textContent)).toEqual(['blog', 'calm-seal'])
+  })
+
+  it('shows how many copies serve a failing release on the Needs you face', () => {
+    const { container } = render(<DeployCard card={{ ...storefront, copies: 2 }} now={now} />)
+    expect(within(container.querySelector('.dl-facts') as HTMLElement).getByText('2 copies')).toBeTruthy()
+    cleanup()
+    render(<DeployCard card={{ ...storefront, preview_release: undefined, copies: 1 }} now={now} />)
+    expect(screen.getByText('1 copy')).toBeTruthy()
+    cleanup()
+    render(<DeployCard card={storefront} now={now} />)
+    expect(screen.queryByText(/cop(y|ies)$/)).toBeNull()
+  })
+
+  it('marks an app with its own icon when its release stored one, else its framework', () => {
+    const { container } = render(<DeployCard card={{ ...storefront, icon_release: 'r10' }} now={now} />)
+    expect(container.querySelector('.dl-head [data-icon]')).toBeTruthy()
+    cleanup()
+    const plain = render(<DeployCard card={storefront} now={now} />)
+    expect(plain.container.querySelector('.dl-head [data-icon]')).toBeNull()
   })
 })
 

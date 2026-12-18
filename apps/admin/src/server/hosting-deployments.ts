@@ -47,6 +47,10 @@ export type DeploymentCard = {
   last_hour?: RequestCount
   day?: RequestCount
   preview_release?: string
+  /** The release whose stored app icon may be shown in place of the framework logo. */
+  icon_release?: string
+  /** How many machines the serving release asks to serve it. */
+  copies?: number
   bytes?: number
   objects?: number
   files?: number
@@ -69,7 +73,10 @@ export type DeploymentsNavCounts = {
 }
 
 async function read<T>(signal: AbortSignal, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  const response = await fetch(getApiBaseUrl() + path, { ...hostingRequest(signal), method })
+  const request = hostingRequest(signal)
+  // A POST is a cookie write: the gateway's cross-site guard wants JSON.
+  const headers = method === 'POST' ? { ...request.headers, 'Content-Type': 'application/json' } : request.headers
+  const response = await fetch(getApiBaseUrl() + path, { ...request, headers, method })
   if (!response.ok) throw new Error(response.status === 404 ? 'Deployments is not available here.' : 'Couldn’t load Deployments.')
   return response.json() as Promise<T>
 }

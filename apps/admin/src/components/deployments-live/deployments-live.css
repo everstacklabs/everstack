@@ -66,6 +66,10 @@
 .dl-chip[data-tone] { background: var(--tone-soft); color: var(--tone); box-shadow: none; }
 .dl-figure { max-width: 46%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--dl-text); font-variant-numeric: tabular-nums; }
 .dl-stack { display: inline-flex; gap: 2px; }
+.dl-icon { border-radius: 4px; }
+.dl-inline { position: relative; z-index: 1; color: inherit; outline: none; border-radius: 3px; }
+.dl-inline:hover { color: var(--dl-ink); text-decoration: underline; }
+.dl-inline:focus-visible { box-shadow: 0 0 0 2px var(--es-focus); }
 
 .dl-number { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dl-ink); font-variant-numeric: tabular-nums; text-wrap: balance; }
 .dl-number.dl-big { font-size: 17px; line-height: 23px; }
@@ -118,6 +122,8 @@
 
 @media (max-width: 640px) {
   .deployments-live { padding: 14px 12px 32px; }
+  /* The page gutter is narrow here: rows stay inside it. */
+  .dl-choice { margin: 0; padding: 10px 0; width: 100%; }
   .dl-header { margin-bottom: 10px; }
   .dl-header h1 { font-size: 18px; line-height: 24px; }
   .dl-summary { margin-top: 4px; font-size: 14px; line-height: 21px; }

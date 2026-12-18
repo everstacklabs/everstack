@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DeploymentCard, DeploymentKind, DeploymentRule } from '@/server/hosting-deployments'
-import { chip, COPY_BUDGET, grouped, links, number, sentence, subline, summary, when, where } from './copy'
+import { chip, COPY_BUDGET, grouped, links, number, sentence, subline, summary, target, when, where } from './copy'
 
 const now = new Date('2026-12-18T14:20:00')
 const at = (h: number, m = 0, day = 18) => new Date(2026, 11, day, h, m).toISOString()
@@ -106,10 +106,29 @@ describe('grouping and summary', () => {
     })
   })
 
+  it('words both R1 cases in the summary while they sit under Changed in shadow', () => {
+    const shadowFailing = { ...failing, group: 'changed' as const, new: undefined }
+    const shadowFailed = card({ group: 'changed', rule: 'release_failed', release: { id: 'r11', at: at(13, 50) }, at: at(13, 50), thing: { kind: 'app', id: 'd', name: 'desk' } })
+    expect(summary(grouped([shipped, shadowFailing])).rest)
+      .toBe('Storefront has failed 38 requests since its last release and Jonas shipped help-center; everything else ran as usual.')
+    expect(summary(grouped([shadowFailed])).rest).toBe('A release of desk failed; everything else ran as usual.')
+    for (const text of [summary(grouped([shadowFailing, shadowFailed, shipped])).rest, summary(grouped([shadowFailed, published])).rest]) {
+      expect(text).not.toContain('was created')
+      expect(text).not.toContain('Nothing needs you')
+    }
+    // Live, both cases lead the summary under Needs you.
+    expect(summary(grouped([failing, { ...shadowFailed, group: 'needs_you' }])).rest)
+      .toBe('Storefront has failed 38 requests since its last release and a release of desk failed.')
+  })
+
   it('says a calm day in one line', () => {
     expect(summary(grouped([shipped, published, quiet])).rest)
       .toBe('Nothing needs you. Jonas shipped help-center and docs was published; everything else ran as usual.')
     expect(summary(grouped([quiet])).rest).toBe('Nothing needs you, and nothing changed.')
+  })
+
+  it('opens each kind on its own page, never the page the card is on', () => {
+    expect(target(card({ kind: 'function', thing: { kind: 'function', id: 'f', name: 'resize' } }))).toBe('/deployments/functions')
   })
 
   it('counts since the last visit, or the last day on a first visit', () => {
