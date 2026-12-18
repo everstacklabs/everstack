@@ -76,9 +76,10 @@ type ScopeCursor struct {
 }
 
 // ScopeLine is the public projection: no command, session or exit code.
-// The block id is not a field of its own, but the line ID and the page
-// tokens carry it (block ids are random, and master's per-machine history
-// route returns them too). Shell output is never read at scope.
+// BlockID and Seq are not sent as JSON fields, but the block id is not
+// hidden: the line ID (sandbox.block.seq) and the page tokens carry it in
+// clear. Block ids are random, and master's per-machine history route
+// returns them too. Shell output is never read at scope.
 type ScopeLine struct {
 	ID         string    `json:"id"`
 	TS         time.Time `json:"ts"`

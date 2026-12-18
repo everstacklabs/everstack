@@ -49,7 +49,7 @@ func (s *scopeHTTP) signedBefore(t *testing.T, ctx context.Context, req scopeRea
 	v, err := s.server.scopeLogVisible(ctx, nil, s.a, s.server.hostingScopes, req, from, anchor, false, scopes.MaxWindows, days)
 	require.NoError(t, err)
 	tok.Anchor, tok.From = anchor.UnixNano(), from.UnixNano()
-	return encodeScopeToken(s.server.scopeState(), v.fence, req, "before", tok)
+	return encodeScopeToken(s.server.scopeState(), s.a, v.fence, req, "before", tok)
 }
 
 // Security L1: every list is floored at now minus the caller's retention,
@@ -90,7 +90,7 @@ func TestHostingScopeLogsRetentionFloor(t *testing.T) {
 	require.NoError(t, err)
 	tok := cursor
 	tok.Anchor, tok.From = anchor.UnixNano(), from.UnixNano()
-	page(7, encodeScopeToken(newScopeReadState(), v.fence, req, "before", tok), http.StatusConflict)
+	page(7, encodeScopeToken(newScopeReadState(), s.a, v.fence, req, "before", tok), http.StatusConflict)
 	tok.Digest = "AAAA"
 	raw, err := json.Marshal(tok)
 	require.NoError(t, err)
@@ -398,4 +398,36 @@ func TestHostingScopeLogsCountAtCaps(t *testing.T) {
 			require.Equal(t, map[string]any{"project": uint64(4), "instance": uint64(5)}, levels)
 		}
 	}
+}
+
+// Tokens are signed with the verified tenant: one member of two instances
+// of the same organization has the same membership (and so the same access
+// fence) on both, yet a token from instance a is refused on instance b.
+func TestHostingScopeTokensBoundToTenant(t *testing.T) {
+	s := newScopeHTTP(t)
+	other := s.login(s.pf.Login(t, s.b))
+	var onA, onB scopePageJSON
+	require.NoError(t, json.Unmarshal([]byte(s.post(t, s.owner, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)), &onA))
+	require.NoError(t, json.Unmarshal([]byte(s.post(t, other, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)), &onB))
+	require.NotEmpty(t, onA.Resume)
+
+	// The precondition that makes this test meaningful: the same caller
+	// view on both instances, so only the tenant tells the tokens apart.
+	viewA, err := s.server.machineScopeView(s.owner, s.a, "observability.read", "sandboxes.read")
+	require.NoError(t, err)
+	viewB, err := s.server.machineScopeView(other, s.b, "observability.read", "sandboxes.read")
+	require.NoError(t, err)
+	require.Equal(t, scopeAccessFence(viewA, 7), scopeAccessFence(viewB, 7))
+
+	s.post(t, other, scopeLogsStreamPath, `{"project":"shop","resume":"`+onA.Resume+`"}`, http.StatusConflict)
+	s.post(t, s.owner, scopeLogsStreamPath, `{"project":"shop","resume":"`+onB.Resume+`"}`, http.StatusConflict)
+	run := s.startStream(t, other, `{"project":"shop","resume":"`+onB.Resume+`"}`)
+	time.Sleep(1500 * time.Millisecond)
+	require.Contains(t, run.stop(), "event: checkpoint\n", "b's own token still works")
+
+	tok, err := decodeScopeToken(onA.Resume)
+	require.NoError(t, err)
+	st, req := s.server.scopeState(), scopeStreamRequest(scopeReadRequest{Project: "shop"})
+	require.True(t, tok.valid(st, s.a, scopeAccessFence(viewA, 7), req, "resume"))
+	require.False(t, tok.valid(st, s.b, scopeAccessFence(viewA, 7), req, "resume"))
 }

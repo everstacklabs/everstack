@@ -409,7 +409,8 @@ func attributeScopeLines(rows []loghistory.ScopeLine, v scopes.Visible) []scopeL
 }
 
 // scopeToken is a keyset position signed (HMAC, with the gateway's scope
-// token key) together with the view's fence, the filter and the route. It is
+// token key) together with the verified tenant, the view's fence, the filter
+// and the route. It is
 // never a grant: the view is rebuilt on every request, and the retention
 // floor is decided per request, never taken from a token. From is page
 // one's view start, so every page of one listing sees the same members.
@@ -423,13 +424,13 @@ type scopeToken struct {
 	Digest string `json:"d"`
 }
 
-func scopeTokenParts(fence [32]byte, req scopeReadRequest, kind string, t scopeToken) []any {
+func scopeTokenParts(tenant string, fence [32]byte, req scopeReadRequest, kind string, t scopeToken) []any {
 	t.Digest = ""
-	return []any{"everstack/hosting-scope-token/v1", fence, req.ref(), req.From, req.To, req.Search, req.ErrorsOnly, kind, t}
+	return []any{"everstack/hosting-scope-token/v1", tenant, fence, req.ref(), req.From, req.To, req.Search, req.ErrorsOnly, kind, t}
 }
 
-func encodeScopeToken(st *scopeReadState, fence [32]byte, req scopeReadRequest, kind string, t scopeToken) string {
-	t.Digest = st.sign(scopeTokenParts(fence, req, kind, t)...)
+func encodeScopeToken(st *scopeReadState, tenant string, fence [32]byte, req scopeReadRequest, kind string, t scopeToken) string {
+	t.Digest = st.sign(scopeTokenParts(tenant, fence, req, kind, t)...)
 	raw, _ := json.Marshal(t)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
@@ -444,8 +445,8 @@ func decodeScopeToken(token string) (scopeToken, error) {
 	return t, nil
 }
 
-func (t scopeToken) valid(st *scopeReadState, fence [32]byte, req scopeReadRequest, kind string) bool {
-	return st.verify(t.Digest, scopeTokenParts(fence, req, kind, t)...)
+func (t scopeToken) valid(st *scopeReadState, tenant string, fence [32]byte, req scopeReadRequest, kind string) bool {
+	return st.verify(t.Digest, scopeTokenParts(tenant, fence, req, kind, t)...)
 }
 
 type scopeLogsPage struct {
@@ -498,7 +499,7 @@ func (s *Server) scopeLogsList(ctx context.Context, r *http.Request, tenant stri
 	q := loghistory.ScopeQuery{Windows: logWindows(v.visible), From: readFrom, To: to, Search: req.Search, ErrorsOnly: req.ErrorsOnly}
 	empty := readFrom.After(to)
 	if before != nil {
-		if !before.valid(st, v.fence, req, "before") {
+		if !before.valid(st, tenant, v.fence, req, "before") {
 			return nil, errScopeChanged
 		}
 		at := time.Unix(0, before.At).UTC()
@@ -529,14 +530,14 @@ func (s *Server) scopeLogsList(ctx context.Context, r *http.Request, tenant stri
 	out := scopeLogsPage{Scope: v.resolved.Scope, Rows: attributeScopeLines(page.Rows, v.visible), RetentionDays: days, About: v.visible.About}
 	if page.More && len(page.Rows) > 0 {
 		last := page.Rows[len(page.Rows)-1]
-		out.Before = encodeScopeToken(st, v.fence, req, "before", scopeToken{Anchor: anchor.UnixNano(), At: last.TS.UnixNano(),
+		out.Before = encodeScopeToken(st, tenant, v.fence, req, "before", scopeToken{Anchor: anchor.UnixNano(), At: last.TS.UnixNano(),
 			From: from.UnixNano(), M: last.SandboxID, B: last.BlockID, S: last.Seq})
 	}
 	// Only page one of the default window ends where a stream starts, so
 	// only it carries a resume token. It is bound to the caller, not to the
 	// members: the stream decides its own members.
 	if !instance && req.From == "" && req.To == "" && req.Before == "" {
-		out.Resume = encodeScopeToken(st, v.access, scopeStreamRequest(req), "resume", scopeToken{Anchor: anchor.UnixNano(), At: anchor.UnixNano()})
+		out.Resume = encodeScopeToken(st, tenant, v.access, scopeStreamRequest(req), "resume", scopeToken{Anchor: anchor.UnixNano(), At: anchor.UnixNano()})
 	}
 	return out, nil
 }

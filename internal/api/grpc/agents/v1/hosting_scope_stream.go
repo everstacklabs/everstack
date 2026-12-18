@@ -151,7 +151,7 @@ func (s *Server) serveScopeStream(w http.ResponseWriter, r *http.Request, tenant
 			writeScopeError(w, projects.ErrInvalid)
 			return
 		}
-		if !t.valid(st, v.access, bound, "resume") {
+		if !t.valid(st, tenant, v.access, bound, "resume") {
 			writeScopeError(w, errScopeChanged)
 			return
 		}
@@ -211,7 +211,7 @@ func (s *Server) serveScopeStream(w http.ResponseWriter, r *http.Request, tenant
 			}
 		}
 		watermark = through
-		resume := encodeScopeToken(st, v.access, bound, "resume", scopeToken{Anchor: through.UnixNano(), At: through.UnixNano()})
+		resume := encodeScopeToken(st, tenant, v.access, bound, "resume", scopeToken{Anchor: through.UnixNano(), At: through.UnixNano()})
 		if !events.deliver(ctx, attributeScopeLines(fresh, v.visible), resume) {
 			if ctx.Err() == nil {
 				events.finish("gap", "resync")
