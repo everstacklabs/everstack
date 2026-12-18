@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -165,7 +165,13 @@ async function generate() {
   const llms = lines.join("\n");
   await writeFile(join(PUBLIC_DIR, "llms.txt"), llms, "utf8");
 
-  // One Markdown copy per page at /<slug>.md, next to the HTML page.
+  // One Markdown copy per page at /<slug>.md, next to the HTML page. Clear
+  // the previous run's copies first so a deleted page does not linger. No
+  // tracked file in public/ is Markdown (see .gitignore).
+  const stale = await readdir(PUBLIC_DIR, { recursive: true });
+  for (const file of stale) {
+    if (file.endsWith(".md")) await rm(join(PUBLIC_DIR, file));
+  }
   for (const p of pages) {
     const out = join(PUBLIC_DIR, markdownPath(p.url).slice(1));
     await mkdir(dirname(out), { recursive: true });

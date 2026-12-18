@@ -72,6 +72,10 @@ Everstack checks the profile on every request. Restricted and read-only keys can
 
 For a chat-only app, choose **Restricted**, set **Inference** to **Write** and **Model catalog** to **Read**.
 
+<Callout type="info">
+Sandbox files, commands, process sessions, shells, logs, metrics and delete currently need a key with **All** permissions. Read-only and restricted keys are refused on those calls. Read [Who can reach a sandbox](/sandboxes/access).
+</Callout>
+
 ## Expiry
 
 A key never expires unless you set an expiry: 7 days, 30 days, 90 days, 1 year or a custom date. The expiry must be at least a minute ahead and cannot be changed later. An expired key is refused like a revoked one and stays in the list, marked **Expired**.

@@ -53,7 +53,7 @@ Treat a sandbox like a machine you hand to the code running in it. Give one sand
 Some controls depend on how your gateway runs. This section describes self-hosted gateways that run sandboxes as Firecracker microVMs.
 
 <Callout type="info">
-A self-hosted gateway can also run sandboxes as Docker containers or Kubernetes pods. Those backends do not give each sandbox its own kernel, and the network controls on this page do not apply to them. Use the Firecracker backend for untrusted code.
+A self-hosted gateway can also run sandboxes as Docker containers or Kubernetes pods. Those backends do not give each sandbox its own kernel, and they use their own, different network controls. The guarantees on this page describe the Firecracker backend. Use the Firecracker backend for untrusted code.
 </Callout>
 
 | Control | Everstack Cloud | Self-hosted (Firecracker) |

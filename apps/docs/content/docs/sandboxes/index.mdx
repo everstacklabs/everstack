@@ -4,17 +4,13 @@ description: A sandbox is a Linux microVM you create on demand to run code, agen
 icon: Container
 ---
 
-<Callout type="info">
-`--no-ssh` requires an `evs` release newer than v0.1.45.
-</Callout>
-
 Each sandbox is one Firecracker microVM. It has its own Linux kernel, its own root disk and its own network interface, so nothing inside it shares a kernel or a filesystem with another sandbox. Your project lives in `/workspace`, which survives when the sandbox stops and comes back when it starts again.
 
 ## Quick path
 
 ```bash title="Terminal"
 # 1. Create a sandbox (prints its ID, for example sbx_...)
-evs sandbox create --template python --no-ssh
+evs sandbox create --template python
 
 # 2. Run a command in it
 evs sandbox exec <sandbox-id> -- python --version
@@ -24,7 +20,7 @@ evs sandbox exec <sandbox-id> -- sh -c 'nohup python -m http.server 8000 >/tmp/h
 evs sandbox ports expose <sandbox-id> 8000
 ```
 
-**Sign in first** with `evs login`. The [quickstart](/sandboxes/quickstart) walks through each step, including how to open the preview URL and how to do the same from code.
+**Sign in first** with `evs login --api-url <your instance URL>`. The [quickstart](/sandboxes/quickstart) walks through each step, including how to open the preview URL and how to do the same from code.
 
 ## What you get
 
