@@ -249,3 +249,33 @@ func TestOverviewPrivateLoneApp(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, nav.NeedsYou)
 }
+
+// RL1 (plan R5): a placed app whose serving release has a copy on a private
+// machine shows no copy count to a caller without the private right.
+func TestOverviewPrivatePoolHidesCopies(t *testing.T) {
+	e := newOverviewEnv(t, true)
+	x := e.a[:4]
+	ctx := WithBucketCell(e.ownerA, e.cell)
+	copies := func(machines Machines) int {
+		e.svc.SetMachines(machines)
+		web := cardFor(e.overview(ctx), "app", "web")
+		require.NotNil(t, web)
+		return web.Copies
+	}
+	// rel-x serves on o-x and its replica r-x: two copies, none private.
+	require.Equal(t, 2, copies(allMachines(false)))
+
+	e.marker("r-"+x, e.a)
+	for name, machines := range map[string]Machines{"unset": nil, "viewer": allMachines(false)} {
+		require.Zero(t, copies(machines), name)
+		raw, err := json.Marshal(cardFor(e.overview(ctx), "app", "web"))
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), `"copies"`, name)
+	}
+	require.Equal(t, 2, copies(allMachines(true)), "the private right sees the pool")
+
+	// Another instance's private marker never touches this card.
+	e.exec(`DELETE FROM sandbox_app_private_machines WHERE sandbox_id=$1`, "r-"+x)
+	e.marker("r-"+e.b[:4], e.b)
+	require.Equal(t, 2, copies(allMachines(false)))
+}

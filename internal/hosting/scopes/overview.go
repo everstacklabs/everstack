@@ -223,6 +223,38 @@ func (s *Service) privateLone(ctx context.Context, tenant string, things []proje
 	return sandbox.PrivateMachines(ctx, s.db, ids)
 }
 
+// privatePools finds the serving releases with any wanted copy on a private
+// machine (the same current-incarnation marker as PrivateMachines), for a
+// caller without the private right. Plan R5 hides copy readiness of a
+// restricted pool, so those cards carry no copy count.
+func (s *Service) privatePools(ctx context.Context, tenant string, things []projects.Thing) (map[string]bool, error) {
+	if s.machines != nil && s.machines.AllMachines(ctx, tenant) {
+		return nil, nil
+	}
+	var releases []string
+	for _, t := range things {
+		if t.Copies > 0 && t.ServingRelease != "" {
+			releases = append(releases, t.ServingRelease)
+		}
+	}
+	out := map[string]bool{}
+	if len(releases) == 0 {
+		return out, nil
+	}
+	var found []string
+	// The releases come from this tenant's own app rows above.
+	if err := s.db.SelectContext(ctx, &found, `SELECT DISTINCT t.release_id FROM sandbox_app_targets t
+ JOIN sandbox_app_private_machines p ON p.sandbox_id=t.sandbox_id
+ JOIN sandbox_instances m ON m.id=p.sandbox_id AND m.workspace_incarnation=p.incarnation
+ WHERE t.release_id=ANY($1::text[]) AND t.wanted`, pq.Array(releases)); err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // withheld keeps only what master's inventory shows for a private machine.
 func withheld(c Card) Card {
 	return Card{Group: GroupQuiet, Status: c.Status, Asleep: c.Asleep, Restricted: true, nav: c.nav, onset: c.onset,
@@ -237,6 +269,10 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 		return Overview{}, err
 	}
 	previous, err := s.lastVisit(ctx, tenant, person)
+	if err != nil {
+		return Overview{}, err
+	}
+	pools, err := s.privatePools(ctx, tenant, r.things.Items)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -287,6 +323,9 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 			continue
 		}
 		c := s.card(t, traffic, now, failedFrom)
+		if pools[t.ServingRelease] {
+			c.Copies = 0
+		}
 		if r.private[t.ID] {
 			out.Cards = append(out.Cards, withheld(c))
 			continue
