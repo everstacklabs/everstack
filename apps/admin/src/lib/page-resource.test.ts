@@ -33,6 +33,11 @@ describe('instance pages', () => {
       expect(pageResource('/deployments/studio', on)).toBe('workflows')
       expect(pageResource('/deployments/projects/x', on)).toBe('unclassified')
       expect(pageResource('/deployments/sandboxes', on)).toBe('sandboxes')
+      // The scoped project and thing pages read what the project page reads.
+      expect(pageResource('/deployments/projects/shop/production', on)).toBe('sandboxes')
+      expect(pageResource('/deployments/projects/shop/production/services/storefront/logs', on)).toBe('sandboxes')
+      expect(pageResource('/deployments/unplaced/app/sb1', on)).toBe('sandboxes')
+      expect(pageResource('/deployments/unplaced/app', on)).toBe('unclassified')
     }
   })
 })

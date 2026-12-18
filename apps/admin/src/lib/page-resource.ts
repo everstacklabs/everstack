@@ -67,6 +67,9 @@ export function pageResource(pathname: string, deployments = false): string | nu
   // The Deployments entry and its project list read what Hosting reads.
   if (deployments && section === 'deployments' && (!page || (page === 'projects' && !child))) return 'hosting'
   if (section === 'hosting' && (child === 'production' || child === 'usage')) return 'sandboxes'
+  // The scoped project and thing pages read what the project page reads.
+  // Both name at least two more segments: a project and environment, or a kind and id.
+  if (section === 'deployments' && (page === 'projects' || page === 'unplaced') && pathname.split('/').filter(Boolean).length >= 4) return 'sandboxes'
   if (!page) {
     if (section === 'evaluations') return 'evals'
     if (section === 'observability') return 'observability'

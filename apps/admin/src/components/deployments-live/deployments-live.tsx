@@ -20,6 +20,7 @@ import {
   asleepTitle, changedTitle, chip, copies, grouped, links, number, overviewRange, quietNote, quietOrder, RANGES, sentence, subline,
   summary, target, when, where, type ChangedTitle, type Grouped,
 } from './copy'
+import { useDeploymentsPages } from '@/lib/hosting-redesign'
 import { useDeploymentsEntry } from './use-deployments'
 import '@/components/hosting/hosting-page.css'
 import './deployments-live.css'
@@ -73,7 +74,7 @@ function Preview({ card, size }: { card: DeploymentCard; size: 'face' | 'thumb' 
 }
 
 function CardLinks({ card }: { card: DeploymentCard }) {
-  const items = links(card)
+  const items = links(card, useDeploymentsPages())
   if (!items.length) return null
   return (
     <span className="dl-links">
@@ -92,6 +93,7 @@ function CardLinks({ card }: { card: DeploymentCard }) {
  * number; Changed is compact with a small preview in the header.
  */
 export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: { card: DeploymentCard; now: Date; range?: DeploymentsRange; solo?: boolean }) {
+  const pages = useDeploymentsPages()
   const needs = card.group === 'needs_you'
   const status = chip(card)
   const preview = !!card.preview_release && (card.thing.kind === 'app' || card.thing.kind === 'site')
@@ -100,7 +102,7 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
       <ThingMark card={card} />
       <div className="dl-name">
         <span className="dl-title">
-          <Link to={target(card) as never} className="dl-open">{card.thing.name}</Link>
+          <Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link>
           {needs && card.new && <span className="dl-new">New</span>}
         </span>
         <span className="dl-meta">{where(card)}</span>
@@ -133,7 +135,7 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
   const words = needs ? (
     <>
       {say && <p className="dl-say">{say}</p>}
-      {!!links(card).length && <div className="dl-actions"><CardLinks card={card} /></div>}
+      {!!links(card, pages).length && <div className="dl-actions"><CardLinks card={card} /></div>}
     </>
   ) : say ? <p className="dl-say">{say}{'\u2003'}<CardLinks card={card} /></p> : null
   return (
@@ -144,12 +146,13 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
 }
 
 function QuietCard({ card, now, range }: { card: DeploymentCard; now: Date; range: DeploymentsRange }) {
+  const pages = useDeploymentsPages()
   return (
     <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">
       <header className="dl-head">
         <ThingMark card={card} />
         <div className="dl-name">
-          <span className="dl-title"><Link to={target(card) as never} className="dl-open">{card.thing.name}</Link></span>
+          <span className="dl-title"><Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link></span>
           <span className="dl-meta">{where(card)}</span>
         </div>
         <span className="dl-figure">{number(card, now, range)}</span>
@@ -164,6 +167,7 @@ function asleepPage(cards: DeploymentCard[]) {
 }
 
 function AsleepCard({ cards }: { cards: DeploymentCard[] }) {
+  const pages = useDeploymentsPages()
   const page = asleepPage(cards)
   const title = asleepTitle(cards)
   return (
@@ -175,7 +179,7 @@ function AsleepCard({ cards }: { cards: DeploymentCard[] }) {
           <span className="dl-meta">
             {cards.map((card, i) => (
               <span key={card.thing.kind + '/' + card.thing.id}>
-                {i > 0 && ', '}<Link to={target(card) as never} className="dl-inline">{card.thing.name}</Link>
+                {i > 0 && ', '}<Link to={target(card, pages) as never} className="dl-inline">{card.thing.name}</Link>
               </span>
             ))}
           </span>
@@ -216,6 +220,7 @@ function Cards({ cards, now, range }: { cards: DeploymentCard[]; now: Date; rang
  * "asleep"; "Show as cards" opens them, the sleeping ones as one card.
  */
 function Quiet({ cards, now, overview }: { cards: DeploymentCard[]; now: Date; overview: DeploymentsOverview }) {
+  const pages = useDeploymentsPages()
   const [open, setOpen] = useState(false)
   const range = overviewRange(overview)
   const awake = cards.filter((card) => !card.asleep)
@@ -232,7 +237,7 @@ function Quiet({ cards, now, overview }: { cards: DeploymentCard[]; now: Date; o
       ) : (
         <div className="dl-names">
           {quietOrder(cards).map((card) => (
-            <Link key={card.thing.kind + '/' + card.thing.id} to={target(card) as never} className="dl-name-chip">
+            <Link key={card.thing.kind + '/' + card.thing.id} to={target(card, pages) as never} className="dl-name-chip">
               <ThingMark card={card} size={16} /><span>{card.thing.name}</span>
               {card.asleep && <span className="dl-meta">asleep</span>}
             </Link>

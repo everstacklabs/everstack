@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react'
-import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
+import { isRedirect } from '@tanstack/react-router'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DeploymentsNav, DeploymentsSettled } from '@/lib/hosting-redesign'
+
+const caps = vi.hoisted(() => ({ read: (async () => ({})) as () => Promise<unknown> }))
+vi.mock('@/server/hosting-policy', async (original) => ({
+  ...(await original<typeof import('@/server/hosting-policy')>()),
+  projectCapabilities: () => caps.read(),
+}))
+vi.mock('@/lib/active-org', async (original) => ({
+  ...(await original<typeof import('@/lib/active-org')>()),
+  getActiveOrgId: () => 'org',
+}))
 
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
@@ -23,7 +35,6 @@ function open(on: boolean, settled: boolean) {
 it('sends every instance without the capability to Studio, as before', () => {
   open(false, true)
   expect(screen.getByTestId('navigate').textContent).toBe('/deployments/studio')
-  expect(Route.options.beforeLoad).toBeUndefined()
 })
 
 it('waits for the first capability answer instead of guessing', () => {
@@ -48,4 +59,55 @@ it('shows the entry page only with a confirmed capability', () => {
   open(true, true)
   expect(screen.getByRole('heading', { name: 'Deployments entry' })).toBeTruthy()
   expect(screen.queryByTestId('navigate')).toBeNull()
+})
+
+describe('deciding before the page renders', () => {
+  const flags = (nav: boolean) => ({ enabled: true, redesign: true, feature: (name: string) => name === 'deployments_nav' && nav })
+  function client(session = true) {
+    const c = new QueryClient()
+    if (session) c.setQueryData(['auth', 'session'], { authenticated: true, user: { user: { id: 'u' }, organizations: [{ id: 'org' }] } })
+    return c
+  }
+  const decide = (c: QueryClient) => (Route.options.beforeLoad as unknown as (a: { context: { queryClient: QueryClient } }) => Promise<void>)({ context: { queryClient: c } })
+  async function outcome(c: QueryClient) {
+    try {
+      await decide(c)
+      return 'entry'
+    } catch (error) {
+      if (isRedirect(error)) return error.options.to
+      throw error
+    }
+  }
+
+  it('sends an instance without the capability to Studio', async () => {
+    caps.read = async () => flags(false)
+    expect(await outcome(client())).toBe('/deployments/studio')
+  })
+
+  it('keeps the entry page with a confirmed capability', async () => {
+    caps.read = async () => flags(true)
+    expect(await outcome(client())).toBe('entry')
+  })
+
+  it('sends a failed read to Studio', async () => {
+    caps.read = async () => { throw new Error('down') }
+    expect(await outcome(client())).toBe('/deployments/studio')
+  })
+
+  it('sends a slow read to Studio after two seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      caps.read = () => new Promise(() => {})
+      const result = outcome(client())
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await result).toBe('/deployments/studio')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves an unknown session to the page, which waits', async () => {
+    caps.read = async () => flags(false)
+    expect(await outcome(client(false))).toBe('entry')
+  })
 })

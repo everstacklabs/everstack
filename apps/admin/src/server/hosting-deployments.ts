@@ -32,6 +32,8 @@ export type DeploymentCard = {
     name: string
     project?: { id: string; slug: string; name: string }
     environment?: string
+    /** The environment's id, sent only where the scoped pages are on. */
+    environment_id?: string
     preview?: boolean
     image?: string
     /** The app's framework label (next, vite), for its logo. */

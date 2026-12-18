@@ -24,6 +24,8 @@ const ALLOWED: Allowed[] = [
   { file: 'ui/loading-table.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label supplied as a literal' },
   { file: 'components/deployments/agents/identity-editor.tsx', attribute: 'aria-label', expression: 'activeFileMeta?.label', reason: 'one of the four built-in IDENTITY_FILES labels' },
   { file: 'components/deployments/functions/function-code.tsx', attribute: 'aria-label', expression: 'label', reason: 'Code or Inputs as JSON Schema. JSON parameters use a visible label instead' },
+  { file: 'components/deployments-pages/parts.tsx', attribute: 'aria-label', expression: 'title', reason: 'feature titles (Logs, Metrics, Activity, Usage, Setup) from code constants' },
+  { file: 'components/deployments-pages/parts.tsx', attribute: 'aria-label', expression: '`Open ${title} in full`', reason: 'feature titles from code constants' },
   { file: 'components/deployments/sandbox/automations-view.tsx', attribute: 'aria-label', expression: 'title', reason: 'Cron jobs or Webhooks from KINDS' },
   { file: 'components/deployments/sandbox/create-page.tsx', attribute: 'aria-label', expression: '`${action} ${label.toLowerCase()}`', reason: 'built-in form action and field name' },
   { file: 'components/deployments/sandbox/create-rows.tsx', attribute: 'aria-label', expression: 'label', reason: 'image, size, network and other form labels supplied as literals' },

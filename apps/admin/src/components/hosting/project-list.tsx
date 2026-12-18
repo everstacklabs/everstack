@@ -6,6 +6,7 @@ import { ui } from '@everstack/ui'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
+import { useDeploymentsPages } from '@/lib/hosting-redesign'
 import { replayMask } from '@/lib/replay-privacy'
 import { productAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
@@ -140,6 +141,7 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
   entries: Entry[]; favourite: Set<string>; toggle: (project: Entry['project']) => void; grid: boolean
   usage?: UsageHome
 }) {
+  const pages = useDeploymentsPages()
   const rows = entries.map((entry) => {
     const { project, model, environment, pending } = entry
     const { id, slug, name } = project
@@ -148,7 +150,10 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
     const app = model?.primary ?? model?.map.apps[0]
     const star = <button type="button" aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
       onClick={() => toggle(project)}><Star size={15} aria-hidden /></button>
-    const link = <Link to="/hosting/$project/production" params={{ project: slug }} className="project-title">{name}</Link>
+    // The scoped project page where deployments_pages is on; master's page elsewhere.
+    const link = pages
+      ? <Link to="/deployments/projects/$project/$env" params={{ project: slug, env: 'production' }} className="project-title">{name}</Link>
+      : <Link to="/hosting/$project/production" params={{ project: slug }} className="project-title">{name}</Link>
     if (!grid) return (
       <tr key={id}>
         <td>{star}</td>

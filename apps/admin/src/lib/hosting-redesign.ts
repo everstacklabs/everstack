@@ -20,3 +20,11 @@ export const DeploymentsSettled = createContext(true)
 export function useDeploymentsSettled() {
   return useContext(DeploymentsSettled)
 }
+
+// The Deployments project and thing pages. Only a confirmed capability, on
+// top of the nav, turns them on; everywhere else master's pages stay.
+export const DeploymentsPages = createContext(false)
+
+export function useDeploymentsPages() {
+  return useContext(DeploymentsPages)
+}

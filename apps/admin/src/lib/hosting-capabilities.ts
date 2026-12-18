@@ -31,6 +31,8 @@ export const hostingFeatureKeys = [
   'usage',
   'show_prices',
   'deployments_nav',
+  'scoped_features',
+  'deployments_pages',
 ] as const
 
 export type HostingFeature = (typeof hostingFeatureKeys)[number]
