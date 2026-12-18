@@ -12,14 +12,14 @@ import { BarSwitcher } from './bar-menu'
 import { usePublishHosting, type HostingInfo } from './hosting-scope'
 import { activePage, activeTab, buildProducts, productForPath } from './products'
 
-const state = vi.hoisted(() => ({ path: '/hosting', desktop: true, enabled: true }))
+const state = vi.hoisted(() => ({ path: '/hosting', desktop: true, enabled: true, hold: undefined as number | undefined }))
 vi.mock('./use-console-nav', () => ({
   useConsoleNav() {
     const { products, settings } = buildProducts({
       hostingRedesign: state.enabled, guardrails: false, catalog: false, customDomain: false, canManageBilling: false, badges: {},
     })
     const current = productForPath(products, state.path)
-    return { pathname: state.path, products, settings, current, page: activePage(current, state.path), tab: activeTab(current, state.path) }
+    return { pathname: state.path, products, settings, current, page: activePage(current, state.path), tab: activeTab(current, state.path), hold: state.hold }
   },
 }))
 vi.mock('./signals', () => ({
@@ -73,6 +73,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   state.desktop = true
   state.enabled = true
+  state.hold = undefined
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('matchMedia', (media: string) => ({
     matches: state.desktop, media, addEventListener() {}, removeEventListener() {},
@@ -337,4 +338,26 @@ it.each([false, true])('leaves the ordinary product shell untouched when the Hos
   expect(nav.getByRole('link', { name: 'Sandboxes' })).toBeTruthy()
   expect(screen.queryByText('Production')).toBeNull()
   expect(document.querySelector('[data-hosting-content]')).toBeNull()
+})
+
+it('holds the products the Deployments nav may replace on a first load, then draws them once', () => {
+  state.enabled = false
+  state.hold = products.findIndex((p) => p.id === 'sandboxes')
+  visit('/deployments/studio')
+  let nav = mainNavigation()
+  const section = nav.getByRole('region', { name: 'Products' })
+  expect(section.getAttribute('aria-busy')).toBe('true')
+  for (const label of ['Observability', 'Gateway', 'Evaluations', 'Agents']) expect(nav.getByRole('link', { name: label })).toBeTruthy()
+  for (const label of ['Sandboxes', 'Functions', 'Memory']) expect(nav.queryByRole('link', { name: label })).toBeNull()
+  // One placeholder per held row, each a row's height and shape.
+  const held = section.querySelectorAll('div[aria-hidden="true"]')
+  expect(held).toHaveLength(products.length - state.hold)
+  for (const row of held) expect(row.className).toContain('h-[30px]')
+  cleanup()
+
+  state.hold = undefined
+  visit('/deployments/studio')
+  nav = mainNavigation()
+  expect(nav.getByRole('region', { name: 'Products' }).getAttribute('aria-busy')).toBeNull()
+  for (const label of ['Sandboxes', 'Functions', 'Memory']) expect(nav.getByRole('link', { name: label })).toBeTruthy()
 })

@@ -20,7 +20,9 @@ import {
   agentInPath,
   sandboxInPath,
   buildProducts,
+  holdFrom,
   isStudioEditor,
+  rememberedNav,
   productForPath,
   type Product,
 } from './products'
@@ -99,17 +101,20 @@ function hideUnviewable<T extends { products: Product[]; settings: Product }>(
  * first capability read finishes, the answer this browser last confirmed
  * for the same person stands in, so the list does not swap its rows (and
  * move every row under them) on each load. Only the drawing uses it: the
- * routes still wait for the confirmed answer.
+ * routes still wait for the confirmed answer. undefined means this browser
+ * has never had an answer for the person: the rows that depend on it are
+ * held until the read finishes (the very first load).
  */
-function useSteadyDeploymentsNav() {
+function useSteadyDeploymentsNav(): boolean | undefined {
   const on = useDeploymentsNav()
   const settled = useDeploymentsSettled()
   const identity = useHostingIdentity()
   const key = identity?.[2] ? 'deployments-nav-seen:' + JSON.stringify(identity) : ''
   const remembered = useMemo(() => {
     try {
-      return key ? localStorage.getItem(key) === '1' : false
+      return rememberedNav(key ? localStorage.getItem(key) : '0')
     } catch {
+      // Without storage nothing is ever remembered: draw master's list.
       return false
     }
   }, [key])
@@ -135,7 +140,8 @@ export function useConsoleNav() {
 
   const { data: access } = useMyAccess()
   const hostingRedesign = useHostingRedesign()
-  const deploymentsNav = useSteadyDeploymentsNav()
+  const steady = useSteadyDeploymentsNav()
+  const deploymentsNav = steady === true
   const { products, settings } = useMemo(
     () =>
       hideUnviewable(access, buildProducts({
@@ -163,10 +169,11 @@ export function useConsoleNav() {
   const all = useMemo(() => [...products, settings], [products, settings])
   const current = productForPath(all, pathname)
   const page = activePage(current, pathname)
-
   return {
     pathname,
     products,
+    /** Index of the first held product, while the nav is not yet known. */
+    hold: holdFrom(products, steady),
     settings,
     current,
     page,

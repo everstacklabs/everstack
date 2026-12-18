@@ -501,3 +501,22 @@ export function sandboxInPath(pathname: string): string | null {
   const id = decodeURIComponent(segment)
   return id === 'new' || id === 'start' ? null : id
 }
+
+/** The products the Deployments nav replaces: the first one starts the hold. */
+const HELD = new Set<string>(['deployments', 'hosting', 'sandboxes', 'functions'])
+
+/**
+ * Where the product list stops drawing while the Deployments nav is not
+ * known (undefined): the first product it would replace. Rows above it
+ * never depend on the answer; rows from it on are held, then drawn once.
+ */
+export function holdFrom(products: Pick<Product, 'id'>[], nav: boolean | undefined): number | undefined {
+  if (nav !== undefined) return undefined
+  const i = products.findIndex((p) => HELD.has(p.id))
+  return i >= 0 ? i : undefined
+}
+
+/** This browser's last confirmed Deployments nav answer; undefined if none. */
+export function rememberedNav(seen: string | null): boolean | undefined {
+  return seen === '1' ? true : seen === '0' ? false : undefined
+}

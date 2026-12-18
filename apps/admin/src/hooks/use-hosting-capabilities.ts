@@ -57,17 +57,20 @@ export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity
   // TanStack keeps data after a failed refresh, including on a new mount
   // with a warm cache. Only trust a decision confirmed here for this identity.
   const scope = JSON.stringify(key)
-  const [confirmed, setConfirmed] = useState<{ scope: string; deployments: boolean }>()
+  const [confirmed, setConfirmed] = useState<{ scope: string; deployments: boolean; personal: boolean }>()
   const listed = current && caps.isFetchedAfterMount && caps.data?.redesign === true
   const deployments = listed && caps.data?.feature?.('deployments_nav') === true
+  const personal = deployments && caps.data?.feature?.('deployments_personal') === true
   useLayoutEffect(() => {
-    if (!caps.isFetchedAfterMount || caps.isSuccess) setConfirmed(listed ? { scope, deployments } : undefined)
-  }, [scope, listed, deployments, caps.isFetchedAfterMount, caps.isSuccess])
+    if (!caps.isFetchedAfterMount || caps.isSuccess) setConfirmed(listed ? { scope, deployments, personal } : undefined)
+  }, [scope, listed, deployments, personal, caps.isFetchedAfterMount, caps.isSuccess])
   const kept = confirmed?.scope === scope
   const redesign = listed && (caps.isSuccess || kept)
+  const nav = redesign && (caps.isSuccess ? deployments : kept && confirmed.deployments)
   return {
     redesign,
-    deployments: redesign && (caps.isSuccess ? deployments : kept && confirmed.deployments),
+    deployments: nav,
+    personal: nav && (caps.isSuccess ? personal : kept && confirmed.personal),
     settled: !current || caps.isFetchedAfterMount,
   }
 }

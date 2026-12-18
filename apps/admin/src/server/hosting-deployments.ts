@@ -104,3 +104,40 @@ export function deploymentsOverview(signal: AbortSignal, range: DeploymentsRange
 export function deploymentsNavCounts(signal: AbortSignal) {
   return read<DeploymentsNavCounts>(signal, '/v1/hosting/scopes/nav')
 }
+
+export type PlaceRefKind = DeploymentKind | 'project'
+
+/** One of the person's Pinned or Recent, named with their own access today. */
+export type ServerPlace = {
+  kind: PlaceRefKind
+  id: string
+  name: string
+  /** Set on a project, for its link. */
+  project?: { id: string; slug: string; name: string }
+  mark?: { kind: DeploymentKind; image?: string; framework?: string }
+}
+
+export type ServerPlaces = { pins: ServerPlace[]; recents: ServerPlace[] }
+
+export function deploymentsPlaces(signal: AbortSignal) {
+  return read<ServerPlaces>(signal, '/v1/hosting/scopes/places')
+}
+
+export type PlaceWrite = 'pin' | 'unpin' | 'recent'
+
+/**
+ * Pins, unpins or opens one thing. "gone" is the one answer for a thing
+ * that is missing or not readable; "full" refuses a pin past the cap.
+ * Anything else throws, so a caller can keep what it has and try later.
+ */
+export async function writePlace(signal: AbortSignal, write: PlaceWrite, kind: PlaceRefKind, id: string): Promise<'ok' | 'gone' | 'full'> {
+  const request = hostingRequest(signal)
+  const path = `/v1/hosting/scopes/places/${write === 'recent' ? 'recents' : 'pins'}/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`
+  const method = write === 'pin' ? 'PUT' : write === 'unpin' ? 'DELETE' : 'POST'
+  // A cookie write: the gateway's cross-site guard wants JSON.
+  const response = await fetch(getApiBaseUrl() + path, { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, method })
+  if (response.ok) return 'ok'
+  if (response.status === 404) return 'gone'
+  if (response.status === 409 && write === 'pin') return 'full'
+  throw new Error('Couldn’t save Pinned and Recent.')
+}

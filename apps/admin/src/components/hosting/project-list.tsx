@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search, Star } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
@@ -27,7 +27,9 @@ import { HomeUsageLink, HomeUsageNote, UsageAllowances } from './usage-summary'
 import { useHomeUsage } from './use-usage'
 import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
 import './project-home.css'
-import { notifyPlaces, setProjectPin } from '@/components/deployments-live/places'
+import { notifyPlaces, setProjectPin, setServerProjectPin, useServerPlaces } from '@/components/deployments-live/places'
+import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { useDeploymentsPersonal } from '@/lib/hosting-redesign'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const pageSize = 9
@@ -216,6 +218,20 @@ function useFavourites() {
     } catch { /* Browsers can disable site storage. */ }
     return new Set<string>()
   })
+  // With server Pinned, a star is a server pin of the project.
+  const personal = useDeploymentsPersonal()
+  const identity = useHostingIdentity()
+  const client = useQueryClient()
+  const server = useServerPlaces()
+  if (personal && identity?.[2]) {
+    const pinned = new Set((server.data?.pins ?? []).filter((p) => p.kind === 'project').map((p) => p.id))
+    return {
+      favourite: pinned,
+      toggle(project: { id: string; slug: string; name: string }) {
+        void setServerProjectPin(client, identity, project, !pinned.has(project.id)).catch(() => undefined)
+      },
+    }
+  }
   function toggle(project: { id: string; slug: string; name: string }) {
     const next = new Set(favourite)
     const pinned = !next.delete(project.id)

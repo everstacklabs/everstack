@@ -594,6 +594,28 @@ function PlaceRow({ place, onNavigate }: { place: ShownPlace; onNavigate?: () =>
 
 const PLACE_EMPTY = 'mx-2 mt-0.5 text-xs text-brand-main-450'
 
+/* Loading rows keep a loaded row's anatomy and height, tone on tone. */
+const HOLD_WIDTHS = ['w-[58%]', 'w-[44%]', 'w-[66%]', 'w-[50%]']
+
+function HoldRow({ i, className }: { i: number; className?: string }) {
+  return (
+    <div aria-hidden className={cn(ROW, 'pointer-events-none', className)}>
+      <span className="size-4 shrink-0 rounded-[5px] bg-[var(--es-skel)]" />
+      <span className={cn('h-2.5 rounded-sm bg-[var(--es-skel)]', HOLD_WIDTHS[i % HOLD_WIDTHS.length])} />
+    </div>
+  )
+}
+
+/** A list's rows while it loads, as many as it drew last time. */
+function PlaceHold({ rows, empty }: { rows: number; empty: string }) {
+  if (!rows) return <p aria-hidden className={cn(PLACE_EMPTY, 'invisible')}>{empty}</p>
+  return (
+    <div className="flex flex-col">
+      {Array.from({ length: rows }, (_, i) => <HoldRow key={i} i={i} className={PLACE_ROW} />)}
+    </div>
+  )
+}
+
 /**
  * Pinned and Recent, under Products (plan 9.1). They read this browser's
  * storage, so they draw with the first paint and never push Products.
@@ -602,27 +624,30 @@ function PlacesSection({ onNavigate }: { onNavigate?: () => void }) {
   return useDeploymentsNav() ? <Places onNavigate={onNavigate} /> : null
 }
 
+const PINS_EMPTY = 'Star a project to keep it here'
+const RECENTS_EMPTY = 'Nothing opened yet'
+
 function Places({ onNavigate }: { onNavigate?: () => void }) {
-  const { ready, pins, recents } = usePlaces()
+  const { ready, hold, pins, recents } = usePlaces()
   if (!ready) return null
   // Names are customer content.
   return (
     <>
-      <section aria-label="Pinned" className="mt-1.5" {...replayMask}>
+      <section aria-label="Pinned" aria-busy={hold ? true : undefined} className="mt-1.5" {...replayMask}>
         <Label>Pinned</Label>
-        {pins.length ? (
+        {hold ? <PlaceHold rows={hold.pins} empty={PINS_EMPTY} /> : pins.length ? (
           <div className="flex flex-col">
             {pins.map((p) => <PlaceRow key={p.kind + '/' + p.id} place={p} onNavigate={onNavigate} />)}
           </div>
-        ) : <p className={PLACE_EMPTY}>Star a project to keep it here</p>}
+        ) : <p className={PLACE_EMPTY}>{PINS_EMPTY}</p>}
       </section>
-      <section aria-label="Recent" className="mt-1.5" {...replayMask}>
+      <section aria-label="Recent" aria-busy={hold ? true : undefined} className="mt-1.5" {...replayMask}>
         <Label>Recent</Label>
-        {recents.length ? (
+        {hold ? <PlaceHold rows={hold.recents} empty={RECENTS_EMPTY} /> : recents.length ? (
           <div className="flex flex-col">
             {recents.map((p) => <PlaceRow key={p.kind + '/' + p.id} place={p} onNavigate={onNavigate} />)}
           </div>
-        ) : <p className={PLACE_EMPTY}>Nothing opened yet</p>}
+        ) : <p className={PLACE_EMPTY}>{RECENTS_EMPTY}</p>}
       </section>
     </>
   )
@@ -634,8 +659,21 @@ function RailPlaces() {
 }
 
 function RailPlaceLinks() {
-  const { ready, pins, recents } = usePlaces()
+  const { ready, hold, pins, recents } = usePlaces()
   if (!ready) return null
+  if (hold) {
+    const rows = hold.pins + hold.recents
+    return rows ? (
+      <>
+        <hr className="my-1 w-6 shrink-0 border-0 border-t border-[var(--es-edge)]" />
+        {Array.from({ length: rows }, (_, i) => (
+          <span key={i} aria-hidden className={cn(RAIL_BTN, 'pointer-events-none')}>
+            <span className="size-[18px] rounded-[5px] bg-[var(--es-skel)]" />
+          </span>
+        ))}
+      </>
+    ) : null
+  }
   const places = [...pins, ...recents.filter((r) => !pins.some((p) => p.kind === r.kind && p.id === r.id))]
   if (!places.length) return null
   return (
@@ -884,10 +922,10 @@ function MainLinks({ nav, touch, onNavigate }: {
           shrinks or comes and goes (your stack, chats, the assistant) sits
           below them. */}
       <div className={LINK_LIST}>
-        <section aria-label="Products">
+        <section aria-label="Products" aria-busy={nav.hold !== undefined ? true : undefined}>
           <Label>Products</Label>
           <div className="flex flex-col">
-            {nav.products.map((p) => (
+            {nav.products.slice(0, nav.hold).map((p) => (
               <ProductRow
                 key={p.id}
                 product={p}
@@ -897,6 +935,7 @@ function MainLinks({ nav, touch, onNavigate }: {
                 onNavigate={onNavigate}
               />
             ))}
+            {nav.hold !== undefined && nav.products.slice(nav.hold).map((p, i) => <HoldRow key={p.id} i={i} />)}
           </div>
         </section>
         <PlacesSection onNavigate={onNavigate} />
@@ -1186,13 +1225,18 @@ function MainRailLinks({ nav }: { nav: ConsoleNav }) {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
-        {nav.products.map((p) => (
+        {nav.products.slice(0, nav.hold).map((p) => (
           <RailProduct
             key={p.id}
             product={p}
             nav={nav}
             dim={agentListed && p.id === 'agents'}
           />
+        ))}
+        {nav.hold !== undefined && nav.products.slice(nav.hold).map((p) => (
+          <span key={p.id} aria-hidden className={cn(RAIL_BTN, 'pointer-events-none')}>
+            <span className="size-[18px] rounded-[5px] bg-[var(--es-skel)]" />
+          </span>
         ))}
         <RailPlaces />
         <RailStack nav={nav} />

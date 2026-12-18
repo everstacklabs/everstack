@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeTab, buildProducts, productForPath } from './products'
+import { activeTab, buildProducts, holdFrom, productForPath, rememberedNav } from './products'
 import { deploymentsPageCount } from './deployments-counts'
 
 const flags = { guardrails: true, customDomain: true, catalog: true, canManageBilling: true, badges: {} }
@@ -62,5 +62,25 @@ describe('Deployments nav', () => {
     expect(deploymentsPageCount('/deployments/functions', counts)).toBeUndefined()
     expect(deploymentsPageCount('/deployments', { items: {}, needs_you: 0 })).toBeUndefined()
     expect(deploymentsPageCount('/deployments/projects', undefined)).toBeUndefined()
+  })
+
+  it('holds every row from the first one the nav would replace, only until it is known', () => {
+    for (const hostingRedesign of [false, true]) {
+      const { products } = buildProducts({ ...flags, hostingRedesign })
+      const from = holdFrom(products, undefined)
+      expect(products.slice(0, from).map((p) => p.id)).toEqual(['observability', 'gateway', 'evaluations', 'agents'])
+      // Rows above the hold are the same rows, at the same places, either way.
+      const on = buildProducts({ ...flags, hostingRedesign: true, deploymentsNav: true }).products
+      expect(on.slice(0, from).map((p) => p.id)).toEqual(products.slice(0, from).map((p) => p.id))
+      expect(holdFrom(products, false)).toBeUndefined()
+      expect(holdFrom(on, true)).toBeUndefined()
+    }
+    expect(holdFrom([{ id: 'observability' }], undefined)).toBeUndefined()
+  })
+
+  it('reads the remembered answer, and nothing else, as known', () => {
+    expect(rememberedNav('1')).toBe(true)
+    expect(rememberedNav('0')).toBe(false)
+    for (const raw of [null, '', 'true', '2']) expect(rememberedNav(raw)).toBeUndefined()
   })
 })
