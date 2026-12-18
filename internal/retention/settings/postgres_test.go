@@ -27,12 +27,8 @@ func TestPostgresRetentionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cloudMigration, err := os.ReadFile("../../../services/cloud/internal/database/migrations/postgres/data_retention_policies_20261130000001/up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Both binaries can apply their distinct, idempotent migrations to one DB.
-	for _, ddl := range [][]byte{migration, cloudMigration} {
+	migrations := [][]byte{migration}
+	for _, ddl := range migrations {
 		if _, err := db.ExecContext(t.Context(), string(ddl)); err != nil {
 			t.Fatal(err)
 		}

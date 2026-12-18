@@ -73,7 +73,9 @@ func newCheckpointsCmd() *cobra.Command {
 		}
 		op := resp.Msg
 		if waitCapture {
+			progress := cmdutil.StartProgress(cmd, "Capturing sandbox checkpoint")
 			op, err = c.waitRecovery(cmd.Context(), op)
+			progress.Stop()
 			if err != nil {
 				return err
 			}
@@ -123,7 +125,9 @@ func newCheckpointsCmd() *cobra.Command {
 		}
 		op := resp.Msg
 		if waitRestore {
+			progress := cmdutil.StartProgress(cmd, "Restoring sandbox checkpoint")
 			op, err = c.waitRecovery(cmd.Context(), op)
+			progress.Stop()
 			if err != nil {
 				return err
 			}

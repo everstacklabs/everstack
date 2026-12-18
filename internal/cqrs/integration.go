@@ -17,7 +17,6 @@ import (
 	embeddingHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/embedding"
 	lbHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/load_balancer"
 	modelsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/gateway/models"
-	licenseHandler "github.com/everstacklabs/everstack/internal/commands/handlers/license"
 	promptsHandler "github.com/everstacklabs/everstack/internal/commands/handlers/prompts"
 	storageHandler "github.com/everstacklabs/everstack/internal/commands/handlers/storage"
 	troopersHandler "github.com/everstacklabs/everstack/internal/commands/handlers/troopers"
@@ -34,7 +33,6 @@ import (
 	functionsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/functions"
 	lbStatsHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/load_balancer"
 	modelConfigHandler "github.com/everstacklabs/everstack/internal/query/handlers/gateway/models"
-	licenseQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/license"
 	logsQueryHandler "github.com/everstacklabs/everstack/internal/query/handlers/logs"
 	analyticsHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/analytics"
 	errorRatesHandler "github.com/everstacklabs/everstack/internal/query/handlers/metrics/error_rates"
@@ -193,15 +191,14 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 	// API key commands are transactional; only on Postgres/memory
 	if s.ConnType == database.TypePostgres || s.ConnType == database.TypeMemory {
 		s.CommandBus.RegisterHandler(apiKeyHandler.NewApiKeyCommandHandler())
-		s.CommandBus.RegisterHandler(licenseHandler.NewLicenseCommandHandler())
 		s.CommandBus.RegisterHandler(functionsHandler.NewFunctionsCommandHandler())
 		s.CommandBus.RegisterHandler(workflowsHandler.NewWorkflowsCommandHandler())
 		s.CommandBus.RegisterHandler(agentsHandler.NewAgentsCommandHandler(db))
 		s.CommandBus.RegisterHandler(usageHandler.NewUsageCommandHandler())
 		s.CommandBus.RegisterHandler(storageHandler.NewStorageCommandHandler())
 		s.CommandBus.RegisterHandler(annotationsHandler.NewAnnotationsCommandHandler(db))
-		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler())
-		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler())
+		s.CommandBus.RegisterHandler(datasetsHandler.NewDatasetsCommandHandler(db))
+		s.CommandBus.RegisterHandler(datasetsHandler.NewEvalCommandHandler(db))
 		s.CommandBus.RegisterHandler(promptsHandler.NewPromptsCommandHandler())
 		s.CommandBus.RegisterHandler(troopersHandler.NewTroopersCommandHandler()) // Deprecated: trooper handlers kept as shims during migration to unified agents
 	}
@@ -245,10 +242,6 @@ func (s *System) registerDefaultHandlers(db *sqlx.DB) error {
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyQueryHandler(db))
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewApiKeyByHashQueryHandler(db))
 			s.QueryBus.RegisterHandler(apiKeyQueryHandler.NewListApiKeysQueryHandler(db))
-			// License queries for gateway enforcement
-			s.QueryBus.RegisterHandler(licenseQueryHandler.NewGetActiveInstanceIDHandler(db))
-			s.QueryBus.RegisterHandler(licenseQueryHandler.NewGetInstanceCredentialsHandler(db))
-			s.QueryBus.RegisterHandler(licenseQueryHandler.NewGetLicenseByInstanceIDHandler(db))
 			// Functions query handlers for serverless functions management
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionsQueryHandler(db))
 			s.QueryBus.RegisterHandler(functionsQueryHandler.NewFunctionByNameQueryHandler(db))

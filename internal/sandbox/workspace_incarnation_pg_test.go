@@ -11,6 +11,7 @@ import (
 
 // Same production schema the lifecycle package's PG tests use.
 const workspacePGDDL = `
+CREATE TABLE sandbox_usage_records (sandbox_id text, period_start timestamptz);
 CREATE TABLE sandbox_instances (
     id character varying(255) NOT NULL PRIMARY KEY,
     session_id character varying(255) NOT NULL,
@@ -60,8 +61,11 @@ CREATE TABLE sandbox_instances (
     auto_archive_minutes integer,
     auto_delete_minutes integer,
     workspace_archive_ref text,
+    sleep_reason text,
+    workspace_verified_at timestamp with time zone,
     recovery_attempts integer DEFAULT 0 NOT NULL,
     billing_started_at timestamp with time zone,
+    billing_terms jsonb,
     billing_ended_at timestamp with time zone,
     workspace_incarnation text DEFAULT gen_random_uuid()::text NOT NULL,
     workspace_run_id text DEFAULT gen_random_uuid()::text NOT NULL

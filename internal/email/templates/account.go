@@ -99,7 +99,7 @@ var accountTemplates = map[types.EmailType]*EmailTemplate{
 			Heading: "Hi {{if .user_name}}{{.user_name}}{{else}}there{{end}}, welcome to Everstack",
 			Body: para(`Thanks for signing up. I'm Arnab, founder of Everstack, and I'm genuinely glad you're here.`) +
 				para(`Everstack runs AI agents in isolated, observable sandboxes. Bring your own LLM provider, deploy agents in seconds, and see exactly what they did and what it cost.`) +
-				`{{if .starter_credit}}` + para(`Your account includes {{.starter_credit}} of usage credit to try Everstack. It expires 30 days after signup.`) + `{{end}}` + `
+				`
     <p style="color: #18181b; font-size: 15px; line-height: 24px; margin: 8px 0 12px; font-weight: 600;">Getting started takes about five minutes</p>
     <table cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 24px; width: 100%;">
       ` + welcomeStep("1", "Connect a provider.", "Add your OpenAI, Anthropic or any compatible API key. Everstack proxies, logs and meters every call.") + `

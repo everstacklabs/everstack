@@ -16,10 +16,11 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
+	"github.com/everstacklabs/everstack/internal/billingperiod"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/edition"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
-	licpkg "github.com/everstacklabs/everstack/internal/license"
 )
 
 // ---------------------------------------------------------------------------
@@ -49,13 +50,11 @@ type LicenseEnforcer interface {
 
 	// State mutation
 	SetCachedState(state *LicenseState)
-	SetCachedJWT(jwtString string, claims *licpkg.Claims)
 
 	// Configuration (called during gateway startup)
 	SetLicenseServiceURL(url string)
 	SetDeviceFingerprint(fingerprint string)
 	SetM2MProvider(provider m2m.TokenProvider)
-	SetVerifier(v *licpkg.Verifier)
 	SetDB(db *sqlx.DB)
 	// SetLicenseFile configures an offline license file (air-gapped installs);
 	// verified against the compiled-in vendor keyring only.
@@ -113,23 +112,9 @@ type LicenseMonitor interface {
 // the syncer can attach to each usage report.
 type ResourceCountsProvider func(context.Context) ResourceCounts
 
-// ResourceCounts mirrors the licensemonitor.ResourceCounts shape so callers
-// of the enterprise interface don't need to import the license_monitor package.
-type ResourceCounts struct {
-	Agents                   int64
-	PersistentAgents         int64
-	ConcurrentRunning        int64
-	DatasetItems             int64
-	EvalRunsMonthly          int64
-	AnnotationQueues         int64
-	ChannelBindings          int64
-	MessagesMonthly          int64
-	StorageBytes             int64
-	NetworkRxBytes           int64
-	NetworkTxBytes           int64
-	SandboxComputeSeconds    int64
-	SandboxComputeCostMicros int64
-}
+// The reporter and the enterprise adapter share every field, including
+// availability. Adding a meter must not require a second conversion list.
+type ResourceCounts = billingperiod.ResourceCounts
 
 // PersistentMonitor extends LicenseMonitor with storage-backed persistence
 // and remote usage syncing.  Consumers that need these extra methods should
@@ -298,6 +283,7 @@ const (
 	UsageTypeChannelBindings     UsageType = "CHANNEL_BINDINGS"
 	UsageTypeSpawnDepth          UsageType = "SPAWN_DEPTH"
 	UsageTypeSessionRetention    UsageType = "SESSION_RETENTION_DAYS"
+	UsageTypeSandboxLogRetention UsageType = "SANDBOX_LOG_RETENTION_DAYS"
 )
 
 // UsageLimit represents a single usage limit configuration.
@@ -324,19 +310,35 @@ type UsageStats struct {
 	TotalOutputTokens int64
 	TotalTokens       int64
 
-	EstimatedCostUSD float64
-	CacheSavingsUSD  float64
-	CacheHits        int64
-	CacheMisses      int64
+	EstimatedCostUSD    float64
+	CacheSavingsUSD     float64
+	UnpricedModelCalls  int64
+	UnpricedCachedCalls int64
+	HasPricingCoverage  bool // false for counters restored from older gateways
+	CacheHits           int64
+	CacheMisses         int64
 }
 
 // RequestMetrics contains metrics for a single request.
 type RequestMetrics struct {
-	InputTokens   int64
-	OutputTokens  int64
-	EstimatedCost float64
-	CacheSavings  float64
-	CacheHit      bool
+	InputTokens         int64
+	OutputTokens        int64
+	EstimatedCost       float64
+	CacheSavings        float64
+	CacheHit            bool
+	UnpricedModelCalls  int64
+	UnpricedCachedCalls int64
+}
+
+// ModelRequestMetrics records one gateway request or agent turn. A turn
+// containing a mix of hits and misses counts as a miss, while retaining
+// every known saving separately from the paid subtotal.
+func ModelRequestMetrics(t inferenceusage.Total, s inferenceusage.CacheSavings) RequestMetrics {
+	return RequestMetrics{
+		InputTokens: int64(t.Input), OutputTokens: int64(t.Output),
+		EstimatedCost: t.USD, CacheSavings: s.USD, CacheHit: s.AllCached,
+		UnpricedModelCalls: int64(t.Unpriced), UnpricedCachedCalls: int64(s.Unpriced),
+	}
 }
 
 // SpendLimit represents a spending limit configuration.

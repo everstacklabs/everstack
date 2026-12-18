@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { ScrollText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ui, Iconify } from '@everstack/ui'
@@ -108,9 +110,9 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                 <div className="py-8 text-center text-xs text-danger">Failed to load logs for this trace.</div>
             )}
             {!isLoading && !isError && visible.length === 0 && (
-                <div className="py-8 text-center text-xs text-brand-main-50 light:text-black">
-                    No correlated logs for this trace.
-                </div>
+                <ListEmpty compact icon={ScrollText} title="No correlated logs">
+                    {selectedSpanId && onlySelected ? 'Show all spans to see other logs for this trace.' : 'Logs with this trace ID appear here.'}
+                </ListEmpty>
             )}
 
             <div className="min-h-0 flex-1 space-y-0.5 overflow-auto text-xs">
@@ -143,7 +145,7 @@ export function TraceLogs({ traceId, sessionId, selectedSpanId }: TraceLogsProps
                                 >
                                     {r.severityText || 'LOG'}
                                 </Badge>
-                                <span className="shrink-0 text-brand-secondary-200">{label}</span>
+                                <span className="shrink-0 text-brand-main-200">{label}</span>
                                 {r.body && (
                                     <span className={cn('truncate text-brand-main-50 light:text-black', isOpen && 'whitespace-pre-wrap break-words')}>
                                         {r.body}

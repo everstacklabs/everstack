@@ -35,8 +35,9 @@ func (w *WebhookExecutor) Mode() ExecutionMode {
 func (w *WebhookExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, args map[string]interface{}) (*ToolResult, error) {
 	if config.WebhookURL == "" {
 		return &ToolResult{
-			Success: false,
-			Error:   "webhook URL is not configured",
+			NotStarted: true,
+			Success:    false,
+			Error:      "webhook URL is not configured",
 		}, fmt.Errorf("webhook URL is not configured")
 	}
 
@@ -54,8 +55,9 @@ func (w *WebhookExecutor) Execute(ctx context.Context, execCtx *ExecutionContext
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to marshal payload: %v", err),
+			NotStarted: true,
+			Success:    false,
+			Error:      fmt.Sprintf("failed to marshal payload: %v", err),
 		}, err
 	}
 
@@ -73,8 +75,9 @@ func (w *WebhookExecutor) Execute(ctx context.Context, execCtx *ExecutionContext
 	req, err := http.NewRequestWithContext(ctx, method, webhookURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to create request: %v", err),
+			NotStarted: true,
+			Success:    false,
+			Error:      fmt.Sprintf("failed to create request: %v", err),
 		}, err
 	}
 

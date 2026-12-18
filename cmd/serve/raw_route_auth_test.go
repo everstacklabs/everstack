@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/gorilla/mux"
 	"github.com/jmoiron/sqlx"
 
@@ -53,10 +54,16 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 		}
 	}
 
+	// Hosting binds one wrapper per route. TestHostingRouteBindings verifies
+	// the choice of wrapper for every entry, including sandbox apps and push deployments.
+	if !strings.Contains(string(src), "bindHosting(agentsServer, rawTenantVerified, rawSandboxOwned)") {
+		t.Fatal("Hosting routes must use the verified tenant and sandbox ownership wrappers")
+	}
+
 	// The routes that were open until 2026-11-11 must stay wrapped.
 	for _, name := range []string{
 		"sandboxCommandHandler", "sandboxExecuteCodeHandler", "sandboxUploadFileHandler",
-		"sandboxDownloadFileHandler", "sandboxLogsHandler", "sandboxStatsHandler",
+		"sandboxDownloadFileHandler", "sandboxLogsHandler", "sandboxLogHistoryHandler", "sandboxStatsHandler",
 		"sandboxEventsHandler", "sandboxFilesHandler", "sandboxFileSearchHandler", "sandboxSSHInfoHandler",
 		"sandboxRestoreHandler", "sandboxRecoverHandler", "sandboxStartVerbHandler",
 		"sandboxStopVerbHandler", "sandboxArchiveVerbHandler", "sandboxDeleteVerbHandler",
@@ -69,7 +76,7 @@ func TestRawAgentsHandlersAreWiredThroughAnAuthWrapper(t *testing.T) {
 			t.Errorf("%s must be wired through rawSandboxOwned", name)
 		}
 	}
-	for _, name := range []string{"snapshotCreateHandler", "lcWebhookCreateHandler", "otlpUpsertHandler", "imageBuildHandler", "sandboxLifecycleEventsHandler"} {
+	for _, name := range []string{"snapshotCreateHandler", "lcWebhookCreateHandler", "otlpUpsertHandler", "imageBuildHandler", "sandboxLifecycleEventsHandler", "appServicesHandler"} {
 		if !regexp.MustCompile(`(?m)^\s*` + name + ` = rawTenantVerified\(`).Match(src) {
 			t.Errorf("%s must be wired through rawTenantVerified", name)
 		}
@@ -145,6 +152,7 @@ func TestRawSandboxOwnedAcceptsDeviceTokenForOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := sqlx.NewDb(raw, "sqlmock")
+	entryaccesstest.StartGateway(db, mock)
 	t.Cleanup(func() { _ = db.Close() })
 	mock.ExpectQuery("SELECT COALESCE\\(role,''\\) AS role, user_id::text AS user_id").
 		WithArgs("user-a", orgID).

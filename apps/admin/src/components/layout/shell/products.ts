@@ -1,3 +1,5 @@
+import { Telescope, Route, FlaskConical, Bot, Box, Server, SquareFunction, Library, Settings, Rocket, type LucideIcon } from 'lucide-react'
+
 /**
  * The admin console's products and their pages. The sidebar lists the
  * products; the open product's pages are the tabs at the top of the frame.
@@ -11,6 +13,8 @@ export type ProductId =
   | 'gateway'
   | 'evaluations'
   | 'agents'
+  | 'hosting'
+  | 'deployments'
   | 'sandboxes'
   | 'functions'
   | 'memory'
@@ -24,25 +28,34 @@ export type ProductPage = {
   badge?: string
   /** Only this exact path, not its children. */
   exact?: boolean
+  /** Keep page actions alongside the product tabs even on phones. */
+  inlineActions?: boolean
+  /** Lives in another app: links open it in a new tab instead of routing. */
+  externalHref?: string
 }
 
 export type Product = {
   id: ProductId
   label: string
-  icon: string
+  Icon: LucideIcon
   pages: ProductPage[]
 }
 
 export type ProductFlags = {
+  hostingRedesign?: boolean
+  /** One Deployments product in place of Hosting, Sandboxes and Functions. */
+  deploymentsNav?: boolean
   guardrails: boolean
-  promptsLibrary: boolean
   customDomain: boolean
   catalog: boolean
   canManageBilling: boolean
+  /** Set on cloud-managed instances, where billing lives in the Cloud console. */
+  cloudBillingUrl?: string
   badges: {
     metrics?: string
     alerts?: string
     evaluations?: string
+    prompts?: string
     voice?: string
     sshKeys?: string
     team?: string
@@ -59,7 +72,7 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'observability',
       label: 'Observability',
-      icon: 'lucide:telescope',
+      Icon: Telescope,
       pages: [
         { label: 'Logs', href: '/observability/logs', icon: 'tabler:logs' },
         {
@@ -67,42 +80,47 @@ export function buildProducts(f: ProductFlags): {
           href: '/observability/traces',
           icon: 'lucide:list-tree',
         },
-        { label: 'Issues', href: '/observability/issues', icon: 'lucide:bug' },
+        { label: 'Issues', href: '/observability/issues', inlineActions: true, icon: 'lucide:bug' },
         {
           label: 'Queries',
           href: '/observability/saved-queries',
+          inlineActions: true,
           icon: 'lucide:bookmark',
         },
         {
           label: 'Metrics',
           href: '/observability/metrics',
+          inlineActions: true,
           icon: 'solar:chart-square-broken',
           badge: b.metrics,
         },
         {
           label: 'Outcomes',
           href: '/observability/outcomes',
+          inlineActions: true,
           icon: 'lucide:target',
           badge: b.metrics,
         },
         {
           label: 'Alerts',
           href: '/observability/alerts',
+          inlineActions: true,
           icon: 'solar:bell-linear',
           badge: b.alerts,
         },
         {
           label: 'Sessions',
           href: '/observability/sessions',
+          inlineActions: true,
           icon: 'lucide:messages-square',
         },
-        { label: 'Users', href: '/observability/users', icon: 'lucide:users' },
+        { label: 'Users', href: '/observability/users', inlineActions: true, icon: 'lucide:users' },
       ],
     },
     {
       id: 'gateway',
       label: 'Gateway',
-      icon: 'lucide:route',
+      Icon: Route,
       pages: [
         {
           label: 'Config',
@@ -112,11 +130,12 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Providers',
           href: '/vault/llm-providers',
+          inlineActions: true,
           icon: 'hugeicons:ai-lock',
         },
         { label: 'API keys', href: '/vault/api-keys', icon: 'ph:key-bold' },
-        { label: 'MCP servers', href: '/gateway/mcp', icon: 'octicon:mcp-16' },
-        { label: 'A2A', href: '/gateway/a2a', icon: 'lucide:waypoints' },
+        { label: 'MCP', href: '/gateway/mcp', inlineActions: true, icon: 'octicon:mcp-16' },
+        { label: 'A2A', href: '/gateway/a2a', inlineActions: true, icon: 'lucide:waypoints' },
         { label: 'Bots', href: '/gateway/bots', icon: 'lucide:bot' },
         ...(f.guardrails
           ? [
@@ -132,66 +151,20 @@ export function buildProducts(f: ProductFlags): {
     {
       id: 'evaluations',
       label: 'Evaluations',
-      icon: 'lucide:flask-conical',
+      Icon: FlaskConical,
       pages: [
-        {
-          label: 'Overview',
-          href: '/evaluations',
-          icon: 'lucide:layout-dashboard',
-          exact: true,
-          badge: b.evaluations,
-        },
-        {
-          label: 'Playgrounds',
-          href: '/evaluations/playgrounds',
-          icon: 'fluent:play-28-regular',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Datasets',
-          href: '/evaluations/datasets',
-          icon: 'lucide:database',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Runs',
-          href: '/evaluations/runs',
-          icon: 'lucide:play-circle',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Annotation queues',
-          href: '/evaluations/annotation-queues',
-          icon: 'hugeicons:queue-02',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Score configs',
-          href: '/evaluations/score-configs',
-          icon: 'mynaui:hash-hexagon',
-          badge: b.evaluations,
-        },
-        {
-          label: 'Online evals',
-          href: '/evaluations/online-evals',
-          icon: 'lucide:activity',
-          badge: b.evaluations,
-        },
-        ...(f.promptsLibrary
-          ? [
-              {
-                label: 'Prompts',
-                href: '/evaluations/prompts-library',
-                icon: 'solar:library-line-duotone',
-              },
-            ]
-          : []),
+        { label: 'Evals', href: '/evaluations', icon: 'lucide:flask-conical', exact: true, inlineActions: true, badge: b.evaluations },
+        { label: 'Playground', href: '/evaluations/playgrounds', icon: 'fluent:play-28-regular', inlineActions: true, badge: b.evaluations },
+        { label: 'Prompts', href: '/evaluations/prompts-library', icon: 'solar:library-line-duotone', inlineActions: true, badge: b.prompts },
+        { label: 'Datasets', href: '/evaluations/datasets', icon: 'lucide:database', badge: b.evaluations },
+        { label: 'Scorers', href: '/evaluations/score-configs', icon: 'mynaui:hash-hexagon', inlineActions: true, badge: b.evaluations },
+        { label: 'Review', href: '/evaluations/annotation-queues', icon: 'hugeicons:queue-02', inlineActions: true, badge: b.evaluations },
       ],
     },
     {
       id: 'agents',
       label: 'Agents',
-      icon: 'lucide:bot',
+      Icon: Bot,
       pages: [
         {
           label: 'Studio',
@@ -201,6 +174,7 @@ export function buildProducts(f: ProductFlags): {
         {
           label: 'Agents',
           href: '/deployments/agents',
+          inlineActions: true,
           icon: 'ri:apps-ai-line',
         },
         {
@@ -216,28 +190,36 @@ export function buildProducts(f: ProductFlags): {
         },
       ],
     },
-    {
-      id: 'sandboxes',
+    ...(f.deploymentsNav === true ? [DEPLOYMENTS] : f.hostingRedesign === true ? [{
+      id: 'hosting' as const,
+      label: 'Hosting',
+      Icon: Server,
+      pages: [{ label: 'Overview', href: '/hosting', icon: 'lucide:layout-grid', exact: true }],
+    }] : []),
+    ...(f.deploymentsNav === true ? [] : [{
+      id: 'sandboxes' as const,
       label: 'Sandboxes',
-      icon: 'lucide:box',
+      Icon: Box,
       pages: [
         {
           label: 'Sandboxes',
           href: '/deployments/sandboxes',
+          inlineActions: true,
           icon: 'lucide:box',
         },
-        { label: 'Sites', href: '/sites', icon: 'lucide:globe' },
+        { label: 'Sites', href: '/sites', inlineActions: true, icon: 'lucide:globe' },
         {
           label: 'Storage',
           href: '/storage/overview',
+          inlineActions: true,
           icon: 'lucide:hard-drive',
         },
       ],
     },
     {
-      id: 'functions',
+      id: 'functions' as const,
       label: 'Functions',
-      icon: 'lucide:square-function',
+      Icon: SquareFunction,
       pages: [
         {
           label: 'Functions',
@@ -245,13 +227,13 @@ export function buildProducts(f: ProductFlags): {
           icon: 'hugeicons:function-square',
         },
       ],
-    },
+    }]),
     {
       id: 'memory',
       label: 'Memory',
-      icon: 'lucide:library',
+      Icon: Library,
       pages: [
-        { label: 'Memory', href: '/deployments/memory', icon: 'lucide:brain' },
+        { label: 'Memory', href: '/deployments/memory', inlineActions: true, icon: 'lucide:brain' },
       ],
     },
   ]
@@ -259,7 +241,7 @@ export function buildProducts(f: ProductFlags): {
   const settings: Product = {
     id: 'settings',
     label: 'Settings',
-    icon: 'lucide:settings',
+    Icon: Settings,
     pages: [
       {
         label: 'General',
@@ -269,6 +251,7 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'Members',
         href: '/settings/members',
+        inlineActions: true,
         icon: 'ph:users-bold',
         badge: b.team,
       },
@@ -277,18 +260,22 @@ export function buildProducts(f: ProductFlags): {
             {
               label: 'Billing',
               href: '/settings/billing',
+              inlineActions: true,
               icon: 'stash:billing-info-duotone',
+              externalHref: f.cloudBillingUrl,
             },
           ]
         : []),
       {
         label: 'License',
         href: '/license/status-and-usage',
+        inlineActions: true,
         icon: 'lucide:shield-check',
       },
       {
         label: 'SSH keys',
         href: '/settings/ssh-keys',
+        inlineActions: true,
         icon: 'heroicons:key',
         badge: b.sshKeys,
       },
@@ -317,6 +304,7 @@ export function buildProducts(f: ProductFlags): {
       {
         label: 'Events',
         href: '/settings/events',
+        inlineActions: true,
         icon: 'solar:list-outline',
         badge: b.auditLogs,
       },
@@ -325,6 +313,33 @@ export function buildProducts(f: ProductFlags): {
   }
 
   return { products, settings }
+}
+
+/**
+ * Deployments: everything acme runs, as equal items. Live is the entry
+ * page; the rest are today's pages. Pinned and Recent come later.
+ */
+const DEPLOYMENTS: Product = {
+  id: 'deployments',
+  label: 'Deployments',
+  Icon: Rocket,
+  pages: [
+    { label: 'Live', href: '/deployments', icon: 'lucide:rocket', exact: true },
+    { label: 'Projects', href: '/deployments/projects', icon: 'lucide:layout-grid' },
+    { label: 'Sandboxes', href: '/deployments/sandboxes', inlineActions: true, icon: 'lucide:box' },
+    { label: 'Functions', href: '/deployments/functions', icon: 'lucide:braces' },
+    { label: 'Sites', href: '/sites', inlineActions: true, icon: 'lucide:globe' },
+    { label: 'Storage', href: '/storage/overview', inlineActions: true, icon: 'lucide:folder-open' },
+  ],
+}
+
+/** The nav count key of a Deployments page, if it has one. */
+export const deploymentsCountKey: Record<string, 'projects' | 'sandboxes' | 'functions' | 'sites' | 'storage'> = {
+  '/deployments/projects': 'projects',
+  '/deployments/sandboxes': 'sandboxes',
+  '/deployments/functions': 'functions',
+  '/sites': 'sites',
+  '/storage/overview': 'storage',
 }
 
 function strip(href: string) {
@@ -339,14 +354,19 @@ export function pageIsOn(page: ProductPage, pathname: string): boolean {
   return path === base || path.startsWith(`${base}/`)
 }
 
-/** Paths that belong to a product without being one of its tabs. */
-const PREFIX_OWNERS: Array<[string, ProductId]> = [
+/**
+ * Paths that belong to a product without being one of its tabs. The first
+ * product present wins, so without Deployments every path keeps its owner.
+ */
+const PREFIX_OWNERS: Array<[string, ProductId, ProductId?]> = [
+  ['/hosting', 'hosting', 'deployments'],
   ['/vault', 'gateway'],
   ['/evaluations', 'evaluations'],
-  ['/storage', 'sandboxes'],
-  ['/sites', 'sandboxes'],
-  ['/deployments/sandboxes', 'sandboxes'],
-  ['/deployments/functions', 'functions'],
+  ['/storage', 'sandboxes', 'deployments'],
+  ['/sites', 'sandboxes', 'deployments'],
+  ['/deployments/sandboxes', 'sandboxes', 'deployments'],
+  ['/deployments/functions', 'functions', 'deployments'],
+  ['/deployments/projects', 'deployments', 'agents'],
   ['/deployments/memory', 'memory'],
   ['/deployments', 'agents'],
   ['/observability', 'observability'],
@@ -371,12 +391,20 @@ export function productForPath(
     }
   }
   if (best) return best.product
-  for (const [prefix, id] of PREFIX_OWNERS) {
+  for (const [prefix, id, then] of PREFIX_OWNERS) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`))
-      return all.find((p) => p.id === id) ?? null
+      return all.find((p) => p.id === id) ?? (then ? all.find((p) => p.id === then) : undefined) ?? null
   }
   return null
 }
+
+// These top-level pages are reachable by URL without adding navigation tabs.
+// Exact matching keeps the title and inline controls policy off detail pages.
+const UNLISTED_PRODUCT_PAGES: ProductPage[] = [
+  { label: 'Runs', href: '/evaluations/runs', inlineActions: true, icon: 'lucide:play-circle' },
+  { label: 'Live traffic', href: '/evaluations/online-evals', inlineActions: true, icon: 'lucide:activity' },
+  { label: 'Playground', href: '/evaluations/playground', exact: true, inlineActions: true, icon: 'lucide:play' },
+]
 
 /** The tab shown for a path: the longest page href that contains it. */
 export function activePage(
@@ -392,7 +420,32 @@ export function activePage(
     )
       best = page
   }
-  return best
+  return best ?? UNLISTED_PRODUCT_PAGES.find((page) => pageIsOn(page, pathname)) ?? null
+}
+
+/** Unlisted pages select their visible parent without changing feature gates. */
+export function activeTab(product: Product | null, pathname: string): ProductPage | null {
+  if (!product) return null
+  const direct = product.pages.filter((page) => pageIsOn(page, pathname))
+    .sort((a, b) => strip(b.href).length - strip(a.href).length)[0]
+  if (direct) return direct
+  const parents: Array<[string, string[]]> = [
+    ['/gateway/guardrails', ['/gateway/config']],
+    ['/settings/catalog', ['/settings/general']],
+    ['/settings/domain', ['/settings/general']],
+    ['/evaluations/prompt-partials', ['/evaluations/prompts-library']],
+    ['/evaluations/playground', ['/evaluations/playgrounds']],
+    ['/evaluations', ['/evaluations']],
+  ]
+  for (const [prefix, hrefs] of parents) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      for (const href of hrefs) {
+        const page = product.pages.find((page) => page.href === href)
+        if (page) return page
+      }
+    }
+  }
+  return null
 }
 
 /** Studio's canvas pages, which collapse the sidebar and keep their own toolbar. */
@@ -414,4 +467,37 @@ export function agentInPath(pathname: string): string | null {
   )
     return null
   return id
+}
+
+/**
+ * One sandbox's pages: the tabs at the top of the frame while a sandbox is
+ * open. `segment` is the path under the sandbox; a page with pages of its
+ * own below it (a deployment, the new-deployment form) keeps its tab lit.
+ */
+export const sandboxPages = [
+  { segment: '', label: 'Console' },
+  { segment: 'deployments', label: 'Deployments', nested: true },
+  { segment: 'automations', label: 'Automations' },
+  { segment: 'activity', label: 'Activity' },
+  { segment: 'logs', label: 'Logs' },
+  { segment: 'network', label: 'Network' },
+  { segment: 'settings', label: 'Settings' },
+] as const satisfies readonly { segment: string; label: string; nested?: boolean }[]
+
+/** The tabs of the sandbox at `pathname`, with the one that is open marked. */
+export function sandboxTabs(sandboxId: string, pathname: string): { href: string; label: string; on: boolean }[] {
+  const base = `/deployments/sandboxes/${encodeURIComponent(sandboxId)}`
+  const here = pathname.replace(/\/$/, '')
+  return sandboxPages.map((page) => {
+    const href = page.segment ? `${base}/${page.segment}` : base
+    const nested = 'nested' in page && page.nested
+    return { href, label: page.label, on: here === href || (nested && here.startsWith(`${href}/`)) }
+  })
+}
+
+export function sandboxInPath(pathname: string): string | null {
+  const segment = pathname.match(/^\/deployments\/sandboxes\/([^/]+)/)?.[1]
+  if (!segment) return null
+  const id = decodeURIComponent(segment)
+  return id === 'new' || id === 'start' ? null : id
 }

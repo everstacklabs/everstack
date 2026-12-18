@@ -4,8 +4,6 @@ description: Create, manage, and connect to Everstack sandbox environments from 
 icon: Container
 ---
 
-import { Callout } from "fumadocs-ui/components/callout";
-
 ## What it does
 
 `evs sandbox` manages isolated execution environments: creating them from images or templates, inspecting their state, streaming logs, executing commands, and connecting via SSH.
@@ -30,11 +28,19 @@ evs sandbox list --api-key <key> --api-url https://api.your-domain.com
 evs sandbox create [flags]
 ```
 
-Creates a new sandbox instance.
+Creates a sandbox and prints its ID immediately. In an interactive terminal the CLI then follows startup for up to two minutes. Once the gateway reports that the sandbox is running, the CLI automatically opens a shell using the same SSH key discovery and WebSocket connection as `evs sandbox ssh`. Type `exit` to leave the shell.
+
+Use `--no-ssh` to wait for the sandbox without connecting, or `--wait=false` to return immediately. If the connection fails, the sandbox still exists. Reconnect with `evs sandbox ssh <sandbox-id>` after checking your SSH key.
+
+Press `Ctrl+C` to stop waiting. The sandbox continues starting. Use `evs sandbox wait <sandbox-id>` to resume watching it.
+
+In CI, with redirected output, or with JSON or YAML output, creation returns immediately by default. Add `--wait` to wait in a script. The CLI skips automatic SSH in these modes and when standard input is redirected. A failed startup or an expired wait returns a nonzero exit code. Check the original ID before retrying creation.
 
 | Flag | Description |
 |---|---|
 | `--name` | Friendly sandbox name |
+| `--wait` | Wait for startup. Use `--wait=false` to return immediately in a terminal. |
+| `--wait-timeout` | Maximum startup wait, such as `30s` or `5m`. Defaults to `2m`. |
 | `--template` | Template ID or slug |
 | `--image` | Container image |
 | `--from-github` | GitHub repo (`owner/repo`) to clone into the sandbox |
@@ -48,13 +54,23 @@ Creates a new sandbox instance.
 | `--timeout-seconds` | Execution timeout |
 | `--idle-retention-seconds` | Idle retention (0 = plan default) |
 | `--session-id` | Custom session ID (auto-generated when omitted) |
-| `--ssh-enabled` | Request SSH access |
+| `--no-ssh` | Skip the automatic shell after startup |
+| `--identity-file` | Private key path for the automatic shell |
+| `--ssh-enabled` | Request server-side SSH access. An explicit `--ssh-enabled=false` also skips the automatic shell. |
 
 ```bash
 evs sandbox create --template node-22 --name my-sandbox
 evs sandbox create --image ubuntu:24.04 --memory-mb 2048
 evs sandbox create --from-github myorg/myrepo --git-branch main
 ```
+
+### wait
+
+```bash
+evs sandbox wait <sandbox-id> --wait-timeout 5m
+```
+
+Checks an existing sandbox until it is running. This command never creates, starts, or stops a sandbox. Use `evs sandbox get <sandbox-id>` to inspect its current status or `evs sandbox events <sandbox-id>` to investigate a failure.
 
 ### list
 
@@ -179,6 +195,8 @@ evs sandbox ssh my-sandbox --identity-file ~/.ssh/id_ed25519
 evs sandbox ssh abc123 --direct-ssh --dry-run
 ```
 
+Type `exit` to end the shell or press `Ctrl+]` to disconnect the client. Press `Ctrl+C` to cancel while connecting or retrying. Inside an active shell, `Ctrl+C` goes to the remote process. The WebSocket connection and retries use `--timeout` (default 30 seconds). A connected shell can remain idle.
+
 ### ssh-info
 
 ```bash
@@ -191,17 +209,15 @@ Prints SSH connection details (host, port, username, key fingerprint) without co
 
 `evs sandbox shell` is an alias of `evs sandbox ssh` and accepts the same arguments and flags.
 
-### stop / revive / terminate
+### stop / start / terminate
 
 ```bash
 evs sandbox stop <sandbox-id>
-evs sandbox revive <sandbox-id>
+evs sandbox start <sandbox-id-or-name>
 evs sandbox terminate <sandbox-id>
 ```
 
-<Callout type="warn">
-**Coming soon.** These lifecycle commands are not yet wired to the backend. Use `evs sandbox destroy` to remove a sandbox now.
-</Callout>
+Use `start`, `wake`, or `revive` to resume a stopped sandbox. If several sandboxes share a name, choose the exact ID. Starting a sandbox resumes compute billing. Follow startup with `evs sandbox wait <sandbox-id>`. Termination is permanent.
 
 ### destroy
 

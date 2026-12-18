@@ -1,3 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Box, Network } from 'lucide-react'
+import { Segmented } from '@everstack/ui/rows'
 import { useEffect, useState } from 'react'
 import { Iconify } from '@everstack/ui/icons'
 import { Loader } from '@everstack/ui/components'
@@ -67,25 +70,19 @@ export function NetworkTab() {
     return (
         <div className="flex flex-col h-full">
             {/* Controls */}
-            <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
+            <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <SandboxPicker />
 
-                {/* Filter chips */}
-                <div className="flex items-center gap-1.5">
-                    {(['all', 'allowed', 'blocked'] as const).map((f) => (
-                        <button
-                            key={f}
-                            onClick={() => setEgressFilter(f)}
-                            className={`px-2 py-0.5 text-[10px] rounded border transition-colors capitalize select-none cursor-pointer ${
-                                egressFilter === f
-                                    ? 'border-brand-secondary-500/30 bg-brand-secondary-600/20 text-brand-secondary-300'
-                                    : 'border-brand-main-600 text-white/40 light:text-black/40 hover:text-white/60 light:hover:text-black/60'
-                            } light:hover:text-black/60`}
-                        >
-                            {f}
-                        </button>
-                    ))}
-                </div>
+                <Segmented
+                    label="Egress"
+                    value={egressFilter}
+                    options={[
+                        { value: 'all', label: 'All' },
+                        { value: 'allowed', label: 'Allowed' },
+                        { value: 'blocked', label: 'Blocked' },
+                    ]}
+                    onChange={setEgressFilter}
+                />
 
                 {/* Gateway health */}
                 {!gwLoading && !gwError && gateway && (
@@ -116,18 +113,9 @@ export function NetworkTab() {
                         Error loading gateway: {gwError.message}
                     </div>
                 ) : !activeSandboxId ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:signal" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No sandbox selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a sandbox to view network activity.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Box} title="No sandbox selected">
+                        Select a sandbox to view network activity.
+                    </ListEmpty>
                 ) : egressLoading ? (
                     <div className="flex-1 flex items-center justify-center h-full">
                         <Loader loaderText="Loading egress events..." />
@@ -137,7 +125,7 @@ export function NetworkTab() {
                         {/* Data transfer (live RX/TX) */}
                         <div>
                             <div className="flex items-center gap-2 mb-2">
-                                <Iconify.Icon icon="heroicons:arrows-up-down" className="size-3.5 text-brand-secondary-400" />
+                                <Iconify.Icon icon="heroicons:arrows-up-down" className="size-3.5 text-brand-main-400" />
                                 <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Data Transfer</span>
                                 {isStreaming && (
                                     <span className="flex items-center gap-1 text-[10px] text-success">
@@ -177,7 +165,7 @@ export function NetworkTab() {
                         {egressPolicy && (
                             <div>
                                 <div className="flex items-center gap-2 mb-2">
-                                    <Iconify.Icon icon="heroicons:shield-check" className="size-3.5 text-brand-secondary-400" />
+                                    <Iconify.Icon icon="heroicons:shield-check" className="size-3.5 text-brand-main-400" />
                                     <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Egress Policy</span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
@@ -198,44 +186,13 @@ export function NetworkTab() {
 
                         {/* Egress events table */}
                         {egressEvents.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-12">
-                                <div className="relative mb-6">
-                                    <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                        <Iconify.Icon icon="heroicons:signal" className="size-8 text-brand-secondary-400" />
-                                    </div>
-                                </div>
-                                <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No egress events</h3>
-                                <p className="text-sm text-white/50 light:text-black/50 max-w-md text-center leading-relaxed">
-                                    {egressPolicy?.mode === 'allow' ? (
-                                        <>
-                                            Network mode is <span className="text-white/80 light:text-black/80">allow</span> &mdash;
-                                            all outbound traffic is unrestricted, so no per-domain decisions are
-                                            logged. Audit events appear here when the sandbox runs in
-                                            <span className="text-white/80 light:text-black/80"> whitelist</span> mode and the
-                                            per-VM DNS proxy gates each lookup.
-                                        </>
-                                    ) : egressPolicy?.mode === 'deny' ? (
-                                        <>
-                                            Network mode is <span className="text-white/80 light:text-black/80">deny</span> &mdash;
-                                            the sandbox has no outbound network and the egress controller is not
-                                            engaged.
-                                        </>
-                                    ) : (
-                                        <>
-                                            DNS queries will appear here as the sandbox makes outbound requests.
-                                            If you expected events but see none, check the sandbox events tab
-                                            for <span className="font-mono text-white/70 light:text-black/70">network.config</span>
-                                            entries from the sandbox agent &mdash; they show whether the
-                                            per-sandbox iptables and DNS proxy actually came up.
-                                        </>
-                                    )}
-                                </p>
-                            </div>
+                            <ListEmpty compact icon={Network} title="No egress events">
+                                {egressPolicy?.mode === 'allow' ? 'Open internet access does not log per-domain decisions.' : egressPolicy?.mode === 'deny' ? 'This sandbox has no outbound internet access.' : 'Domain decisions appear here when the sandbox makes a request.'}
+                            </ListEmpty>
                         ) : (
                             <div>
                                 <div className="flex items-center gap-2 mb-2">
-                                    <Iconify.Icon icon="heroicons:arrow-trending-up" className="size-3.5 text-brand-secondary-400" />
+                                    <Iconify.Icon icon="heroicons:arrow-trending-up" className="size-3.5 text-brand-main-400" />
                                     <span className="text-xs text-white/50 light:text-black/50 uppercase font-medium">Egress Events</span>
                                 </div>
                                 <table className="w-full text-sm">

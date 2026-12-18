@@ -70,8 +70,8 @@ func (s *Server) ReconcileDeletingSites(ctx context.Context, limit int) (int, er
 }
 
 // ReapStalePending removes uploads whose one-hour completion window elapsed.
-// It also releases finalized versions retained by a deleted site until every
-// presigned upload URL was guaranteed to expire. A storage deletion failure
+// It also releases explicitly retired builds and versions of deleted sites
+// after the signed upload window expires. A storage deletion failure
 // keeps the reservation for retry instead of letting R2 usage escape the cap.
 func (s *Server) ReapStalePending(ctx context.Context, limit int) (int, error) {
 	if s == nil || s.db == nil || s.store == nil {
@@ -89,6 +89,8 @@ func (s *Server) ReapStalePending(ctx context.Context, limit int) (int, error) {
 		WHERE (
 			v.status = 'pending'
 			OR (s.status = 'deleted' AND v.status = 'finalized')
+			OR (v.status = 'finalized' AND v.retire_requested_at IS NOT NULL
+				AND s.status = 'active' AND NOT s.kill_switch AND s.current_version <> v.version)
 		) AND v.created_at < $1
 		ORDER BY v.cleanup_attempted_at ASC NULLS FIRST, v.created_at ASC
 		LIMIT $2`, time.Now().UTC().Add(-pendingPublishTTL), limit); err != nil {
@@ -98,7 +100,9 @@ func (s *Server) ReapStalePending(ctx context.Context, limit int) (int, error) {
 	cleaned := 0
 	var cleanupErr error
 	for _, candidate := range candidates {
-		if err := s.abandonPendingVersion(ctx, candidate.Slug, candidate.Version); err != nil {
+		if err := s.withModerationProjectionLock(ctx, candidate.Slug, func(locked context.Context) error {
+			return s.cleanupVersionLocked(locked, candidate.Slug, candidate.Version, candidate.ID)
+		}); err != nil {
 			if markErr := s.markCleanupAttempt(ctx, candidate.ID); markErr != nil {
 				err = errors.Join(err, fmt.Errorf("record cleanup attempt: %w", markErr))
 			}
@@ -128,6 +132,10 @@ func (s *Server) abandonPendingVersion(ctx context.Context, slug string, version
 }
 
 func (s *Server) abandonPendingVersionLocked(ctx context.Context, slug string, version int32) error {
+	return s.cleanupVersionLocked(ctx, slug, version, "")
+}
+
+func (s *Server) cleanupVersionLocked(ctx context.Context, slug string, version int32, expectedID string) error {
 	site, err := s.loadSiteBySlug(ctx, slug)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -146,9 +154,19 @@ func (s *Server) abandonPendingVersionLocked(ctx context.Context, slug string, v
 		}
 		return fmt.Errorf("load pending version: %w", err)
 	}
+	// A previously reaped pending version number can be reused by a new
+	// publish before another replica processes its old candidate list.
+	if expectedID != "" && expectedID != versionID {
+		return nil
+	}
 	pending := status == "pending"
-	deletedFinalized := site.Status == "deleted" && status == "finalized"
-	if !pending && !deletedFinalized {
+	removeFinalized := site.Status == "deleted" && status == "finalized"
+	if expectedID != "" && status == "finalized" && site.Status == "active" && !site.KillSwitch && site.CurrentVersion != nil && *site.CurrentVersion != version {
+		if err := s.db.GetContext(ctx, &removeFinalized, `SELECT retire_requested_at IS NOT NULL FROM site_versions WHERE id=$1`, versionID); err != nil {
+			return err
+		}
+	}
+	if !pending && !removeFinalized {
 		return nil
 	}
 
@@ -173,7 +191,7 @@ func (s *Server) abandonPendingVersionLocked(ctx context.Context, slug string, v
 		return fmt.Errorf("begin pending cleanup: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if deletedFinalized {
+	if removeFinalized {
 		result, err := tx.ExecContext(ctx,
 			`UPDATE site_versions SET status = 'deleted' WHERE id = $1 AND status = 'finalized'`, versionID,
 		)

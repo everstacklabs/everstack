@@ -62,10 +62,6 @@ func (h *LogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if h.recordBytes != nil {
-		h.recordBytes(tenantID, len(body))
-	}
-
 	req := &collogspb.ExportLogsServiceRequest{}
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
 	switch contentType {
@@ -93,6 +89,7 @@ func (h *LogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recordIngestBytes(h.recordBytes, tenantID, len(body), accepted, rejected)
 	resp := &collogspb.ExportLogsServiceResponse{}
 	if rejected > 0 {
 		resp.PartialSuccess = &collogspb.ExportLogsPartialSuccess{

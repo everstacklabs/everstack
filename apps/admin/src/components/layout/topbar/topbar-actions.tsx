@@ -1,12 +1,4 @@
-import { useLocation, useSearch } from '@tanstack/react-router'
 import { useState, useCallback, useMemo } from 'react'
-import { CreateFunctionDialog } from '@/components/deployments/functions/create-function-dialog'
-import { AgentFormDialog } from '@/components/deployments/agents'
-import { AddSSHKeyDialog } from '@/components/settings/profile/add-ssh-key-dialog'
-import { RegisterMcpServerDialog } from '@/components/gateway/mcp/register-mcp-server-dialog'
-import { InviteMemberDialog } from '@/components/settings/team/invite-member-dialog'
-import { VoiceProfileSheet } from '@/components/deployments/voice/voice-profile-sheet'
-import { TrooperFormSheet } from '@/components/deployments/troopers/trooper-form-sheet'
 import { type TopbarAction, type ActionGroup } from './types'
 import {
   SearchAction,
@@ -15,11 +7,9 @@ import {
   CustomAction,
 } from './action-components'
 import { routeActions } from './routes'
-import { CatalogSyncSettings } from '@/components/catalog/catalog-sync-settings'
+import { useDisplayedPathname } from '../shell/use-displayed-pathname'
 import { cn } from '@everstack/utils/functions/cn'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
-import { useFeatureSet } from '@/hooks/use-features'
-import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
 
 /**
@@ -41,49 +31,9 @@ export function TopbarActions({
   /** A page has put its switcher in the slot: draw the row even without actions. */
   toolbarClaimed?: boolean
 } = {}) {
-  const { pathname } = useLocation()
-  const search = useSearch({
-    strict: false,
-    structuralSharing: false,
-  }) as Record<string, unknown>
-  const isAgentsRoute = pathname === '/deployments/agents'
-  const hasCreateTab = isAgentsRoute && typeof search.createTab === 'string'
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
-  const featureSet = useFeatureSet()
+  const pathname = useDisplayedPathname()
+  const [, setIsCreateDialogOpen] = useState(false)
   const { can } = usePermissions()
-
-  const handleCreateDialogOpenChange = useCallback(
-    (open: boolean) => {
-      if (isAgentsRoute) {
-        const params = new URLSearchParams(window.location.search)
-        if (open) {
-          if (!params.has('createTab')) params.set('createTab', 'basics')
-        } else {
-          params.delete('createTab')
-        }
-        window.history.replaceState(
-          null,
-          '',
-          `${pathname}${params.size > 0 ? `?${params}` : ''}`,
-        )
-      }
-      setIsCreateDialogOpen(open)
-    },
-    [isAgentsRoute, pathname],
-  )
-
-  const handleCreateTabChange = useCallback(
-    (tab: string) => {
-      const params = new URLSearchParams(window.location.search)
-      params.set('createTab', tab)
-      window.history.replaceState(null, '', `${pathname}?${params}`)
-    },
-    [pathname],
-  )
-
-  const agentCreateOpen = isAgentsRoute
-    ? hasCreateTab || isCreateDialogOpen
-    : isCreateDialogOpen
 
   // Get action groups for current route
   const currentGroups: ActionGroup[] = useMemo(() => {
@@ -211,62 +161,6 @@ export function TopbarActions({
             </div>
           )}
         </div>
-      )}
-
-      {/* Global dialogs */}
-      {pathname === '/vault/llm-providers' && <CatalogSyncSettings />}
-
-      {pathname === '/deployments/functions' && (
-        <CreateFunctionDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/deployments/agents' && (
-        <AgentFormDialog
-          open={agentCreateOpen}
-          onOpenChange={handleCreateDialogOpenChange}
-          activeTab={search.createTab as string | undefined}
-          onActiveTabChange={handleCreateTabChange}
-        />
-      )}
-
-      {pathname === '/settings/ssh-keys' && (
-        <AddSSHKeyDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/gateway/mcp' && (
-        <RegisterMcpServerDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {(pathname === '/settings/team' || pathname === '/settings/members') && (
-        <InviteMemberDialog
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
-      )}
-
-      {pathname === '/deployments/voice' &&
-        featureSet?.has(FeatureKey.VOICE) && (
-          <VoiceProfileSheet
-            open={isCreateDialogOpen}
-            onOpenChange={setIsCreateDialogOpen}
-            profile={null}
-          />
-        )}
-
-      {pathname === '/deployments/troopers' && (
-        <TrooperFormSheet
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-        />
       )}
     </>
   )

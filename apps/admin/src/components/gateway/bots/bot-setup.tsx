@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bot } from 'lucide-react'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { CodeBox, CopyField } from '@/components/gateway/interop/copy-field'
@@ -13,7 +15,7 @@ export const inputClass = 'bg-brand-main-900 border-brand-main-600 text-white li
 export const selectTriggerClass =
     'w-full bg-brand-main-900/60 border-brand-main-600 text-white light:text-brand-main-50'
 export const selectContentClass = 'bg-brand-main-900 border-brand-main-600 text-white light:text-brand-main-50'
-export const mutedClass = 'text-white/45 light:text-black/45'
+export const mutedClass = 'text-brand-main-400'
 
 /** Renders `code` spans in catalog prose. */
 export function Prose({ text }: { text: string }) {
@@ -24,7 +26,7 @@ export function Prose({ text }: { text: string }) {
                 i % 2 === 1 ? (
                     <code
                         key={i}
-                        className="rounded bg-brand-main-800/60 px-1 py-px font-mono text-[11px] text-brand-secondary-200"
+                        className="rounded bg-brand-main-800/60 px-1 py-px font-mono text-[11px] text-brand-main-100"
                     >
                         {part}
                     </code>
@@ -189,7 +191,7 @@ function AgentField({ value, onChange }: { value: string; onChange: (value: stri
 function SetupSection({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }) {
     return (
         <section className="min-w-0 space-y-3 border-t border-brand-main-600/40 pt-5" aria-label={ariaLabel ?? label}>
-            <h3 className="text-sm font-medium text-brand-secondary-100">{label}</h3>
+            <h3 className="text-sm font-medium text-brand-main-50">{label}</h3>
             {children}
         </section>
     )
@@ -232,11 +234,15 @@ export function BotSetup({
         [kind, surfaces, gatewayUrl, apiKey, model, agentId],
     )
     if (!setup) {
-        return <p className={`text-sm ${mutedClass}`}>There are no setup steps for this bot type.</p>
+        return <ListEmpty compact icon={Bot} title="No setup steps">
+            This bot type has no additional setup instructions.
+        </ListEmpty>
     }
     const { kind: entry, merged, sections } = setup
     if (sections.length === 0) {
-        return <p className={`text-sm ${mutedClass}`}>This bot has no surfaces enabled. Edit it to choose some.</p>
+        return <ListEmpty compact icon={Bot} title="No surfaces enabled">
+            Edit this bot to choose which services it can use.
+        </ListEmpty>
     }
     // Only a copy that carries the key counts as having saved it.
     const onCopyText = (text: string) => (apiKey && onCopy && text.includes(apiKey) ? onCopy : undefined)

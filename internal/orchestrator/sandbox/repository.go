@@ -24,6 +24,7 @@ import (
 
 	runtimesandbox "github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -56,17 +57,21 @@ type Row struct {
 	Image             string         `db:"image"`
 	AgentID           sql.NullString `db:"agent_id"`
 	Persistent        bool           `db:"persistent"`
+	KeepWarm          bool           `db:"keep_warm"`
 	Config            []byte         `db:"config"` // serialized SandboxConfig JSON
 	Labels            []byte         `db:"labels"` // arbitrary k/v metadata, serialized as JSON object
 	// Auto-lifecycle fields (POR-72): auto-archive and auto-delete thresholds.
 	AutoArchiveAfterDays int          `db:"auto_archive_after_days"` // days before sleeping→archived; 0=disabled
 	AutoDeleteAfterDays  int          `db:"auto_delete_after_days"`  // days before →terminated; -1=never
 	ArchivedAt           sql.NullTime `db:"archived_at"`
+	StoppedAt            sql.NullTime `db:"stopped_at"`
+	LastUsedAt           sql.NullTime `db:"last_used_at"`
 	CreatedAt            time.Time    `db:"created_at"`
 	// BillingStartedAt is the authoritative start of the current allocated-
 	// compute window. It is independent from CreatedAt, which is immutable
 	// across sleep/revive cycles.
 	BillingStartedAt sql.NullTime `db:"billing_started_at"`
+	BillingTerms     []byte       `db:"billing_terms" json:"-"`
 	// BillingEndedAt pins the backend-confirmed end while ledger persistence is
 	// pending, so reconciler retries cannot extend the charge.
 	BillingEndedAt sql.NullTime   `db:"billing_ended_at"`
@@ -74,6 +79,8 @@ type Row struct {
 	ShortCode      sql.NullString `db:"short_code"`
 	// Workspace data refs threaded through stop/archive/revive so the
 	// reconciler-driven lifecycle is data-preserving.
+	SleepReason          sql.NullString `db:"sleep_reason"`
+	WorkspaceVerifiedAt  sql.NullTime   `db:"workspace_verified_at"`
 	WorkspaceSnapshotRef sql.NullString `db:"workspace_snapshot_ref"` // local tarball path written at stop
 	WorkspaceArchiveRef  sql.NullString `db:"workspace_archive_ref"`  // object-storage marker written at archive
 	// Recoverable error state plumbing.
@@ -225,117 +232,212 @@ func (r *Repository) InsertPendingWithLimit(
 	limit int,
 	scope runtimesandbox.TenantScope,
 ) (Row, error) {
+	return r.InsertPendingWithAdmission(ctx, row, limit, scope, nil)
+}
+
+// InsertPendingWithAdmission fences managed volume attachment against
+// production placement in the same transaction as the pending machine.
+func (r *Repository) InsertPendingWithAdmission(ctx context.Context, row Row, limit int, scope runtimesandbox.TenantScope, admit func(*sql.Tx) error) (Row, error) {
 	scope = scopeIncluding(scope, row.TenantID)
-	if limit == runtimesandbox.UnlimitedSandboxLimit {
+	if limit == runtimesandbox.UnlimitedSandboxLimit && admit == nil {
 		return r.InsertPending(ctx, row)
 	}
-	if limit <= 0 {
-		return Row{}, fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
+	if err := preparePending(&row, limit); err != nil {
+		return Row{}, err
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		tx, err := r.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
+		}
+		result, existing, err := insertPendingAttempt(ctx, tx, row, limit, scope, pendingAdmission{beforeLock: admit})
+		if err != nil {
+			_ = tx.Rollback()
+			if !errors.Is(err, errPendingShortCode) {
+				return result, err
+			}
+			if err := regeneratePendingCode(&row); err != nil {
+				return Row{}, err
+			}
+			continue
+		}
+		if err := tx.Commit(); err != nil {
+			if existing {
+				return Row{}, fmt.Errorf("InsertPendingWithLimit: commit idempotent read: %w", err)
+			}
+			return Row{}, fmt.Errorf("InsertPendingWithLimit: commit: %w", err)
+		}
+		return result, nil
+	}
+	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
+}
+
+// InsertPendingTx takes the organization concurrency lock after the caller's
+// admission checks and any project and database pool locks. Use a READ COMMITTED
+// transaction, a validated row and a server-assigned ID. A matching ID, raw
+// tenant, effective instance and fingerprint replay the existing row before
+// counting slots. Roll back tx on error. Even on an
+// unlimited plan the new row and its notification wait for the caller's commit.
+func (r *Repository) InsertPendingTx(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope) (Row, error) {
+	if tx == nil || row.ID == "" || row.TenantID == "" || row.SessionID == "" ||
+		row.Status != StatePending || row.LifecycleState != StatePending || row.DesiredState != DesireRunning {
+		return Row{}, errors.New("invalid pending sandbox reservation")
+	}
+	if err := preparePending(&row, limit); err != nil {
+		return Row{}, err
+	}
+	scope = scopeIncluding(scope, row.TenantID)
+	for attempt := 0; attempt < 5; attempt++ {
+		// A unique violation aborts the current subtransaction. Preserve
+		// everything the caller reserved before this attempt.
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT evs_pending_short_code"); err != nil {
+			return Row{}, err
+		}
+		result, _, err := insertPendingAttempt(ctx, tx, row, limit, scope, pendingAdmission{hosting: true})
+		if err != nil {
+			if !errors.Is(err, errPendingShortCode) && !pgxShortCodeCollision(err) {
+				return result, err
+			}
+			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT evs_pending_short_code"); err != nil {
+				return Row{}, err
+			}
+		}
+		if _, releaseErr := tx.ExecContext(ctx, "RELEASE SAVEPOINT evs_pending_short_code"); releaseErr != nil {
+			return Row{}, releaseErr
+		}
+		if err == nil {
+			return result, nil
+		}
+		if err := regeneratePendingCode(&row); err != nil {
+			return Row{}, err
+		}
+	}
+	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
+}
+
+var errPendingShortCode = errors.New("sandbox short code already in use")
+
+// Hosting supplies a pgx transaction. Recognize its constraint error here
+// without changing which failures retry the standalone admission callback.
+func pgxShortCodeCollision(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "sandbox_instances_short_code_unique_idx"
+}
+
+func regeneratePendingCode(row *Row) error {
+	code, err := GenerateShortCode()
+	if err != nil {
+		return fmt.Errorf("InsertPendingWithLimit: regenerate short_code: %w", err)
+	}
+	row.ShortCode = sql.NullString{String: code, Valid: true}
+	return nil
+}
+
+func preparePending(row *Row, limit int) error {
+	if limit != runtimesandbox.UnlimitedSandboxLimit && limit <= 0 {
+		return fmt.Errorf("%w: no sandbox slots are available", runtimesandbox.ErrConcurrentSandboxLimit)
 	}
 	if !row.ShortCode.Valid || row.ShortCode.String == "" {
 		code, err := GenerateShortCode()
 		if err != nil {
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: generate short_code: %w", err)
+			return fmt.Errorf("InsertPendingWithLimit: generate short_code: %w", err)
 		}
 		row.ShortCode = sql.NullString{String: code, Valid: true}
 	}
 	if len(row.Labels) == 0 {
 		row.Labels = []byte("{}")
 	}
+	return nil
+}
 
-	for attempt := 0; attempt < 5; attempt++ {
-		tx, err := r.db.BeginTxx(ctx, nil)
-		if err != nil {
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: begin: %w", err)
-		}
-		rollback := func() { _ = tx.Rollback() }
+type pendingAdmission struct {
+	beforeLock func(*sql.Tx) error
+	hosting    bool
+}
 
-		if _, err := tx.ExecContext(
-			ctx,
-			`SELECT pg_advisory_xact_lock(hashtext($1))`,
-			scope.LockName(),
-		); err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
+// insertPendingAttempt reports an idempotent read separately from an insert.
+// Only a collision on the pending insert may retry, never an admission error.
+func insertPendingAttempt(ctx context.Context, tx *sqlx.Tx, row Row, limit int, scope runtimesandbox.TenantScope, admission pendingAdmission) (Row, bool, error) {
+	if admission.beforeLock != nil {
+		if err := admission.beforeLock(tx.Tx); err != nil {
+			return Row{}, false, err
 		}
-
-		var existing Row
-		err = tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, row.ID)
-		switch {
-		case err == nil:
-			if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint {
-				rollback()
-				return Row{}, ErrIdentityConflict
-			}
-			if IsTerminal(existing.LifecycleState) {
-				rollback()
-				return existing, ErrTerminalRow
-			}
-			if err := tx.Commit(); err != nil {
-				return Row{}, fmt.Errorf("InsertPendingWithLimit: commit idempotent read: %w", err)
-			}
-			return existing, nil
-		case !errors.Is(err, sql.ErrNoRows):
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: read existing: %w", err)
-		}
-
-		var used int
-		if err := tx.GetContext(ctx, &used, `
-			SELECT COUNT(*)
-			FROM sandbox_instances
-			WHERE tenant_id = ANY($1::text[])
-			  AND (
-			    lifecycle_state IN (
-			      'pending', 'creating', 'provisioning', 'running',
-			      'stopping', 'reviving', 'terminating'
-			    )
-			    OR (billing_started_at IS NOT NULL AND billing_ended_at IS NULL)
-			  )`, scope.AliasArray()); err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
-		}
-		if used >= limit {
-			rollback()
-			return Row{}, fmt.Errorf(
-				"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
-				runtimesandbox.ErrConcurrentSandboxLimit,
-				used,
-				limit,
-			)
-		}
-
-		var insertedID string
-		err = tx.QueryRowxContext(ctx, insertPendingQuery,
-			row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
-			row.Status, row.Config, row.LifecycleState, row.DesiredState,
-			row.Name, row.Persistent, row.ShortCode, row.Labels,
-			row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
-			row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
-		).Scan(&insertedID)
-		if isShortCodeCollision(err) {
-			rollback()
-			code, genErr := GenerateShortCode()
-			if genErr != nil {
-				return Row{}, fmt.Errorf("InsertPendingWithLimit: regenerate short_code: %w", genErr)
-			}
-			row.ShortCode = sql.NullString{String: code, Valid: true}
-			continue
-		}
-		if err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: insert: %w", err)
-		}
-		if err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1`, insertedID); err != nil {
-			rollback()
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: read inserted: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return Row{}, fmt.Errorf("InsertPendingWithLimit: commit: %w", err)
-		}
-		return existing, nil
 	}
-	return Row{}, fmt.Errorf("InsertPendingWithLimit: could not allocate a unique short code")
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, scope.LockName()); err != nil {
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: lock tenant: %w", err)
+	}
+	// A legacy machine can carry an organization in tenant_id and a distinct
+	// owner in instance_id. A Hosting reservation identifies the instance.
+	// Check both in the same statement, including for terminal replays.
+	var hit struct {
+		Row
+		EffectiveOwner string `db:"effective_owner"`
+	}
+	query := selectColumns
+	if admission.hosting {
+		query = selectRowFields + `, COALESCE(NULLIF(instance_id,''),tenant_id) AS effective_owner FROM sandbox_instances`
+	}
+	err := tx.GetContext(ctx, &hit, query+` WHERE id = $1`, row.ID)
+	existing := hit.Row
+	switch {
+	case err == nil:
+		if existing.TenantID != row.TenantID || existing.CreateFingerprint != row.CreateFingerprint ||
+			(admission.hosting && hit.EffectiveOwner != row.TenantID) {
+			return Row{}, false, ErrIdentityConflict
+		}
+		if IsTerminal(existing.LifecycleState) {
+			return existing, true, ErrTerminalRow
+		}
+		return existing, true, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: read existing: %w", err)
+	}
+
+	if err := checkPendingLimitTx(ctx, tx, scope, limit); err != nil {
+		return Row{}, false, err
+	}
+	var insertedID string
+	err = tx.QueryRowxContext(ctx, insertPendingQuery,
+		row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
+		row.Status, row.Config, row.LifecycleState, row.DesiredState,
+		row.Name, row.Persistent, row.ShortCode, row.Labels,
+		row.AutoArchiveAfterDays, row.AutoDeleteAfterDays,
+		row.AutoStopMinutes, row.AutoArchiveMinutes, row.AutoDeleteMinutes, row.CreateFingerprint,
+	).Scan(&insertedID)
+	if isShortCodeCollision(err) {
+		return Row{}, false, errPendingShortCode
+	}
+	if err != nil {
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: insert: %w", err)
+	}
+	if err := tx.GetContext(ctx, &existing, selectColumns+` WHERE id = $1 AND tenant_id = $2`, insertedID, row.TenantID); err != nil {
+		return Row{}, false, fmt.Errorf("InsertPendingWithLimit: read inserted: %w", err)
+	}
+	return existing, false, nil
+}
+
+// Count under the scope lock, after checking for an idempotent replay.
+func checkPendingLimitTx(ctx context.Context, tx *sqlx.Tx, scope runtimesandbox.TenantScope, limit int) error {
+	if limit == runtimesandbox.UnlimitedSandboxLimit {
+		return nil
+	}
+	var used int
+	if err := tx.GetContext(ctx, &used, `
+		SELECT COUNT(*)
+		FROM sandbox_instances
+		WHERE tenant_id = ANY($1::text[])
+		  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray()); err != nil {
+		return fmt.Errorf("InsertPendingWithLimit: count slots: %w", err)
+	}
+	if used >= limit {
+		return fmt.Errorf(
+			"%w: %d of %d slots are allocated; stop or sleep a sandbox before starting another",
+			runtimesandbox.ErrConcurrentSandboxLimit,
+			used,
+			limit,
+		)
+	}
+	return nil
 }
 
 // GetByID returns a row by id, or ErrNotFound.
@@ -586,12 +688,24 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        THEN COALESCE($20::jsonb, si.config) || jsonb_build_object('cpu_limit', $17::double precision, 'memory_mb', $18::bigint)
 		        WHEN si.lifecycle_state IN ('creating','reviving') AND $2::text='running' THEN COALESCE($20::jsonb, si.config)
 			        ELSE si.config END,
+		    git_repo_url        = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(NULLIF($20::jsonb->>'git_repo_url', ''), si.git_repo_url) ELSE si.git_repo_url END,
+		    git_branch          = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(NULLIF($20::jsonb->>'git_branch', ''), si.git_branch) ELSE si.git_branch END,
+		    git_commit_sha      = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(NULLIF($20::jsonb->>'git_commit_sha', ''), si.git_commit_sha) ELSE si.git_commit_sha END,
+		    git_installation_id = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        THEN COALESCE(($20::jsonb->>'git_installation_id')::bigint, si.git_installation_id) ELSE si.git_installation_id END,
+		    git_cloned_at       = CASE WHEN si.lifecycle_state = 'creating' AND $2::text = 'running'
+		        AND NULLIF($20::jsonb->>'git_commit_sha', '') IS NOT NULL THEN NOW() ELSE si.git_cloned_at END,
 		    revive_runner       = CASE WHEN $2::text = 'reviving' AND si.lifecycle_state = 'reviving' THEN COALESCE(NULLIF(si.revive_runner, ''), $16::text) ELSE '' END,
 		    create_runner       = CASE WHEN si.create_runner = '' OR si.lifecycle_state = 'reviving' THEN $15 ELSE si.create_runner END,
 		    error               = $7,
 		    reconcile_after     = CASE WHEN nxt.state <> $2::text THEN NOW() ELSE $8 END,
 		    workspace_snapshot_ref = $9,
 		    workspace_archive_ref  = $10,
+		    workspace_verified_at = COALESCE($21::timestamptz, si.workspace_verified_at),
+		    sleep_reason = CASE WHEN $2::text = 'running' AND nxt.state <> 'stopping' THEN NULL ELSE si.sleep_reason END,
 		    reconcile_attempts  = 0,
 		    -- Forward progress clears the auto-recovery counter: any
 		    -- successful transition (incl. error→reviving→running) means
@@ -609,6 +723,10 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		        WHEN $2::text = 'archived' THEN NOW()
 		        WHEN $2::text = 'running'  THEN NULL
 		        ELSE si.archived_at END,
+		    billing_terms = CASE
+		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving') THEN $22::jsonb
+		        WHEN $2::text IN ('sleeping', 'archived', 'terminated') THEN NULL
+		        ELSE si.billing_terms END,
 		    billing_started_at = CASE
 		        WHEN $2::text = 'running' AND si.lifecycle_state IN ('creating', 'reviving')
 		            THEN COALESCE($12, NOW())
@@ -629,6 +747,11 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		    updated_at          = NOW()
 		FROM nxt
 		WHERE si.id = nxt.id AND ($11 = '' OR si.reconcile_locked_by = $11)
+		  -- Only the usage transaction clears an allocated window. A stale
+		  -- result cannot silently clear it or start another allocation.
+		  AND (si.billing_started_at IS NULL OR (
+		      $2::text NOT IN ('sleeping','archived','terminated') AND
+		      ($2::text <> 'running' OR si.lifecycle_state NOT IN ('creating','reviving'))))
 		  AND ($2::text <> 'running' OR $16::text = '' OR
 		       (si.lifecycle_state = 'reviving' AND si.revive_runner = $16 AND si.workspace_run_id = $19))
 		RETURNING si.lifecycle_state`
@@ -639,7 +762,7 @@ func (r *Repository) ApplyTransition(ctx context.Context, leaderID string, next 
 		next.ReconcileAfter,
 		next.WorkspaceSnapshotRef, next.WorkspaceArchiveRef,
 		leaderID, next.BillingStartedAt, next.Notice, next.OverrideDesired, next.CreateRunner, next.ReviveRunner,
-		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config,
+		next.RevivedCPU, next.RevivedMemoryMB, next.WorkspaceRunID, next.Config, next.WorkspaceVerifiedAt, next.BillingTerms,
 	).Scan(&committedState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrLeaseLost
@@ -750,7 +873,9 @@ func (r *Repository) RecordFailure(
 	// An unacknowledged assigned create can already own a live VM.
 	// Keep retrying its fenced operation. Generic recovery would run revive
 	// on another node and could duplicate both the allocation and its cost.
-	terminal := nextAttempt >= maxAttempts && !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown)
+	terminal := !errors.Is(cause, runtimesandbox.ErrCreateOutcomeUnknown) &&
+		!errors.Is(cause, runtimesandbox.ErrComputeSettlementPending) &&
+		(nextAttempt >= maxAttempts || errors.Is(cause, runtimesandbox.ErrGitImportFailed))
 
 	const q = `
 		UPDATE sandbox_instances
@@ -874,16 +999,25 @@ func (r *Repository) AutoRecover(ctx context.Context, id string) error {
 
 // UpdateAutoIntervals changes the Daytona-style auto-lifecycle
 // intervals on a live sandbox. Nil pointers leave the corresponding
-// column untouched. Returns ErrNotFound for unknown ids.
-func (r *Repository) UpdateAutoIntervals(ctx context.Context, id string, stop, archive, del *int32) error {
+// column untouched. The write is scoped to owner, the caller's
+// TenantInstanceScope.SandboxTenantID. A row matches when owner is its
+// tenant_id (what the scoped DB lookup compares) or its instance_id (what
+// the in-memory ownership check compares), so the predicate admits the rows
+// either ownership path already resolves for that caller and no other. An unknown
+// id, another tenant's sandbox and an empty owner all return ErrNotFound,
+// so the caller cannot tell them apart.
+func (r *Repository) UpdateAutoIntervals(ctx context.Context, id, owner string, stop, archive, del *int32) error {
+	if owner == "" {
+		return ErrNotFound
+	}
 	const q = `
 		UPDATE sandbox_instances
 		SET auto_stop_minutes    = COALESCE($2, auto_stop_minutes),
 		    auto_archive_minutes = COALESCE($3, auto_archive_minutes),
 		    auto_delete_minutes  = COALESCE($4, auto_delete_minutes),
 		    updated_at = NOW()
-		WHERE id = $1`
-	res, err := r.db.ExecContext(ctx, q, id, stop, archive, del)
+		WHERE id = $1 AND (tenant_id = $5 OR instance_id = $5)`
+	res, err := r.db.ExecContext(ctx, q, id, stop, archive, del, owner)
 	if err != nil {
 		return fmt.Errorf("UpdateAutoIntervals: %w", err)
 	}
@@ -949,6 +1083,10 @@ func (r *Repository) MarkError(ctx context.Context, id, reason, runID string) er
 const setDesiredStateQuery = `
 		UPDATE sandbox_instances
 		SET desired_state = $2::text,
+		    sleep_reason = CASE
+		        WHEN $2::text = 'sleeping' AND desired_state IS DISTINCT FROM 'sleeping'
+		          AND lifecycle_state NOT IN ('sleeping','stopped','archived','stopping') THEN $3::text
+		        ELSE sleep_reason END,
 		    lifecycle_state = CASE
 		        WHEN $2::text = 'sleeping'   AND lifecycle_state = 'running'           THEN 'stopping'
 		        WHEN $2::text = 'archived'   AND lifecycle_state IN ('sleeping','stopped') THEN 'archiving'
@@ -968,7 +1106,7 @@ const setDesiredStateQuery = `
 		WHERE id = $1`
 
 func (r *Repository) SetDesiredState(ctx context.Context, id, desired string) error {
-	res, err := r.db.ExecContext(ctx, setDesiredStateQuery, id, desired)
+	res, err := r.db.ExecContext(ctx, setDesiredStateQuery, id, desired, "requested")
 	if err != nil {
 		return fmt.Errorf("SetDesiredState: %w", err)
 	}
@@ -1004,6 +1142,25 @@ func (r *Repository) SetDesiredStateWithLimit(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := lockReviveSlot(ctx, tx, id, limit, scope); err != nil {
+		return err
+	}
+
+	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired, "requested")
+	if err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: update: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("SetDesiredStateWithLimit: commit: %w", err)
+	}
+	return nil
+}
+
+// lockReviveSlot serializes revivals and creates for a tenant until commit.
+func lockReviveSlot(ctx context.Context, tx *sqlx.Tx, id string, limit int, scope runtimesandbox.TenantScope) error {
 	var tenantID string
 	if err := tx.GetContext(ctx, &tenantID, `SELECT tenant_id FROM sandbox_instances WHERE id = $1`, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1046,13 +1203,7 @@ func (r *Repository) SetDesiredStateWithLimit(
 			FROM sandbox_instances
 			WHERE tenant_id = ANY($1::text[])
 			  AND id <> $2
-			  AND (
-			    lifecycle_state IN (
-			      'pending', 'creating', 'provisioning', 'running',
-			      'stopping', 'reviving', 'terminating'
-			    )
-			    OR (billing_started_at IS NOT NULL AND billing_ended_at IS NULL)
-			  )`, scope.AliasArray(), id); err != nil {
+			  AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray(), id); err != nil {
 			return fmt.Errorf("SetDesiredStateWithLimit: count slots: %w", err)
 		}
 		if used >= limit {
@@ -1065,16 +1216,6 @@ func (r *Repository) SetDesiredStateWithLimit(
 		}
 	}
 
-	res, err := tx.ExecContext(ctx, setDesiredStateQuery, id, desired)
-	if err != nil {
-		return fmt.Errorf("SetDesiredStateWithLimit: update: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("SetDesiredStateWithLimit: commit: %w", err)
-	}
 	return nil
 }
 
@@ -1166,7 +1307,9 @@ func nextBackoffAt(attempts int) time.Time {
 
 // selectColumns is the canonical projection for Row scans. Kept as a
 // const so every read query stays in lockstep with the struct.
-const selectColumns = `
+const selectColumns = selectRowFields + ` FROM sandbox_instances`
+
+const selectRowFields = `
 	SELECT id, tenant_id, session_id, status, lifecycle_state,
 	       COALESCE(desired_state, 'running') AS desired_state,
 	       COALESCE(reconcile_after, NOW())   AS reconcile_after,
@@ -1174,20 +1317,19 @@ const selectColumns = `
 	       reconcile_locked_by, reconcile_locked_at, agent_target, create_runner, create_fingerprint, workspace_incarnation, revive_runner, workspace_run_id,
 	       container_id, error, COALESCE(backend, '') AS backend,
 	       COALESCE(name, '') AS name, COALESCE(image, '') AS image,
-	       agent_id, COALESCE(persistent, false) AS persistent,
+	       agent_id, COALESCE(persistent, false) AS persistent, COALESCE(keep_warm, false) AS keep_warm,
 	       COALESCE(config, '{}'::jsonb) AS config,
 	       COALESCE(labels, '{}'::jsonb) AS labels,
 	       COALESCE(auto_archive_after_days, 7)  AS auto_archive_after_days,
 	       COALESCE(auto_delete_after_days,  -1) AS auto_delete_after_days,
-	       archived_at,
-		       created_at, billing_started_at, billing_ended_at,
+	       archived_at, stopped_at, last_used_at,
+		       created_at, billing_started_at, billing_ended_at, billing_terms,
 		       COALESCE(updated_at, created_at) AS updated_at,
 	       short_code,
-	       workspace_snapshot_ref, workspace_archive_ref,
+	       workspace_snapshot_ref, workspace_archive_ref, sleep_reason, workspace_verified_at,
 	       error_reason, error_at,
 	       COALESCE(recovery_attempts, 0) AS recovery_attempts,
-	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes
-	FROM sandbox_instances`
+	       auto_stop_minutes, auto_archive_minutes, auto_delete_minutes`
 
 // scopeIncluding returns scope, or the tenant alone when scope is empty or
 // shadow only (the pre-existing per-tenant gate), and

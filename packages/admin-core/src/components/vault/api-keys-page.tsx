@@ -1,3 +1,5 @@
+import { Segmented } from "@everstack/ui/rows";
+import { RelativeTime } from "../common/relative-time";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -29,7 +31,6 @@ import {
   Check,
   Copy,
   KeyRound,
-  Loader2,
   Plus,
   Wallet,
   ui,
@@ -40,7 +41,6 @@ import { useApiConfig } from "../../lib/api-context";
 import type { BillingClient } from "../../server/billing";
 import {
   ApiKeyPermissionsEditor,
-  onRadioGroupKeyDown,
   permissionDraft,
   permissionSummary,
 } from "./api-key-permissions";
@@ -79,7 +79,7 @@ const money = (micros: bigint | undefined) =>
   new Intl.NumberFormat(undefined, {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 4,
+    maximumFractionDigits: 6,
   }).format(Number(micros ?? 0n) / 1_000_000);
 const date = (timestamp?: { seconds: bigint }) =>
   timestamp
@@ -100,26 +100,49 @@ const relative = (timestamp?: { seconds: bigint }) => {
 };
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : "The request failed. Please try again.";
+/**
+ * The gateway masks a key as its prefix, a long run of asterisks and the last
+ * four characters. Show the run as four dots so the key reads at a glance.
+ */
+export const keyPreview = (masked: string) => masked.replace(/\*{4,}/g, "••••")
+
 const keyTypeLabel = (type: ApiKeyType) =>
   type === ApiKeyType.ORG ? "Service account" : "User account";
 
 // Shared type scale, matching the Cloud settings pages.
-const eyebrow =
-  "text-[11px] uppercase tracking-wider text-white/45 light:text-black/45";
+const eyebrow = "text-[13px] text-brand-main-400";
 const muted = "text-xs text-brand-main-200";
 const fieldInput =
-  "border-brand-main-600 bg-brand-main-950/70 text-brand-main-50 placeholder:text-white/25 light:placeholder:text-black/25";
+  "border-brand-main-600 bg-brand-main-950/70 text-brand-main-50 placeholder:text-brand-main-450";
 
 export function ApiKeysPage({
   client: suppliedClient,
   billing,
   organizationId,
   canManage = true,
+  renderLoadError,
+  renderTable,
+  renderSummary,
+  renderLoading,
+  emptyState,
 }: {
   client?: ApiKeysClient;
   billing?: BillingClient;
   organizationId?: string;
   canManage?: boolean;
+  emptyState?: ReactNode;
+  renderSummary?: (state: { count: string; active: number; calls: string; spend?: string }) => ReactNode;
+  renderTable?: (state: {
+    headers: string[];
+    rows: { id: string; cells: ReactNode[] }[];
+  }) => ReactNode;
+  renderLoadError?: (state: {
+    error: unknown;
+    retrying: boolean;
+    onRetry: () => unknown;
+  }) => ReactNode;
+  /** The page while keys load, given the columns the loaded table will have. */
+  renderLoading?: (state: { headers: string[] }) => ReactNode;
 }) {
   const config = useApiConfig();
   const client = useMemo(
@@ -279,23 +302,104 @@ export function ApiKeysPage({
   const totalCalls = allKeys.reduce((sum, key) => sum + key.requestsMonth, 0n);
   const expiredCount = allKeys.filter((key) => isExpired(key.expiresAt)).length;
   const columns = showSpend
-    ? "grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_100px_110px_110px_130px_84px]"
-    : "grid-cols-[minmax(200px,1.5fr)_minmax(150px,1fr)_100px_110px_110px_84px]";
+    ? "grid-cols-[minmax(200px,1.5fr)_130px_minmax(150px,1fr)_100px_110px_110px_130px_84px]"
+    : "grid-cols-[minmax(200px,1.5fr)_130px_minmax(150px,1fr)_100px_110px_110px_84px]";
   const createdKey = secret && editing && editing !== "new" ? editing : null;
-  const selectedExpiry = selectedKey ? expiryStatus(selectedKey.expiresAt) : null;
+  const selectedExpiry = selectedKey
+    ? expiryStatus(selectedKey.expiresAt)
+    : null;
   const sheetOpen = editing !== null && editing !== "new" && secret === null;
   const dialogOpen = editing === "new" || secret !== null;
 
+  const tableHeaders = [
+    "Key",
+    "Type",
+    "Permissions",
+    "Expires",
+    "Last used",
+    "Calls this month",
+    ...(showSpend ? ["Spend this month"] : []),
+    "",
+  ];
+  const tableRows = rows.map((key) => {
+    const summary = permissionSummary(key.permissions);
+    const keyMonth = keySpend(key);
+    return {
+      id: key.id,
+      cells: [
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="es-control grid size-8 shrink-0 place-items-center rounded-md">
+            <KeyRound className="size-4 text-brand-main-300" />
+          </div>
+          <div className="min-w-0">
+            <button
+              type="button"
+              className="block h-5 max-w-full truncate p-0 text-left text-sm font-medium text-brand-main-50 hover:underline"
+              onClick={() => open(key)}
+            >
+              {key.name}
+            </button>
+            <div className="h-4 truncate text-xs leading-4 text-brand-main-400">
+              <span className="font-mono">{keyPreview(key.sensitiveId)}</span>
+            </div>
+          </div>
+        </div>,
+        <span className="truncate text-xs text-brand-main-200">
+          {keyTypeLabel(key.type)}
+        </span>,
+        <div className="min-w-0">
+          <Badge
+            variant={summary.empty ? "warning" : "secondary"}
+            className={summary.empty ? undefined : "bg-[var(--es-hover)] text-brand-main-300 text-[11px]"}
+          >
+            {summary.label}
+          </Badge>
+          {summary.detail && (
+            <div className="truncate text-xs text-brand-main-400">
+              {summary.detail}
+            </div>
+          )}
+        </div>,
+        <div>
+          <ExpiryText expiresAt={key.expiresAt} />
+        </div>,
+        <span className="text-xs text-brand-main-400">
+          <RelativeTime value={key.lastUsedAt} fallback="Never" />
+        </span>,
+        <span className="text-xs tabular-nums text-brand-main-50">
+          {key.requestsMonth.toLocaleString()}
+        </span>,
+        ...(showSpend
+          ? [
+              <span className="font-mono text-xs tabular-nums text-brand-main-50">
+                {keyMonth === undefined ? "Unavailable" : money(keyMonth)}
+              </span>,
+            ]
+          : []),
+        <div className="text-right">
+          <Button
+            variant="outline"
+            size="xs"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            onClick={() => open(key)}
+          >
+            Details
+          </Button>
+        </div>,
+      ],
+    };
+  });
+
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col text-brand-main-50">
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
-        {keys.data && allKeys.length > 0 && (
-          <div
-            className={cn(
-              "grid grid-cols-1 gap-3",
-              showSpend ? "sm:grid-cols-3" : "sm:grid-cols-2",
-            )}
-          >
+      <div className={cn("min-h-0 flex-1 overflow-y-auto", renderSummary ? "" : "space-y-6 py-4")}>
+        {keys.data && allKeys.length > 0 && (renderSummary ? renderSummary({
+          count: rows.length === allKeys.length ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}` : `${rows.length} of ${allKeys.length} keys`,
+          active: allKeys.length - expiredCount,
+          calls: totalCalls.toLocaleString(),
+          spend: showSpend ? (billing && spend.isPending ? "…" : spendKnown ? money(totalSpend) : "Unavailable") : undefined,
+        }) : (
+          <div className="flex flex-col gap-3 px-4 sm:flex-row">
             <StatTile icon={KeyRound} label="Active keys">
               {(allKeys.length - expiredCount).toLocaleString()}
               {expiredCount > 0 && (
@@ -317,7 +421,7 @@ export function ApiKeysPage({
               </StatTile>
             )}
           </div>
-        )}
+        ))}
 
         {(spend.error || limits.error) && (
           <div
@@ -328,31 +432,41 @@ export function ApiKeysPage({
               <AlertTriangle className="size-4 shrink-0" />
               Spending information is unavailable. Existing limits still apply.
             </span>
-            <button
+            <Button
+              variant="link"
+              size="xs"
               onClick={() => {
                 void spend.refetch();
                 void limits.refetch();
               }}
-              className="text-xs font-medium underline underline-offset-2"
+              className="h-auto px-0 text-xs font-medium text-warning underline underline-offset-2"
             >
               Retry
-            </button>
+            </Button>
           </div>
         )}
 
-        {keys.isPending && <ApiKeysSkeleton />}
-        {keys.error && (
-          <LoadFailed
-            error={keys.error}
-            retrying={keys.isFetching}
-            onRetry={() => keys.refetch()}
-          />
-        )}
+        {keys.isPending &&
+          (renderLoading ? renderLoading({ headers: tableHeaders }) : <ApiKeysSkeleton />)}
+        {keys.error &&
+          (renderLoadError ? (
+            renderLoadError({
+              error: keys.error,
+              retrying: keys.isFetching,
+              onRetry: () => keys.refetch(),
+            })
+          ) : (
+            <LoadFailed
+              error={keys.error}
+              retrying={keys.isFetching}
+              onRetry={() => keys.refetch()}
+            />
+          ))}
 
-        {keys.data && allKeys.length === 0 && (
+        {keys.data && allKeys.length === 0 && (emptyState ?? (
           <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-4 py-10 text-center">
-            <div className="mb-3 inline-flex items-center justify-center rounded-md bg-brand-secondary-500/10 p-2">
-              <KeyRound className="size-6 text-brand-secondary-400" />
+            <div className="mb-3 inline-flex items-center justify-center rounded-md border border-brand-main-600 bg-brand-main-900 p-2">
+              <KeyRound className="size-6 text-brand-main-300" />
             </div>
             <p className="text-sm font-medium text-brand-main-50">
               No API keys yet
@@ -371,123 +485,55 @@ export function ApiKeysPage({
               </Button>
             )}
           </div>
-        )}
+        ))}
 
         {keys.data && allKeys.length > 0 && (
-          <div className="space-y-3">
-            <div className={eyebrow}>
-              {rows.length === allKeys.length
-                ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}`
-                : `${rows.length} of ${allKeys.length} keys`}
-            </div>
-            <div className="overflow-x-auto">
-              <div className="min-w-[860px] space-y-1.5">
-                <div className={cn("grid gap-3 px-3 py-1.5", columns)}>
-                  {[
-                    "Key",
-                    "Permissions",
-                    "Expires",
-                    "Last used",
-                    "Calls this month",
-                    ...(showSpend ? ["Spend this month"] : []),
-                  ].map((text) => (
-                    <span key={text} className={eyebrow}>
-                      {text}
-                    </span>
-                  ))}
-                  <span />
-                </div>
-                {rows.map((key) => {
-                  const summary = permissionSummary(key.permissions);
-                  const keyMonth = keySpend(key);
-                  return (
+          <div className={renderSummary ? undefined : "space-y-3"}>
+            {!renderSummary && (
+              <div className={cn(eyebrow, "px-4")}>
+                {rows.length === allKeys.length
+                  ? `${allKeys.length} key${allKeys.length === 1 ? "" : "s"}`
+                  : `${rows.length} of ${allKeys.length} keys`}
+              </div>
+            )}
+            {renderTable ? (
+              renderTable({ headers: tableHeaders, rows: tableRows })
+            ) : (
+              <div className="overflow-x-auto">
+                <div className="min-w-[860px]">
+                  <div className={cn("grid gap-3 px-3 py-2", columns)}>
+                    {tableHeaders.map((text, i) => (
+                      <span key={i} className={eyebrow}>
+                        {text}
+                      </span>
+                    ))}
+                  </div>
+                  {tableRows.map((row) => (
                     <div
-                      key={key.id}
+                      key={row.id}
                       className={cn(
-                        "grid items-center gap-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 px-3 py-2.5 transition-colors hover:border-brand-main-500",
+                        "grid items-center gap-3 border-b border-brand-main-600 px-3 py-2",
                         columns,
                       )}
                     >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="shrink-0 rounded-md border border-brand-main-600 bg-brand-main-900 p-1.5">
-                          <KeyRound className="size-3.5 text-brand-secondary-400" />
+                      {row.cells.map((cell, i) => (
+                        <div key={i} className="min-w-0">
+                          {cell}
                         </div>
-                        <div className="min-w-0">
-                          <button
-                            className="block max-w-full truncate text-left text-sm font-medium text-brand-main-50 hover:text-brand-secondary-200"
-                            onClick={() => open(key)}
-                          >
-                            {key.name}
-                          </button>
-                          <div className="truncate text-xs text-brand-main-200">
-                            <span className="font-mono">{key.sensitiveId}</span>
-                            {" · "}
-                            {keyTypeLabel(key.type)}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="min-w-0">
-                        <Badge
-                          variant={
-                            summary.empty
-                              ? "warning"
-                              : summary.label === "All"
-                                ? "default"
-                                : summary.label === "Read only"
-                                  ? "secondary"
-                                  : "outline"
-                          }
-                        >
-                          {summary.label}
-                        </Badge>
-                        {summary.detail && (
-                          <div className="mt-1 truncate text-xs text-brand-main-200">
-                            {summary.detail}
-                          </div>
-                        )}
-                      </div>
-                      <div>
-                        <ExpiryText expiresAt={key.expiresAt} />
-                      </div>
-                      <span
-                        className="text-xs text-brand-main-200"
-                        title={date(key.lastUsedAt)}
-                      >
-                        {relative(key.lastUsedAt)}
-                      </span>
-                      <span className="font-mono text-xs tabular-nums text-brand-main-50">
-                        {key.requestsMonth.toLocaleString()}
-                      </span>
-                      {showSpend && (
-                        <span className="font-mono text-xs tabular-nums text-brand-main-50">
-                          {keyMonth === undefined
-                            ? "Unavailable"
-                            : money(keyMonth)}
-                        </span>
-                      )}
-                      <div className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          className="px-2.5"
-                          onClick={() => open(key)}
-                        >
-                          Details
-                        </Button>
-                      </div>
+                      ))}
                     </div>
-                  );
-                })}
-                {rows.length === 0 && (
-                  <div className="rounded-lg border border-dashed border-brand-main-600 p-8 text-center text-sm text-brand-main-200">
-                    No matching API keys.
-                  </div>
-                )}
+                  ))}
+                  {rows.length === 0 && (
+                    <p className="p-8 text-center text-sm text-brand-main-400">
+                      No matching API keys.
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
-        <p className="text-xs text-brand-main-300">
+        <p className="px-4 text-xs text-brand-main-400">
           Call counts are approximate and update in the background. Usage
           windows reset at midnight UTC. Permission changes can take up to 30
           seconds across gateways.
@@ -501,13 +547,13 @@ export function ApiKeysPage({
           if (!open) close();
         }}
       >
-        <DialogContent className="max-h-[90vh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
-          <div className="flex max-h-[90vh] flex-col bg-gradient-to-b from-brand-main-900 to-brand-main-950">
-            <DialogHeader className="border-b border-brand-main-700/60 px-6 py-5">
+        <DialogContent data-api-key-form="" className="max-h-[90dvh] grid-cols-1 gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <div className="flex max-h-[90dvh] min-w-0 flex-col bg-gradient-to-b from-brand-main-900 to-brand-main-950">
+            <DialogHeader className="border-b border-brand-main-700/60 px-4 py-4 pr-10 sm:px-6 sm:py-5">
               <DialogTitle className="flex items-center gap-2 text-brand-main-50">
                 {secret && (
-                  <span className="flex size-8 items-center justify-center rounded-md border border-brand-secondary-500/25 bg-brand-secondary-500/10">
-                    <Check className="size-4 text-brand-secondary-300" />
+                  <span className="flex size-8 items-center justify-center rounded-md border border-success-border bg-success-surface">
+                    <Check className="size-4 text-success" />
                   </span>
                 )}
                 {secret ? "Save your new API key" : "Create API key"}
@@ -517,7 +563,7 @@ export function ApiKeysPage({
                   "mt-3 rounded-lg border px-3 py-2 text-xs",
                   secret
                     ? "border-warning-border bg-warning-surface text-warning"
-                    : "border-brand-secondary-500/20 bg-brand-secondary-500/10 text-brand-secondary-200 light:text-brand-secondary-800",
+                    : "border-brand-main-600 bg-brand-main-800/50 text-brand-main-200",
                 )}
               >
                 {secret
@@ -526,7 +572,7 @@ export function ApiKeysPage({
               </DialogDescription>
             </DialogHeader>
             {secret ? (
-              <div className="space-y-5 px-6 py-5">
+              <div className="space-y-5 px-4 py-4 sm:px-6 sm:py-5">
                 <div className="rounded-lg border border-brand-main-700/70 bg-brand-main-950/70 p-4">
                   <div className={cn(eyebrow, "mb-2")}>Your API key</div>
                   <div className="flex items-center gap-2">
@@ -549,7 +595,7 @@ export function ApiKeysPage({
                       }}
                     >
                       {copied ? (
-                        <Check className="size-3.5 text-brand-secondary-400" />
+                        <Check className="size-3.5 text-success" />
                       ) : (
                         <Copy className="size-3.5" />
                       )}
@@ -581,7 +627,7 @@ export function ApiKeysPage({
               </div>
             ) : (
               <>
-                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
                   <Field label="Name" htmlFor="api-key-name">
                     <Input
                       id="api-key-name"
@@ -593,34 +639,17 @@ export function ApiKeysPage({
                       className={fieldInput}
                     />
                   </Field>
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field label="Owned by">
-                      <div
-                        role="radiogroup"
-                        aria-label="Key type"
-                        onKeyDown={onRadioGroupKeyDown}
-                        className="grid grid-cols-2 rounded-md border border-brand-main-600 bg-brand-main-950/70 p-0.5"
-                      >
-                        {[ApiKeyType.USER, ApiKeyType.ORG].map((type) => (
-                          <button
-                            key={type}
-                            type="button"
-                            role="radio"
-                            aria-checked={keyType === type}
-                            tabIndex={keyType === type ? 0 : -1}
-                            disabled={busy}
-                            onClick={() => setKeyType(type)}
-                            className={cn(
-                              "rounded-sm px-2 py-1.5 text-xs transition-colors",
-                              keyType === type
-                                ? "bg-brand-secondary-500/20 text-brand-secondary-100 light:text-brand-secondary-800"
-                                : "text-brand-main-200 hover:text-brand-main-50",
-                            )}
-                          >
-                            {keyTypeLabel(type)}
-                          </button>
-                        ))}
-                      </div>
+                      <Segmented
+                        label="Key type"
+                        value={keyType}
+                        options={[ApiKeyType.USER, ApiKeyType.ORG].map((value) => ({
+                          value, label: keyTypeLabel(value),
+                        }))}
+                        disabled={busy}
+                        onChange={setKeyType}
+                      />
                     </Field>
                     <Field label="User ID (optional)" htmlFor="api-key-user">
                       <Input
@@ -650,7 +679,7 @@ export function ApiKeysPage({
                   />
                   <ErrorText error={error} />
                 </div>
-                <DialogFooter className="border-t border-brand-main-700/60 px-6 py-4">
+                <DialogFooter className="border-t border-brand-main-700/60 px-4 py-4 sm:px-6">
                   <Button variant="ghost" disabled={busy} onClick={close}>
                     Cancel
                   </Button>
@@ -690,7 +719,7 @@ export function ApiKeysPage({
               <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
                 <div>
                   <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-brand-main-200">
-                    <span className="font-mono">{selectedKey.sensitiveId}</span>
+                    <span className="font-mono">{keyPreview(selectedKey.sensitiveId)}</span>
                     <span aria-hidden>·</span>
                     <span>{keyTypeLabel(selectedKey.type)}</span>
                     {selectedKey.createdAt && (
@@ -720,7 +749,10 @@ export function ApiKeysPage({
                     <MiniStat label="Calls this month">
                       {selectedKey.requestsMonth.toLocaleString()}
                     </MiniStat>
-                    <MiniStat label="Last used" title={date(selectedKey.lastUsedAt)}>
+                    <MiniStat
+                      label="Last used"
+                      title={date(selectedKey.lastUsedAt)}
+                    >
                       {relative(selectedKey.lastUsedAt)}
                     </MiniStat>
                     <MiniStat label="Expires" title={selectedExpiry?.title}>
@@ -768,6 +800,7 @@ export function ApiKeysPage({
                     organizationId={organizationId}
                     canManage={canManage}
                     available={spend.data?.apiKeyLimitsAvailable === true}
+                    organizationEnforced={keys.data?.organizationSpendLimitsEnforced}
                     loaded={Boolean(
                       spend.data &&
                       limits.data &&
@@ -839,8 +872,8 @@ export function ApiKeysPage({
               Revoke {deleting?.name}?
             </DialogTitle>
             <DialogDescription className="text-brand-main-200">
-              Applications using this key will lose access. You can create a
-              new key, but cannot restore this secret.
+              Applications using this key will lose access. You can create a new
+              key, but cannot restore this secret.
             </DialogDescription>
           </DialogHeader>
           <ErrorText error={deleting ? error : null} />
@@ -893,9 +926,9 @@ function StatTile({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-md border border-brand-main-600 bg-brand-main-800/40 p-3">
-      <div className="shrink-0 rounded-md bg-brand-secondary-500/10 p-2">
-        <Icon className="size-4 text-brand-secondary-400" />
+    <div className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-brand-main-600 bg-brand-main-800/40 p-3">
+      <div className="shrink-0 rounded-md border border-brand-main-600 bg-brand-main-900 p-2">
+        <Icon className="size-4 text-brand-main-300" />
       </div>
       <div className="min-w-0">
         <div className={eyebrow}>{label}</div>
@@ -1061,12 +1094,14 @@ function KeySpend({
   month,
   limits,
   source = "cloud",
-  pendingToday = 0n,
-  pendingMonth = 0n,
+  organizationEnforced,
+  pendingToday = today?.pendingMicros ?? 0n,
+  pendingMonth = month?.pendingMicros ?? 0n,
 }: {
   apiKey: ApiKey;
   billing: Pick<BillingClient, "setSpendLimit" | "deleteSpendLimit">;
   source?: "cloud" | "local";
+  organizationEnforced?: boolean;
   pendingToday?: bigint;
   pendingMonth?: bigint;
   organizationId: string;
@@ -1121,7 +1156,7 @@ function KeySpend({
               {(month?.outputTokens ?? 0n).toLocaleString()} output tokens
             </span>
           </div>
-          {source === "local" && (
+          {(source === "local" || pendingToday > 0n || pendingMonth > 0n) && (
             <p className={muted}>
               Pending estimates: {money(pendingToday)} today,{" "}
               {money(pendingMonth)} this month. Pending requests count toward
@@ -1139,6 +1174,15 @@ function KeySpend({
             limit is enabled. Already running requests and metering delays can
             increase the final total beyond the limit.
           </p>
+          {source === "cloud" && (
+            <p className={muted}>
+              {organizationEnforced === true
+                ? "Organization limits can block new inference on this gateway."
+                : organizationEnforced === false
+                  ? "Organization limits are monitored on this gateway. Blocking limits on individual API keys still apply."
+                  : "Organization enforcement status is unavailable for this gateway."}
+            </p>
+          )}
         </>
       ) : (
         <p
@@ -1151,7 +1195,8 @@ function KeySpend({
       {limits.length > 0 && (
         <div className="space-y-2">
           {limits.map((limit) => {
-            const window = limit.period === SpendLimitPeriod.DAILY ? today : month;
+            const window =
+              limit.period === SpendLimitPeriod.DAILY ? today : month;
             const used =
               Number(
                 (window?.spentMicros ?? 0n) +
@@ -1162,10 +1207,9 @@ function KeySpend({
             const blocking =
               limit.enabled && limit.actionOnExceed === SpendLimitAction.BLOCK;
             const exhausted = loaded && blocking && used >= limit.limitAmount;
+            const reserved = exhausted && Number(window?.spentMicros ?? 0n) / 1_000_000 < limit.limitAmount;
             const ratio =
-              limit.limitAmount > 0
-                ? Math.min(1, used / limit.limitAmount)
-                : 1;
+              limit.limitAmount > 0 ? Math.min(1, used / limit.limitAmount) : 1;
             return (
               <div
                 key={limit.id}
@@ -1207,7 +1251,7 @@ function KeySpend({
                     <Button
                       variant="ghost"
                       size="xs"
-                      className="px-2.5"
+                      className="h-7 px-2.5"
                       disabled={busy || !loaded}
                       onClick={async () => {
                         setBusy(true);
@@ -1246,7 +1290,7 @@ function KeySpend({
                             ? "bg-danger-solid"
                             : ratio >= 0.8
                               ? "bg-warning-solid"
-                              : "bg-brand-secondary-500",
+                              : "bg-brand-main-300",
                         )}
                         style={{ width: `${ratio * 100}%` }}
                       />
@@ -1254,7 +1298,9 @@ function KeySpend({
                     <div className="flex items-center justify-between gap-2 text-xs">
                       {exhausted ? (
                         <p className="font-medium text-danger">
-                          Exhausted. New inference requests are blocked.
+                          {reserved
+                            ? "Pending requests have reserved the remaining budget. New requests are blocked until usage settles or the limit resets."
+                            : "Exhausted. New inference requests are blocked."}
                         </p>
                       ) : (
                         <span className="text-brand-main-200">
@@ -1303,37 +1349,23 @@ function KeySpend({
         >
           <div className="space-y-1.5">
             <div className="text-xs text-brand-main-200">Window</div>
-            <div
-              role="radiogroup"
-              aria-label="Spend limit window"
-              onKeyDown={onRadioGroupKeyDown}
-              className="inline-flex rounded-md border border-brand-main-600 bg-brand-main-950/70 p-0.5"
-            >
-              {[SpendLimitPeriod.DAILY, SpendLimitPeriod.MONTHLY].map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="radio"
-                  aria-checked={period === p}
-                  tabIndex={period === p ? 0 : -1}
-                  onClick={() => {
-                    setPeriod(p);
-                    setAmount("");
-                  }}
-                  className={cn(
-                    "min-w-16 rounded-sm px-2.5 py-1 text-xs transition-colors",
-                    period === p
-                      ? "bg-brand-secondary-500/20 text-brand-secondary-100 light:text-brand-secondary-800"
-                      : "text-brand-main-200 hover:text-brand-main-50",
-                  )}
-                >
-                  {periodName(p)}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label="Spend limit window"
+              value={period}
+              options={[SpendLimitPeriod.DAILY, SpendLimitPeriod.MONTHLY].map((value) => ({
+                value, label: periodName(value),
+              }))}
+              onChange={(value) => {
+                setPeriod(value);
+                setAmount("");
+              }}
+            />
           </div>
           <div className="min-w-32 flex-1 space-y-1.5">
-            <label htmlFor="api-key-spend-limit" className="text-xs text-brand-main-200">
+            <label
+              htmlFor="api-key-spend-limit"
+              className="text-xs text-brand-main-200"
+            >
               USD limit
             </label>
             <Input
@@ -1380,7 +1412,8 @@ function KeySpend({
  * fallback covers the self-hosted admin.
  */
 function ApiKeysSkeleton() {
-  const tone = "bg-[var(--es-skel,color-mix(in_srgb,var(--color-brand-main-50)_8%,transparent))]";
+  const tone =
+    "bg-[var(--es-skel,color-mix(in_srgb,var(--color-brand-main-50)_8%,transparent))]";
   const line = cn("block h-2.5 rounded-full", tone);
   const block = cn("block rounded-md", tone);
   const titleW = ["w-40", "w-52", "w-32"];
@@ -1389,7 +1422,10 @@ function ApiKeysSkeleton() {
     <div role="status" aria-label="Loading API keys" className="space-y-6">
       <div aria-hidden className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {[0, 1].map((i) => (
-          <div key={i} className="space-y-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-4">
+          <div
+            key={i}
+            className="space-y-3 rounded-lg border border-brand-main-600 bg-brand-main-800/50 p-4"
+          >
             <span className={cn(line, "w-24")} />
             <span className={cn(block, "h-5 w-16")} />
           </div>
@@ -1405,7 +1441,9 @@ function ApiKeysSkeleton() {
             <span className={cn(block, "size-7 shrink-0")} />
             <div className="min-w-0 flex-1 space-y-2">
               <span className={cn(line, "max-w-full", titleW[i])} />
-              <span className={cn(line, "h-2 max-w-full opacity-70", detailW[i])} />
+              <span
+                className={cn(line, "h-2 max-w-full opacity-70", detailW[i])}
+              />
             </div>
             <span className={cn(line, "hidden w-20 sm:block")} />
             <span className={cn(line, "hidden w-14 sm:block")} />
@@ -1419,7 +1457,11 @@ function ApiKeysSkeleton() {
 /** What went wrong, in words a person can act on, never transport text. */
 function loadFailureText(error: unknown): string {
   const raw = errorMessage(error).toLowerCase();
-  if (raw.includes("failed to fetch") || raw.includes("networkerror") || raw.includes("unavailable")) {
+  if (
+    raw.includes("failed to fetch") ||
+    raw.includes("networkerror") ||
+    raw.includes("unavailable")
+  ) {
     return "The instance didn't answer. It may be paused, restarting or unreachable from this network.";
   }
   if (raw.includes("permission") || raw.includes("unauthenticated")) {
@@ -1444,11 +1486,14 @@ function LoadFailed({
     >
       <AlertTriangle aria-hidden className="size-5 text-warning-solid" />
       <div className="space-y-1">
-        <p className="text-sm font-medium text-brand-main-50">Couldn't load API keys</p>
-        <p className="mx-auto max-w-md text-sm text-brand-main-300">{loadFailureText(error)}</p>
+        <p className="text-sm font-medium text-brand-main-50">
+          Couldn't load API keys
+        </p>
+        <p className="mx-auto max-w-md text-sm text-brand-main-300">
+          {loadFailureText(error)}
+        </p>
       </div>
       <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
-        {retrying && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
         Try again
       </Button>
     </div>

@@ -3,7 +3,7 @@ import { findField } from './fields'
 
 function quoteValue(value: string): string {
   if (!value) return '""'
-  if (!/\s|"|\\/.test(value)) return value
+  if (!/\s|['"]|\\/.test(value)) return value
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 

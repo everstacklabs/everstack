@@ -48,6 +48,9 @@ const (
 	// AlertsServiceListAlertRulesProcedure is the fully-qualified name of the AlertsService's
 	// ListAlertRules RPC.
 	AlertsServiceListAlertRulesProcedure = "/everstack.alerts.v1.AlertsService/ListAlertRules"
+	// AlertsServiceGetSlackDestinationAuthorizationProcedure is the fully-qualified name of the
+	// AlertsService's GetSlackDestinationAuthorization RPC.
+	AlertsServiceGetSlackDestinationAuthorizationProcedure = "/everstack.alerts.v1.AlertsService/GetSlackDestinationAuthorization"
 	// AlertsServiceCreateNotificationTargetProcedure is the fully-qualified name of the AlertsService's
 	// CreateNotificationTarget RPC.
 	AlertsServiceCreateNotificationTargetProcedure = "/everstack.alerts.v1.AlertsService/CreateNotificationTarget"
@@ -78,6 +81,12 @@ const (
 	// AlertsServiceSeedBuiltinRulesProcedure is the fully-qualified name of the AlertsService's
 	// SeedBuiltinRules RPC.
 	AlertsServiceSeedBuiltinRulesProcedure = "/everstack.alerts.v1.AlertsService/SeedBuiltinRules"
+	// AlertsServiceListBuiltinRulesProcedure is the fully-qualified name of the AlertsService's
+	// ListBuiltinRules RPC.
+	AlertsServiceListBuiltinRulesProcedure = "/everstack.alerts.v1.AlertsService/ListBuiltinRules"
+	// AlertsServiceListAlertScoreNamesProcedure is the fully-qualified name of the AlertsService's
+	// ListAlertScoreNames RPC.
+	AlertsServiceListAlertScoreNamesProcedure = "/everstack.alerts.v1.AlertsService/ListAlertScoreNames"
 	// AlertsServiceGetAlertsSummaryProcedure is the fully-qualified name of the AlertsService's
 	// GetAlertsSummary RPC.
 	AlertsServiceGetAlertsSummaryProcedure = "/everstack.alerts.v1.AlertsService/GetAlertsSummary"
@@ -91,6 +100,7 @@ type AlertsServiceClient interface {
 	UpdateAlertRule(context.Context, *connect.Request[v1.UpdateAlertRuleRequest]) (*connect.Response[v1.UpdateAlertRuleResponse], error)
 	DeleteAlertRule(context.Context, *connect.Request[v1.DeleteAlertRuleRequest]) (*connect.Response[v1.DeleteAlertRuleResponse], error)
 	ListAlertRules(context.Context, *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error)
+	GetSlackDestinationAuthorization(context.Context, *connect.Request[v1.GetSlackDestinationAuthorizationRequest]) (*connect.Response[v1.GetSlackDestinationAuthorizationResponse], error)
 	// NotificationTarget CRUD
 	CreateNotificationTarget(context.Context, *connect.Request[v1.CreateNotificationTargetRequest]) (*connect.Response[v1.CreateNotificationTargetResponse], error)
 	GetNotificationTarget(context.Context, *connect.Request[v1.GetNotificationTargetRequest]) (*connect.Response[v1.GetNotificationTargetResponse], error)
@@ -104,6 +114,8 @@ type AlertsServiceClient interface {
 	ResolveAlert(context.Context, *connect.Request[v1.ResolveAlertRequest]) (*connect.Response[v1.ResolveAlertResponse], error)
 	// Builtin + Summary
 	SeedBuiltinRules(context.Context, *connect.Request[v1.SeedBuiltinRulesRequest]) (*connect.Response[v1.SeedBuiltinRulesResponse], error)
+	ListBuiltinRules(context.Context, *connect.Request[v1.ListBuiltinRulesRequest]) (*connect.Response[v1.ListBuiltinRulesResponse], error)
+	ListAlertScoreNames(context.Context, *connect.Request[v1.ListAlertScoreNamesRequest]) (*connect.Response[v1.ListAlertScoreNamesResponse], error)
 	GetAlertsSummary(context.Context, *connect.Request[v1.GetAlertsSummaryRequest]) (*connect.Response[v1.GetAlertsSummaryResponse], error)
 }
 
@@ -146,6 +158,12 @@ func NewAlertsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+AlertsServiceListAlertRulesProcedure,
 			connect.WithSchema(alertsServiceMethods.ByName("ListAlertRules")),
+			connect.WithClientOptions(opts...),
+		),
+		getSlackDestinationAuthorization: connect.NewClient[v1.GetSlackDestinationAuthorizationRequest, v1.GetSlackDestinationAuthorizationResponse](
+			httpClient,
+			baseURL+AlertsServiceGetSlackDestinationAuthorizationProcedure,
+			connect.WithSchema(alertsServiceMethods.ByName("GetSlackDestinationAuthorization")),
 			connect.WithClientOptions(opts...),
 		),
 		createNotificationTarget: connect.NewClient[v1.CreateNotificationTargetRequest, v1.CreateNotificationTargetResponse](
@@ -208,6 +226,18 @@ func NewAlertsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(alertsServiceMethods.ByName("SeedBuiltinRules")),
 			connect.WithClientOptions(opts...),
 		),
+		listBuiltinRules: connect.NewClient[v1.ListBuiltinRulesRequest, v1.ListBuiltinRulesResponse](
+			httpClient,
+			baseURL+AlertsServiceListBuiltinRulesProcedure,
+			connect.WithSchema(alertsServiceMethods.ByName("ListBuiltinRules")),
+			connect.WithClientOptions(opts...),
+		),
+		listAlertScoreNames: connect.NewClient[v1.ListAlertScoreNamesRequest, v1.ListAlertScoreNamesResponse](
+			httpClient,
+			baseURL+AlertsServiceListAlertScoreNamesProcedure,
+			connect.WithSchema(alertsServiceMethods.ByName("ListAlertScoreNames")),
+			connect.WithClientOptions(opts...),
+		),
 		getAlertsSummary: connect.NewClient[v1.GetAlertsSummaryRequest, v1.GetAlertsSummaryResponse](
 			httpClient,
 			baseURL+AlertsServiceGetAlertsSummaryProcedure,
@@ -219,22 +249,25 @@ func NewAlertsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // alertsServiceClient implements AlertsServiceClient.
 type alertsServiceClient struct {
-	createAlertRule          *connect.Client[v1.CreateAlertRuleRequest, v1.CreateAlertRuleResponse]
-	getAlertRule             *connect.Client[v1.GetAlertRuleRequest, v1.GetAlertRuleResponse]
-	updateAlertRule          *connect.Client[v1.UpdateAlertRuleRequest, v1.UpdateAlertRuleResponse]
-	deleteAlertRule          *connect.Client[v1.DeleteAlertRuleRequest, v1.DeleteAlertRuleResponse]
-	listAlertRules           *connect.Client[v1.ListAlertRulesRequest, v1.ListAlertRulesResponse]
-	createNotificationTarget *connect.Client[v1.CreateNotificationTargetRequest, v1.CreateNotificationTargetResponse]
-	getNotificationTarget    *connect.Client[v1.GetNotificationTargetRequest, v1.GetNotificationTargetResponse]
-	updateNotificationTarget *connect.Client[v1.UpdateNotificationTargetRequest, v1.UpdateNotificationTargetResponse]
-	deleteNotificationTarget *connect.Client[v1.DeleteNotificationTargetRequest, v1.DeleteNotificationTargetResponse]
-	listNotificationTargets  *connect.Client[v1.ListNotificationTargetsRequest, v1.ListNotificationTargetsResponse]
-	testNotificationTarget   *connect.Client[v1.TestNotificationTargetRequest, v1.TestNotificationTargetResponse]
-	listAlertEvents          *connect.Client[v1.ListAlertEventsRequest, v1.ListAlertEventsResponse]
-	acknowledgeAlert         *connect.Client[v1.AcknowledgeAlertRequest, v1.AcknowledgeAlertResponse]
-	resolveAlert             *connect.Client[v1.ResolveAlertRequest, v1.ResolveAlertResponse]
-	seedBuiltinRules         *connect.Client[v1.SeedBuiltinRulesRequest, v1.SeedBuiltinRulesResponse]
-	getAlertsSummary         *connect.Client[v1.GetAlertsSummaryRequest, v1.GetAlertsSummaryResponse]
+	createAlertRule                  *connect.Client[v1.CreateAlertRuleRequest, v1.CreateAlertRuleResponse]
+	getAlertRule                     *connect.Client[v1.GetAlertRuleRequest, v1.GetAlertRuleResponse]
+	updateAlertRule                  *connect.Client[v1.UpdateAlertRuleRequest, v1.UpdateAlertRuleResponse]
+	deleteAlertRule                  *connect.Client[v1.DeleteAlertRuleRequest, v1.DeleteAlertRuleResponse]
+	listAlertRules                   *connect.Client[v1.ListAlertRulesRequest, v1.ListAlertRulesResponse]
+	getSlackDestinationAuthorization *connect.Client[v1.GetSlackDestinationAuthorizationRequest, v1.GetSlackDestinationAuthorizationResponse]
+	createNotificationTarget         *connect.Client[v1.CreateNotificationTargetRequest, v1.CreateNotificationTargetResponse]
+	getNotificationTarget            *connect.Client[v1.GetNotificationTargetRequest, v1.GetNotificationTargetResponse]
+	updateNotificationTarget         *connect.Client[v1.UpdateNotificationTargetRequest, v1.UpdateNotificationTargetResponse]
+	deleteNotificationTarget         *connect.Client[v1.DeleteNotificationTargetRequest, v1.DeleteNotificationTargetResponse]
+	listNotificationTargets          *connect.Client[v1.ListNotificationTargetsRequest, v1.ListNotificationTargetsResponse]
+	testNotificationTarget           *connect.Client[v1.TestNotificationTargetRequest, v1.TestNotificationTargetResponse]
+	listAlertEvents                  *connect.Client[v1.ListAlertEventsRequest, v1.ListAlertEventsResponse]
+	acknowledgeAlert                 *connect.Client[v1.AcknowledgeAlertRequest, v1.AcknowledgeAlertResponse]
+	resolveAlert                     *connect.Client[v1.ResolveAlertRequest, v1.ResolveAlertResponse]
+	seedBuiltinRules                 *connect.Client[v1.SeedBuiltinRulesRequest, v1.SeedBuiltinRulesResponse]
+	listBuiltinRules                 *connect.Client[v1.ListBuiltinRulesRequest, v1.ListBuiltinRulesResponse]
+	listAlertScoreNames              *connect.Client[v1.ListAlertScoreNamesRequest, v1.ListAlertScoreNamesResponse]
+	getAlertsSummary                 *connect.Client[v1.GetAlertsSummaryRequest, v1.GetAlertsSummaryResponse]
 }
 
 // CreateAlertRule calls everstack.alerts.v1.AlertsService.CreateAlertRule.
@@ -260,6 +293,12 @@ func (c *alertsServiceClient) DeleteAlertRule(ctx context.Context, req *connect.
 // ListAlertRules calls everstack.alerts.v1.AlertsService.ListAlertRules.
 func (c *alertsServiceClient) ListAlertRules(ctx context.Context, req *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error) {
 	return c.listAlertRules.CallUnary(ctx, req)
+}
+
+// GetSlackDestinationAuthorization calls
+// everstack.alerts.v1.AlertsService.GetSlackDestinationAuthorization.
+func (c *alertsServiceClient) GetSlackDestinationAuthorization(ctx context.Context, req *connect.Request[v1.GetSlackDestinationAuthorizationRequest]) (*connect.Response[v1.GetSlackDestinationAuthorizationResponse], error) {
+	return c.getSlackDestinationAuthorization.CallUnary(ctx, req)
 }
 
 // CreateNotificationTarget calls everstack.alerts.v1.AlertsService.CreateNotificationTarget.
@@ -312,6 +351,16 @@ func (c *alertsServiceClient) SeedBuiltinRules(ctx context.Context, req *connect
 	return c.seedBuiltinRules.CallUnary(ctx, req)
 }
 
+// ListBuiltinRules calls everstack.alerts.v1.AlertsService.ListBuiltinRules.
+func (c *alertsServiceClient) ListBuiltinRules(ctx context.Context, req *connect.Request[v1.ListBuiltinRulesRequest]) (*connect.Response[v1.ListBuiltinRulesResponse], error) {
+	return c.listBuiltinRules.CallUnary(ctx, req)
+}
+
+// ListAlertScoreNames calls everstack.alerts.v1.AlertsService.ListAlertScoreNames.
+func (c *alertsServiceClient) ListAlertScoreNames(ctx context.Context, req *connect.Request[v1.ListAlertScoreNamesRequest]) (*connect.Response[v1.ListAlertScoreNamesResponse], error) {
+	return c.listAlertScoreNames.CallUnary(ctx, req)
+}
+
 // GetAlertsSummary calls everstack.alerts.v1.AlertsService.GetAlertsSummary.
 func (c *alertsServiceClient) GetAlertsSummary(ctx context.Context, req *connect.Request[v1.GetAlertsSummaryRequest]) (*connect.Response[v1.GetAlertsSummaryResponse], error) {
 	return c.getAlertsSummary.CallUnary(ctx, req)
@@ -325,6 +374,7 @@ type AlertsServiceHandler interface {
 	UpdateAlertRule(context.Context, *connect.Request[v1.UpdateAlertRuleRequest]) (*connect.Response[v1.UpdateAlertRuleResponse], error)
 	DeleteAlertRule(context.Context, *connect.Request[v1.DeleteAlertRuleRequest]) (*connect.Response[v1.DeleteAlertRuleResponse], error)
 	ListAlertRules(context.Context, *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error)
+	GetSlackDestinationAuthorization(context.Context, *connect.Request[v1.GetSlackDestinationAuthorizationRequest]) (*connect.Response[v1.GetSlackDestinationAuthorizationResponse], error)
 	// NotificationTarget CRUD
 	CreateNotificationTarget(context.Context, *connect.Request[v1.CreateNotificationTargetRequest]) (*connect.Response[v1.CreateNotificationTargetResponse], error)
 	GetNotificationTarget(context.Context, *connect.Request[v1.GetNotificationTargetRequest]) (*connect.Response[v1.GetNotificationTargetResponse], error)
@@ -338,6 +388,8 @@ type AlertsServiceHandler interface {
 	ResolveAlert(context.Context, *connect.Request[v1.ResolveAlertRequest]) (*connect.Response[v1.ResolveAlertResponse], error)
 	// Builtin + Summary
 	SeedBuiltinRules(context.Context, *connect.Request[v1.SeedBuiltinRulesRequest]) (*connect.Response[v1.SeedBuiltinRulesResponse], error)
+	ListBuiltinRules(context.Context, *connect.Request[v1.ListBuiltinRulesRequest]) (*connect.Response[v1.ListBuiltinRulesResponse], error)
+	ListAlertScoreNames(context.Context, *connect.Request[v1.ListAlertScoreNamesRequest]) (*connect.Response[v1.ListAlertScoreNamesResponse], error)
 	GetAlertsSummary(context.Context, *connect.Request[v1.GetAlertsSummaryRequest]) (*connect.Response[v1.GetAlertsSummaryResponse], error)
 }
 
@@ -376,6 +428,12 @@ func NewAlertsServiceHandler(svc AlertsServiceHandler, opts ...connect.HandlerOp
 		AlertsServiceListAlertRulesProcedure,
 		svc.ListAlertRules,
 		connect.WithSchema(alertsServiceMethods.ByName("ListAlertRules")),
+		connect.WithHandlerOptions(opts...),
+	)
+	alertsServiceGetSlackDestinationAuthorizationHandler := connect.NewUnaryHandler(
+		AlertsServiceGetSlackDestinationAuthorizationProcedure,
+		svc.GetSlackDestinationAuthorization,
+		connect.WithSchema(alertsServiceMethods.ByName("GetSlackDestinationAuthorization")),
 		connect.WithHandlerOptions(opts...),
 	)
 	alertsServiceCreateNotificationTargetHandler := connect.NewUnaryHandler(
@@ -438,6 +496,18 @@ func NewAlertsServiceHandler(svc AlertsServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(alertsServiceMethods.ByName("SeedBuiltinRules")),
 		connect.WithHandlerOptions(opts...),
 	)
+	alertsServiceListBuiltinRulesHandler := connect.NewUnaryHandler(
+		AlertsServiceListBuiltinRulesProcedure,
+		svc.ListBuiltinRules,
+		connect.WithSchema(alertsServiceMethods.ByName("ListBuiltinRules")),
+		connect.WithHandlerOptions(opts...),
+	)
+	alertsServiceListAlertScoreNamesHandler := connect.NewUnaryHandler(
+		AlertsServiceListAlertScoreNamesProcedure,
+		svc.ListAlertScoreNames,
+		connect.WithSchema(alertsServiceMethods.ByName("ListAlertScoreNames")),
+		connect.WithHandlerOptions(opts...),
+	)
 	alertsServiceGetAlertsSummaryHandler := connect.NewUnaryHandler(
 		AlertsServiceGetAlertsSummaryProcedure,
 		svc.GetAlertsSummary,
@@ -456,6 +526,8 @@ func NewAlertsServiceHandler(svc AlertsServiceHandler, opts ...connect.HandlerOp
 			alertsServiceDeleteAlertRuleHandler.ServeHTTP(w, r)
 		case AlertsServiceListAlertRulesProcedure:
 			alertsServiceListAlertRulesHandler.ServeHTTP(w, r)
+		case AlertsServiceGetSlackDestinationAuthorizationProcedure:
+			alertsServiceGetSlackDestinationAuthorizationHandler.ServeHTTP(w, r)
 		case AlertsServiceCreateNotificationTargetProcedure:
 			alertsServiceCreateNotificationTargetHandler.ServeHTTP(w, r)
 		case AlertsServiceGetNotificationTargetProcedure:
@@ -476,6 +548,10 @@ func NewAlertsServiceHandler(svc AlertsServiceHandler, opts ...connect.HandlerOp
 			alertsServiceResolveAlertHandler.ServeHTTP(w, r)
 		case AlertsServiceSeedBuiltinRulesProcedure:
 			alertsServiceSeedBuiltinRulesHandler.ServeHTTP(w, r)
+		case AlertsServiceListBuiltinRulesProcedure:
+			alertsServiceListBuiltinRulesHandler.ServeHTTP(w, r)
+		case AlertsServiceListAlertScoreNamesProcedure:
+			alertsServiceListAlertScoreNamesHandler.ServeHTTP(w, r)
 		case AlertsServiceGetAlertsSummaryProcedure:
 			alertsServiceGetAlertsSummaryHandler.ServeHTTP(w, r)
 		default:
@@ -505,6 +581,10 @@ func (UnimplementedAlertsServiceHandler) DeleteAlertRule(context.Context, *conne
 
 func (UnimplementedAlertsServiceHandler) ListAlertRules(context.Context, *connect.Request[v1.ListAlertRulesRequest]) (*connect.Response[v1.ListAlertRulesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.alerts.v1.AlertsService.ListAlertRules is not implemented"))
+}
+
+func (UnimplementedAlertsServiceHandler) GetSlackDestinationAuthorization(context.Context, *connect.Request[v1.GetSlackDestinationAuthorizationRequest]) (*connect.Response[v1.GetSlackDestinationAuthorizationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.alerts.v1.AlertsService.GetSlackDestinationAuthorization is not implemented"))
 }
 
 func (UnimplementedAlertsServiceHandler) CreateNotificationTarget(context.Context, *connect.Request[v1.CreateNotificationTargetRequest]) (*connect.Response[v1.CreateNotificationTargetResponse], error) {
@@ -545,6 +625,14 @@ func (UnimplementedAlertsServiceHandler) ResolveAlert(context.Context, *connect.
 
 func (UnimplementedAlertsServiceHandler) SeedBuiltinRules(context.Context, *connect.Request[v1.SeedBuiltinRulesRequest]) (*connect.Response[v1.SeedBuiltinRulesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.alerts.v1.AlertsService.SeedBuiltinRules is not implemented"))
+}
+
+func (UnimplementedAlertsServiceHandler) ListBuiltinRules(context.Context, *connect.Request[v1.ListBuiltinRulesRequest]) (*connect.Response[v1.ListBuiltinRulesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.alerts.v1.AlertsService.ListBuiltinRules is not implemented"))
+}
+
+func (UnimplementedAlertsServiceHandler) ListAlertScoreNames(context.Context, *connect.Request[v1.ListAlertScoreNamesRequest]) (*connect.Response[v1.ListAlertScoreNamesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.alerts.v1.AlertsService.ListAlertScoreNames is not implemented"))
 }
 
 func (UnimplementedAlertsServiceHandler) GetAlertsSummary(context.Context, *connect.Request[v1.GetAlertsSummaryRequest]) (*connect.Response[v1.GetAlertsSummaryResponse], error) {

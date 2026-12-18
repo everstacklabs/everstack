@@ -18,6 +18,9 @@ import {
 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
+import { Button } from '@everstack/ui/components'
+import { cn } from '@/lib/utils'
+import { PHRASE, Spinner, StateWord } from '@/components/deployments/sandbox/status-line'
 
 import { AgentMarkdown } from './agent-markdown'
 import { WorkflowRunCard } from './workflow-run-card'
@@ -29,6 +32,29 @@ const WorkflowResultCard = lazy(() =>
 )
 
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } = ui
+
+/**
+ * A tool or sub-agent run's state: a spinner while it runs, a danger dot when
+ * it failed, a quiet dot when it is done. Same marks as the session's
+ * activity sheet, so a live and a saved turn read alike.
+ */
+export function ToolStateMark({
+  status,
+}: {
+  status?: 'running' | 'done' | 'failed'
+}) {
+  if (status === 'running')
+    return <Spinner className="size-3 text-brand-main-300" />
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'inline-block size-1.5 shrink-0 rounded-full',
+        status === 'failed' ? 'bg-danger-solid' : 'bg-brand-main-450',
+      )}
+    />
+  )
+}
 
 export const SANDBOX_TOOLS = new Set([
   'sandbox_execute',
@@ -46,14 +72,14 @@ export const SANDBOX_TOOLS = new Set([
 export const SANDBOX_TOOL_LABELS: Record<string, string> = {
   sandbox_execute: 'Terminal',
   sandbox_shell: 'Terminal',
-  sandbox_write_file: 'Write File',
-  sandbox_read_file: 'Read File',
-  sandbox_list_files: 'List Files',
-  sandbox_expose_port: 'Expose Port',
-  sandbox_unexpose_port: 'Close Port',
-  sandbox_list_ports: 'List Ports',
-  sandbox_list_templates: 'List Templates',
-  sandbox_set_template: 'Set Template',
+  sandbox_write_file: 'Write file',
+  sandbox_read_file: 'Read file',
+  sandbox_list_files: 'List files',
+  sandbox_expose_port: 'Expose port',
+  sandbox_unexpose_port: 'Close port',
+  sandbox_list_ports: 'List ports',
+  sandbox_list_templates: 'List templates',
+  sandbox_set_template: 'Set template',
 }
 
 const SPAWN_TOOLS = new Set(['spawn_agent'])
@@ -76,43 +102,43 @@ const TOOL_LABELS: Record<string, string> = {
   ...{
     sandbox_execute: 'Terminal',
     sandbox_shell: 'Terminal',
-    sandbox_write_file: 'Write File',
-    sandbox_read_file: 'Read File',
-    sandbox_list_files: 'List Files',
-    sandbox_expose_port: 'Expose Port',
-    sandbox_unexpose_port: 'Close Port',
-    sandbox_list_ports: 'List Ports',
-    sandbox_list_templates: 'List Templates',
-    sandbox_set_template: 'Set Template',
+    sandbox_write_file: 'Write file',
+    sandbox_read_file: 'Read file',
+    sandbox_list_files: 'List files',
+    sandbox_expose_port: 'Expose port',
+    sandbox_unexpose_port: 'Close port',
+    sandbox_list_ports: 'List ports',
+    sandbox_list_templates: 'List templates',
+    sandbox_set_template: 'Set template',
   },
-  browser_navigate: 'Browser Navigate',
-  browser_observe: 'Browser Observe',
-  browser_click: 'Browser Click',
-  browser_type: 'Browser Type',
-  browser_screenshot: 'Browser Screenshot',
-  browser_evaluate: 'Browser Evaluate',
-  browser_wait: 'Browser Wait',
-  browser_scroll: 'Browser Scroll',
-  browser_select: 'Browser Select',
-  browser_tabs: 'Browser Tabs',
-  web_search: 'Web Search',
-  web_fetch: 'Web Fetch',
-  create_workflow: 'Create Workflow',
-  list_workflows: 'List Workflows',
-  get_workflow: 'Get Workflow',
-  update_workflow: 'Update Workflow',
-  publish_workflow: 'Publish Workflow',
-  run_workflow: 'Run Workflow',
-  get_workflow_run: 'Workflow Run',
-  schedule_workflow: 'Schedule Workflow',
-  list_notify_targets: 'Notify Targets',
-  spawn_agent: 'Spawn Agent',
-  memory_store: 'Store Memory',
-  memory_query: 'Query Memory',
-  memory_search: 'Search Memory',
-  create_trigger: 'Create Automation',
-  schedule_cron: 'Schedule Cron',
-  use_skill: 'Use Skill',
+  browser_navigate: 'Browser navigate',
+  browser_observe: 'Browser observe',
+  browser_click: 'Browser click',
+  browser_type: 'Browser type',
+  browser_screenshot: 'Browser screenshot',
+  browser_evaluate: 'Browser evaluate',
+  browser_wait: 'Browser wait',
+  browser_scroll: 'Browser scroll',
+  browser_select: 'Browser select',
+  browser_tabs: 'Browser tabs',
+  web_search: 'Web search',
+  web_fetch: 'Web fetch',
+  create_workflow: 'Create workflow',
+  list_workflows: 'List workflows',
+  get_workflow: 'Get workflow',
+  update_workflow: 'Update workflow',
+  publish_workflow: 'Publish workflow',
+  run_workflow: 'Run workflow',
+  get_workflow_run: 'Workflow run',
+  schedule_workflow: 'Schedule workflow',
+  list_notify_targets: 'Notify targets',
+  spawn_agent: 'Spawn agent',
+  memory_store: 'Store memory',
+  memory_query: 'Query memory',
+  memory_search: 'Search memory',
+  create_trigger: 'Create automation',
+  schedule_cron: 'Schedule cron',
+  use_skill: 'Use skill',
 }
 
 function humanizeToolName(toolName: string) {
@@ -122,7 +148,7 @@ function humanizeToolName(toolName: string) {
     .replace(/^memory_/, '')
     .replace(/^web_/, '')
     .replace(/_/g, ' ')
-    .replace(/\b\w/g, (match) => match.toUpperCase())
+    .replace(/^\w/, (match) => match.toUpperCase())
 }
 
 interface ToolCallCardProps {
@@ -149,6 +175,8 @@ interface ToolCallCardProps {
   trailing?: ReactNode
   /** Tile colour classes for the console look (the tool kind tone). */
   tileClassName?: string
+  /** Tool label colour for the console look (the tool kind tone). */
+  labelClassName?: string
 }
 
 function tryParseJson(str: string | undefined): any | null {
@@ -175,7 +203,7 @@ function SandboxPreview({ result }: { result: string }) {
 
   return (
     <div className="px-3 pb-1.5 -mt-0.5">
-      <pre className="text-[10px] font-mono text-white/35 whitespace-pre-wrap break-all leading-tight light:text-black/35">
+      <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-tight text-brand-main-400">
         {preview}
         {truncated && '\n...'}
       </pre>
@@ -183,7 +211,7 @@ function SandboxPreview({ result }: { result: string }) {
   )
 }
 
-/** brand-secondary-tinted banner showing sandbox metadata and "View Sandbox" link */
+/** A quiet strip under a sandbox tool call: sandbox id, exit code, timings and a link to sandboxes */
 function SandboxBanner({
   sandboxId,
   sandboxExitCode,
@@ -200,42 +228,41 @@ function SandboxBanner({
   status?: 'running' | 'done' | 'failed'
 }) {
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 bg-brand-secondary-500/8 border-t border-brand-secondary-500/10 text-[10px]">
-      <Box className="w-3 h-3 text-brand-secondary-400/70 shrink-0" />
-      <span className="font-mono text-brand-secondary-400/60">
+    <div className="flex items-center gap-2 border-t border-[var(--es-edge)] px-3 py-1.5 text-[11px]">
+      <Box className="size-3 shrink-0 text-brand-main-400" />
+      <span className="font-mono text-brand-main-400">
         {sandboxId.slice(0, 12)}
       </span>
       {status === 'running' && (
-        <span className="flex items-center gap-1 text-brand-secondary-300">
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-brand-secondary-400 animate-pulse" />
+        <StateWord tone="idle" busy className="font-normal">
           Executing in sandbox
-        </span>
+        </StateWord>
       )}
       {sandboxExitCode != null && status !== 'running' && (
         <span
-          className={`px-1.5 py-0.5 rounded font-mono font-medium ${
+          className={cn(
+            'rounded px-1.5 py-0.5 font-mono font-medium',
             sandboxExitCode === 0
-              ? 'bg-success-surface-strong text-success'
-              : 'bg-danger-surface-strong text-danger'
-          }`}
+              ? 'bg-[var(--es-hover)] text-brand-main-300'
+              : 'bg-danger-surface-strong text-danger',
+          )}
         >
           exit {sandboxExitCode}
         </span>
       )}
       {sandboxDurationMs != null && sandboxDurationMs > 0 && (
-        <span className="text-white/30 light:text-black/30">{sandboxDurationMs}ms</span>
+        <span className="tabular-nums text-brand-main-400">{sandboxDurationMs}ms</span>
       )}
       {sandboxParentDurationMs != null && sandboxParentDurationMs > 0 && (
-        <span className="text-white/30 light:text-black/30">total {sandboxParentDurationMs}ms</span>
+        <span className="tabular-nums text-brand-main-400">total {sandboxParentDurationMs}ms</span>
       )}
       {sessionId && (
         <Link
           to="/deployments/sandboxes"
-          search={{ tab: 'instances' }}
           target="_blank"
-          className="ml-auto flex items-center gap-1 text-brand-secondary-400/70 hover:text-brand-secondary-300 transition-colors"
+          className={cn(PHRASE, 'ml-auto inline-flex items-center gap-1')}
         >
-          View Sandboxes <ExternalLink className="w-2.5 h-2.5" />
+          View sandboxes <ExternalLink className="size-2.5" />
         </Link>
       )}
     </div>
@@ -266,12 +293,12 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
       <div className="space-y-2">
         {path && (
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+            <div className="text-[11px] font-medium text-brand-main-400 mb-1">
               Path
             </div>
-            <div className="flex items-start gap-2 rounded bg-black/30 border border-brand-main-800/40 px-3 py-2">
-              <Box className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0 mt-0.5" />
-              <code className="text-[11px] font-mono text-brand-secondary-300/90 whitespace-pre-wrap break-all">
+            <div className="flex items-start gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+              <Box className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" />
+              <code className="whitespace-pre-wrap break-all font-mono text-[11px] text-brand-main-100">
                 {path}
               </code>
             </div>
@@ -279,11 +306,11 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
         )}
         {content && toolName === 'sandbox_write_file' && (
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+            <div className="text-[11px] font-medium text-brand-main-400 mb-1">
               Content
             </div>
-            <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-48 overflow-y-auto">
-              <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all light:text-black/70">
+            <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-48 overflow-y-auto">
+              <pre className="text-[11px] font-mono text-brand-main-200 whitespace-pre-wrap break-all">
                 {content}
               </pre>
             </div>
@@ -312,12 +339,12 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
     <div className="space-y-2">
       {command && (
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+          <div className="text-[11px] font-medium text-brand-main-400 mb-1">
             Command
           </div>
-          <div className="flex items-start gap-2 rounded bg-black/30 border border-brand-main-800/40 px-3 py-2">
-            <Terminal className="w-3.5 h-3.5 text-success/70 shrink-0 mt-0.5" />
-            <code className="text-[11px] font-mono text-success/90 whitespace-pre-wrap break-all">
+          <div className="flex items-start gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+            <Terminal className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" />
+            <code className="whitespace-pre-wrap break-all font-mono text-[11px] text-brand-main-100">
               {command}
             </code>
           </div>
@@ -326,16 +353,16 @@ function SandboxArgs({ args, toolName }: { args: string; toolName: string }) {
       {code && (
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30">
+            <span className="text-[11px] font-medium text-brand-main-400">
               Code
             </span>
             {language && (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-secondary-500/15 text-brand-secondary-300">
+              <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300">
                 {language}
               </span>
             )}
           </div>
-          <div className="rounded bg-black/30 border border-brand-main-800/40 max-h-72 overflow-y-auto">
+          <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] max-h-72 overflow-y-auto">
             <AgentMarkdown>{`\`\`\`${language}\n${code}\n\`\`\``}</AgentMarkdown>
           </div>
         </div>
@@ -359,21 +386,21 @@ function PortArgs({ args, toolName }: { args: string; toolName: string }) {
     <div className="space-y-2">
       {port != null && (
         <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30">
+          <span className="text-[11px] font-medium text-brand-main-400">
             Port
           </span>
-          <code className="text-[11px] font-mono text-brand-secondary-300/90 px-1.5 py-0.5 rounded bg-brand-secondary-500/10">
+          <code className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 font-mono text-[11px] text-brand-main-100">
             {port}
           </code>
           {protocol && protocol !== 'tcp' && (
-            <span className="text-[10px] font-mono text-white/30 light:text-black/30">
+            <span className="font-mono text-[11px] text-brand-main-400">
               {protocol}
             </span>
           )}
         </div>
       )}
       {toolName === 'sandbox_list_ports' && (
-        <p className="text-[11px] text-white/40 light:text-black/40">Listing all exposed ports</p>
+        <p className="text-[11px] text-brand-main-400">Listing all exposed ports</p>
       )}
     </div>
   )
@@ -385,17 +412,17 @@ function PortResult({ result }: { result: string }) {
   if (urlMatch) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Exposed URL
         </div>
-        <div className="flex items-center gap-2 rounded bg-brand-secondary-500/8 border border-brand-secondary-500/15 px-3 py-2">
-          <ExternalLink className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0" />
+        <div className="flex items-center gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+          <ExternalLink className="size-3.5 shrink-0 text-brand-main-400" />
           <a
             {...replayBlock}
             href={urlMatch[1]}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[11px] font-mono text-brand-secondary-300 hover:text-brand-secondary-200 underline underline-offset-2 decoration-brand-secondary-500/30 hover:decoration-brand-secondary-400/50 transition-colors break-all"
+            className="break-all font-mono text-[11px] text-brand-main-100 underline decoration-[var(--es-edge-strong)] underline-offset-2 transition-colors hover:text-brand-main-50"
           >
             {urlMatch[1]}
           </a>
@@ -407,11 +434,11 @@ function PortResult({ result }: { result: string }) {
   // Fallback: plain text result (e.g. unexpose confirmation, list output)
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+      <div className="text-[11px] font-medium text-brand-main-400 mb-1">
         Result
       </div>
-      <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
-        <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all light:text-black/70">
+      <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-64 overflow-y-auto">
+        <pre className="text-[11px] font-mono text-brand-main-200 whitespace-pre-wrap break-all">
           {result}
         </pre>
       </div>
@@ -423,15 +450,15 @@ function PortResult({ result }: { result: string }) {
 function SandboxResult({ result }: { result: string }) {
   const parsed = tryParseJson(result)
 
-  // Plain text result — render as terminal output
+  // Plain text result: render as terminal output
   if (!parsed) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Output
         </div>
-        <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
-          <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all light:text-black/70">
+        <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-64 overflow-y-auto">
+          <pre className="text-[11px] font-mono text-brand-main-200 whitespace-pre-wrap break-all">
             {result}
           </pre>
         </div>
@@ -452,15 +479,16 @@ function SandboxResult({ result }: { result: string }) {
     <div className="space-y-2">
       {exitCode != null && (
         <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30">
+          <span className="text-[11px] font-medium text-brand-main-400">
             Exit code
           </span>
           <span
-            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+            className={cn(
+              'rounded px-1.5 py-0.5 font-mono text-[11px] font-medium',
               exitCode === 0
-                ? 'bg-success-surface-strong text-success'
-                : 'bg-danger-surface-strong text-danger'
-            }`}
+                ? 'bg-[var(--es-hover)] text-brand-main-300'
+                : 'bg-danger-surface-strong text-danger',
+            )}
           >
             {exitCode}
           </span>
@@ -468,11 +496,11 @@ function SandboxResult({ result }: { result: string }) {
       )}
       {stdout && (
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+          <div className="text-[11px] font-medium text-brand-main-400 mb-1">
             Output
           </div>
-          <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
-            <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all light:text-black/70">
+          <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-64 overflow-y-auto">
+            <pre className="text-[11px] font-mono text-brand-main-200 whitespace-pre-wrap break-all">
               {stdout}
             </pre>
           </div>
@@ -480,11 +508,11 @@ function SandboxResult({ result }: { result: string }) {
       )}
       {stderr && (
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+          <div className="text-[11px] font-medium text-brand-main-400 mb-1">
             Stderr
           </div>
           <div className="rounded bg-danger-surface border border-danger-border px-3 py-2 max-h-48 overflow-y-auto">
-            <pre className="text-[11px] font-mono text-danger/80 whitespace-pre-wrap break-all">
+            <pre className="whitespace-pre-wrap break-all font-mono text-[11px] text-danger">
               {stderr}
             </pre>
           </div>
@@ -515,19 +543,19 @@ function SpawnArgs({ args }: { args: string }) {
     <div className="space-y-2">
       {task && (
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+          <div className="text-[11px] font-medium text-brand-main-400 mb-1">
             Task
           </div>
-          <p className="text-[11px] text-white/60 leading-relaxed light:text-black/60">{task}</p>
+          <p className="text-[11px] text-brand-main-300 leading-relaxed">{task}</p>
         </div>
       )}
       {(model || agentId) && (
         <div className="flex items-center gap-3">
           {model && (
-            <span className="text-[10px] font-mono text-white/30 light:text-black/30">{model}</span>
+            <span className="font-mono text-[11px] text-brand-main-400">{model}</span>
           )}
           {agentId && (
-            <span className="text-[10px] font-mono text-white/20 light:text-black/20">
+            <span className="font-mono text-[11px] text-brand-main-450">
               {agentId}
             </span>
           )}
@@ -555,10 +583,10 @@ function SpawnResult({ result }: { result: string }) {
   if (typeof content === 'string') {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Result
         </div>
-        <div className="rounded bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60 light:text-black/60">
+        <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-brand-main-300">
           <AgentMarkdown>{content}</AgentMarkdown>
         </div>
       </div>
@@ -568,10 +596,10 @@ function SpawnResult({ result }: { result: string }) {
   if (!parsed) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Result
         </div>
-        <p className="text-[11px] text-white/50 light:text-black/50">{result}</p>
+        <p className="text-[11px] text-brand-main-300">{result}</p>
       </div>
     )
   }
@@ -603,26 +631,26 @@ function MemoryArgs({ args }: { args: string }) {
     <div className="space-y-2">
       {key && (
         <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase tracking-wider text-white/25 light:text-black/25">
+          <span className="text-[11px] font-medium text-brand-main-400">
             Key
           </span>
-          <code className="text-[11px] font-mono text-white/50 light:text-black/50">{key}</code>
+          <code className="text-[11px] font-mono text-brand-main-300">{key}</code>
         </div>
       )}
       {query && (
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+          <div className="text-[11px] font-medium text-brand-main-400 mb-1">
             Query
           </div>
-          <p className="text-[11px] text-white/50 light:text-black/50">{query}</p>
+          <p className="text-[11px] text-brand-main-300">{query}</p>
         </div>
       )}
       {content && (
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+          <div className="text-[11px] font-medium text-brand-main-400 mb-1">
             Content
           </div>
-          <div className="rounded bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60 light:text-black/60">
+          <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-brand-main-300">
             <AgentMarkdown>{String(content)}</AgentMarkdown>
           </div>
         </div>
@@ -649,10 +677,10 @@ function MemoryResult({ result }: { result: string }) {
   if (typeof content === 'string') {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Result
         </div>
-        <div className="rounded bg-brand-main-900/40 border border-brand-main-800/20 px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-white/60 light:text-black/60">
+        <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-48 overflow-y-auto text-[11px] text-brand-main-300">
           <AgentMarkdown>{content}</AgentMarkdown>
         </div>
       </div>
@@ -662,10 +690,10 @@ function MemoryResult({ result }: { result: string }) {
   if (!parsed) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/25 mb-1 light:text-black/25">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Result
         </div>
-        <p className="text-[11px] text-white/50 light:text-black/50">{result}</p>
+        <p className="text-[11px] text-brand-main-300">{result}</p>
       </div>
     )
   }
@@ -708,13 +736,13 @@ function WebSearchArgs({ args }: { args: string }) {
   return (
     <div className="space-y-2">
       {query && (
-        <div className="flex items-start gap-2 rounded bg-info-surface border border-info-border px-3 py-2">
-          <Globe className="w-3.5 h-3.5 text-info/70 shrink-0 mt-0.5" />
-          <span className="text-[11px] text-info/90 font-medium">
+        <div className="flex items-start gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+          <Globe className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" />
+          <span className="text-[11px] font-medium text-brand-main-100">
             {query}
           </span>
           {maxResults && (
-            <span className="ml-auto text-[10px] text-white/30 shrink-0 light:text-black/30">
+            <span className="ml-auto shrink-0 text-[11px] text-brand-main-400">
               max {maxResults}
             </span>
           )}
@@ -731,11 +759,11 @@ function WebSearchResult({ result }: { result: string }) {
   if (sources.length === 0) {
     return (
       <div>
-        <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+        <div className="text-[11px] font-medium text-brand-main-400 mb-1">
           Result
         </div>
-        <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
-          <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all light:text-black/70">
+        <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-64 overflow-y-auto">
+          <pre className="text-[11px] font-mono text-brand-main-200 whitespace-pre-wrap break-all">
             {result}
           </pre>
         </div>
@@ -746,10 +774,10 @@ function WebSearchResult({ result }: { result: string }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30">
+        <div className="text-[11px] font-medium text-brand-main-400">
           {sources.length} source{sources.length !== 1 ? 's' : ''}
         </div>
-        <div className="text-[10px] text-white/20 light:text-black/20">Top results</div>
+        <div className="text-[11px] text-brand-main-400">Top results</div>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
         {sources.map((src, i) => {
@@ -761,11 +789,11 @@ function WebSearchResult({ result }: { result: string }) {
               href={src.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg bg-brand-main-800/50 border border-brand-main-700/30 hover:border-info-border hover:bg-brand-main-800/70 transition-all p-2.5 group"
+              className="es-raised group rounded-lg p-2.5 transition-colors hover:bg-[var(--es-hover)]"
             >
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="flex items-center justify-center w-4 h-4 rounded-full bg-info-surface-strong text-[9px] font-bold text-info shrink-0">
+                  <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-[var(--es-hover)] text-[11px] font-medium tabular-nums text-brand-main-300">
                     {i + 1}
                   </span>
                   <img
@@ -774,18 +802,18 @@ function WebSearchResult({ result }: { result: string }) {
                     className="w-3.5 h-3.5 rounded-sm shrink-0"
                     loading="lazy"
                   />
-                  <span className="text-[9px] text-white/30 truncate light:text-black/30">
+                  <span className="truncate text-[11px] text-brand-main-400">
                     {domain}
                   </span>
                 </div>
-                <span className="text-[9px] text-white/20 group-hover:text-white/40 light:text-black/20 light:group-hover:text-black/40">
+                <span className="text-[11px] text-brand-main-400 group-hover:text-brand-main-200">
                   Open
                 </span>
               </div>
-              <div className="text-[11px] text-white/80 font-medium leading-tight line-clamp-2 group-hover:text-white/95 transition-colors light:text-black/80 light:group-hover:text-black/95">
+              <div className="text-[11px] text-brand-main-100 font-medium leading-tight line-clamp-2 group-hover:text-brand-main-50 transition-colors">
                 {src.title}
               </div>
-              <div className="text-[10px] text-white/40 leading-tight mt-1 line-clamp-3 light:text-black/40">
+              <div className="mt-1 line-clamp-3 text-[11px] leading-tight text-brand-main-400">
                 {src.description}
               </div>
             </a>
@@ -807,13 +835,13 @@ function WebFetchArgs({ args }: { args: string }) {
   return (
     <div className="space-y-2">
       {url && (
-        <div className="flex items-start gap-2 rounded bg-info-surface border border-info-border px-3 py-2">
-          <Globe className="w-3.5 h-3.5 text-info/70 shrink-0 mt-0.5" />
-          <code className="text-[11px] font-mono text-info/90 whitespace-pre-wrap break-all">
+        <div className="flex items-start gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+          <Globe className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" />
+          <code className="whitespace-pre-wrap break-all font-mono text-[11px] text-brand-main-100">
             {url}
           </code>
           {maxLength && (
-            <span className="ml-auto text-[10px] text-white/30 shrink-0 light:text-black/30">
+            <span className="ml-auto shrink-0 text-[11px] text-brand-main-400">
               max {maxLength.toLocaleString()} chars
             </span>
           )}
@@ -839,24 +867,22 @@ function WebFetchResult({ result }: { result: string }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30">
+        <span className="text-[11px] font-medium text-brand-main-400">
           Content
         </span>
         <span
-          className={`px-1.5 py-0.5 rounded text-[9px] font-medium ${
-            isJina ? 'bg-info-surface-strong text-info' : 'bg-white/5 text-white/40 light:bg-black/5 light:text-black/40'
-          }`}
+          className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-300"
         >
           {methodBadge}
         </span>
         {charCount != null && (
-          <span className="text-[10px] text-white/25 light:text-black/25">
+          <span className="text-[11px] text-brand-main-400">
             {charCount.toLocaleString()} chars
           </span>
         )}
       </div>
-      <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-64 overflow-y-auto">
-        <pre className="text-[11px] font-mono text-white/70 whitespace-pre-wrap break-all light:text-black/70">
+      <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-64 overflow-y-auto">
+        <pre className="text-[11px] font-mono text-brand-main-200 whitespace-pre-wrap break-all">
           {content}
         </pre>
       </div>
@@ -877,17 +903,17 @@ function WorkflowArgs({ args }: { args: string }) {
   return (
     <div className="space-y-2">
       {name && (
-        <div className="flex items-start gap-2 rounded bg-violet-500/8 border border-violet-500/15 px-3 py-2">
-          <Workflow className="w-3.5 h-3.5 text-violet-400/70 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+          <Workflow className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" />
           <div>
-            <span className="text-[11px] text-violet-300/90 font-medium">
+            <span className="text-[11px] font-medium text-brand-main-100">
               {name}
             </span>
             {description && (
-              <p className="text-[10px] text-white/35 mt-0.5 light:text-black/35">{description}</p>
+              <p className="mt-0.5 text-[11px] text-brand-main-400">{description}</p>
             )}
           </div>
-          <span className="ml-auto text-[10px] text-white/30 shrink-0 light:text-black/30">
+          <span className="ml-auto shrink-0 text-[11px] text-brand-main-400">
             {nodeCount} node{nodeCount !== 1 ? 's' : ''}, {edgeCount} edge
             {edgeCount !== 1 ? 's' : ''}
           </span>
@@ -907,13 +933,13 @@ function SkillArgs({ args }: { args: string }) {
   return (
     <div className="space-y-2">
       {skillName && (
-        <div className="flex items-start gap-2 rounded bg-black/30 border border-brand-main-800/40 px-3 py-2">
-          <Sparkles className="w-3.5 h-3.5 text-brand-secondary-400/70 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2">
+          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-brand-main-400" />
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+            <div className="text-[11px] font-medium text-brand-main-400 mb-1">
               Skill
             </div>
-            <span className="text-[11px] font-mono text-brand-secondary-300/90 break-all">
+            <span className="break-all font-mono text-[11px] text-brand-main-100">
               {skillName}
             </span>
           </div>
@@ -939,19 +965,19 @@ function SkillResult({ result }: { result: string }) {
     <div className="space-y-2">
       {skillName && (
         <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30">
-            Skill Loaded
+          <span className="text-[11px] font-medium text-brand-main-400">
+            Skill loaded
           </span>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-secondary-500/15 text-brand-secondary-300">
+          <span className="rounded bg-[var(--es-hover)] px-1.5 py-0.5 text-[11px] font-medium text-brand-main-200">
             {skillName}
           </span>
-          <span className="text-[10px] text-white/25 light:text-black/25">
+          <span className="text-[11px] text-brand-main-400">
             {content.length.toLocaleString()} chars
           </span>
         </div>
       )}
-      <div className="rounded bg-black/30 border border-brand-main-800/40 px-3 py-2 max-h-48 overflow-y-auto">
-        <pre className="text-[11px] font-mono text-white/60 whitespace-pre-wrap break-all light:text-black/60">
+      <div className="rounded-md bg-[var(--es-control-bg)] shadow-[inset_0_0_0_0.5px_var(--es-edge)] px-3 py-2 max-h-48 overflow-y-auto">
+        <pre className="text-[11px] font-mono text-brand-main-300 whitespace-pre-wrap break-all">
           {preview}
           {truncated && '\n...'}
         </pre>
@@ -980,10 +1006,10 @@ function GenericJson({
   }
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wider text-white/30 mb-1 light:text-black/30">
+      <div className="text-[11px] font-medium text-brand-main-400 mb-1">
         {label}
       </div>
-      <pre className="text-white/50 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] max-h-48 overflow-y-auto light:text-black/50">
+      <pre className="text-brand-main-300 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] max-h-48 overflow-y-auto">
         {text}
       </pre>
     </div>
@@ -1025,6 +1051,7 @@ export function ToolCallCard({
   defaultOpen = false,
   trailing,
   tileClassName,
+  labelClassName,
 }: ToolCallCardProps) {
   const [open, setOpen] = useState(defaultOpen)
   const quiet = appearance === 'console'
@@ -1047,27 +1074,30 @@ export function ToolCallCard({
   const isAutomationTool =
     toolName === 'create_trigger' || toolName === 'schedule_cron'
 
-  const statusIndicator =
-    status === 'running' ? (
-      <span className="inline-block w-1.5 h-1.5 rounded-full bg-info-solid animate-pulse" />
-    ) : status === 'failed' || toolSuccess === false ? (
-      <span className="inline-block w-1.5 h-1.5 rounded-full bg-danger-solid" />
-    ) : (
-      <span className="inline-block w-1.5 h-1.5 rounded-full bg-success-solid/70" />
-    )
+  const statusIndicator = (
+    <ToolStateMark
+      status={
+        status === 'running'
+          ? 'running'
+          : status === 'failed' || toolSuccess === false
+            ? 'failed'
+            : 'done'
+      }
+    />
+  )
 
   const toolIcon = isSandbox ? (
-    <Terminal className="w-3 h-3 text-white/25 light:text-black/25" />
+    <Terminal className="size-3 shrink-0 text-brand-main-400" />
   ) : isSpawn ? (
-    <GitBranch className="w-3 h-3 text-white/25 light:text-black/25" />
+    <GitBranch className="size-3 shrink-0 text-brand-main-400" />
   ) : isMemory ? (
-    <Database className="w-3 h-3 text-white/25 light:text-black/25" />
+    <Database className="size-3 shrink-0 text-brand-main-400" />
   ) : isWeb ? (
-    <Globe className="w-3 h-3 text-info/50" />
+    <Globe className="size-3 shrink-0 text-brand-main-400" />
   ) : isWorkflow ? (
-    <Workflow className="w-3 h-3 text-violet-400/50" />
+    <Workflow className="size-3 shrink-0 text-brand-main-400" />
   ) : isSkill ? (
-    <Sparkles className="w-3 h-3 text-warning/50" />
+    <Sparkles className="size-3 shrink-0 text-brand-main-400" />
   ) : null
 
   // Parse skill name from args for dynamic label
@@ -1151,20 +1181,6 @@ export function ToolCallCard({
     }
   }, [toolResult])
 
-  const triggerClassName = isWeb
-    ? 'border-brand-secondary-500/20 bg-brand-secondary-500/8 hover:bg-brand-secondary-500/12'
-    : isWorkflow
-      ? 'border-brand-main-500/25 bg-brand-main-500/10 hover:bg-brand-main-500/14'
-      : isAutomationTool
-        ? 'border-brand-secondary-500/18 bg-brand-secondary-500/6 hover:bg-brand-secondary-500/10'
-        : 'border-brand-main-600 bg-brand-main-900/40 hover:bg-brand-main-800/60'
-
-  const headerTextClassName = isWeb
-    ? 'text-brand-secondary-200'
-    : isWorkflow
-      ? 'text-brand-main-100'
-      : 'text-white/40 light:text-black/40'
-
   const details = (
     <>
       {/* Arguments */}
@@ -1212,7 +1228,7 @@ export function ToolCallCard({
         ) : toolName === 'create_workflow' ? (
           <Suspense
             fallback={
-              <div className="text-[11px] text-white/30 light:text-black/30">
+              <div className="text-[11px] text-brand-main-450">
                 Loading workflow preview...
               </div>
             }
@@ -1255,7 +1271,7 @@ export function ToolCallCard({
             >
               <FamilyIcon className="size-[11px]" strokeWidth={2.2} aria-hidden />
             </span>
-            <b className="shrink-0 font-medium text-brand-main-50">
+            <b className={`shrink-0 font-medium ${labelClassName ?? 'text-brand-main-50'}`}>
               {isSkill && skillLabel
                 ? `Skill: ${skillLabel}`
                 : (TOOL_LABELS[toolName] ?? humanizeToolName(toolName))}
@@ -1270,7 +1286,7 @@ export function ToolCallCard({
                 {failed ? (
                   <CircleX className="size-3" aria-hidden />
                 ) : status === 'running' ? (
-                  <span className="size-1.5 animate-pulse rounded-full bg-brand-main-300" />
+                  <Spinner className="size-3" />
                 ) : (
                   <CircleCheck className="size-3 text-success" aria-hidden />
                 )}
@@ -1288,13 +1304,15 @@ export function ToolCallCard({
             <span className="ml-auto flex shrink-0 items-center gap-1 pl-1">
               {trailing}
               <CollapsibleTrigger asChild>
-                <button
+                <Button
                   type="button"
+                  variant="transparent"
+                  size="icon"
                   aria-label={open ? 'Collapse tool call' : 'Expand tool call'}
-                  className="grid size-6 place-items-center rounded-md text-brand-main-400 outline-none hover:bg-[var(--es-hover)] hover:text-brand-main-50"
+                  className="size-6 text-brand-main-400 hover:text-brand-main-50"
                 >
                   {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                </button>
+                </Button>
               </CollapsibleTrigger>
             </span>
           </div>
@@ -1325,59 +1343,63 @@ export function ToolCallCard({
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className={`flex w-full items-center gap-2 rounded border px-3 py-1.5 transition-colors text-left ${triggerClassName}`}
+          aria-expanded={open}
+          className="es-raised flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left transition-colors hover:bg-[var(--es-hover)]"
         >
           {statusIndicator}
           {toolIcon}
-          <span className={`text-xs font-mono ${headerTextClassName}`}>
+          <span className="min-w-0 truncate font-mono text-xs text-brand-main-200">
             {isSkill && skillLabel
               ? `Skill: ${skillLabel}`
               : (TOOL_LABELS[toolName] ?? humanizeToolName(toolName))}
           </span>
-          {toolDurationMs != null && toolDurationMs > 0 && (
-            <span className="text-[10px] text-white/20 ml-auto light:text-black/20">
-              {toolDurationMs}ms
-            </span>
-          )}
-          {open ? (
-            <ChevronDown className="w-3 h-3 text-white/25 light:text-black/25" />
-          ) : (
-            <ChevronRight className="w-3 h-3 text-white/25 light:text-black/25" />
-          )}
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {toolDurationMs != null && toolDurationMs > 0 && (
+              <span className="text-[11px] tabular-nums text-brand-main-400">
+                {toolDurationMs}ms
+              </span>
+            )}
+            <ChevronDown
+              className={cn(
+                'size-3 text-brand-main-400 transition-transform',
+                open && 'rotate-180',
+              )}
+            />
+          </span>
         </button>
       </CollapsibleTrigger>
       {!open && isSandbox && toolResult && (
         <SandboxPreview result={toolResult} />
       )}
       {workflowMeta && (
-        <div className="flex items-center gap-2 border-t border-brand-main-500/15 bg-brand-main-500/8 px-3 py-1.5 text-[10px]">
-          <Workflow className="w-3 h-3 text-brand-main-300/80 shrink-0" />
-          <span className="text-white/40 light:text-black/40">{workflowMeta.name}</span>
+        <div className="flex items-center gap-2 px-3 py-1.5 text-[11px]">
+          <Workflow className="size-3 shrink-0 text-brand-main-400" />
+          <span className="min-w-0 truncate text-brand-main-300">{workflowMeta.name}</span>
           <Link
             to="/deployments/studio/$workflowId"
             params={{ workflowId: workflowMeta.id }}
-            className="ml-auto flex items-center gap-1 text-brand-main-300/80 transition-colors hover:text-brand-main-200"
+            className={cn(PHRASE, 'ml-auto inline-flex shrink-0 items-center gap-1')}
           >
-            Open in Studio <ExternalLink className="w-2.5 h-2.5" />
+            Open in Studio <ExternalLink className="size-2.5" />
           </Link>
         </div>
       )}
       {automationMeta && agentId && (
-        <div className="flex items-center gap-2 border-t border-brand-secondary-500/12 bg-brand-secondary-500/6 px-3 py-1.5 text-[10px]">
-          <Clock className="w-3 h-3 text-brand-secondary-300/80 shrink-0" />
-          <div className="min-w-0 text-white/45 light:text-black/45">
-            <span className="text-white/65 light:text-black/65">{automationMeta.label}:</span>{' '}
+        <div className="flex items-center gap-2 px-3 py-1.5 text-[11px]">
+          <Clock className="size-3 shrink-0 text-brand-main-400" />
+          <div className="min-w-0 text-brand-main-400">
+            <span className="text-brand-main-200">{automationMeta.label}:</span>{' '}
             <span className="truncate">{automationMeta.name}</span>
             {automationMeta.detail ? (
-              <span className="text-white/30 light:text-black/30"> - {automationMeta.detail}</span>
+              <span className="text-brand-main-450"> - {automationMeta.detail}</span>
             ) : null}
           </div>
           <Link
             to="/deployments/agents/$agentId/automations"
             params={{ agentId }}
-            className="ml-auto flex items-center gap-1 text-brand-secondary-300/80 transition-colors hover:text-brand-secondary-200"
+            className={cn(PHRASE, 'ml-auto inline-flex shrink-0 items-center gap-1')}
           >
-            View Automations <ExternalLink className="w-2.5 h-2.5" />
+            View automations <ExternalLink className="size-2.5" />
           </Link>
         </div>
       )}
@@ -1392,7 +1414,7 @@ export function ToolCallCard({
         />
       )}
       <CollapsibleContent>
-        <div className="mt-1 rounded bg-brand-main-900/40 border border-brand-main-800/20 p-3 space-y-3 text-xs">
+        <div className="es-raised mt-1 space-y-3 rounded-md p-3 text-xs">
           {details}
         </div>
       </CollapsibleContent>

@@ -231,15 +231,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		if err != nil {
 			return row, fmt.Errorf("creating: parse config: %w", err)
 		}
-		// Ensure tenant + session ID flow through to the backend even
-		// if the persisted config didn't carry them (defensive — the
-		// FE handler should've set them).
-		if cfg.TenantID == "" {
-			cfg.TenantID = row.TenantID
-		}
-		if cfg.SessionID == "" {
-			cfg.SessionID = row.SessionID
-		}
+		// The row that owns the allocation determines admission and pricing.
+		// Saved configuration can still name an older tenant or session.
+		cfg.TenantID, cfg.SessionID = row.TenantID, row.SessionID
 		if row.Backend == "firecracker-agent" && cfg.MachineClass == sandbox.LinuxCPUClass {
 			if row.CreateRunner == "" || row.Incarnation == "" {
 				return row, fmt.Errorf("%w: missing durable runner assignment", sandbox.ErrCreateOutcomeUnknown)
@@ -248,7 +242,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 		inst, err := ex.ExecuteCreate(ctx, row.ID, cfg)
 		if err != nil {
-			if cfg.CreateRunner != "" {
+			if cfg.CreateRunner != "" && !errors.Is(err, sandbox.ErrGitImportFailed) {
 				return row, fmt.Errorf("%w: %w", sandbox.ErrCreateOutcomeUnknown, err)
 			}
 			return row, fmt.Errorf("creating: ExecuteCreate: %w", err)
@@ -267,6 +261,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
+				next.BillingTerms = inst.OpeningRates()
 			}
 			// fcagent's Create populates AgentTarget with the picked
 			// host:port; other backends leave it empty (no per-instance
@@ -337,6 +332,11 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			// Durable copy in object storage; nothing on local disk.
 			next.WorkspaceSnapshotRef = sqlNullStringEmpty()
 			next.WorkspaceArchiveRef = nullable(workspaceRef)
+			if _, ok := snapshot.WorkspaceReceipt(workspaceRef, snapshot.WorkspaceOwner{
+				TenantID: row.TenantID, SandboxID: row.ID, Incarnation: row.Incarnation, RunID: row.WorkspaceRunID,
+			}); ok {
+				next.WorkspaceVerifiedAt = sql.NullTime{Time: time.Now().UTC(), Valid: true}
+			}
 		case workspaceRef != "":
 			// Legacy local tarball (object storage not configured).
 			next.WorkspaceSnapshotRef = nullable(workspaceRef)
@@ -416,6 +416,17 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 		}
 
 	case StateReviving:
+		// A recovered stop can have a pinned end awaiting settlement.
+		// Finish that stop before creating a replacement on any runner.
+		if row.BillingStartedAt.Valid {
+			next := row
+			next.LifecycleState, next.Status = StateStopping, StateStopping
+			if row.DesiredState == DesireTerminated {
+				next.LifecycleState, next.Status = StateTerminating, StateTerminating
+			}
+			next.ReconcileAfter = time.Now()
+			return next, nil
+		}
 		var inst *sandbox.Instance
 		cfg, err := unmarshalConfig(row.Config)
 		if err != nil {
@@ -491,6 +502,7 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 			next.ContainerID = nullable(inst.ContainerID)
 			if !inst.BillingStartedAt.IsZero() {
 				next.BillingStartedAt = sql.NullTime{Time: inst.BillingStartedAt, Valid: true}
+				next.BillingTerms = inst.OpeningRates()
 			}
 			if inst.RunnerNode != "" && inst.RunnerNode != "unknown" {
 				next.CreateRunner = inst.RunnerNode
@@ -513,10 +525,9 @@ func Step(ctx context.Context, ex Executor, row Row) (Row, error) {
 
 	case StateTerminating:
 		if err := ex.ExecuteTerminate(ctx, row.ID); err != nil {
-			// fcagent returns NotFound when the VM was already gone —
-			// treat that as success so re-runs of Terminate don't loop.
-			// All other errors retry via the convergence-state path.
-			if !isNotFoundErr(err) {
+			// The executor must durably settle an open allocation. A route
+			// error saying "not found" is never a receipt for that settlement.
+			if row.BillingStartedAt.Valid || !isNotFoundErr(err) {
 				return row, fmt.Errorf("terminating: ExecuteTerminate: %w", err)
 			}
 		}

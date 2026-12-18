@@ -18,6 +18,7 @@ RUN ./build/run-with-retry.sh go mod download
 COPY cmd/sandbox-agent/ ./cmd/sandbox-agent/
 COPY internal/sandbox/firecracker/shellframe/ ./internal/sandbox/firecracker/shellframe/
 COPY internal/sandbox/toolbox/ ./internal/sandbox/toolbox/
+COPY internal/sandbox/servicelink/ ./internal/sandbox/servicelink/
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -55,6 +56,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     openssh-server \
     tmux \
+    zsh \
+    zsh-autosuggestions \
+    zsh-syntax-highlighting \
     docker.io \
     python3 \
     python3-pip \
@@ -168,6 +172,61 @@ RUN install -d -o sandbox -g sandbox -m 0755 /home/sandbox/.npm-global \
   && printf '\n# Everstack: user-writable npm global prefix (no sudo for `npm i -g`)\nexport NPM_CONFIG_PREFIX="$HOME/.npm-global"\nexport PATH="$HOME/.npm-global/bin:$PATH"\n' \
        >> /home/sandbox/.bashrc
 
+# Coding agents: Claude Code, Codex, OpenCode, Pi, Cursor CLI, Kilo Code,
+# Droid, Gemini CLI and Amp, ready on PATH like Railway and Daytona ship
+# them. A sandbox created with `coding_agent` starts one of them in its
+# first console shell (internal/sandbox/coding_agents.go and the hook in
+# internal/sandbox/docker/common/shell/coding-agent.sh).
+#
+# Installed as the sandbox user into its home (~/.local/bin, ~/.npm-global,
+# ~/.opencode/bin, ~/.amp/bin) with each vendor's own installer, so every
+# CLI can update itself without sudo. npm packages and Claude Code are
+# pinned; the other native installers take no version and fetch their
+# latest release, so /etc/everstack-coding-agents records what landed.
+# Measured 2026-12-06 on linux/amd64: about 2.9 GiB in total, which is why
+# rootfsConverter.sizeMB must grow with the digest pin that ships this.
+#
+# The --version calls create per-user state (Claude Code writes a machineID
+# and userID to ~/.claude.json). That state is deleted at the end so no two
+# sandboxes share an identity and each agent starts fresh.
+ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CODEX_VERSION=0.174.0
+ARG PI_VERSION=1.8.0
+ARG KILO_VERSION=7.8.40
+ARG GEMINI_CLI_VERSION=0.72.0
+USER sandbox
+RUN set -eux; \
+    export HOME=/home/sandbox NPM_CONFIG_PREFIX=/home/sandbox/.npm-global; \
+    export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.opencode/bin:$HOME/.amp/bin:$PATH"; \
+    cd "$HOME"; \
+    curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}"; \
+    npm install -g --no-fund --no-audit \
+      "@openai/codex@${CODEX_VERSION}" \
+      "@kilocode/cli@${KILO_VERSION}" \
+      "@google/gemini-cli@${GEMINI_CLI_VERSION}"; \
+    npm install -g --no-fund --no-audit --ignore-scripts \
+      "@earendil-works/pi-coding-agent@${PI_VERSION}"; \
+    curl -fsSL https://opencode.ai/install | bash; \
+    curl -fsS https://cursor.com/install | bash; \
+    curl -fsSL https://app.factory.ai/cli | sh; \
+    curl -fsSL https://ampcode.com/install.sh | bash; \
+    for bin in claude codex opencode pi cursor-agent kilo droid gemini amp; do \
+      printf '%s\t%s\n' "$bin" "$("$bin" --version 2>/dev/null | tail -n 1)"; \
+    done > /tmp/coding-agents; \
+    cut -f2 /tmp/coding-agents | grep -qx '' && { cat /tmp/coding-agents; echo "a coding agent did not report a version" >&2; exit 1; }; \
+    rm -rf "$HOME/.claude" "$HOME/.claude.json" "$HOME/.codex" "$HOME/.gemini" \
+      "$HOME/.cursor" "$HOME/.config/kilo" "$HOME/.config/opencode" \
+      "$HOME/.local/share/kilo" "$HOME/.local/share/opencode" \
+      "$HOME/.local/state" "$HOME/.cache" "$HOME/.npm"
+USER root
+RUN install -m 0644 /tmp/coding-agents /etc/everstack-coding-agents \
+  && rm -f /tmp/coding-agents \
+  && printf 'export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.amp/bin:$PATH"\n' \
+       > /etc/profile.d/91-coding-agents.sh \
+  && chmod 0644 /etc/profile.d/91-coding-agents.sh \
+  && printf '\n# Everstack: coding agent CLIs installed in the home directory\nexport PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.amp/bin:$PATH"\n' \
+       >> /home/sandbox/.bashrc
+
 # Stable guest-side hostname. kubelet overwrites /etc/hostname at
 # container-start time with the pod's name (e.g.
 # "firecracker-agent-xxxxx"), which would otherwise leak through to
@@ -177,14 +236,34 @@ RUN install -d -o sandbox -g sandbox -m 0755 /home/sandbox/.npm-global \
 # workflows aligned.
 RUN echo "sandbox" > /etc/hostname
 
-# Quiet, brand-aligned shell prompt. Default bash on Ubuntu embeds
-# the hostname via \h in /etc/bash.bashrc AND /etc/skel/.bashrc,
-# both of which unconditionally re-set PS1 — so a /etc/profile.d
-# script that sets PS1 first gets clobbered. Patch the source
-# files directly: replace `\u@\h:\w` with `\u:\w` everywhere. Users
-# can still override in their own ~/.bashrc if they want.
-RUN sed -i 's/\\u@\\h:\\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc \
-  && sed -i 's/\\u@\\h: \\w/\\u:\\w/g' /etc/bash.bashrc /etc/skel/.bashrc /home/sandbox/.bashrc
+# Mouse on, so the wheel scrolls tmux history. smcup@/rmcup@ keep tmux on
+# the terminal's normal screen, which leaves the terminal's own scrollback
+# holding about one line, so with the mouse off (v0.1.45-7532e56) the wheel
+# could not reach history at all: coding agents and long output were stuck
+# on the visible screen in the console and over SSH.
+#
+# Dragging still selects. The web console hands primary-button drags to the
+# browser (shell-terminal.tsx), so tmux never sees them. An SSH client that
+# forwards the drag gets tmux's own selection, copied to the client's
+# clipboard over OSC 52 (set-clipboard) on release, when tmux leaves copy mode
+# again so typing reaches the shell. The terminal's own bypass (Shift-drag in
+# most, Option-drag in iTerm2) still selects natively.
+#
+# Right-click goes to programs that use the mouse and otherwise does nothing:
+# tmux's default opens its pane menu, whose one-key items (split, kill,
+# respawn) the next keystroke would hit.
+#
+# smcup@/rmcup@ stays because the shell-log parser (shell_lines.go) is tuned
+# on tmux output drawn on the normal screen.
+COPY <<'TMUX' /etc/tmux.conf
+set -g mouse on
+set -g set-clipboard on
+set -ga terminal-overrides ',*:smcup@:rmcup@'
+set -g history-limit 5000
+set -g default-terminal "tmux-256color"
+bind -n MouseDown3Pane if -Ft= "#{mouse_any_flag}" "select-pane -t= ; send -M"
+unbind -n M-MouseDown3Pane
+TMUX
 
 # Shell command audit (Phase A of the shell-logs pipeline).
 #
@@ -250,6 +329,18 @@ if [ -n "$BASH_VERSION" ] && [ -z "$__EVERSTACK_AUDIT_INSTALLED" ]; then
 fi
 BASHRC
 
+# Interactive shell: zsh as the sandbox user's login shell, plus the shared
+# prompt, history, completion and plugin setup. The same script builds the
+# Docker sandbox images (internal/sandbox/docker/Dockerfile.base and
+# infra/images/Dockerfile.base), so every sandbox shell looks the same. The
+# prompt (bash and zsh) lives in /etc/everstack/shell.{bash,zsh}; the zsh
+# side also carries a twin of the audit hook above, and login zsh sources
+# /etc/profile.d like login bash, so the npm-global PATH applies to both.
+# sandbox-agent opens console shells with the user's passwd shell, falling
+# back to zsh, bash, then sh.
+COPY internal/sandbox/docker/common/shell/ /tmp/everstack-shell/
+RUN sh /tmp/everstack-shell/install.sh sandbox && rm -rf /tmp/everstack-shell
+
 COPY <<'EOF' /etc/ssh/sshd_config.d/everstack-sandbox.conf
 PermitRootLogin no
 PasswordAuthentication no
@@ -270,13 +361,14 @@ EOF
 # disable) because the generator would re-create it; masking silences the stall.
 RUN systemctl mask serial-getty@ttyS0.service
 
-# Docker is installed but not auto-started. dockerd and containerd can block
-# systemd startup or exhaust guest memory in the default 1024MB sandbox.
-# Masking the units keeps guest startup independent of those services. A user
-# who needs Docker can `sudo systemctl unmask --now docker.service` inside the
-# sandbox and should size the sandbox above 1GB first.
-RUN systemctl disable docker.service docker.socket containerd.service 2>/dev/null || true \
-    && systemctl mask docker.service docker.socket
+# Install the managed template runtimes and keep idle guest RAM bounded.
+COPY services/sandbox-rootfs/prepare-templates.sh /tmp/prepare-templates.sh
+RUN sh /tmp/prepare-templates.sh && rm /tmp/prepare-templates.sh
+
+# No desktop runs until an authenticated client starts an opted-in session.
+COPY services/sandbox-rootfs/prepare-desktop.sh /tmp/prepare-desktop.sh
+RUN sh /tmp/prepare-desktop.sh && rm /tmp/prepare-desktop.sh
+COPY --chmod=0755 services/sandbox-rootfs/desktop.py /usr/local/bin/everstack-desktop
 
 # Disable services we don't need inside a microVM. snapd, multipathd,
 # and the random-seed/entropy waits all add boot latency or memory in a

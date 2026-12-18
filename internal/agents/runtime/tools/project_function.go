@@ -70,6 +70,9 @@ func (h *ProjectFunctionHandler) Execute(ctx context.Context, args map[string]in
 	if h.Runner == nil || h.Revision == nil || h.SandboxCtx == nil || h.SandboxCtx.Manager == nil {
 		return "", fmt.Errorf("project function %q is not attached to a sandbox", h.Function.Name)
 	}
+	if err := h.SandboxCtx.checkTarget(ctx); err != nil {
+		return "", err
+	}
 	timeoutMS := h.SandboxCtx.Config.TimeoutSeconds * 1000
 	if timeoutMS <= 0 {
 		timeoutMS = 300_000

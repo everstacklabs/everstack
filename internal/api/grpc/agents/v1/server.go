@@ -21,6 +21,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/buckets"
+	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
+	"github.com/everstacklabs/everstack/internal/hosting/pricing"
+	"github.com/everstacklabs/everstack/internal/hosting/scopes"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/interop"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,6 +33,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	"github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
@@ -76,6 +82,7 @@ var _ interface {
 
 // Server implements the AgentsService Connect/gRPC service.
 type Server struct {
+	sandboxLogHistory        *sandboxLogHistory
 	ctx                      context.Context          // Context containing CQRS system
 	engine                   *agentrt.Engine          // Agent runtime engine
 	sessionMgr               *agentrt.SessionManager  // Process-level session registry
@@ -91,6 +98,13 @@ type Server struct {
 	externalRuns             *interop.RunService
 	interopStore             *interop.Store // Interop control plane (saved A2A remotes, etc.; may be nil)
 
+	HostingCapabilities    capabilities.Registry
+	HostingBuckets         *buckets.Dashboard
+	HostingPrices          *pricing.Cache
+	hostingUsage           hostingUsageReader
+	hostingScopes          *scopes.Service
+	hostingScopeReads      *scopeReadState
+	sandboxApps            *apps.Service
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS
 	portExposureListenPort string               // Port the sandbox proxy listens on (e.g., "8443"); empty = default 80/443
@@ -107,8 +121,9 @@ type Server struct {
 
 	// volumeStore/volumeBucket back persistent sandbox volumes with object
 	// storage (reuses the sandbox R2 store). nil/empty = metadata-only volumes.
-	volumeStore  storage.ObjectStore
-	volumeBucket string
+	volumeStore      storage.ObjectStore
+	volumeBucket     string
+	volumeUsageMeter *VolumeUsageMeter
 
 	// volumeProvisioner mints per-tenant R2 buckets + bucket-scoped credentials
 	// for everstack-volume mounts (may be nil when R2/CF is unconfigured).
@@ -117,6 +132,8 @@ type Server struct {
 	// GitHub App integration (may be nil if not configured)
 	githubApp   *ghpkg.App
 	githubStore *ghpkg.Store
+
+	ProductionRecheckInterval time.Duration
 
 	// SSH integration (may be nil if not configured)
 	entryAuthorizationDB  *sqlx.DB // authoritative platform DB for human SSH admission
@@ -521,7 +538,7 @@ func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, h
 	// authentication, and every API-key call addressing one sandbox failed.
 	all := append(append([]connect.HandlerOption{}, opts...),
 		connect.WithInterceptors(s.sandboxOwnershipInterceptor()))
-	return agentsconnect.NewAgentsServiceHandler(
+	path, handler := agentsconnect.NewAgentsServiceHandler(
 		s,
 		connect.WithHandlerOptions(all...),
 		connect.WithConditionalHandlerOptions(func(spec connect.Spec) []connect.HandlerOption {
@@ -531,6 +548,17 @@ func (s *Server) RegisterConnectServer(opts ...connect.HandlerOption) (string, h
 			return nil
 		}),
 	)
+	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == agentsconnect.AgentsServiceGetSandboxPreviewUrlProcedure && r.Header.Get("X-Evs-Embed-Preview") == "1" {
+			origin := r.Header.Get("Origin")
+			if !validPreviewConsoleOrigin(origin, r.Host) {
+				http.Error(w, "Embedded previews require a same-origin console request", http.StatusForbidden)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), previewFrameOriginKey{}, origin))
+		}
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // SetSandboxOwnershipEnforce toggles hard enforcement of the sandbox-ownership
@@ -642,6 +670,9 @@ func (s *Server) RegisterGateway(_ context.Context, mux *gwruntime.ServeMux, _ s
 		return err
 	}
 	if err := mux.HandlePath("GET", "/v1/sandbox/egress/policy", s.handleGetEgressPolicy); err != nil {
+		return err
+	}
+	if err := mux.HandlePath("GET", "/v1/sandbox/traffic", s.handleListSandboxTraffic); err != nil {
 		return err
 	}
 
@@ -1215,12 +1246,12 @@ func (g *GrpcServer) ListTriggers(ctx context.Context, req *agentspb.ListTrigger
 // recordUsageMetrics records request metrics to the license monitor if available.
 // Mirrors the gateway server's recordUsageMetrics for consistent token tracking.
 // Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action.
-func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
+func (s *Server) recordUsageMetrics(metrics enterprise.RequestMetrics) error {
 	if s.ctx == nil {
 		return nil
 	}
 
-	totalTokens := inputTokens + outputTokens
+	totalTokens := metrics.InputTokens + metrics.OutputTokens
 
 	// Record tokens to trial manager if in trial mode
 	le := enterprise.LicenseEnforcerFromContext(s.ctx)
@@ -1232,13 +1263,6 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 
 	// Record to license monitor (no-op in CE builds)
 	monitor := enterprise.LicenseMonitorFromContext(s.ctx)
-	metrics := enterprise.RequestMetrics{
-		InputTokens:   inputTokens,
-		OutputTokens:  outputTokens,
-		EstimatedCost: estimatedCost,
-		CacheSavings:  cacheSavings,
-		CacheHit:      cacheHit,
-	}
 	if err := monitor.RecordRequestWithMetrics(metrics); err != nil {
 		if licensemonitor.IsSpendLimitExceeded(err) {
 			logger.Warn("agents: spend limit exceeded")
@@ -1248,23 +1272,20 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 	return nil
 }
 
-// getProviderForModel returns the provider name for a given model using the
-// request's tenant-scoped router.
-func (s *Server) getProviderForModel(ctx context.Context, model string) string {
-	if s.engine == nil {
-		return "unknown"
+// reportRunUsage is invoked by the runner once, independently of
+// response delivery. Do not price the turn again against its configured model.
+func (s *Server) reportRunUsage(calls []inferenceusage.Call) {
+	if err := s.recordModelCalls(calls); err != nil {
+		logger.Warnf("agents: spend limit exceeded after turn completion: %v", err)
 	}
-	_, router, err := s.engine.ProvidersForContext(ctx)
-	if err != nil {
-		return "unknown"
-	}
+}
 
-	_, route, err := router.ResolveWithContext(ctx, model)
-	if err != nil {
-		return "unknown"
+func (s *Server) recordModelCalls(calls []inferenceusage.Call) error {
+	t := inferenceusage.Sum(calls)
+	if t.Input+t.Output == 0 {
+		return nil
 	}
-
-	return route.ProviderName
+	return s.recordUsageMetrics(enterprise.ModelRequestMetrics(t, inferenceusage.EstimateCacheSavings(calls)))
 }
 
 // agentEventSender abstracts the Send method for both Connect and classic gRPC streams.
@@ -1358,7 +1379,7 @@ func (g *GrpcServer) ListGitHubBranches(ctx context.Context, req *agentspb.ListG
 // Sandbox Lifecycle GrpcServer wrappers
 
 func (g *GrpcServer) StopSandbox(ctx context.Context, req *agentspb.StopSandboxRequest) (*agentspb.StopSandboxResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.StopSandboxRequest]{Msg: req}
@@ -1527,6 +1548,18 @@ func (g *GrpcServer) GetSandboxPreviewUrl(ctx context.Context, req *agentspb.Get
 	return resp.Msg, nil
 }
 
+func (g *GrpcServer) UpdateSandboxAccess(ctx context.Context, req *agentspb.UpdateSandboxAccessRequest) (*agentspb.UpdateSandboxAccessResponse, error) {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	cReq := &connect.Request[agentspb.UpdateSandboxAccessRequest]{Msg: req}
+	resp, err := g.base.UpdateSandboxAccess(ctx, cReq)
+	if err != nil {
+		return nil, connectToGRPCStatus(err)
+	}
+	return resp.Msg, nil
+}
+
 func (g *GrpcServer) ResizeSandbox(ctx context.Context, req *agentspb.ResizeSandboxRequest) (*agentspb.ResizeSandboxResponse, error) {
 	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
@@ -1648,7 +1681,7 @@ func (g *GrpcServer) SandboxMetricsBatch(ctx context.Context, req *agentspb.Sand
 }
 
 func (g *GrpcServer) ComputerUse(ctx context.Context, req *agentspb.ComputerUseRequest) (*agentspb.ComputerUseResponse, error) {
-	if err := g.base.checkSandboxOwnership(ctx, req); err != nil {
+	if err := g.base.checkTransportOwnership(ctx, req); err != nil {
 		return nil, connectToGRPCStatus(err)
 	}
 	cReq := &connect.Request[agentspb.ComputerUseRequest]{Msg: req}

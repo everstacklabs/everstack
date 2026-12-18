@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -117,7 +118,7 @@ func (h loginCLIHandler) Whoami(
 ) (*connect.Response[cliv1.WhoamiResponse], error) {
 	h.t.Helper()
 	if got := req.Header().Get("x-evs-api-key"); got != h.apiKey {
-		h.t.Errorf("x-evs-api-key header = %q, want environment API key", got)
+		h.t.Error("x-evs-api-key header did not match the provided API key")
 	}
 	return connect.NewResponse(&cliv1.WhoamiResponse{
 		UserId:  "user-1",
@@ -151,7 +152,42 @@ func TestLoginUsesEnvironmentAPIKey(t *testing.T) {
 		t.Fatalf("load credentials: %v", err)
 	}
 	if token.APIKey != apiKey {
-		t.Fatalf("saved API key = %q, want environment API key", token.APIKey)
+		t.Fatal("saved API key did not match the environment API key")
+	}
+}
+
+func TestLoginWithExplicitAPIURLUsesTheTarget(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_URL", "https://env.example.invalid")
+	t.Setenv("EVS_API_KEY", "")
+	const apiKey = "test-api-key"
+
+	path, handler := cliconnect.NewCLIServiceHandler(loginCLIHandler{t: t, apiKey: apiKey})
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	t.Setenv("EVS_CLOUD_URL", "https://cloud.example.invalid")
+
+	cmd := New()
+	cmd.SetArgs([]string{"login", "--api-url", server.URL + "/", "--api-key", apiKey})
+	cmd.SetOut(io.Discard)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("targeted API key login: %v", err)
+	}
+	cfg, err := clicfg.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ActiveCtx().APIURL != server.URL {
+		t.Fatal("saved endpoint did not match the explicit API URL")
+	}
+	token, err := credentials.Load(cfg.ActiveContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token.APIKey != apiKey || token.AccessToken != "" {
+		t.Fatal("saved credential was not the provided API key")
 	}
 }
 

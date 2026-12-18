@@ -22,6 +22,9 @@ const (
 	SitesService_PublishSite_FullMethodName            = "/everstack.hosting.v1.SitesService/PublishSite"
 	SitesService_FinalizeSite_FullMethodName           = "/everstack.hosting.v1.SitesService/FinalizeSite"
 	SitesService_GetSite_FullMethodName                = "/everstack.hosting.v1.SitesService/GetSite"
+	SitesService_ListSiteVersions_FullMethodName       = "/everstack.hosting.v1.SitesService/ListSiteVersions"
+	SitesService_RollbackSite_FullMethodName           = "/everstack.hosting.v1.SitesService/RollbackSite"
+	SitesService_DeleteSiteVersion_FullMethodName      = "/everstack.hosting.v1.SitesService/DeleteSiteVersion"
 	SitesService_ListSites_FullMethodName              = "/everstack.hosting.v1.SitesService/ListSites"
 	SitesService_UpdateSite_FullMethodName             = "/everstack.hosting.v1.SitesService/UpdateSite"
 	SitesService_DeleteSite_FullMethodName             = "/everstack.hosting.v1.SitesService/DeleteSite"
@@ -51,6 +54,9 @@ type SitesServiceClient interface {
 	PublishSite(ctx context.Context, in *PublishSiteRequest, opts ...grpc.CallOption) (*PublishSiteResponse, error)
 	FinalizeSite(ctx context.Context, in *FinalizeSiteRequest, opts ...grpc.CallOption) (*FinalizeSiteResponse, error)
 	GetSite(ctx context.Context, in *GetSiteRequest, opts ...grpc.CallOption) (*GetSiteResponse, error)
+	ListSiteVersions(ctx context.Context, in *ListSiteVersionsRequest, opts ...grpc.CallOption) (*ListSiteVersionsResponse, error)
+	RollbackSite(ctx context.Context, in *RollbackSiteRequest, opts ...grpc.CallOption) (*RollbackSiteResponse, error)
+	DeleteSiteVersion(ctx context.Context, in *DeleteSiteVersionRequest, opts ...grpc.CallOption) (*DeleteSiteVersionResponse, error)
 	ListSites(ctx context.Context, in *ListSitesRequest, opts ...grpc.CallOption) (*ListSitesResponse, error)
 	UpdateSite(ctx context.Context, in *UpdateSiteRequest, opts ...grpc.CallOption) (*UpdateSiteResponse, error)
 	DeleteSite(ctx context.Context, in *DeleteSiteRequest, opts ...grpc.CallOption) (*DeleteSiteResponse, error)
@@ -110,6 +116,36 @@ func (c *sitesServiceClient) GetSite(ctx context.Context, in *GetSiteRequest, op
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetSiteResponse)
 	err := c.cc.Invoke(ctx, SitesService_GetSite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sitesServiceClient) ListSiteVersions(ctx context.Context, in *ListSiteVersionsRequest, opts ...grpc.CallOption) (*ListSiteVersionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSiteVersionsResponse)
+	err := c.cc.Invoke(ctx, SitesService_ListSiteVersions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sitesServiceClient) RollbackSite(ctx context.Context, in *RollbackSiteRequest, opts ...grpc.CallOption) (*RollbackSiteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RollbackSiteResponse)
+	err := c.cc.Invoke(ctx, SitesService_RollbackSite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sitesServiceClient) DeleteSiteVersion(ctx context.Context, in *DeleteSiteVersionRequest, opts ...grpc.CallOption) (*DeleteSiteVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteSiteVersionResponse)
+	err := c.cc.Invoke(ctx, SitesService_DeleteSiteVersion_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -275,6 +311,9 @@ type SitesServiceServer interface {
 	PublishSite(context.Context, *PublishSiteRequest) (*PublishSiteResponse, error)
 	FinalizeSite(context.Context, *FinalizeSiteRequest) (*FinalizeSiteResponse, error)
 	GetSite(context.Context, *GetSiteRequest) (*GetSiteResponse, error)
+	ListSiteVersions(context.Context, *ListSiteVersionsRequest) (*ListSiteVersionsResponse, error)
+	RollbackSite(context.Context, *RollbackSiteRequest) (*RollbackSiteResponse, error)
+	DeleteSiteVersion(context.Context, *DeleteSiteVersionRequest) (*DeleteSiteVersionResponse, error)
 	ListSites(context.Context, *ListSitesRequest) (*ListSitesResponse, error)
 	UpdateSite(context.Context, *UpdateSiteRequest) (*UpdateSiteResponse, error)
 	DeleteSite(context.Context, *DeleteSiteRequest) (*DeleteSiteResponse, error)
@@ -318,6 +357,15 @@ func (UnimplementedSitesServiceServer) FinalizeSite(context.Context, *FinalizeSi
 }
 func (UnimplementedSitesServiceServer) GetSite(context.Context, *GetSiteRequest) (*GetSiteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSite not implemented")
+}
+func (UnimplementedSitesServiceServer) ListSiteVersions(context.Context, *ListSiteVersionsRequest) (*ListSiteVersionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSiteVersions not implemented")
+}
+func (UnimplementedSitesServiceServer) RollbackSite(context.Context, *RollbackSiteRequest) (*RollbackSiteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RollbackSite not implemented")
+}
+func (UnimplementedSitesServiceServer) DeleteSiteVersion(context.Context, *DeleteSiteVersionRequest) (*DeleteSiteVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteSiteVersion not implemented")
 }
 func (UnimplementedSitesServiceServer) ListSites(context.Context, *ListSitesRequest) (*ListSitesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSites not implemented")
@@ -432,6 +480,60 @@ func _SitesService_GetSite_Handler(srv interface{}, ctx context.Context, dec fun
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SitesServiceServer).GetSite(ctx, req.(*GetSiteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SitesService_ListSiteVersions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSiteVersionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SitesServiceServer).ListSiteVersions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SitesService_ListSiteVersions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SitesServiceServer).ListSiteVersions(ctx, req.(*ListSiteVersionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SitesService_RollbackSite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RollbackSiteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SitesServiceServer).RollbackSite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SitesService_RollbackSite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SitesServiceServer).RollbackSite(ctx, req.(*RollbackSiteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SitesService_DeleteSiteVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteSiteVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SitesServiceServer).DeleteSiteVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SitesService_DeleteSiteVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SitesServiceServer).DeleteSiteVersion(ctx, req.(*DeleteSiteVersionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -706,6 +808,18 @@ var SitesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSite",
 			Handler:    _SitesService_GetSite_Handler,
+		},
+		{
+			MethodName: "ListSiteVersions",
+			Handler:    _SitesService_ListSiteVersions_Handler,
+		},
+		{
+			MethodName: "RollbackSite",
+			Handler:    _SitesService_RollbackSite_Handler,
+		},
+		{
+			MethodName: "DeleteSiteVersion",
+			Handler:    _SitesService_DeleteSiteVersion_Handler,
 		},
 		{
 			MethodName: "ListSites",

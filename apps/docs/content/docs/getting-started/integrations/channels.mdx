@@ -145,8 +145,14 @@ Creating a channel past the Starter count returns `resource_exhausted` with the 
 Passing the monthly message allowance behaves differently by plan. On Starter, agent replies pause until the month rolls over. On paid plans nothing pauses and nothing extra is billed: the channel notes the overage once and it shows in your usage dashboard. Either way the channel says so at most once every few hours, not on every message.
 
 <Callout type="info">
-  Self-hosted instances have no channel limit and no message allowance. A live connector costs a goroutine and an open socket for as long as it stays connected, and the messages it carries cost whoever runs the gateway, so on your own infrastructure both are yours to spend. Community Edition connects as many channels as you want across all three platforms.
+  Self-hosted instances have no channel or message allowance limit. Each active connection runs in its own process and uses memory, CPU and an open network connection. Size your hosts for the number of active connections and the traffic they handle.
 </Callout>
+
+## Recovering a connection
+
+A platform rejection that requires a configuration change stops automatic attempts immediately. Five rapid failures also stop the connection. Other channels can continue serving messages. Check the bot credentials and provider permissions, correct the settings, and save the channel again. Confirm it becomes connected before sending a test message.
+
+If you run multiple gateway processes, configure a shared Redis instance and the same `EVS_CHANNEL_WORKER_GROUP` on each replica. Helm assigns the release namespace as the group. Plan for a brief interruption to the individual connection during ownership changes.
 
 ## Tenant isolation
 

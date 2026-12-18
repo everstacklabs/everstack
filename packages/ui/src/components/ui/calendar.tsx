@@ -214,4 +214,79 @@ function CalendarDayButton({
   )
 }
 
-export { Calendar, CalendarDayButton }
+// A month is a calendar period, independent of the browser's time zone.
+// Use YYYY-MM throughout so the first day cannot slip into the prior month.
+function MonthCalendar({
+  value,
+  min,
+  max,
+  onSelect,
+}: {
+  value: string
+  min: string
+  max: string
+  onSelect: (month: string) => void
+}) {
+  const [year, setYear] = React.useState(Number(value.slice(0, 4)))
+  const [focusedMonth, setFocusedMonth] = React.useState(Number(value.slice(5)) - 1)
+  const grid = React.useRef<HTMLDivElement>(null)
+  const month = (index: number) => `${year}-${String(index + 1).padStart(2, "0")}`
+  const first = year === Number(min.slice(0, 4)) ? Number(min.slice(5)) - 1 : 0
+  const last = year === Number(max.slice(0, 4)) ? Number(max.slice(5)) - 1 : 11
+  const active = Math.min(last, Math.max(first, focusedMonth))
+  const current = new Date().toISOString().slice(0, 7)
+
+  return (
+    <div data-slot="calendar" className="w-60 max-w-full">
+      <div className="mb-2 flex items-center justify-between">
+        <Button type="button" variant="transparent" size="icon" className="size-7"
+          aria-label="Previous year" disabled={year <= Number(min.slice(0, 4))}
+          onClick={() => setYear(year - 1)}>
+          <ChevronLeftIcon aria-hidden />
+        </Button>
+        <span aria-live="polite" className="text-sm font-medium tabular-nums">{year}</span>
+        <Button type="button" variant="transparent" size="icon" className="size-7"
+          aria-label="Next year" disabled={year >= Number(max.slice(0, 4))}
+          onClick={() => setYear(year + 1)}>
+          <ChevronRightIcon aria-hidden />
+        </Button>
+      </div>
+      <div ref={grid} role="group" aria-label={String(year)} className="grid grid-cols-3 gap-1">
+        {Array.from({ length: 12 }, (_, index) => {
+          const key = month(index)
+          const date = new Date(Date.UTC(year, index, 1))
+          return (
+            <Button
+              key={index}
+              type="button"
+              variant="transparent"
+              className="h-8 px-1 text-[13px] font-normal"
+              aria-label={date.toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" })}
+              aria-pressed={value === key}
+              data-selected-single={value === key}
+              data-today-only={current === key && value !== key}
+              disabled={key < min || key > max}
+              tabIndex={index === active ? 0 : -1}
+              onFocus={() => setFocusedMonth(index)}
+              onClick={() => onSelect(key)}
+              onKeyDown={(event) => {
+                const targets: Record<string, number> = {
+                  ArrowLeft: index - 1, ArrowRight: index + 1,
+                  ArrowUp: index - 3, ArrowDown: index + 3, Home: first, End: last,
+                }
+                const next = targets[event.key]
+                if (next === undefined) return
+                event.preventDefault()
+                grid.current?.querySelectorAll("button")[Math.max(first, Math.min(last, next))]?.focus()
+              }}
+            >
+              {date.toLocaleDateString(undefined, { month: "short", timeZone: "UTC" })}
+            </Button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+export { Calendar, CalendarDayButton, MonthCalendar }

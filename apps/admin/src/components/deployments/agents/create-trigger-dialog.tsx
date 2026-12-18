@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { replayBlock } from '@/lib/replay-privacy'
+import { useId, useState } from 'react'
+import { SelectionCard } from '@/components/common/selection-card'
 import { useCreateTrigger } from '@/hooks/deployments/use-agent-triggers'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
@@ -8,16 +10,21 @@ const { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Dia
 
 const NO_WORKFLOW = '__agent__'
 
-type Props = {
-    agentId: string
+type Props = (
+    | { agentId: string; workflow?: never }
+    | { agentId?: never; workflow: { id: string; name: string; version: number } }
+) & {
     open: boolean
     onOpenChange: (open: boolean) => void
 }
 
-export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
+export function CreateTriggerDialog({ agentId: fixedAgentId, workflow, open, onOpenChange }: Props) {
+    const prefix = useId()
+    const [owner, setOwner] = useState('')
+    const agentId = fixedAgentId ?? owner
     const createTrigger = useCreateTrigger()
-    const { data: agents = [] } = useAgents()
-    const { data: workflows = [] } = useWorkflows()
+    const { data: agents = [], isLoading: loadingAgents, error: agentsError } = useAgents()
+    const { data: workflows = [] } = useWorkflows({}, !workflow && open)
     const [step, setStep] = useState<'type' | 'config' | 'limits'>('type')
     const [triggerType, setTriggerType] = useState<string>('')
     const [name, setName] = useState('')
@@ -26,7 +33,8 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
     const [eventSourceAgentId, setEventSourceAgentId] = useState('')
     const [eventType, setEventType] = useState('session.end')
     const [inputTemplate, setInputTemplate] = useState('')
-    const [workflowId, setWorkflowId] = useState('')
+    const [chosenWorkflowId, setWorkflowId] = useState('')
+    const workflowId = workflow?.id ?? chosenWorkflowId
     const [maxRetries, setMaxRetries] = useState(0)
     const [timeoutSeconds, setTimeoutSeconds] = useState(300)
     const [maxConcurrent, setMaxConcurrent] = useState(1)
@@ -34,6 +42,8 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
     const [webhookResult, setWebhookResult] = useState<{ secret: string; url: string } | null>(null)
 
     const resetForm = () => {
+        createTrigger.reset()
+        setOwner('')
         setStep('type')
         setTriggerType('')
         setName('')
@@ -49,13 +59,17 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
         setWebhookResult(null)
     }
 
-    const handleCreate = async () => {
-        const result = await createTrigger.mutateAsync({
+    const limitsValid = Number.isInteger(maxRetries) && maxRetries >= 0 && maxRetries <= 10
+        && Number.isInteger(timeoutSeconds) && timeoutSeconds >= 30 && timeoutSeconds <= 3600
+        && Number.isInteger(maxConcurrent) && maxConcurrent >= 1 && maxConcurrent <= 50
+    const handleCreate = () => {
+        if (!agentId || !configurationComplete || !limitsValid || createTrigger.isPending) return
+        createTrigger.mutate({
             agentId,
-            name,
+            name: name.trim(),
             triggerType,
-            cronExpression: triggerType === 'cron' ? cronExpression : undefined,
-            cronTimezone: triggerType === 'cron' ? cronTimezone : undefined,
+            cronExpression: triggerType === 'cron' ? cronExpression.trim() : undefined,
+            cronTimezone: triggerType === 'cron' ? cronTimezone.trim() : undefined,
             eventSourceAgentId: triggerType === 'event' ? eventSourceAgentId : undefined,
             eventType: triggerType === 'event' ? eventType : undefined,
             inputTemplate: inputTemplate || undefined,
@@ -63,49 +77,55 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
             maxRetries,
             timeoutSeconds,
             maxConcurrent,
+        }, {
+            onSuccess: (result) => {
+                // Do not keep the one-time signing secret in mutation state.
+                if (triggerType === 'webhook' && result.webhookSecret) {
+                    setWebhookResult({ secret: result.webhookSecret, url: result.webhookUrl })
+                    createTrigger.reset()
+                } else {
+                    resetForm()
+                    onOpenChange(false)
+                }
+            },
         })
-
-        if (triggerType === 'webhook' && result.webhookSecret) {
-            setWebhookResult({ secret: result.webhookSecret, url: result.webhookUrl })
-        } else {
-            resetForm()
-            onOpenChange(false)
-        }
     }
 
     const handleClose = () => {
+        if (createTrigger.isPending) return
         resetForm()
         onOpenChange(false)
     }
 
     const configurationComplete =
         triggerType === 'cron'
-            ? cronExpression.trim().length > 0 && cronTimezone.trim().length > 0
+            ? cronExpression.trim().split(/\s+/).length === 5 && cronTimezone.trim().length > 0
             : triggerType === 'event'
-              ? eventSourceAgentId.length > 0 && eventType.length > 0
+              ? eventSourceAgentId.length > 0 && eventSourceAgentId !== agentId && eventType.length > 0
               : triggerType === 'webhook'
 
     return (
         <Dialog open={open} onOpenChange={handleClose}>
-            <DialogContent className="max-w-lg">
+            <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>Create Trigger</DialogTitle>
                     <DialogDescription>
                         {webhookResult
-                            ? 'Webhook created. Save the secret — it will not be shown again.'
+                            ? 'Webhook created. Save the secret now.'
+                            : workflow ? <>Runs the published version of <strong className="break-all font-medium">{workflow.name}</strong>. The owning agent manages this trigger.</>
                             : 'Configure an automated trigger for this agent.'}
                     </DialogDescription>
                 </DialogHeader>
 
                 {webhookResult ? (
-                    <div className="space-y-4">
+                    <div className="space-y-4" {...replayBlock}>
                         <div className="space-y-2">
-                            <Label>Webhook URL</Label>
-                            <Input readOnly value={webhookResult.url} className="font-mono text-xs" />
+                            <Label htmlFor={prefix + '-url'}>Webhook URL</Label>
+                            <Input id={prefix + '-url'} readOnly value={webhookResult.url} className="font-mono text-xs" />
                         </div>
                         <div className="space-y-2">
-                            <Label>Webhook Secret</Label>
-                            <Input readOnly value={webhookResult.secret} className="font-mono text-xs" />
+                            <Label htmlFor={prefix + '-secret'}>Webhook Secret</Label>
+                            <Input id={prefix + '-secret'} readOnly value={webhookResult.secret} className="font-mono text-xs" />
                             <p className="text-[11px] text-warning">
                                 Copy this secret now. It will not be shown again.
                             </p>
@@ -116,9 +136,25 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                     </div>
                 ) : step === 'type' ? (
                     <div className="space-y-4">
+                        {workflow && <div className="space-y-2">
+                            <Label htmlFor={prefix + '-owner'}>Owning agent</Label>
+                            <Select value={owner} onValueChange={(id) => {
+                                setOwner(id)
+                                if (eventSourceAgentId === id) setEventSourceAgentId('')
+                            }}>
+                                <SelectTrigger id={prefix + '-owner'} className="w-full">
+                                    <SelectValue placeholder={loadingAgents ? 'Loading agents…' : 'Choose an agent'} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {agents.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name || agent.id}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                            {agentsError ? <p role="alert" className="text-xs text-danger">{agentsError.message}</p>
+                                : !loadingAgents && !agents.length && <p className="text-xs text-brand-main-400">Create an agent before adding a trigger.</p>}
+                        </div>}
                         <div className="space-y-2">
-                            <Label>Name</Label>
-                            <Input
+                            <Label htmlFor={prefix + '-name'}>Name</Label>
+                            <Input id={prefix + '-name'}
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
                                 placeholder="e.g., Daily Report, GitHub Webhook, On Agent A Complete"
@@ -126,31 +162,29 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         </div>
                         <div className="space-y-2">
                             <Label>Trigger Type</Label>
-                            <div className="grid grid-cols-3 gap-2">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                 {[
                                     { type: 'cron', label: 'Cron', desc: 'Run on a schedule' },
                                     { type: 'webhook', label: 'Webhook', desc: 'HTTP POST endpoint' },
                                     { type: 'event', label: 'Event', desc: 'On agent completion' },
                                 ].map(({ type, label, desc }) => (
-                                    <button
+                                    <SelectionCard
                                         key={type}
-                                        className={`p-3 rounded-md border text-left transition-colors ${
-                                            triggerType === type
-                                                ? 'border-brand-secondary-500 bg-brand-secondary-500/10'
-                                                : 'border-brand-main-600 hover:border-brand-main-400'
-                                        }`}
+                                        selected={triggerType === type}
+                                        className="rounded-md p-3 text-left"
+                                        idleClassName="border-brand-main-600 hover:border-brand-main-400"
                                         onClick={() => setTriggerType(type)}
                                     >
-                                        <div className="text-sm font-medium text-brand-secondary-100">{label}</div>
-                                        <div className="text-[11px] text-white/40 light:text-black/40">{desc}</div>
-                                    </button>
+                                        <div className="text-sm font-medium text-brand-main-50">{label}</div>
+                                        <div className="text-[11px] text-brand-main-300">{desc}</div>
+                                    </SelectionCard>
                                 ))}
                             </div>
                         </div>
                         <DialogFooter>
                             <Button variant="outline" onClick={handleClose}>Cancel</Button>
                             <Button
-                                disabled={!name.trim() || !triggerType}
+                                disabled={!name.trim() || !triggerType || !agentId}
                                 onClick={() => setStep('config')}
                             >
                                 Next
@@ -162,18 +196,23 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         {triggerType === 'cron' && (
                             <>
                                 <div className="space-y-2">
-                                    <Label>Cron Expression</Label>
-                                    <Input
+                                    <Label htmlFor={prefix + '-expression'}>Cron Expression</Label>
+                                    <Input id={prefix + '-expression'}
                                         value={cronExpression}
                                         onChange={(e) => setCronExpression(e.target.value)}
                                         placeholder="*/5 * * * *"
                                         className="font-mono"
                                     />
-                                    <p className="text-[11px] text-white/40 light:text-black/40">Standard cron format: minute hour day month weekday</p>
+                                    <p className="text-xs text-brand-main-400">Use five fields for minute, hour, day, month and weekday.</p>
+                                    <div className="flex flex-wrap gap-1">
+                                        {Object.entries({ Hourly: '0 * * * *', 'Daily at 9': '0 9 * * *', 'Weekdays at 9': '0 9 * * 1-5' }).map(([label, expr]) =>
+                                            <Button key={expr} type="button" size="sm" variant="outline" aria-pressed={expr === cronExpression}
+                                                onClick={() => setCronExpression(expr)}>{label}</Button>)}
+                                    </div>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label>Timezone</Label>
-                                    <Input
+                                    <Label htmlFor={prefix + '-timezone'}>Timezone</Label>
+                                    <Input id={prefix + '-timezone'}
                                         value={cronTimezone}
                                         onChange={(e) => setCronTimezone(e.target.value)}
                                         placeholder="UTC"
@@ -183,7 +222,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         )}
 
                         {triggerType === 'webhook' && (
-                            <div className="text-sm text-white/60 light:text-black/60">
+                            <div className="text-sm text-brand-main-300">
                                 A unique webhook URL and HMAC secret will be generated automatically.
                             </div>
                         )}
@@ -191,9 +230,9 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                         {triggerType === 'event' && (
                             <>
                                 <div className="space-y-2">
-                                    <Label>Source Agent</Label>
+                                    <Label htmlFor={prefix + '-source'}>Source Agent</Label>
                                     <Select value={eventSourceAgentId} onValueChange={setEventSourceAgentId}>
-                                        <SelectTrigger>
+                                        <SelectTrigger id={prefix + '-source'}>
                                             <SelectValue placeholder="Select agent..." />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -204,9 +243,9 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                                     </Select>
                                 </div>
                                 <div className="space-y-2">
-                                    <Label>Event Type</Label>
+                                    <Label htmlFor={prefix + '-event-type'}>Event Type</Label>
                                     <Select value={eventType} onValueChange={setEventType}>
-                                        <SelectTrigger>
+                                        <SelectTrigger id={prefix + '-event-type'}>
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -218,7 +257,7 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                             </>
                         )}
 
-                        <div className="space-y-2">
+                        {!workflow && <div className="space-y-2">
                             <Label>Run a workflow instead (optional)</Label>
                             <Select
                                 value={workflowId || NO_WORKFLOW}
@@ -234,28 +273,26 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                                             <span className="inline-flex items-center gap-1.5">
                                                 {w.name || w.id}
                                                 {!w.enabled && (
-                                                    <span className="text-[10px] text-white/40 light:text-black/40">Not published</span>
+                                                    <span className="text-[10px] text-brand-main-400">Not published</span>
                                                 )}
                                             </span>
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
-                            <p className="text-[11px] text-white/40 light:text-black/40">
+                            <p className="text-[11px] text-brand-main-400">
                                 {workflowId
                                     ? 'Runs the published version of the workflow.'
                                     : 'Only published workflows can be selected.'}
                             </p>
-                        </div>
+                        </div>}
 
                         <div className="space-y-2">
-                            <Label>{workflowId ? 'Input passed to the workflow (optional)' : 'Input Template (optional)'}</Label>
-                            <Textarea
+                            <Label htmlFor={prefix + '-input'}>{workflowId ? 'Input passed to the workflow (optional)' : 'Input Template (optional)'}</Label>
+                            <Textarea id={prefix + '-input'}
                                 value={inputTemplate}
                                 onChange={(e) => setInputTemplate(e.target.value)}
-                                placeholder={workflowId
-                                    ? 'Go template for the workflow input. Available: {{.trigger.name}}, {{.payload}}'
-                                    : 'Go template for agent input. Available: {{.trigger.name}}, {{.payload}}'}
+                                placeholder="Go template using {{.trigger.name}} or {{.payload}}"
                                 rows={3}
                                 className="font-mono text-xs"
                             />
@@ -270,26 +307,32 @@ export function CreateTriggerDialog({ agentId, open, onOpenChange }: Props) {
                     <div className="space-y-4">
                         <div className="grid grid-cols-3 gap-3">
                             <div className="space-y-2">
-                                <Label>Max Retries</Label>
-                                <Input type="number" value={maxRetries} onChange={(e) => setMaxRetries(Number(e.target.value))} min={0} max={10} />
+                                <Label htmlFor={prefix + '-retries'}>Max Retries</Label>
+                                <Input id={prefix + '-retries'} type="number" value={maxRetries} onChange={(e) => setMaxRetries(Number(e.target.value))} min={0} max={10} />
                             </div>
                             <div className="space-y-2">
-                                <Label>Timeout (s)</Label>
-                                <Input type="number" value={timeoutSeconds} onChange={(e) => setTimeoutSeconds(Number(e.target.value))} min={30} max={3600} />
+                                <Label htmlFor={prefix + '-timeout'}>Timeout (s)</Label>
+                                <Input id={prefix + '-timeout'} type="number" value={timeoutSeconds} onChange={(e) => setTimeoutSeconds(Number(e.target.value))} min={30} max={3600} />
                             </div>
                             <div className="space-y-2">
-                                <Label>Max Concurrent</Label>
-                                <Input type="number" value={maxConcurrent} onChange={(e) => setMaxConcurrent(Number(e.target.value))} min={1} max={50} />
+                                <Label htmlFor={prefix + '-concurrency'}>Max Concurrent</Label>
+                                <Input id={prefix + '-concurrency'} type="number" value={maxConcurrent} onChange={(e) => setMaxConcurrent(Number(e.target.value))} min={1} max={50} />
                             </div>
                         </div>
 
+                        {workflow && <p className="rounded-md border border-[var(--es-edge)] px-3 py-2 text-xs leading-5 text-brand-main-200">
+                            This creates an active trigger for published v{workflow.version} and later published versions.
+                            Trigger runs use real integrations and ignore test pins.
+                        </p>}
+                        {!limitsValid && <p role="alert" className="text-xs text-danger">Use 0 to 10 retries, a timeout of 30 to 3600 seconds and 1 to 50 concurrent runs.</p>}
+                        {createTrigger.error && <p role="alert" className="break-words text-xs text-danger">{createTrigger.error.message}</p>}
                         <DialogFooter>
-                            <Button variant="outline" onClick={() => setStep('config')}>Back</Button>
+                            <Button variant="outline" disabled={createTrigger.isPending} onClick={() => { createTrigger.reset(); setStep('config') }}>Back</Button>
                             <Button
                                 onClick={handleCreate}
-                                disabled={createTrigger.isPending}
+                                disabled={createTrigger.isPending || !limitsValid}
                             >
-                                {createTrigger.isPending ? 'Creating...' : 'Create Trigger'}
+                                {createTrigger.isPending ? 'Creating…' : workflow ? 'Create active trigger' : 'Create Trigger'}
                             </Button>
                         </DialogFooter>
                     </div>

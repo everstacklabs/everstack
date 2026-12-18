@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/jmoiron/sqlx"
@@ -118,15 +118,25 @@ func WithDeviceTokenAuth(next http.Handler, tokens *deviceauth.TokenManager, db,
 		if hasHostScope {
 			target.OrganizationID = hostScope.OrganizationID
 		}
-		if !entryaccess.Allowed(ctx, policyDB, member.UserID, target, "openai_bearer") {
+		decision := entryaccess.Decide(ctx, policyDB, member.UserID, target, "openai_bearer")
+		if !decision.Allowed {
+			if decision.Unavailable {
+				http.Error(w, "Authorization unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
+		requestCtx = entryaccess.WithDecision(requestCtx, decision)
 		requestCtx = contextkeys.WithUserID(requestCtx, member.UserID)
 		requestCtx = contextkeys.WithCloudUserID(requestCtx, member.UserID)
 		requestCtx = contextkeys.WithUserRole(requestCtx, member.Role)
 		requestCtx = contextkeys.WithTenantID(requestCtx, tenantID)
 		requestCtx = contextkeys.WithTenantAuthenticated(requestCtx)
+		requestCtx = deviceauth.WithVerifiedLogin(requestCtx, deviceauth.Login{
+			UserID: member.UserID, InstanceID: tenantID, OrganizationID: identity.OrganizationID,
+			IssuedAt: identity.IssuedAt, ExpiresAt: identity.ExpiresAt,
+		})
 		requestCtx = database.WithTenantSchema(requestCtx, tenantID)
 		next.ServeHTTP(w, r.WithContext(requestCtx))
 	})

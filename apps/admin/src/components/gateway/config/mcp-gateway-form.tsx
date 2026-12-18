@@ -11,7 +11,7 @@ export function McpGatewayForm({ config, onChange }: McpGatewayFormProps) {
     <div>
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white light:text-brand-main-50 text-sm">Enable MCP Gateway</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable MCP gateway</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Enable Model Context Protocol gateway support
           </p>

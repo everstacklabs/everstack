@@ -80,12 +80,22 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 
 	// Build WHERE clause based on whether 'to' is provided. Tenant
 	// predicate is mandatory.
-	whereClause := "WHERE Timestamp >= parseDateTimeBestEffort(?)"
+	whereClause := "WHERE Timestamp >= fromUnixTimestamp64Nano(?)"
 	if hasTo {
-		whereClause += " AND Timestamp <= parseDateTimeBestEffort(?)"
+		whereClause += " AND Timestamp <= fromUnixTimestamp64Nano(?)"
 	}
 	tenantClause, tenantArgs := logtenant.Predicate(tenantID)
 	whereClause += " AND " + tenantClause
+
+	// Keep the complete request (including an older matching prompt) when
+	// polling for new events. The subquery has its own tenant predicate.
+	active := !logsQuery.ActiveSince.IsZero() && logsQuery.ActiveSince.After(from) && hasTo
+	if active {
+		whereClause += ` AND LogAttributes['correlation_id'] IN (
+			SELECT LogAttributes['correlation_id'] FROM otel_logs
+			WHERE ` + tenantClause + ` AND Timestamp >= fromUnixTimestamp64Nano(?)
+			AND Timestamp <= fromUnixTimestamp64Nano(?) AND LogAttributes['correlation_id'] != '')`
+	}
 
 	// User-defined attribute columns: project each as a map entry so its value
 	// surfaces from whichever log line in the correlation group carries it.
@@ -101,6 +111,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 			customAttrSelectArgs = append(customAttrSelectArgs, c.Ref)
 		}
 		customAttrProjection = ", map(" + strings.Join(pairs, ", ") + ") as custom_attr_columns"
+	}
+
+	// Search across the events in a request without dropping its other events
+	// (in particular the terminal status and the provider response).
+	searchClause := ""
+	search := strings.TrimSpace(logsQuery.Search)
+	if search != "" {
+		searchClause = ` AND countIf(positionCaseInsensitiveUTF8(concat(
+			LogAttributes['correlation_id'], '\n', TraceId, '\n', SpanId, '\n',
+			LogAttributes['provider'], '\n', LogAttributes['model'], '\n',
+			LogAttributes['command_type'], '\n', LogAttributes['event'], '\n',
+			SeverityText, '\n', LogAttributes['payload']), ?) > 0) > 0`
 	}
 
 	// ClickHouse query: group by correlation_id to get one log entry per request
@@ -206,7 +228,8 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	    anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') NOT IN ('UpsertModelFromCatalog', 'UpsertProviderFromCatalog', 'SyncCatalog', 'DeleteProvider', 'DeleteModel', 'UpdateProviderConfig')
 	    OR anyIf(LogAttributes['command_type'], LogAttributes['command_type'] != '') = ''
 	  )
-	ORDER BY last_timestamp DESC
+	` + searchClause + `
+	ORDER BY last_timestamp DESC, correlation_id DESC
 	LIMIT ? OFFSET ?
 	`
 
@@ -224,11 +247,18 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 	// Custom-attribute projection params come first (they sit in the SELECT,
 	// ahead of the WHERE params).
 	queryArgs := append([]interface{}{}, customAttrSelectArgs...)
-	queryArgs = append(queryArgs, from.UTC().Format("2006-01-02 15:04:05"))
+	queryArgs = append(queryArgs, from.UnixNano())
 	if hasTo {
-		queryArgs = append(queryArgs, to.UTC().Format("2006-01-02 15:04:05"))
+		queryArgs = append(queryArgs, to.UnixNano())
 	}
 	queryArgs = append(queryArgs, tenantArgs...)
+	if active {
+		queryArgs = append(queryArgs, tenantArgs...)
+		queryArgs = append(queryArgs, logsQuery.ActiveSince.UnixNano(), to.UnixNano())
+	}
+	if search != "" {
+		queryArgs = append(queryArgs, search)
+	}
 	queryArgs = append(queryArgs, limit, offset)
 
 	var rows *sqlx.Rows
@@ -311,7 +341,7 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 			scanTargets = append(scanTargets, &customAttrVals)
 		}
 		if err := rows.Scan(scanTargets...); err != nil {
-			continue
+			return nil, fmt.Errorf("scan request log: %w", err)
 		}
 		if len(customAttrVals) > 0 {
 			log.CustomAttrValues = customAttrVals
@@ -734,6 +764,10 @@ func (h *LogsQueryHandler) Handle(ctx context.Context, q query.Query) (interface
 		logs = append(logs, log)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read request logs: %w", err)
+	}
+
 	// Fetch function executions for all logs
 	if len(logs) > 0 {
 		correlationIDs := make([]string, len(logs))
@@ -872,8 +906,8 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 			''
 		) as payload
 	FROM otel_logs
-	WHERE Timestamp >= parseDateTimeBestEffort(?)
-	  AND Timestamp <= parseDateTimeBestEffort(?)
+	WHERE Timestamp >= fromUnixTimestamp64Nano(?)
+	  AND Timestamp <= fromUnixTimestamp64Nano(?)
 	  ` + tenantFilter + `
 	  AND LogAttributes['correlation_id'] IN (?)
 	  AND (
@@ -890,8 +924,8 @@ func (h *LogsQueryHandler) fetchFunctionExecutions(ctx context.Context, correlat
 	// Build the IN clause for correlation IDs
 	placeholders := make([]string, len(correlationIDs))
 	args := make([]interface{}, 0, len(correlationIDs)+3)
-	args = append(args, from.UTC().Format("2006-01-02 15:04:05"))
-	args = append(args, to.UTC().Format("2006-01-02 15:04:05"))
+	args = append(args, from.UnixNano())
+	args = append(args, to.UnixNano())
 	args = append(args, tenantArgs...)
 
 	for i, id := range correlationIDs {
@@ -1007,12 +1041,17 @@ func parseFunctionExecutionPayload(payload string) *query.FunctionExecutionReadM
 	return exec
 }
 
-// ListLogs helper executes a list logs query
+// ListLogs helper executes a list logs query.
 func ListLogs(ctx context.Context, queryBus query.QueryBus, from, to time.Time, apiKey, userID string, limit, offset int, cols ...CustomAttrColumn) ([]query.RequestLogReadModel, error) {
 	q := NewListLogsQuery(from, to, apiKey, userID)
 	q.Limit = limit
 	q.Offset = offset
 	q.CustomAttrColumns = cols
+	return ExecuteListLogs(ctx, queryBus, q)
+}
+
+// ExecuteListLogs handles both the initial page and filtered live polls.
+func ExecuteListLogs(ctx context.Context, queryBus query.QueryBus, q *ListLogsQuery) ([]query.RequestLogReadModel, error) {
 	result, err := queryBus.Execute(ctx, q)
 	if err != nil {
 		return nil, err

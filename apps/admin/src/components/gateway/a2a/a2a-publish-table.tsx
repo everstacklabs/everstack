@@ -1,82 +1,184 @@
+import { TriangleAlert, Bot, Search as SearchIcon } from 'lucide-react'
+import { PageSummary } from '@/components/layout/shell/page-summary'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { useState } from 'react'
 import { ui } from '@everstack/ui'
+import { RuleIcon, SkelRows } from '@everstack/ui/rows'
+import { Link } from '@tanstack/react-router'
 import { useAgents } from '@/hooks/deployments/use-agents'
-import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
+import { useTenantDeployments } from '@/hooks/deployments/use-agent-deployments'
 import { useA2aPublished, useSetA2aPublished } from '@/hooks/gateway/use-interop'
 import { CopyField } from '@/components/gateway/interop/copy-field'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { a2aAgentCardUrl } from '@/lib/interop/client-config'
+import { replayMask } from '@/lib/replay-privacy'
 
-const { Switch, Badge } = ui
+const { Button } = ui
 
-/** Central A2A publish management: a row per agent with a publish toggle and,
- *  for published agents, the Agent Card URL clients connect to. */
 export function A2aPublishTable() {
-    const { data: agents } = useAgents()
-    const { data: published } = useA2aPublished()
+    const agents = useAgents()
+    const published = useA2aPublished()
+    const deployments = useTenantDeployments()
     const setPublished = useSetA2aPublished()
-    const activeIds = useActiveDeploymentAgentIds()
+    const [search, setSearch] = useState('')
+    const failed = [agents, published, deployments].filter((query) => query.isError)
 
-    const rows = agents ?? []
-    const publishedRows = rows.filter((a) => published?.[a.id])
-
+    if (failed.length) {
+        return (
+            <ListEmpty
+                icon={TriangleAlert}
+                title="Could not check publishing status"
+                action={
+                    <Button variant="outline" onClick={() => failed.forEach((query) => void query.refetch())}>
+                        Try again
+                    </Button>
+                }
+            >
+                Check agent and deployment status before changing access.
+            </ListEmpty>
+        )
+    }
+    if (!agents.data || !published.data || !deployments.data) {
+        return (
+            <SkelRows count={4} label="Loading agents" lead="tile" lines={2} trail="icon" flush className="es-rule-b" />
+        )
+    }
+    if (!agents.data.length)
+        return (
+            <ListEmpty
+                icon={Bot}
+                title="No agents to publish"
+                action={
+                    <Button variant="outline" asChild>
+                        <Link to="/deployments/agents">Go to agents</Link>
+                    </Button>
+                }
+            >
+                Create and deploy an agent to let other A2A clients call it.
+            </ListEmpty>
+        )
+    const deployed = new Set(deployments.data.filter((d) => d.status === 'active').map((d) => d.agentId))
+    const rows = agents.data.map((agent) => ({ agent, on: !!published.data[agent.id], active: deployed.has(agent.id) }))
+    const publishedCount = rows.filter((r) => r.on).length
+    const groups = [
+        { title: 'Needs a deployment', rows: rows.filter((r) => r.on && !r.active) },
+        { title: 'Published', rows: rows.filter((r) => r.on && r.active) },
+        { title: 'Ready to publish', rows: rows.filter((r) => !r.on && r.active) },
+        { title: 'Not deployed', rows: rows.filter((r) => !r.on && !r.active) },
+    ]
+    const q = search.trim().toLowerCase()
+    const matches = ({ agent }: (typeof rows)[number]) =>
+        [agent.name, agent.description].some((v) => v?.toLowerCase().includes(q))
     return (
-        <div className="space-y-4 p-4">
-            <p className="text-xs leading-5 text-brand-main-300">
-                Publish agents over A2A so external A2A clients (Google ADK, …) can use them as remote sub-agents.
-            </p>
-
-            {rows.length === 0 ? (
-                <p className="text-xs text-white/45 light:text-black/45">No agents yet.</p>
-            ) : (
-                <div className="space-y-2">
-                    {rows.map((a) => {
-                        const on = published?.[a.id] ?? false
-                        const deployed = activeIds.has(a.id)
-                        return (
-                            <div
-                                key={a.id}
-                                className="flex items-center justify-between gap-4 rounded bg-brand-main-800/40 px-3 py-2 border border-brand-main-600/40"
-                            >
-                                <div className="flex min-w-0 flex-col">
-                                    <span className="truncate text-sm text-brand-secondary-100">{a.name}</span>
-                                    {a.description ? (
-                                        <span className="truncate text-[11px] text-brand-main-300">{a.description}</span>
-                                    ) : null}
-                                    {!deployed ? (
-                                        <span className="mt-0.5 text-[11px] text-warning/80">
-                                            {on
-                                                ? 'Published but has no active deployment — A2A calls will fail until you deploy it.'
-                                                : 'Needs an active deployment before it can be published over A2A.'}
-                                        </span>
-                                    ) : null}
-                                </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                    {on ? <Badge variant="success">Published</Badge> : null}
-                                    {!deployed ? <Badge variant="secondary">Not deployed</Badge> : null}
-                                    <Switch
-                                        checked={on}
-                                        disabled={!deployed && !on}
-                                        onCheckedChange={(c) => setPublished.mutate({ agentId: a.id, enabled: c })}
-                                    />
-                                </div>
-                            </div>
-                        )
-                    })}
+        <div {...replayMask}>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <ToolbarSearch
+                        compact
+                        label="Search agents"
+                        placeholder="Search agents"
+                        value={search}
+                        onChange={setSearch}
+                    />
                 </div>
+            </PageTabsTrailing>
+            <PageSummary className="es-rule-b">
+                <strong>{publishedCount} published</strong>
+                {groups[0].rows.length > 0 && <>, <strong>{groups[0].rows.length}</strong> without a deployment</>}.
+                {' '}Share the Agent Card URL and a workspace API key with an A2A client.
+            </PageSummary>
+            {!rows.some(matches) && (
+                <ListEmpty
+                    icon={SearchIcon}
+                    title="No matching agents"
+                    action={
+                        <Button variant="outline" onClick={() => setSearch('')}>
+                            Clear search
+                        </Button>
+                    }
+                />
             )}
-
-            {publishedRows.length > 0 ? (
-                <div className="space-y-3">
-                    <div className="text-[11px] text-white/45 light:text-black/45 uppercase tracking-wider">
-                        Agent Card URLs
-                    </div>
-                    {publishedRows.map((a) => (
-                        <div key={a.id} className="space-y-1">
-                            <span className="text-[11px] text-brand-main-300">{a.name}</span>
-                            <CopyField value={a2aAgentCardUrl(a.id)} />
-                        </div>
-                    ))}
-                </div>
-            ) : null}
+            {groups.map((group) => {
+                const visible = group.rows.filter(matches)
+                if (!visible.length) return null
+                return (
+                    <section key={group.title}>
+                        <h3 className="px-4 pt-4 pb-2 text-[13px] font-medium text-brand-main-50">
+                            {group.title}<span className="ml-2 tabular-nums text-brand-main-400">{visible.length}</span>
+                        </h3>
+                        <ul>
+                            {visible.map(({ agent, on, active }) => (
+                                <li key={agent.id} className="min-h-[49px] space-y-2 border-b border-[var(--es-edge)] px-4 py-1.5">
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <RuleIcon icon="lucide:bot" />
+                                        <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
+                                            <p className="truncate text-sm font-medium text-brand-main-50">
+                                                {agent.name}
+                                            </p>
+                                            {!active ? (
+                                                <p
+                                                    className={
+                                                        'text-xs ' + (on ? 'text-danger' : 'text-brand-main-400')
+                                                    }
+                                                >
+                                                    {on
+                                                        ? 'Calls will fail until you deploy this agent.'
+                                                        : 'Deploy this agent before publishing it.'}
+                                                </p>
+                                            ) : (
+                                                agent.description && (
+                                                    <p className="truncate text-xs text-brand-main-400">
+                                                        {agent.description}
+                                                    </p>
+                                                )
+                                            )}
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2 max-sm:pl-11">
+                                            {!active && (
+                                                <Button variant="outline" size="sm" className="h-7" asChild>
+                                                    <Link
+                                                        to="/deployments/agents/$agentId/api"
+                                                        params={{ agentId: agent.id }}
+                                                    >
+                                                        Deployments
+                                                    </Link>
+                                                </Button>
+                                            )}
+                                            {(on || active) && (
+                                                <Button
+                                                    size="sm" className="h-7"
+                                                    variant={on ? 'outline' : 'default'}
+                                                    disabled={setPublished.isPending}
+                                                    onClick={() =>
+                                                        setPublished.mutate({ agentId: agent.id, enabled: !on })
+                                                    }
+                                                >
+                                                    {setPublished.isPending &&
+                                                    setPublished.variables.agentId === agent.id
+                                                        ? 'Saving…'
+                                                        : on
+                                                          ? 'Unpublish'
+                                                          : 'Publish'}
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </div>
+                                    {on && (
+                                        <div className="sm:pl-11">
+                                            <CopyField
+                                                value={a2aAgentCardUrl(agent.id)}
+                                                label="Copy URL"
+                                                ariaLabel="Copy Agent Card URL"
+                                            />
+                                        </div>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )
+            })}
         </div>
     )
 }

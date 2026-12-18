@@ -1,19 +1,25 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"golang.org/x/sync/semaphore"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -232,6 +238,9 @@ func (s *AgentServer) Exec(ctx context.Context, req *fcpb.ExecRequest) (*fcpb.Ex
 		WorkDir: req.WorkDir,
 		Env:     req.Env,
 		Timeout: time.Duration(req.TimeoutMs) * time.Millisecond,
+		// Without this the agent logged gateway plumbing (process-session
+		// bookkeeping, file browser, code search) into the user's Logs tab.
+		SilentLog: req.SilentLog,
 	})
 	if err != nil {
 		return nil, err
@@ -311,21 +320,31 @@ func (s *AgentServer) Stats(ctx context.Context, req *fcpb.StatsRequest) (*fcpb.
 	if req == nil {
 		return nil, fmt.Errorf("stats: request is nil")
 	}
+	if req.IncludeDnsHistory {
+		ctx = sandbox.WithDNSHistory(ctx)
+	}
 	st, err := s.backend.Stats(ctx, req.SandboxId)
 	if err != nil {
 		return nil, err
 	}
+	var counts []*fcpb.DNSLookupCount
+	for _, c := range st.DNSCounts {
+		counts = append(counts, &fcpb.DNSLookupCount{Domain: c.Domain, Action: c.Action, Count: c.Count, FirstUnix: c.FirstUnix, LastUnix: c.LastUnix})
+	}
 	return &fcpb.SandboxStats{
-		CpuPercent:     st.CPUPercent,
-		MemoryUsage:    st.MemoryUsage,
-		MemoryLimit:    st.MemoryLimit,
-		MemoryPercent:  st.MemoryPercent,
-		NetworkRxBytes: st.NetworkRxBytes,
-		NetworkTxBytes: st.NetworkTxBytes,
-		BlockRead:      st.BlockRead,
-		BlockWrite:     st.BlockWrite,
-		Pids:           int32(st.PIDs),
-		TimestampUnix:  st.Timestamp.Unix(),
+		NetworkCountersAvailable: &st.NetworkCountersAvailable,
+		DnsSource:                st.DNSSource,
+		DnsCounts:                counts,
+		CpuPercent:               st.CPUPercent,
+		MemoryUsage:              st.MemoryUsage,
+		MemoryLimit:              st.MemoryLimit,
+		MemoryPercent:            st.MemoryPercent,
+		NetworkRxBytes:           st.NetworkRxBytes,
+		NetworkTxBytes:           st.NetworkTxBytes,
+		BlockRead:                st.BlockRead,
+		BlockWrite:               st.BlockWrite,
+		Pids:                     int32(st.PIDs),
+		TimestampUnix:            st.Timestamp.Unix(),
 	}, nil
 }
 
@@ -546,6 +565,125 @@ func (s *AgentServer) Shell(stream grpc.BidiStreamingServer[fcpb.ShellClientMess
 	})
 }
 
+// PortForward relays a single app connection without opening a host-side port.
+func (s *AgentServer) PortForward(stream fcpb.FirecrackerAgent_PortForwardServer) error {
+	return servePortForward(stream, s.backend.OpenPortForward)
+}
+
+func servePortForward(stream fcpb.FirecrackerAgent_PortForwardServer, open func(context.Context, string, int) (net.Conn, error)) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	init := first.GetInit()
+	if init == nil || init.SandboxId == "" || init.Port == 0 || init.Port > 65535 || init.Port == 8080 {
+		return status.Error(codes.InvalidArgument, "expected sandbox ID and an allowed port in init")
+	}
+
+	ctx := stream.Context()
+	conn, err := open(ctx, init.SandboxId, int(init.Port))
+	if err != nil {
+		var notListening *sandbox.PortNotListeningError
+		switch {
+		case errors.Is(err, firecracker.ErrPortForwardNoGuestIP):
+			return status.Error(codes.FailedPrecondition, err.Error())
+		case errors.Is(err, firecracker.ErrPortForwardOldGuest):
+			return status.Error(codes.Unimplemented, err.Error())
+		case errors.As(err, &notListening):
+			st := status.New(codes.Unavailable, notListening.Error())
+			if detailed, detailErr := st.WithDetails(&errdetails.ErrorInfo{Reason: sandbox.PortNotListeningReason}); detailErr == nil {
+				st = detailed
+			}
+			return st.Err()
+		default:
+			return err
+		}
+	}
+	return relayForwardStream(stream, conn, init.SandboxId, init.Port)
+}
+
+func relayForwardStream(stream fcpb.FirecrackerAgent_PortForwardServer, conn net.Conn, id string, port uint32) error {
+	defer conn.Close()
+	ctx := stream.Context()
+	if err := stream.Send(&fcpb.PortForwardServerMessage{
+		Msg: &fcpb.PortForwardServerMessage_Ready{Ready: &fcpb.Empty{}},
+	}); err != nil {
+		return err
+	}
+
+	var toGuest, fromGuest atomic.Int64
+	defer func() {
+		logger.WithFields("sandbox_id", id, "port", port,
+			"bytes_to_guest", toGuest.Load(), "bytes_from_guest", fromGuest.Load()).
+			Debug("firecracker: port forward closed")
+	}()
+
+	done := make(chan error, 2)
+	go func() { done <- receivePortForward(stream, conn, &toGuest) }()
+	go func() { done <- sendPortForward(stream, conn, &fromGuest) }()
+
+	// Returning ends the RPC and unblocks any pending Send or Recv. Waiting
+	// for the other direction first could hold the stream open indefinitely.
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+}
+
+func receivePortForward(stream fcpb.FirecrackerAgent_PortForwardServer, conn net.Conn, transferred *atomic.Int64) error {
+	for {
+		msg, err := stream.Recv()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		switch frame := msg.Msg.(type) {
+		case *fcpb.PortForwardClientMessage_Data:
+			data := frame.Data.GetData()
+			if len(data) > sandbox.PortForwardMaxFrameSize {
+				return status.Error(codes.InvalidArgument, "port forward frame exceeds 32 KiB")
+			}
+			n, err := conn.Write(data)
+			transferred.Add(int64(n))
+			if err != nil {
+				return status.Error(codes.Unavailable, "guest port connection interrupted")
+			}
+		case *fcpb.PortForwardClientMessage_Close:
+			return nil
+		default:
+			return status.Error(codes.InvalidArgument, "unexpected port forward message")
+		}
+	}
+}
+
+func sendPortForward(stream fcpb.FirecrackerAgent_PortForwardServer, conn net.Conn, transferred *atomic.Int64) error {
+	buf := make([]byte, sandbox.PortForwardMaxFrameSize)
+	for {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			if sendErr := stream.Send(&fcpb.PortForwardServerMessage{
+				Msg: &fcpb.PortForwardServerMessage_Data{Data: &fcpb.PortForwardData{Data: bytes.Clone(buf[:n])}},
+			}); sendErr != nil {
+				return sendErr
+			}
+			transferred.Add(int64(n))
+		}
+		if err != nil {
+			closeFrame := &fcpb.PortForwardClose{}
+			if !errors.Is(err, io.EOF) {
+				closeFrame.Error = "guest port connection interrupted"
+			}
+			return stream.Send(&fcpb.PortForwardServerMessage{
+				Msg: &fcpb.PortForwardServerMessage_Close{Close: closeFrame},
+			})
+		}
+	}
+}
+
 // ListSessions enumerates persistent shell sessions inside a sandbox.
 // The response carries the guest's wall-clock time so callers can
 // compute "last active 3m ago" without trusting their own clock.
@@ -594,7 +732,12 @@ func (s *AgentServer) KillSession(ctx context.Context, req *fcpb.KillSessionRequ
 // fcagent's cgroup is sized for one archive in flight at a time.
 
 const (
-	snapshotChunkBytes        = 1 << 20 // 1 MiB
+	snapshotChunkBytes = 1 << 20 // 1 MiB
+	// The guest agent's read_file and exec output both stop at 1 MiB.
+	// Archives up to that size use read_file; larger ones are read in
+	// slices whose base64 (4/3 of the slice) stays under the exec cap.
+	snapshotReadFileMax       = 1 << 20
+	snapshotSliceBytes        = 512 << 10
 	snapshotInVMArchivePath   = "/tmp/everstack_snapshot.tar.gz"
 	restoreInVMArchivePath    = "/tmp/everstack_restore.tar.gz"
 	snapshotDefaultSourcePath = "/workspace"
@@ -641,45 +784,104 @@ func (s *AgentServer) Snapshot(req *fcpb.SnapshotRequest, stream grpc.ServerStre
 	if res.ExitCode != 0 {
 		return fmt.Errorf("snapshot: tar exited %d: %s", res.ExitCode, res.Stderr)
 	}
-	if maxBytes := req.GetMaxBytes(); maxBytes > 0 {
-		// Best-effort cap: the archive is already on the VM's
-		// /tmp at this point; we just refuse to ship it across.
-		// Cleanup of the in-VM archive happens in the deferred
-		// goroutine below regardless of whether we shipped it.
-		var sz int64
-		fmt.Sscanf(res.Stdout, "%d", &sz)
-		if sz > maxBytes {
-			s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
-			return fmt.Errorf("snapshot: archive %d bytes exceeds cap %d", sz, maxBytes)
-		}
+	var archiveSize int64
+	sizeKnown := false
+	// stat prints last; a login shell may print before it.
+	if _, scanErr := fmt.Sscanf(lastLine(res.Stdout), "%d", &archiveSize); scanErr == nil && archiveSize >= 0 {
+		sizeKnown = true
 	}
-
-	// Pull the archive out of the VM. This is the one buffer in
-	// fcagent memory; it's bounded by the per-VM workspace size and
-	// fcagent's 24 GiB cgroup limit (helm value).
-	data, err := s.backend.ReadFile(ctx, sandboxID, snapshotInVMArchivePath)
-	if err != nil {
+	if maxBytes := req.GetMaxBytes(); maxBytes > 0 && sizeKnown && archiveSize > maxBytes {
+		// Best-effort cap: the archive is already on the VM's /tmp at this
+		// point; we just refuse to ship it across.
 		s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
-		return fmt.Errorf("snapshot: readfile archive: %w", err)
+		return fmt.Errorf("snapshot: archive %d bytes exceeds cap %d", archiveSize, maxBytes)
+	}
+	// Best-effort cleanup of the in-VM archive once it is out (or failed),
+	// detached so a slow rm doesn't hold up the reply.
+	defer func() { go s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath) }()
+
+	send := func(data []byte) error {
+		// The gateway writes each frame straight to disk and never
+		// accumulates the full archive in heap.
+		for offset := 0; offset < len(data); offset += snapshotChunkBytes {
+			end := offset + snapshotChunkBytes
+			if end > len(data) {
+				end = len(data)
+			}
+			if err := stream.Send(&fcpb.SnapshotChunk{Data: data[offset:end]}); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
-	// Best-effort cleanup of the in-VM archive — runs detached so a
-	// slow rm doesn't block the streaming reply.
-	go s.cleanupInVMArchive(sandboxID, snapshotInVMArchivePath)
-
-	// Stream out in chunkSize-byte frames. The gateway writes each
-	// frame straight to disk and never accumulates the full archive
-	// in heap.
-	for offset := 0; offset < len(data); offset += snapshotChunkBytes {
-		end := offset + snapshotChunkBytes
-		if end > len(data) {
-			end = len(data)
+	// The guest agent's read_file refuses files over 1 MiB, so anything
+	// larger (most real workspaces) is pulled out in slices through exec.
+	// That works on every guest already running; no rootfs change needed.
+	if !sizeKnown || archiveSize <= snapshotReadFileMax {
+		data, err := s.backend.ReadFile(ctx, sandboxID, snapshotInVMArchivePath)
+		if err != nil {
+			return fmt.Errorf("snapshot: readfile archive: %w", err)
 		}
-		if err := stream.Send(&fcpb.SnapshotChunk{Data: data[offset:end]}); err != nil {
+		return send(data)
+	}
+	readSlice := func(offset, n int64) ([]byte, error) {
+		return s.readInVMSlice(ctx, sandboxID, snapshotInVMArchivePath, offset, n)
+	}
+	return streamSlices(archiveSize, snapshotSliceBytes, readSlice, send)
+}
+
+// streamSlices reads size bytes in slices of at most slice bytes and hands
+// each to send, checking every slice comes back whole.
+func streamSlices(size, slice int64, read func(offset, n int64) ([]byte, error), send func([]byte) error) error {
+	for offset := int64(0); offset < size; offset += slice {
+		want := size - offset
+		if want > slice {
+			want = slice
+		}
+		data, err := read(offset, want)
+		if err != nil {
+			return err
+		}
+		if int64(len(data)) != want {
+			return fmt.Errorf("snapshot: archive slice at %d: got %d bytes, want %d", offset, len(data), want)
+		}
+		if err := send(data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// readInVMSlice reads n bytes at offset of path inside the VM through exec
+// (dd | base64), since the guest's read_file stops at 1 MiB.
+func (s *AgentServer) readInVMSlice(ctx context.Context, sandboxID, path string, offset, n int64) ([]byte, error) {
+	res, err := s.backend.Exec(ctx, sandboxID, sandbox.ExecRequest{
+		Command: []string{"sh", "-c", sliceCommand(path, offset, n)},
+		Timeout: snapshotTarTimeout,
+		// ~700 KB of base64 per slice would fill the VM's log buffer.
+		SilentLog: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: read archive at %d: %w", offset, err)
+	}
+	if res.ExitCode != 0 {
+		return nil, fmt.Errorf("snapshot: read archive at %d: exit %d: %s", offset, res.ExitCode, res.Stderr)
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(res.Stdout))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: decode archive slice at %d: %w", offset, err)
+	}
+	return data, nil
+}
+
+func sliceCommand(path string, offset, n int64) string {
+	return fmt.Sprintf("dd if=%s iflag=skip_bytes,count_bytes skip=%d count=%d bs=65536 status=none | base64 -w0", path, offset, n)
+}
+
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // Restore extracts a streamed tar.gz into dest_path inside the microVM.

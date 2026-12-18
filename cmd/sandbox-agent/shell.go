@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,8 +43,10 @@ type shellOpenParams struct {
 	// Extra env vars. Merged on top of the inherited environment.
 	// Only applied on session creation.
 	Env map[string]string `json:"env"`
-	// Shell binary. Defaults to /bin/bash (login shell). Override is here
-	// for future flexibility; the host doesn't currently set it.
+	// Shell binary, run as a login shell. Empty → the sandbox user's
+	// passwd shell, falling back to zsh, bash, then sh (see
+	// resolveLoginShell). Override is here for future flexibility; the
+	// host doesn't currently set it.
 	Shell string `json:"shell"`
 }
 
@@ -214,7 +217,19 @@ func runShellSession(params shellOpenParams, ack func(*shellOpenResponse, error)
 	// JSON decoder's leftover whitespace bytes are prepended so we
 	// don't lose them. For WS, r is a frame-buffering wrapper around
 	// the websocket.Conn. shellframe.ReadFrame doesn't care which.
-	readErr := pumpInputFrames(r, ptmx, attachCmd.Process)
+	//
+	// The input pump only notices a dead PTY on its next write, so on its
+	// own it would hold the exit frame back until the user typed again and
+	// leave the host waiting on a shell that is gone. Whichever finishes
+	// first ends the attachment; a still-blocked input pump returns when the
+	// host closes the connection after the exit frame.
+	inputDone := make(chan error, 1)
+	go func() { inputDone <- pumpInputFrames(r, ptmx, attachCmd.Process) }()
+	var readErr error
+	select {
+	case readErr = <-inputDone:
+	case <-pumpDone:
+	}
 
 	// At this point either the host closed (readErr != nil), or the
 	// attach client exited (pumpDone closed because PTY hit EOF).
@@ -288,7 +303,7 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 		return resolvedSession{SessionID: id, Reattached: true}, nil
 	}
 
-	resolved, err := sessionForID(id, sessionCreateParams{
+	resolved, reused, err := sessionForID(id, sessionCreateParams{
 		WorkDir: p.WorkDir,
 		Rows:    p.Rows,
 		Cols:    p.Cols,
@@ -298,10 +313,7 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 	if err != nil {
 		return resolvedSession{}, fmt.Errorf("resolve session: %w", err)
 	}
-	// Reattached=true only when the client asked for a specific ID
-	// AND we ended up reusing/resurrecting it. Server-generated IDs
-	// are always fresh from the client's POV.
-	return resolvedSession{SessionID: resolved, Reattached: clientSupplied}, nil
+	return resolvedSession{SessionID: resolved, Reattached: reused}, nil
 }
 
 // buildTmuxAttachCommand returns a `tmux attach -t <id>` command
@@ -314,16 +326,19 @@ func resolveOrCreateSession(p shellOpenParams) (resolvedSession, error) {
 // 10-second vsock handshake deadline on the first few attempts after
 // a fresh Firecracker boot. Direct setuid is ~10ms.
 func buildTmuxAttachCommand(sessionID string) (*exec.Cmd, error) {
-	tmuxArgs := []string{"-S", tmuxSocketPath, "attach-session", "-t", sessionID}
+	tmuxArgs := []string{"-u", "-S", tmuxSocketPath, "attach-session", "-t", sessionID}
 	cmd := exec.Command("tmux", tmuxArgs...)
 
-	cred, home, _ := resolveSandboxUserCred()
+	cred, home, shell := resolveSandboxUserCred()
 	cmd.Env = append(os.Environ(),
 		// TERM=xterm-256color is what every modern terminal expects;
 		// without it tools like less and vim fall back to dumb mode and
 		// look broken.
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
+		// A tmux server this client happens to start takes its
+		// default-shell from SHELL; keep it on the console shell.
+		"SHELL="+shell,
 	)
 	if home != "" {
 		cmd.Env = append(cmd.Env,
@@ -381,31 +396,18 @@ func pumpInputFrames(r io.Reader, ptmx *os.File, proc *os.Process) error {
 	}
 }
 
-// captureScrollback returns the last 500 lines of a tmux session's
-// scrollback history using `tmux capture-pane`. The output is the raw
-// terminal content that was visible in the pane — suitable for replaying
-// directly into xterm.js.
-//
-// Flags:
-//   -p  print to stdout (don't create a new window)
-//   -N  preserve trailing newlines
-//   -J  join wrapped lines (avoids artificial line breaks at pane width)
-//   -S -500  start at 500 lines above the visible screen
-//   -t  target pane/session
-//
-// Returns nil on any error (capture is best-effort; a failed capture
-// just means the user sees a blank terminal on reconnect, not a broken
-// session).
+// Replay history only. attach-session paints the live screen, including any
+// partially typed command. Replaying it here leaves fragments on resize.
 func captureScrollback(sessionID string) []byte {
-	out, err := tmuxAs(
-		"capture-pane", "-p", "-N", "-J",
-		"-S", "-500",
-		"-t", sessionID,
-	)
-	if err != nil || len(out) == 0 {
+	size, err := tmuxAs("display-message", "-p", "-t", sessionID, "#{history_size}")
+	if err != nil || bytes.Equal(bytes.TrimSpace(size), []byte("0")) {
 		return nil
 	}
-	return out
+	out, err := tmuxAs("capture-pane", "-p", "-e", "-J", "-S", "-500", "-E", "-1", "-t", sessionID)
+	if err != nil {
+		return nil
+	}
+	return bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
 }
 
 func nonZeroOrDefault(v, def uint16) uint16 {

@@ -63,6 +63,7 @@ const (
 	BillingService_RegisterApiKey_FullMethodName             = "/everstack.billing.v1.BillingService/RegisterApiKey"
 	BillingService_UnregisterApiKey_FullMethodName           = "/everstack.billing.v1.BillingService/UnregisterApiKey"
 	BillingService_GetModelTrial_FullMethodName              = "/everstack.billing.v1.BillingService/GetModelTrial"
+	BillingService_RedeemCreditCode_FullMethodName           = "/everstack.billing.v1.BillingService/RedeemCreditCode"
 )
 
 // BillingServiceClient is the client API for BillingService service.
@@ -219,6 +220,8 @@ type BillingServiceClient interface {
 	// (docs/design/free-trial-onboarding.md 4.2). Read-only; never grants.
 	// Read by any organization member.
 	GetModelTrial(ctx context.Context, in *GetModelTrialRequest, opts ...grpc.CallOption) (*GetModelTrialResponse, error)
+	// Redeem a single-use promotional grant into the organization's wallet.
+	RedeemCreditCode(ctx context.Context, in *RedeemCreditCodeRequest, opts ...grpc.CallOption) (*RedeemCreditCodeResponse, error)
 }
 
 type billingServiceClient struct {
@@ -669,6 +672,16 @@ func (c *billingServiceClient) GetModelTrial(ctx context.Context, in *GetModelTr
 	return out, nil
 }
 
+func (c *billingServiceClient) RedeemCreditCode(ctx context.Context, in *RedeemCreditCodeRequest, opts ...grpc.CallOption) (*RedeemCreditCodeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RedeemCreditCodeResponse)
+	err := c.cc.Invoke(ctx, BillingService_RedeemCreditCode_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // BillingServiceServer is the server API for BillingService service.
 // All implementations must embed UnimplementedBillingServiceServer
 // for forward compatibility.
@@ -823,6 +836,8 @@ type BillingServiceServer interface {
 	// (docs/design/free-trial-onboarding.md 4.2). Read-only; never grants.
 	// Read by any organization member.
 	GetModelTrial(context.Context, *GetModelTrialRequest) (*GetModelTrialResponse, error)
+	// Redeem a single-use promotional grant into the organization's wallet.
+	RedeemCreditCode(context.Context, *RedeemCreditCodeRequest) (*RedeemCreditCodeResponse, error)
 	mustEmbedUnimplementedBillingServiceServer()
 }
 
@@ -964,6 +979,9 @@ func (UnimplementedBillingServiceServer) UnregisterApiKey(context.Context, *Unre
 }
 func (UnimplementedBillingServiceServer) GetModelTrial(context.Context, *GetModelTrialRequest) (*GetModelTrialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetModelTrial not implemented")
+}
+func (UnimplementedBillingServiceServer) RedeemCreditCode(context.Context, *RedeemCreditCodeRequest) (*RedeemCreditCodeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RedeemCreditCode not implemented")
 }
 func (UnimplementedBillingServiceServer) mustEmbedUnimplementedBillingServiceServer() {}
 func (UnimplementedBillingServiceServer) testEmbeddedByValue()                        {}
@@ -1778,6 +1796,24 @@ func _BillingService_GetModelTrial_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BillingService_RedeemCreditCode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RedeemCreditCodeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BillingServiceServer).RedeemCreditCode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BillingService_RedeemCreditCode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BillingServiceServer).RedeemCreditCode(ctx, req.(*RedeemCreditCodeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // BillingService_ServiceDesc is the grpc.ServiceDesc for BillingService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1960,6 +1996,10 @@ var BillingService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetModelTrial",
 			Handler:    _BillingService_GetModelTrial_Handler,
+		},
+		{
+			MethodName: "RedeemCreditCode",
+			Handler:    _BillingService_RedeemCreditCode_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

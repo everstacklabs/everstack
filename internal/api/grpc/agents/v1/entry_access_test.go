@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	"github.com/jmoiron/sqlx"
 	"golang.org/x/crypto/ssh"
@@ -35,6 +36,8 @@ func TestSSHSignatureEntryEnforceAndShadow(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer policyDB.Close()
+				policyPool := sqlx.NewDb(policyDB, "sqlmock")
+				entryaccesstest.StartGateway(policyPool, policy)
 				_, private, err := ed25519.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
@@ -69,7 +72,7 @@ func TestSSHSignatureEntryEnforceAndShadow(t *testing.T) {
 					keys.ExpectExec("UPDATE user_ssh_keys SET last_used_at").WithArgs(int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
 				}
 				s := &Server{sshKeyStore: sshpkg.NewKeyStore(sqlx.NewDb(keyDB, "sqlmock"))}
-				s.SetEntryAuthorizationDB(sqlx.NewDb(policyDB, "sqlmock"))
+				s.SetEntryAuthorizationDB(policyPool)
 				req := httptest.NewRequest("GET", "https://ignored-host/shell?"+q.Encode(), nil)
 				err = s.authenticateShellRequest(req, "sandbox", "instance")
 				if (err != nil) != deny {

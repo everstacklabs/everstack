@@ -8,13 +8,7 @@ import (
 	"testing"
 )
 
-// TestScoreOutput_CodeScorerFailsClosed verifies the security posture of the
-// code-scorer dispatch: user-supplied scorer code must never execute
-// in-process unless the server-gated escape hatch
-// (RunnerOpts.AllowUnsandboxedScorers) is enabled, and must never execute at
-// all when sandbox isolation is requested but unavailable. A zero-value
-// Runner has sandboxScorer == nil and allowUnsandboxedScorers == false,
-// matching a deployment with no sandbox manager and the default opts.
+// A code scorer must fail closed even when the isolation request is omitted.
 func TestScoreOutput_CodeScorerFailsClosed(t *testing.T) {
 	// Canary file: the scorer code writes it if it ever executes. It must
 	// not exist after either dispatch below.
@@ -41,7 +35,7 @@ func TestScoreOutput_CodeScorerFailsClosed(t *testing.T) {
 	}
 
 	t.Run("use_sandbox=true with no sandbox manager fails closed", func(t *testing.T) {
-		r := &Runner{} // sandboxScorer == nil, allowUnsandboxedScorers == false
+		r := &Runner{}
 		cfg := ScoreConfig{
 			ID:             "cfg-code-1",
 			Name:           "CodeScorer",
@@ -53,7 +47,7 @@ func TestScoreOutput_CodeScorerFailsClosed(t *testing.T) {
 		assertFailedClosed(t, scores, "requires sandbox isolation but the sandbox manager is unavailable")
 	})
 
-	t.Run("use_sandbox=false without server escape hatch fails closed", func(t *testing.T) {
+	t.Run("use_sandbox=false fails closed", func(t *testing.T) {
 		r := &Runner{}
 		cfg := ScoreConfig{
 			ID:             "cfg-code-2",

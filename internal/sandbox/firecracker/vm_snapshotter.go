@@ -58,20 +58,21 @@ func (b *FirecrackerBackend) RestoreVMSnapshot(ctx context.Context, sandboxID, t
 	}
 	reserved := false
 	complete := false
+	var reservedMB int64
 	if b.pool != nil {
+		reservedMB = b.pool.footprintMB(manifest.MemoryMB)
 		b.pool.mu.Lock()
-		if len(b.pool.warm)+b.pool.active >= b.pool.config.Pool.MaxTotal {
+		if err := b.pool.admitLocked(reservedMB); err != nil {
 			b.pool.mu.Unlock()
-			return nil, fmt.Errorf("VM pool exhausted")
+			return nil, err
 		}
-		b.pool.active++
 		b.pool.mu.Unlock()
 		reserved = true
 	}
 	defer func() {
 		if reserved && !complete {
 			b.pool.mu.Lock()
-			b.pool.active--
+			b.pool.releaseLocked(reservedMB)
 			b.pool.mu.Unlock()
 		}
 	}()
@@ -114,6 +115,7 @@ func (b *FirecrackerBackend) RestoreVMSnapshot(ctx context.Context, sandboxID, t
 		b.vms = make(map[string]*MicroVM)
 	}
 	b.vms[sandboxID] = vm
+	vm.poolMemMB = reservedMB
 	complete = true
 
 	logger.WithFields(

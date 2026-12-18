@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 )
@@ -62,8 +63,8 @@ var builtinGatewayAlerts = []BuiltinRule{
 	},
 	{
 		Key:             "high_cost",
-		Name:            "High Hourly Cost",
-		Description:     "API costs exceeding hourly threshold",
+		Name:            "High API Cost",
+		Description:     "Model costs exceed the threshold within the selected time window",
 		Category:        "cost",
 		Severity:        "warning",
 		Metric:          "hourly_cost",
@@ -73,8 +74,8 @@ var builtinGatewayAlerts = []BuiltinRule{
 	},
 	{
 		Key:             "cost_limit_reached",
-		Name:            "Cost Limit Reached",
-		Description:     "Accumulated cost has reached the budget limit",
+		Name:            "Critical API Cost",
+		Description:     "Model costs exceed the critical threshold within the selected time window",
 		Category:        "cost",
 		Severity:        "critical",
 		Metric:          "hourly_cost",
@@ -283,6 +284,50 @@ func IssueBuiltinRules() []BuiltinRule {
 // definition says Disabled.
 func SeedBuiltinRules(ctx context.Context, store AlertStore, tenantID string) (int32, error) {
 	return seedRules(ctx, store, tenantID, AllBuiltinRules())
+}
+
+// PickableBuiltinRules returns the built-in rules a tenant chooses from:
+// every built-in except the issue rules, which each tenant already has.
+func PickableBuiltinRules() []BuiltinRule {
+	all := make([]BuiltinRule, 0, len(builtinGatewayAlerts)+len(builtinOutcomeAlerts)+len(builtinRegressionAlerts))
+	all = append(all, builtinGatewayAlerts...)
+	all = append(all, builtinOutcomeAlerts...)
+	all = append(all, builtinRegressionAlerts...)
+	return all
+}
+
+// UnknownBuiltinKeyError names a key that is not a built-in rule.
+type UnknownBuiltinKeyError struct{ Key string }
+
+func (e *UnknownBuiltinKeyError) Error() string {
+	return fmt.Sprintf("%q is not a built-in alert rule", e.Key)
+}
+
+// SeedSelectedBuiltinRules inserts the named built-in rules a tenant is
+// missing. No keys seeds every built-in, like SeedBuiltinRules. An unknown
+// key fails the whole call before anything is written.
+func SeedSelectedBuiltinRules(ctx context.Context, store AlertStore, tenantID string, keys []string) (int32, error) {
+	if len(keys) == 0 {
+		return SeedBuiltinRules(ctx, store, tenantID)
+	}
+	byKey := make(map[string]BuiltinRule)
+	for _, b := range AllBuiltinRules() {
+		byKey[b.Key] = b
+	}
+	picked := make([]BuiltinRule, 0, len(keys))
+	seen := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		b, ok := byKey[k]
+		if !ok {
+			return 0, &UnknownBuiltinKeyError{Key: k}
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		picked = append(picked, b)
+	}
+	return seedRules(ctx, store, tenantID, picked)
 }
 
 // EnsureIssueRules seeds the issue alert built-ins a tenant is missing,

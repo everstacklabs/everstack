@@ -1,4 +1,5 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Segmented, SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import {
   X,
@@ -10,6 +11,9 @@ import {
   BookOpen,
   Sparkles,
   Trash2,
+  Plug,
+  SearchX,
+  Unplug,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Code, ConnectError } from '@everstack/client'
@@ -27,11 +31,7 @@ import { useFederatedTools, useMcpServers } from '@/hooks/gateway/use-mcp'
 import { mcpToolName, WORKFLOW_RUNTIME_TOOLS } from './tool-catalog'
 import type { McpToolEntry } from './tools-tab-content'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
-import {
-  useGitHubInstallations,
-  useGitHubRepositories,
-  useGitHubBranches,
-} from '@/hooks/integrations/use-github'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
 import { useCollections } from '@/hooks/deployments/use-memory'
 import {
   AgentMode,
@@ -49,7 +49,7 @@ import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useLicenseStatus } from '@/hooks/license/use-license-status'
 import {
   SANDBOX_MACHINE_PROFILES,
-  estimateDiskHourlyUsd,
+  estimateSandboxHourlyUsd,
   resolveSandboxPricing,
   sandboxMachineProfilesForTier,
 } from '@/lib/sandbox-pricing'
@@ -82,7 +82,7 @@ const {
   SelectLabel,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
   Popover,
   PopoverTrigger,
   PopoverContent,
@@ -94,7 +94,7 @@ const brandSelectContentClass =
   'bg-brand-main-900 border-brand-main-600 text-zinc-200'
 const brandInputClass = 'bg-brand-main-900 border-brand-main-600'
 const brandTextareaClass =
-  'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-secondary-500 focus-visible:ring-brand-secondary-500 focus-visible:ring-[1px]'
+  'bg-brand-main-900 border-brand-main-600 focus-visible:border-brand-main-300 focus-visible:ring-[var(--es-focus)] focus-visible:ring-[1px]'
 const DEFAULT_MAX_STEPS = ''
 const DEFAULT_WORKING_DIRECTORY = '/workspace'
 const DEFAULT_AGENT_COLOR = '#64748b'
@@ -214,7 +214,7 @@ const CUSTOM_TEMPLATE_OPTION = {
   slug: 'custom',
   description: 'Use any Docker image',
   icon: 'heroicons:cube-transparent',
-  iconColor: '#a78bfa',
+  iconColor: 'var(--color-brand-main-200)',
   image: '',
 } as const
 
@@ -268,14 +268,12 @@ function agentSaveErrorMessage(
   return fallback
 }
 
-function formatCost(amount: number): string {
-  const decimals = Math.abs(amount) >= 1 ? 2 : 4
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(amount)
+function formatCost(amount: number, currency: string): string {
+  const figure = amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  })
+  return currency === 'USD' ? `$${figure}` : `${currency} ${figure}`
 }
 
 type AgentModeValue = 'primary' | 'subagent'
@@ -786,28 +784,6 @@ function parseMaxStepsInput(agent?: AgentDefinition | null): string {
   return DEFAULT_MAX_STEPS
 }
 
-function parseGitHubRepo(
-  value: string,
-): { owner: string; repo: string; fullName: string } | null {
-  const raw = value.trim()
-  if (!raw) return null
-
-  let normalized = raw
-  const githubPrefix = 'https://github.com/'
-  if (normalized.startsWith(githubPrefix)) {
-    normalized = normalized.slice(githubPrefix.length)
-  }
-  normalized = normalized.replace(/\.git$/, '').replace(/^\/+|\/+$/g, '')
-
-  const parts = normalized.split('/')
-  if (parts.length < 2) return null
-  const owner = parts[0]
-  const repo = parts[1]
-  if (!owner || !repo) return null
-
-  return { owner, repo, fullName: `${owner}/${repo}` }
-}
-
 export function AgentFormDialog({
   open,
   onOpenChange,
@@ -840,10 +816,6 @@ export function AgentFormDialog({
   }, [federatedMcpTools, mcpServersList])
   const { data: gatewayModels = [], isLoading: modelsLoading } =
     useGatewayModels()
-  const {
-    data: gitHubInstallations = [],
-    isLoading: gitHubInstallationsLoading,
-  } = useGitHubInstallations()
 
   // Inline provider connect sheet (shown when no models are configured)
   const [connectProviderOpen, setConnectProviderOpen] = useState(false)
@@ -1046,12 +1018,11 @@ export function AgentFormDialog({
     [featuresSection?.config],
   )
   const computeCost = useMemo(() => {
-    const cpuHour = sandboxCpuLimit * sandboxPricing.cpuPerHourUsd
-    const memHour = (sandboxMemoryMb / 1024) * sandboxPricing.memoryGbPerHourUsd
-    const diskHour = estimateDiskHourlyUsd(sandboxDiskMb / 1024, sandboxPricing)
-    const perHour =
-      (cpuHour + memHour + diskHour + sandboxPricing.platformFeePerHourUsd) *
-      (sandboxPricing.tierMultipliers[tier] ?? 1)
+    const perHour = estimateSandboxHourlyUsd(
+      { cpu: sandboxCpuLimit, memoryMb: sandboxMemoryMb, diskMb: sandboxDiskMb },
+      sandboxPricing,
+      tier,
+    )
     return { perHour, perDay: perHour * 24, perMonth: perHour * 24 * 30 }
   }, [sandboxCpuLimit, sandboxMemoryMb, sandboxDiskMb, sandboxPricing, tier])
 
@@ -1132,7 +1103,6 @@ export function AgentFormDialog({
   const [activeTabLocal, setActiveTabLocal] = useState('basics')
   const activeTab = activeTabProp ?? activeTabLocal
   const setActiveTab = onActiveTabChange ?? setActiveTabLocal
-  const [gitRepoSearch, setGitRepoSearch] = useState('')
   const runtimeToolNames = useMemo(
     () =>
       predictRuntimeToolNames({
@@ -1190,46 +1160,6 @@ export function AgentFormDialog({
 
   const isPending = createMutation.isPending || updateMutation.isPending
   const selectedGitInstallationId = Number(sandboxGitInstallationId)
-  const parsedSandboxRepo = useMemo(
-    () => parseGitHubRepo(sandboxGitRepoUrl),
-    [sandboxGitRepoUrl],
-  )
-  const repoQueryOptions = useMemo(
-    () => ({ query: gitRepoSearch || undefined, page: 1, perPage: 50 }),
-    [gitRepoSearch],
-  )
-  const { data: gitHubReposData, isLoading: gitHubReposLoading } =
-    useGitHubRepositories(
-      Number.isFinite(selectedGitInstallationId)
-        ? selectedGitInstallationId
-        : 0,
-      repoQueryOptions,
-    )
-  const BRANCH_OPTS = useMemo(() => ({ page: 1, perPage: 100 }), [])
-  const { data: gitHubBranches = [], isLoading: gitHubBranchesLoading } =
-    useGitHubBranches(
-      Number.isFinite(selectedGitInstallationId)
-        ? selectedGitInstallationId
-        : 0,
-      parsedSandboxRepo?.owner ?? '',
-      parsedSandboxRepo?.repo ?? '',
-      BRANCH_OPTS,
-    )
-  const gitHubRepos = gitHubReposData?.repositories ?? []
-  const selectedRepoIsInList = useMemo(
-    () =>
-      !!parsedSandboxRepo &&
-      gitHubRepos.some((repo) => repo.fullName === parsedSandboxRepo.fullName),
-    [gitHubRepos, parsedSandboxRepo],
-  )
-  const selectedGitInstallationExists = useMemo(
-    () =>
-      gitHubInstallations.some(
-        (inst) => String(inst.installationId) === sandboxGitInstallationId,
-      ),
-    [gitHubInstallations, sandboxGitInstallationId],
-  )
-
   useEffect(() => {
     if (!open) return
 
@@ -1309,7 +1239,6 @@ export function AgentFormDialog({
     setFallbackModelToAdd('')
     setDisabledRuntimeTools(parseExistingDisabledRuntimeTools(agent))
     setActiveTab('basics')
-    setGitRepoSearch('')
 
     const identity = (agent as any)?.identity
     setSoulMd(identity?.soulMd ?? '')
@@ -1489,15 +1418,6 @@ export function AgentFormDialog({
         const gitBranch = sandboxGitBranch.trim()
         const gitInstallationId = Number(sandboxGitInstallationId)
 
-        if (
-          gitRepoUrl &&
-          (!Number.isFinite(gitInstallationId) || gitInstallationId <= 0)
-        ) {
-          toast.error(
-            'GitHub installation is required when a repository is set',
-          )
-          return
-        }
         if (!gitRepoUrl && gitBranch) {
           toast.error('Repository is required when a git branch is set')
           return
@@ -1916,84 +1836,57 @@ export function AgentFormDialog({
                 onValueChange={setActiveTab}
                 className="flex flex-col flex-1 min-h-0 space-y-4"
               >
-                <SlidingTabsList className={`${SEGMENTED_LIST_CLASS} shrink-0`}>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="basics"
-                  >
+                <SlidingTabsList className="shrink-0">
+                  <SlidingTabsTrigger value="basics">
                     Basics
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="tools"
-                  >
+                  </SlidingTabsTrigger>
+                  <SlidingTabsTrigger value="tools">
                     Tools
                     {selectedTools.length > 0 && (
-                      <span className="ml-1 text-[10px] bg-brand-secondary-600/40 text-brand-secondary-300 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
+                      <span className="ml-1 text-[10px] bg-[var(--es-press)] text-brand-main-100 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
                         {selectedTools.length}
                       </span>
                     )}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="mcp"
-                  >
+                  </SlidingTabsTrigger>
+                  <SlidingTabsTrigger value="mcp">
                     MCP
                     {attachedMcpServerCount > 0 && (
-                      <span className="ml-1 text-[10px] bg-brand-secondary-600/40 text-brand-secondary-300 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
+                      <span className="ml-1 text-[10px] bg-[var(--es-press)] text-brand-main-100 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
                         {attachedMcpServerCount}
                       </span>
                     )}
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="behavior"
-                  >
+                  </SlidingTabsTrigger>
+                  <SlidingTabsTrigger value="behavior">
                     Behavior
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="sandbox"
-                  >
+                  </SlidingTabsTrigger>
+                  <SlidingTabsTrigger value="sandbox">
                     Sandbox
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="memory"
-                  >
+                  </SlidingTabsTrigger>
+                  <SlidingTabsTrigger value="memory">
                     Memory
-                  </TabsTrigger>
-                  <TabsTrigger
-                    className={SEGMENTED_TRIGGER_CLASS}
-                    value="skills"
-                  >
+                  </SlidingTabsTrigger>
+                  <SlidingTabsTrigger value="skills">
                     Skills
                     {skills.length > 0 && (
-                      <span className="ml-1 text-[10px] bg-brand-secondary-600/40 text-brand-secondary-300 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
+                      <span className="ml-1 text-[10px] bg-[var(--es-press)] text-brand-main-100 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
                         {skills.length}
                       </span>
                     )}
-                  </TabsTrigger>
+                  </SlidingTabsTrigger>
                   {lifecycleMode === AgentLifecycleMode.PERSISTENT && (
-                    <TabsTrigger
-                      className={SEGMENTED_TRIGGER_CLASS}
-                      value="identity"
-                    >
+                    <SlidingTabsTrigger value="identity">
                       Identity
-                    </TabsTrigger>
+                    </SlidingTabsTrigger>
                   )}
                   {isEditing && (
-                    <TabsTrigger
-                      className={SEGMENTED_TRIGGER_CLASS}
-                      value="peers"
-                    >
+                    <SlidingTabsTrigger value="peers">
                       Peers
                       {agentLinks.length > 0 && (
-                        <span className="ml-1 text-[10px] bg-brand-secondary-600/40 text-brand-secondary-300 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
+                        <span className="ml-1 text-[10px] bg-[var(--es-press)] text-brand-main-100 rounded-full px-1.5 py-0.5 leading-none tabular-nums">
                           {agentLinks.length}
                         </span>
                       )}
-                    </TabsTrigger>
+                    </SlidingTabsTrigger>
                   )}
                 </SlidingTabsList>
 
@@ -2021,7 +1914,7 @@ export function AgentFormDialog({
                           href="/vault/llm-providers"
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-[10px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
+                          className="text-[10px] text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current transition-colors"
                         >
                           + Connect provider
                         </a>
@@ -2057,10 +1950,9 @@ export function AgentFormDialog({
                     ) : (
                       <div className="space-y-2">
                         <div className="rounded-lg border border-dashed border-brand-main-500 bg-brand-main-900/40 p-3 space-y-2.5">
-                          <p className="text-xs text-white/50 light:text-black/50">
-                            No LLM providers configured. Connect a provider to
-                            select models.
-                          </p>
+                          <ListEmpty compact icon={Plug} title="No providers">
+                            Connect a provider to select a model.
+                          </ListEmpty>
                           <div className="flex flex-wrap gap-1.5">
                             {[
                               {
@@ -2155,7 +2047,7 @@ export function AgentFormDialog({
                                   setConnectProviderName(p.name)
                                   setConnectProviderOpen(true)
                                 }}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/80 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-brand-secondary-500 hover:text-white light:hover:text-brand-main-50"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-brand-main-600 bg-brand-main-800/80 px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-[var(--es-edge-strong)] hover:text-white light:hover:text-brand-main-50"
                               >
                                 <Iconify.Icon
                                   icon={p.icon}
@@ -2969,11 +2861,12 @@ export function AgentFormDialog({
                       )}
                       {managedCloud &&
                         sandboxBillingEnabled &&
+                        sandboxPricing.enabled &&
                         sandboxMode === 'new' && (
-                          <div className="rounded border border-brand-secondary-500/20 bg-brand-secondary-500/5 p-3 text-[11px] leading-relaxed text-white/55 light:text-black/60">
-                            Your plan includes sandbox hours each month.
-                            Beyond them, the selected VM uses credit at
-                            approximately {formatCost(computeCost.perHour)}/hr.
+                          <div className="rounded border border-[var(--es-edge)] bg-[var(--es-control-bg)] p-3 text-[11px] leading-relaxed text-white/55 light:text-black/60">
+                            CPU and memory have separate monthly allowances.
+                            Only usage beyond each allowance draws from credit.
+                            Additional disk is metered separately.
                           </div>
                         )}
 
@@ -2982,33 +2875,18 @@ export function AgentFormDialog({
                         <Label className="text-xs text-white/60 light:text-black/60">
                           Sandbox source
                         </Label>
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSandboxMode('new')
-                              setLinkedSessionId('')
-                            }}
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition-colors ${
-                              sandboxMode === 'new'
-                                ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
-                                : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-200'
-                            }`}
-                          >
-                            New sandbox
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSandboxMode('existing')}
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition-colors ${
-                              sandboxMode === 'existing'
-                                ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
-                                : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-200'
-                            }`}
-                          >
-                            Use existing
-                          </button>
-                        </div>
+                        <Segmented
+                          label="Sandbox source"
+                          value={sandboxMode}
+                          options={[
+                            { value: 'new', label: 'New sandbox' },
+                            { value: 'existing', label: 'Use existing' },
+                          ]}
+                          onChange={(mode) => {
+                            setSandboxMode(mode)
+                            if (mode === 'new') setLinkedSessionId('')
+                          }}
+                        />
                       </div>
 
                       {/* Existing sandbox selector */}
@@ -3074,7 +2952,7 @@ export function AgentFormDialog({
                                     }}
                                     className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                                       selectedTemplateSlug === tpl.slug
-                                        ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
+                                        ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                                         : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-200'
                                     }`}
                                   >
@@ -3094,7 +2972,7 @@ export function AgentFormDialog({
                                   }}
                                   className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                                     selectedTemplateSlug === 'custom'
-                                      ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
+                                      ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                                       : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 hover:border-brand-main-500 hover:text-zinc-200'
                                   }`}
                                 >
@@ -3293,9 +3171,10 @@ export function AgentFormDialog({
                             {/* Compute cost estimate */}
                             {sandboxPricing.enabled && (
                               <p className="text-[11px] text-white/40 light:text-black/40">
-                                Est. compute: {formatCost(computeCost.perHour)}
-                                /hr · {formatCost(computeCost.perDay)}/day ·{' '}
-                                {formatCost(computeCost.perMonth)}/mo
+                                Estimated compute before allowances at continuous runtime
+                                {' '}{formatCost(computeCost.perHour, sandboxPricing.currency)}/hr ·{' '}
+                                {formatCost(computeCost.perDay, sandboxPricing.currency)}/day ·{' '}
+                                {formatCost(computeCost.perMonth, sandboxPricing.currency)}/30 days
                               </p>
                             )}
 
@@ -3420,201 +3299,53 @@ export function AgentFormDialog({
                               </div>
 
                               <div className="space-y-1">
-                                <Label
-                                  htmlFor="sandboxGitInstallation"
-                                  className="text-xs text-white/60 light:text-black/60"
-                                >
-                                  GitHub Installation
+                                <Label className="text-xs text-white/60 light:text-black/60">
+                                  Repository
                                 </Label>
-                                <Select
-                                  value={sandboxGitInstallationId || '__none__'}
-                                  onValueChange={(value) => {
+                                {/* A typed address is not offered: the agent's
+                                    sessions list branches from the connected account. */}
+                                <RepositoryPicker
+                                  value={sandboxGitRepoUrl}
+                                  installationId={
+                                    selectedGitInstallationId > 0
+                                      ? selectedGitInstallationId
+                                      : 0
+                                  }
+                                  onChange={(repo) => {
+                                    setSandboxGitRepoUrl(repo.fullName)
                                     setSandboxGitInstallationId(
-                                      value === '__none__' ? '' : value,
+                                      repo.installationId > 0
+                                        ? String(repo.installationId)
+                                        : '',
                                     )
-                                    setGitRepoSearch('')
+                                    setSandboxGitBranch(repo.defaultBranch)
                                   }}
-                                >
-                                  <SelectTrigger
-                                    id="sandboxGitInstallation"
-                                    className={brandSelectTriggerClass}
-                                  >
-                                    <SelectValue
-                                      placeholder={
-                                        gitHubInstallationsLoading
-                                          ? 'Loading installations...'
-                                          : 'Select installation'
-                                      }
-                                    />
-                                  </SelectTrigger>
-                                  <SelectContent
-                                    className={brandSelectContentClass}
-                                  >
-                                    <SelectItem value="__none__">
-                                      None
-                                    </SelectItem>
-                                    {gitHubInstallations.map((inst) => (
-                                      <SelectItem
-                                        key={inst.installationId}
-                                        value={String(inst.installationId)}
-                                      >
-                                        {inst.accountLogin} ({inst.accountType})
-                                      </SelectItem>
-                                    ))}
-                                    {sandboxGitInstallationId &&
-                                      !selectedGitInstallationExists && (
-                                        <SelectItem
-                                          value={sandboxGitInstallationId}
-                                        >
-                                          Installation{' '}
-                                          {sandboxGitInstallationId} (not
-                                          linked)
-                                        </SelectItem>
-                                      )}
-                                  </SelectContent>
-                                </Select>
-                                {gitHubInstallations.length === 0 &&
-                                  !gitHubInstallationsLoading && (
-                                    <p className="text-[11px] text-white/35 light:text-black/35">
-                                      No linked GitHub installations found.
-                                      Connect GitHub in Settings Integrations.
-                                    </p>
-                                  )}
+                                  onClear={() => {
+                                    setSandboxGitRepoUrl('')
+                                    setSandboxGitBranch('')
+                                    setSandboxGitInstallationId('')
+                                  }}
+                                  missingAccount="Connect it in Settings, Integrations, to give the agent a repository."
+                                />
                               </div>
 
-                              {selectedGitInstallationId > 0 && (
-                                <>
-                                  {/* <div className="space-y-1">
-                                                        <Label htmlFor="sandboxGitRepoSearch" className="text-xs text-white/60 light:text-black/60">Repository Search</Label>
-                                                        <Input
-                                                            id="sandboxGitRepoSearch"
-                                                            className={brandInputClass}
-                                                            value={gitRepoSearch}
-                                                            onChange={(e) => setGitRepoSearch(e.target.value)}
-                                                            placeholder="Filter repositories"
-                                                        />
-                                                    </div> */}
-
-                                  <div className="space-y-1">
-                                    <Label className="text-xs text-white/60 light:text-black/60">
-                                      Repository (dropdown)
-                                    </Label>
-                                    <Select
-                                      value={
-                                        selectedRepoIsInList &&
-                                        parsedSandboxRepo
-                                          ? parsedSandboxRepo.fullName
-                                          : '__custom__'
-                                      }
-                                      onValueChange={(value) => {
-                                        if (value === '__custom__') return
-                                        setSandboxGitRepoUrl(value)
-                                        const selectedRepo = gitHubRepos.find(
-                                          (repo) => repo.fullName === value,
-                                        )
-                                        if (selectedRepo && !sandboxGitBranch) {
-                                          setSandboxGitBranch(
-                                            selectedRepo.defaultBranch || '',
-                                          )
-                                        }
-                                      }}
-                                    >
-                                      <SelectTrigger
-                                        className={brandSelectTriggerClass}
-                                      >
-                                        <SelectValue
-                                          placeholder={
-                                            gitHubReposLoading
-                                              ? 'Loading repositories...'
-                                              : 'Select repository'
-                                          }
-                                        />
-                                      </SelectTrigger>
-                                      <SelectContent
-                                        className={brandSelectContentClass}
-                                      >
-                                        <SelectItem value="__custom__">
-                                          Custom / manual input
-                                        </SelectItem>
-                                        {gitHubRepos.map((repo) => (
-                                          <SelectItem
-                                            key={repo.id}
-                                            value={repo.fullName}
-                                          >
-                                            {repo.fullName}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                </>
+                              {sandboxGitRepoUrl && (
+                                <div className="space-y-1">
+                                  <Label className="text-xs text-white/60 light:text-black/60">
+                                    Branch
+                                  </Label>
+                                  <BranchPicker
+                                    installationId={
+                                      selectedGitInstallationId > 0
+                                        ? selectedGitInstallationId
+                                        : 0
+                                    }
+                                    repo={sandboxGitRepoUrl}
+                                    value={sandboxGitBranch}
+                                    onChange={setSandboxGitBranch}
+                                  />
+                                </div>
                               )}
-
-                              {/* <div className="space-y-1">
-                                                <Label htmlFor="sandboxGitRepo" className="text-xs text-white/60 light:text-black/60">Repository (manual)</Label>
-                                                <Input
-                                                    id="sandboxGitRepo"
-                                                    className={brandInputClass}
-                                                    value={sandboxGitRepoUrl}
-                                                    onChange={(e) => setSandboxGitRepoUrl(e.target.value)}
-                                                    placeholder="owner/repo or https://github.com/owner/repo"
-                                                />
-                                            </div> */}
-
-                              {selectedGitInstallationId > 0 &&
-                                parsedSandboxRepo && (
-                                  <div className="space-y-1">
-                                    <Label className="text-xs text-white/60 light:text-black/60">
-                                      Branch (dropdown)
-                                    </Label>
-                                    <Select
-                                      value={sandboxGitBranch || '__default__'}
-                                      onValueChange={(value) =>
-                                        setSandboxGitBranch(
-                                          value === '__default__' ? '' : value,
-                                        )
-                                      }
-                                    >
-                                      <SelectTrigger
-                                        className={brandSelectTriggerClass}
-                                      >
-                                        <SelectValue
-                                          placeholder={
-                                            gitHubBranchesLoading
-                                              ? 'Loading branches...'
-                                              : 'Select branch'
-                                          }
-                                        />
-                                      </SelectTrigger>
-                                      <SelectContent
-                                        className={brandSelectContentClass}
-                                      >
-                                        <SelectItem value="__default__">
-                                          Default branch
-                                        </SelectItem>
-                                        {gitHubBranches.map((branch) => (
-                                          <SelectItem
-                                            key={branch.name}
-                                            value={branch.name}
-                                          >
-                                            {branch.name}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                )}
-
-                              {/* <div className="space-y-1">
-                                                <Label htmlFor="sandboxGitBranch" className="text-xs text-white/60 light:text-black/60">Branch (manual optional)</Label>
-                                                <Input
-                                                    id="sandboxGitBranch"
-                                                    className={brandInputClass}
-                                                    value={sandboxGitBranch}
-                                                    onChange={(e) => setSandboxGitBranch(e.target.value)}
-                                                    placeholder="main"
-                                                />
-                                            </div> */}
                             </div>
                           </>
                         )}
@@ -3770,7 +3501,7 @@ export function AgentFormDialog({
                                   key={col.id}
                                   className={`flex items-center gap-2.5 p-2 rounded-md border cursor-pointer transition-colors ${
                                     isSelected
-                                      ? 'bg-brand-secondary-600/15 border-brand-secondary-500/30'
+                                      ? 'bg-[var(--es-press)] border-[var(--es-edge-strong)]'
                                       : 'bg-brand-main-800/30 border-brand-main-700/40 hover:border-brand-main-600/60'
                                   }`}
                                 >
@@ -3789,7 +3520,7 @@ export function AgentFormDialog({
                                         )
                                       }
                                     }}
-                                    className="accent-brand-secondary-500"
+                                    className="accent-brand-main-50"
                                   />
                                   <div className="flex-1 min-w-0">
                                     <div className="text-xs text-zinc-200 truncate">
@@ -3831,7 +3562,7 @@ export function AgentFormDialog({
                             key={skill.source}
                             className="flex items-center gap-3 bg-brand-main-900/60 border border-brand-main-600 rounded-md px-3 py-2"
                           >
-                            <Sparkles className="w-4 h-4 text-brand-secondary-400 shrink-0" />
+                            <Sparkles className="w-4 h-4 text-brand-main-300 shrink-0" />
                             <div className="flex-1 min-w-0">
                               <div className="text-sm text-zinc-200 font-medium truncate">
                                 {skill.name}
@@ -3868,7 +3599,7 @@ export function AgentFormDialog({
                         href="https://skills.sh"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[11px] text-zinc-500 hover:text-brand-secondary-400 transition-colors"
+                        className="text-[11px] text-zinc-500 hover:text-brand-main-50 transition-colors"
                       >
                         skills.sh
                       </a>
@@ -3879,6 +3610,7 @@ export function AgentFormDialog({
                       <div className="relative flex-1">
                         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-500" />
                         <Input
+                          type="search"
                           value={skillSearch}
                           onChange={(e) => setSkillSearch(e.target.value)}
                           placeholder="Search skills..."
@@ -3886,22 +3618,12 @@ export function AgentFormDialog({
                         />
                       </div>
                       {!debouncedSkillSearch && (
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          {REGISTRY_VIEWS.map((v) => (
-                            <button
-                              key={v.key}
-                              type="button"
-                              onClick={() => setRegistryView(v.key)}
-                              className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
-                                registryView === v.key
-                                  ? 'bg-brand-main-700/60 text-zinc-200'
-                                  : 'text-zinc-500 hover:text-zinc-300'
-                              }`}
-                            >
-                              {v.label}
-                            </button>
-                          ))}
-                        </div>
+                        <Segmented
+                          label="Skill registry"
+                          value={registryView}
+                          options={REGISTRY_VIEWS.map(({ key, label }) => ({ value: key, label }))}
+                          onChange={setRegistryView}
+                        />
                       )}
                     </div>
 
@@ -3936,12 +3658,9 @@ export function AgentFormDialog({
                     {!isRegistryLoading &&
                       displayedRegistrySkills.length === 0 &&
                       debouncedSkillSearch && (
-                        <div className="text-center py-6">
-                          <p className="text-xs text-zinc-500">
-                            No skills found matching &ldquo;
-                            {debouncedSkillSearch}&rdquo;
-                          </p>
-                        </div>
+                        <ListEmpty compact icon={SearchX} title="No matching skills">
+                          Try another name or clear the search.
+                        </ListEmpty>
                       )}
 
                     {/* Skills grid */}
@@ -3957,7 +3676,7 @@ export function AgentFormDialog({
                         return (
                           <div
                             key={`${rs.source}/${rs.skillId}`}
-                            className="flex flex-col px-3 py-2 rounded-md border bg-brand-main-900/40 border-brand-main-600 hover:border-brand-secondary-500/50 hover:bg-brand-main-800/60 transition-colors"
+                            className="flex flex-col px-3 py-2 rounded-md border bg-brand-main-900/40 border-brand-main-600 hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)] transition-colors"
                           >
                             <div className="flex items-center gap-1.5">
                               <span className="text-xs font-medium text-zinc-200 truncate flex-1">
@@ -3976,18 +3695,18 @@ export function AgentFormDialog({
                               <span className="text-[10px] text-zinc-500 tabular-nums">
                                 {formatInstalls(rs.installs)} installs
                               </span>
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="sm"
                                 disabled={skillResolving || isInstalled}
                                 onClick={() => resolveAndInstallSkill(spec)}
-                                className={`text-[10px] px-1.5 py-0.5 rounded transition-colors ${
-                                  isInstalled
-                                    ? 'text-zinc-600 cursor-default'
-                                    : 'text-brand-secondary-400 hover:text-brand-secondary-300 hover:bg-brand-secondary-600/20'
+                                className={`h-5 px-1.5 py-0.5 text-[10px] ${
+                                  isInstalled ? 'text-zinc-600' : ''
                                 }`}
                               >
                                 {isInstalled ? 'Installed' : 'Install'}
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         )
@@ -4199,10 +3918,9 @@ export function AgentFormDialog({
 
                     {/* Existing links */}
                     {agentLinks.length === 0 ? (
-                      <div className="text-center py-8 text-zinc-500 text-sm">
-                        No connected agents yet. Add a link above to enable
-                        cross-agent communication.
-                      </div>
+                      <ListEmpty compact icon={Unplug} title="No connected agents">
+                        Add a link to let this agent communicate with another agent.
+                      </ListEmpty>
                     ) : (
                       <div className="space-y-2">
                         {agentLinks.map((link) => (

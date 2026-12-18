@@ -140,7 +140,7 @@ data = response.json()
 |----------|------|----------|-------------|
 | `name` | `string` | No |  |
 | `tenantId` | `string` | No | Optional; defaults to the caller's tenant resolved from context. |
-| `sizeGb` | `string` | No | Optional capacity quota in GiB (0 = unlimited). Volumes are usage-billed regardless of quota; this only caps how large the volume may grow. |
+| `sizeGb` | `string` | No | Optional volume size in GiB (0 = unspecified). The gateway samples stored bytes independently. These estimates do not debit Cloud credits. |
 
 
 ### Responses

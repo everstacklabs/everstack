@@ -107,7 +107,8 @@ describe('category style maps are exhaustive', () => {
       expect(categoryIcons[c], `icon for ${c}`).toBeDefined()
       expect(categoryColors[c], `color for ${c}`).toBeDefined()
       expect(categoryLabels[c], `label for ${c}`).toBeTruthy()
-      expect(categoryTimelineColors[c], `timeline color for ${c}`).toBeDefined()
+      expect(categoryTimelineColors.dark[c], `dark timeline color for ${c}`).toBeDefined()
+      expect(categoryTimelineColors.light[c], `light timeline color for ${c}`).toBeDefined()
       expect(categoryChipSolid[c], `solid chip for ${c}`).toBeDefined()
     }
   })

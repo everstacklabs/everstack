@@ -331,3 +331,30 @@ func TestTransformChatCompletionRequestMovesSamplingWithPresence(t *testing.T) {
 		t.Fatalf("sampling values were not transformed: %#v", sampling)
 	}
 }
+
+// A provider-native part that carries readable text (a thinking block) is not
+// the message's text: content keeps only text parts, and the native part
+// goes out under provider_content.
+func TestProtoChatCompletionToOpenAIKeepsNativeTextOutOfContent(t *testing.T) {
+	t.Parallel()
+	frames := `{"result":{"id":"chat_1","model":"m","choices":[{"message":{"content":[{"type":"thinking","text":"secret plan","provider_json":"{\"type\":\"thinking\",\"thinking\":\"secret plan\",\"signature\":\"s\"}"},{"type":"openai_responses_output","provider_json":"[{\"type\":\"reasoning\",\"encrypted_content\":\"x\"}]"},{"type":"text","text":"pong"}]},"finish_reason":"stop"}]}}
+`
+	out, ok := protoChatCompletionToOpenAI([]byte(frames))
+	if !ok {
+		t.Fatal("conversion failed")
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content         string        `json:"content"`
+				ProviderContent []interface{} `json:"provider_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Choices) != 1 || parsed.Choices[0].Message.Content != "pong" || len(parsed.Choices[0].Message.ProviderContent) != 2 {
+		t.Fatalf("message = %+v, want content pong and two provider_content entries: %s", parsed.Choices, out)
+	}
+}

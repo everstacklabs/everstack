@@ -311,6 +311,8 @@ func (c *Connector) processEvents(ctx context.Context) {
 						logger.WithFields("channel", c.config.Name, "action_id", action.ActionID, "user", callback.User.Name).
 							Debug("slack: processing interaction")
 						interaction := channels.Interaction{
+							TenantID:           c.config.TenantID,
+							EventID:            callback.TriggerID + ":" + action.ActionID,
 							Platform:           channels.PlatformSlack,
 							ChannelConfigID:    c.config.ID,
 							PlatformChannelRef: callback.Channel.ID,
@@ -342,11 +344,11 @@ func (c *Connector) handleCallbackEvent(ctx context.Context, innerEvent slackeve
 	switch ev := innerEvent.Data.(type) {
 	case *slackevents.MessageEvent:
 		c.handleMessage(ctx, ev)
-	// app_mention events are intentionally not handled here.
-	// When a user @mentions the bot, Slack fires both a message event and an
-	// app_mention event for the same message. handleMessage already processes
-	// mentions (and strips the <@BOT> prefix), so handling app_mention too
-	// would cause the agent to process the same message twice.
+		// app_mention events are intentionally not handled here.
+		// When a user @mentions the bot, Slack fires both a message event and an
+		// app_mention event for the same message. handleMessage already processes
+		// mentions (and strips the <@BOT> prefix), so handling app_mention too
+		// would cause the agent to process the same message twice.
 	}
 }
 
@@ -381,6 +383,7 @@ func (c *Connector) handleMessage(ctx context.Context, ev *slackevents.MessageEv
 	}
 
 	msg := channels.InboundMessage{
+		EventID:            ev.TimeStamp,
 		Platform:           channels.PlatformSlack,
 		ChannelConfigID:    c.config.ID,
 		AgentID:            c.config.AgentID,

@@ -25,3 +25,21 @@ message OnboardingState {
   // Server-stamped last-write time.
   google.protobuf.Timestamp updated_at = 5;
 }
+
+// OnboardingMilestone records the first occurrence of a real setup event.
+message OnboardingMilestone {
+  string id = 1;
+  google.protobuf.Timestamp first_at = 2;
+  bool backfilled = 3;
+  string client = 4;
+}
+
+message GetOnboardingProgressRequest {}
+message GetOnboardingProgressResponse {
+  repeated string steps = 1;
+  repeated OnboardingMilestone milestones = 2;
+}
+message MarkOnboardingEventRequest {
+  string event = 1;
+}
+message MarkOnboardingEventResponse {}

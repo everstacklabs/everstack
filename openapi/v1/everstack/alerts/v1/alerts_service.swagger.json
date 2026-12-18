@@ -16,6 +16,100 @@
     "application/json"
   ],
   "paths": {
+    "/v1/alerts/builtin-rules": {
+      "get": {
+        "operationId": "AlertsService_ListBuiltinRules",
+        "responses": {
+          "200": {
+            "description": "List the built-in alert rules a tenant can add",
+            "schema": {
+              "$ref": "#/definitions/v1ListBuiltinRulesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AlertsService"
+        ]
+      }
+    },
+    "/v1/alerts/destinations/slack/authorization": {
+      "post": {
+        "operationId": "AlertsService_GetSlackDestinationAuthorization",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetSlackDestinationAuthorizationResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetSlackDestinationAuthorizationRequest"
+            }
+          }
+        ],
+        "tags": [
+          "AlertsService"
+        ]
+      }
+    },
+    "/v1/alerts/destinations/test": {
+      "post": {
+        "operationId": "AlertsService_TestNotificationTarget2",
+        "responses": {
+          "200": {
+            "description": "Test a notification target",
+            "schema": {
+              "$ref": "#/definitions/v1TestNotificationTargetResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1TestNotificationTargetRequest"
+            }
+          }
+        ],
+        "tags": [
+          "AlertsService"
+        ]
+      }
+    },
     "/v1/alerts/events": {
       "get": {
         "summary": "AlertEvent operations",
@@ -392,6 +486,36 @@
         ]
       }
     },
+    "/v1/alerts/score-names": {
+      "get": {
+        "operationId": "AlertsService_ListAlertScoreNames",
+        "responses": {
+          "200": {
+            "description": "List score names reported recently, for score alert rules",
+            "schema": {
+              "$ref": "#/definitions/v1ListAlertScoreNamesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AlertsService"
+        ]
+      }
+    },
     "/v1/alerts/summary": {
       "get": {
         "operationId": "AlertsService_GetAlertsSummary",
@@ -455,7 +579,12 @@
               "NOTIFICATION_TARGET_TYPE_UNSPECIFIED",
               "NOTIFICATION_TARGET_TYPE_CHANNEL",
               "NOTIFICATION_TARGET_TYPE_WEBHOOK",
-              "NOTIFICATION_TARGET_TYPE_EMAIL"
+              "NOTIFICATION_TARGET_TYPE_EMAIL",
+              "NOTIFICATION_TARGET_TYPE_SLACK",
+              "NOTIFICATION_TARGET_TYPE_DISCORD",
+              "NOTIFICATION_TARGET_TYPE_TEAMS",
+              "NOTIFICATION_TARGET_TYPE_PAGERDUTY",
+              "NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT"
             ],
             "default": "NOTIFICATION_TARGET_TYPE_UNSPECIFIED"
           },
@@ -636,6 +765,7 @@
         "parameters": [
           {
             "name": "id",
+            "description": "Use an existing target ID, or supply a native provider and draft credential.",
             "in": "path",
             "required": true,
             "type": "string"
@@ -679,6 +809,12 @@
       "type": "object",
       "properties": {
         "tenantId": {
+          "type": "string"
+        },
+        "draftType": {
+          "$ref": "#/definitions/v1NotificationTargetType"
+        },
+        "destinationCredential": {
           "type": "string"
         }
       }
@@ -768,6 +904,10 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "destinationCredential": {
+          "type": "string",
+          "description": "Write-only incoming webhook URL or PagerDuty Events API v2 routing key."
         }
       }
     },
@@ -967,6 +1107,27 @@
       },
       "description": "AlertRule defines a monitoring rule that evaluates a metric condition."
     },
+    "v1AlertScoreName": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "dataType": {
+          "type": "string",
+          "description": "\"NUMERIC\", \"BOOLEAN\" or \"CATEGORICAL\", as stored with the score."
+        },
+        "count": {
+          "type": "string",
+          "format": "int64"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "A score name the tenant has reported recently, for score alert rules."
+    },
     "v1AlertSeverity": {
       "type": "string",
       "enum": [
@@ -999,6 +1160,41 @@
         }
       },
       "description": "AlertsSummary provides a quick overview for the sidebar badge."
+    },
+    "v1BuiltinRuleTemplate": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/definitions/v1AlertCategory"
+        },
+        "severity": {
+          "$ref": "#/definitions/v1AlertSeverity"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "operator": {
+          "$ref": "#/definitions/v1ComparisonOperator"
+        },
+        "threshold": {
+          "type": "number",
+          "format": "double"
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "description": "A built-in rule a tenant can add. Issue rules are left out: every tenant\nalready has them, switched off."
     },
     "v1ComparisonOperator": {
       "type": "string",
@@ -1102,6 +1298,13 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "destinationCredential": {
+          "type": "string",
+          "description": "Write-only incoming webhook URL or PagerDuty Events API v2 routing key."
+        },
+        "slackGrant": {
+          "$ref": "#/definitions/v1SlackDestinationGrant"
         }
       },
       "title": "NotificationTarget CRUD"
@@ -1144,6 +1347,26 @@
         }
       }
     },
+    "v1GetSlackDestinationAuthorizationRequest": {
+      "type": "object",
+      "properties": {
+        "begin": {
+          "type": "boolean",
+          "description": "False checks whether this gateway has a registered Slack app."
+        }
+      }
+    },
+    "v1GetSlackDestinationAuthorizationResponse": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "authorizationUrl": {
+          "type": "string"
+        }
+      }
+    },
     "v1ListAlertEventsResponse": {
       "type": "object",
       "properties": {
@@ -1173,6 +1396,31 @@
         "total": {
           "type": "integer",
           "format": "int32"
+        }
+      }
+    },
+    "v1ListAlertScoreNamesResponse": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AlertScoreName"
+          },
+          "description": "Names seen in the last 30 days from any source, most recent first."
+        }
+      }
+    },
+    "v1ListBuiltinRulesResponse": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1BuiltinRuleTemplate"
+          }
         }
       }
     },
@@ -1248,7 +1496,12 @@
         "NOTIFICATION_TARGET_TYPE_UNSPECIFIED",
         "NOTIFICATION_TARGET_TYPE_CHANNEL",
         "NOTIFICATION_TARGET_TYPE_WEBHOOK",
-        "NOTIFICATION_TARGET_TYPE_EMAIL"
+        "NOTIFICATION_TARGET_TYPE_EMAIL",
+        "NOTIFICATION_TARGET_TYPE_SLACK",
+        "NOTIFICATION_TARGET_TYPE_DISCORD",
+        "NOTIFICATION_TARGET_TYPE_TEAMS",
+        "NOTIFICATION_TARGET_TYPE_PAGERDUTY",
+        "NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT"
       ],
       "default": "NOTIFICATION_TARGET_TYPE_UNSPECIFIED",
       "description": "NotificationTargetType identifies the delivery mechanism."
@@ -1266,6 +1519,13 @@
       "properties": {
         "tenantId": {
           "type": "string"
+        },
+        "builtinKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The built-in rules to add, by key (see ListBuiltinRules). Empty adds\nevery built-in rule, as before this field existed."
         }
       },
       "title": "Builtin seeder"
@@ -1276,6 +1536,35 @@
         "seededCount": {
           "type": "integer",
           "format": "int32"
+        }
+      }
+    },
+    "v1SlackDestinationGrant": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      }
+    },
+    "v1TestNotificationTargetRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Use an existing target ID, or supply a native provider and draft credential."
+        },
+        "tenantId": {
+          "type": "string"
+        },
+        "draftType": {
+          "$ref": "#/definitions/v1NotificationTargetType"
+        },
+        "destinationCredential": {
+          "type": "string"
         }
       }
     },

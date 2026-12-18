@@ -55,11 +55,11 @@ describe('buildFilterSystemPrompt', () => {
 
     it('lists only fields and presets that actually filter the list', () => {
         for (const f of AI_FIELDS) expect(prompt).toContain(`- ${f.id} (`)
-        expect(prompt).not.toContain('- fallback.attempt (')
-        expect(AI_PRESETS).toEqual(['failed', 'slow', 'expensive'])
+        expect(prompt).toContain('- fallback.attempt (')
+        expect(AI_PRESETS).toEqual(['failed', 'slow', 'expensive', 'no_output', 'tool_error', 'retry'])
         expect(prompt).toContain('- failed: status:ERROR')
-        expect(prompt).not.toMatch(/^- tool_error:/m)
-        expect(prompt).not.toMatch(/^- retry:/m)
+        expect(prompt).toMatch(/^- tool_error:/m)
+        expect(prompt).toMatch(/^- retry:/m)
     })
 
     it('includes field types, ops and allowed values', () => {
@@ -156,12 +156,13 @@ describe('checkGeneratedLine', () => {
         expect(checkGeneratedLine('')).toMatchObject({ ok: false, none: false })
     })
 
-    it('rejects nodes the traces list would silently drop', () => {
+    it('accepts supported span filters and rejects unsupported root filters', () => {
         for (const line of ['retry', 'tool_error', 'no_output', 'fallback.attempt exists']) {
-            const r = checkGeneratedLine(line)
-            expect(r.ok).toBe(false)
-            if (!r.ok) expect(r.errors[0]).toMatch(/Not supported as filters/)
+            expect(checkGeneratedLine(line)).toMatchObject({ ok: true })
         }
+        const unsupported = checkGeneratedLine('root.duration > 2s')
+        expect(unsupported.ok).toBe(false)
+        if (!unsupported.ok) expect(unsupported.errors[0]).toMatch(/Not supported as filters/)
         expect(checkGeneratedLine('tool.error exists tool.name:search_tickets')).toMatchObject({ ok: true })
     })
 })

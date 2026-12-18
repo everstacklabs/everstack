@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,10 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/everstacklabs/everstack/internal/cli/cmdutil"
+	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -70,235 +75,245 @@ func printConnectionBanner(w io.Writer, info sandboxInfo) {
 	fmt.Fprintf(w, "\n")
 }
 
-// runWebSocketShell connects to the sandbox shell WebSocket endpoint and
-// bridges it to the local terminal in raw mode.
-//
-// Reconnect behavior: when the WebSocket drops mid-session and the
-// server told us about a persistent shell session, we automatically
-// reconnect with exponential backoff (1s, 2s, 4s, …, capped at 30s)
-// using the cached shell_session ID. The user sees a "Reconnecting…"
-// banner on stderr; xterm-style screen state stays as it was because
-// we keep stdout untouched. A SESSION_GONE signal from the server
-// aborts the loop with a clear message.
-func runWebSocketShell(ctx context.Context, apiBaseURL, sandboxIDOrName string, info *sandboxInfo, auth *shellAuthParams) error {
-	// Print connection banner before entering raw mode
-	if info != nil {
-		printConnectionBanner(os.Stderr, *info)
-	}
+var (
+	errShellDetached = errors.New("shell detached")
+	errSandboxGone   = errors.New("sandbox is no longer running")
+	errShellRejected = errors.New("SSH authentication rejected. Check evs sandbox ssh-keys list or specify --identity-file")
+	errRecovering    = errors.New("sandbox is recovering")
+)
 
-	// Put terminal into raw mode once for the entire session — the
-	// reconnect loop reuses the same raw mode so we don't get a brief
-	// cooked-mode flash between attempts.
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return fmt.Errorf("stdin is not a terminal; WebSocket shell requires an interactive terminal")
-	}
-	oldState, err := term.MakeRaw(fd)
-	if err != nil {
-		return fmt.Errorf("failed to set terminal raw mode: %w", err)
-	}
-	defer term.Restore(fd, oldState)
+// A single terminal reader survives reconnects. Only forward input once the
+// remote shell has announced its session or produced output.
+type shellTerminal struct {
+	fd     int
+	stdout io.Writer
+	conn   atomic.Pointer[websocket.Conn]
+}
 
-	// Persistent shell session ID. Empty for the first attempt; the
-	// server fills it in via a control frame and we reuse it on
-	// subsequent reconnects.
-	var persistentShellSessionID string
-
-	// Reconnect loop. Each iteration is one WebSocket session.
-	delay := time.Second
-	const maxDelay = 30 * time.Second
-	firstAttempt := true
-	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
+func (t *shellTerminal) readInput(ctx context.Context, cancel context.CancelCauseFunc) {
+	fds := []unix.PollFd{{Fd: int32(t.fd), Events: unix.POLLIN}}
+	buf := make([]byte, 4096)
+	for ctx.Err() == nil {
+		// A blocking stdin.Read would leave the previous session consuming
+		// keystrokes after a reconnect or after returning to the local shell.
+		n, err := unix.Poll(fds, 75)
+		if err == unix.EINTR || n == 0 && err == nil {
+			continue
 		}
-
-		if !firstAttempt {
-			fmt.Fprintf(os.Stderr, "\r\n%s%s↻ Reconnecting…%s\r\n", ansiBold, ansiCyan, ansiReset)
+		if err != nil {
+			cancel(err)
+			return
 		}
-
-		assignedID, sessionGone, err := runOneShellSession(ctx, apiBaseURL, sandboxIDOrName, info, auth, persistentShellSessionID, fd)
-		if assignedID != "" {
-			persistentShellSessionID = assignedID
+		n, err = unix.Read(t.fd, buf)
+		if err == unix.EINTR || err == unix.EAGAIN {
+			continue
 		}
-
-		if sessionGone {
-			// The persistent session is gone server-side. Don't
-			// retry-attach to the same ID — surface the message and
-			// exit. The user can rerun the CLI to start fresh.
-			fmt.Fprintf(os.Stderr, "\r\n%s%s× shell session ended%s\r\n", ansiBold, ansiCyan, ansiReset)
-			return nil
+		if err != nil {
+			cancel(err)
+			return
 		}
-
-		if err == nil {
-			// Clean exit (shell exited, ctx cancelled). Done.
-			return nil
+		conn := t.conn.Load()
+		if n == 0 || bytes.IndexByte(buf[:n], 0x1d) >= 0 { // Ctrl+]
+			cancel(errShellDetached)
+			return
 		}
-
-		// Network error. Back off and retry.
-		fmt.Fprintf(os.Stderr, "\r\n%s%s! connection dropped: %v — retrying in %s%s\r\n", ansiBold, ansiCyan, err, delay, ansiReset)
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
+		if conn == nil {
+			if bytes.IndexByte(buf[:n], 0x03) >= 0 { // Ctrl+C while disconnected
+				cancel(context.Canceled)
+				return
+			}
+			continue
 		}
-		delay *= 2
-		if delay > maxDelay {
-			delay = maxDelay
-		}
-		firstAttempt = false
+		payload, _ := json.Marshal(wsShellMessage{Type: "input", Data: string(buf[:n])})
+		// A failed write also wakes Read, which owns reconnect decisions.
+		_ = conn.Write(ctx, websocket.MessageText, payload)
 	}
 }
 
-// runOneShellSession runs a single WebSocket attach. Returns the
-// assigned persistent shell session ID, whether the server reported
-// the session as gone, and an error if the connection failed in a way
-// that warrants reconnect.
-func runOneShellSession(ctx context.Context, apiBaseURL, sandboxIDOrName string, info *sandboxInfo, auth *shellAuthParams, knownShellSessionID string, fd int) (string, bool, error) {
-	// Determine WebSocket URL based on available info
-	wsBase := httpToWS(apiBaseURL)
-	var wsURL string
-	if info != nil && info.SessionID != "" {
-		wsURL = wsBase + "/v1/sandbox/" + info.SessionID + "/shell"
-	} else {
-		wsURL = wsBase + "/v1/sandbox/instances/" + sandboxIDOrName + "/shell"
+func runWebSocketShell(cmd *cobra.Command, apiBaseURL, sandboxIDOrName, sessionID string, auth *shellAuthParams, identityFile string) error {
+	stdin, ok := cmd.InOrStdin().(*os.File)
+	if !ok || !term.IsTerminal(int(stdin.Fd())) {
+		return fmt.Errorf("WebSocket shell requires an interactive terminal")
 	}
-
-	params := url.Values{}
-	if auth != nil {
-		params.Set("ts", auth.Timestamp)
-		params.Set("sig", auth.Signature)
-		params.Set("fp", auth.Fingerprint)
-		params.Set("alg", auth.Algorithm)
+	timeout := requestTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
 	}
-	if knownShellSessionID != "" {
-		params.Set("shell_session", knownShellSessionID)
-	}
-	if encoded := params.Encode(); encoded != "" {
-		wsURL += "?" + encoded
-	}
-
-	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{},
-	})
+	terminal := &shellTerminal{fd: int(stdin.Fd()), stdout: cmd.OutOrStdout()}
+	fmt.Fprintln(cmd.ErrOrStderr(), "Ctrl+] disconnects. Ctrl+C cancels while connecting.")
+	signals, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	oldState, err := term.MakeRaw(terminal.fd)
 	if err != nil {
-		return "", false, fmt.Errorf("dial: %w", err)
+		return fmt.Errorf("failed to set terminal raw mode: %w", err)
+	}
+	defer term.Restore(terminal.fd, oldState)
+	ctx, cancel := context.WithCancelCause(signals)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		terminal.readInput(ctx, cancel)
+	}()
+	defer func() { cancel(nil); <-done }()
+
+	// Bound the whole outage, including backoff and silent handshakes.
+	// Healthy, idle shells have no connection deadline.
+	deadline := time.Now().Add(timeout)
+	delay := time.Second
+	var persistentID string
+	for {
+		start := time.Now()
+		attempt, finish := context.WithDeadline(ctx, deadline)
+		id, err := terminal.session(ctx, attempt, apiBaseURL, sandboxIDOrName, sessionID, auth, persistentID)
+		finish()
+		if id != "" {
+			persistentID = id
+		}
+		if ctx.Err() != nil {
+			switch context.Cause(ctx) {
+			case errShellDetached:
+				fmt.Fprint(cmd.ErrOrStderr(), "\r\nDisconnected.\r\n")
+				return nil
+			case context.Canceled:
+				fmt.Fprint(cmd.ErrOrStderr(), "\r\nConnection cancelled.\r\n")
+				return &cmdutil.ExitCodeError{Code: 130}
+			default:
+				return context.Cause(ctx)
+			}
+		}
+		if err == nil || errors.Is(err, errShellRejected) || errors.Is(err, errSandboxGone) {
+			return err
+		}
+		if time.Since(start) >= timeout && id != "" {
+			deadline = time.Now().Add(timeout)
+			delay = time.Second
+		}
+		if time.Until(deadline) <= 0 || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("sandbox shell connection timed out after %s", timeout)
+		}
+		if persistentID == "" && !errors.Is(err, errRecovering) {
+			return err
+		}
+		pause := min(delay, time.Until(deadline))
+		fmt.Fprintf(cmd.ErrOrStderr(), "\r\nShell disconnected. Retrying in %s. Press Ctrl+C to cancel.\r\n", pause.Round(time.Millisecond))
+		select {
+		case <-ctx.Done():
+			if errors.Is(context.Cause(ctx), errShellDetached) {
+				return nil
+			}
+			return &cmdutil.ExitCodeError{Code: 130}
+		case <-time.After(pause):
+		}
+		if time.Until(deadline) <= 0 {
+			return fmt.Errorf("sandbox shell connection timed out after %s", timeout)
+		}
+		// An attached session can outlive the signature validity window.
+		auth, err = signShellAuth(sandboxIDOrName, identityFile)
+		if err != nil {
+			return fmt.Errorf("sign shell reconnect: %w", err)
+		}
+		delay = min(2*delay, 8*time.Second)
+	}
+}
+
+func (t *shellTerminal) session(ctx, attempt context.Context, baseURL, id, sessionID string, auth *shellAuthParams, persistentID string) (string, error) {
+	wsURL := httpToWS(baseURL) + "/v1/sandbox/instances/" + url.PathEscape(id) + "/shell"
+	if sessionID != "" {
+		wsURL = httpToWS(baseURL) + "/v1/sandbox/" + url.PathEscape(sessionID) + "/shell"
+	}
+	params := url.Values{"ts": {auth.Timestamp}, "sig": {auth.Signature}, "fp": {auth.Fingerprint}, "alg": {auth.Algorithm}}
+	if persistentID != "" {
+		params.Set("shell_session", persistentID)
+	}
+	conn, resp, err := websocket.Dial(attempt, wsURL+"?"+params.Encode(), nil)
+	if err != nil {
+		// The URL carries the signature. Keep it out of diagnostics.
+		if attempt.Err() != nil {
+			return "", attempt.Err()
+		}
+		if resp != nil {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized, http.StatusForbidden:
+				return "", errShellRejected
+			case http.StatusGone, http.StatusNotFound:
+				return "", errSandboxGone
+			}
+			return "", fmt.Errorf("shell connection failed (HTTP %d)", resp.StatusCode)
+		}
+		return "", errors.New("could not connect to the sandbox shell")
 	}
 	defer conn.CloseNow()
-
-	// Send initial terminal size
-	if cols, rows, err := term.GetSize(fd); err == nil && rows > 0 && cols > 0 {
-		sendResize(ctx, conn, uint16(rows), uint16(cols))
+	defer t.conn.Store(nil)
+	resize := func(ctx context.Context) {
+		if cols, rows, err := term.GetSize(t.fd); err == nil && rows > 0 && cols > 0 {
+			sendResize(ctx, conn, uint16(rows), uint16(cols))
+		}
 	}
-
-	sessCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	// SIGWINCH → resize
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGWINCH)
-	defer signal.Stop(sigCh)
-
+	resize(attempt)
+	changes := make(chan os.Signal, 1)
+	signal.Notify(changes, syscall.SIGWINCH)
+	defer signal.Stop(changes)
+	sessionCtx, stop := context.WithCancel(ctx)
+	defer stop()
 	go func() {
 		for {
 			select {
-			case <-sessCtx.Done():
+			case <-sessionCtx.Done():
 				return
-			case <-sigCh:
-				if cols, rows, err := term.GetSize(fd); err == nil && rows > 0 && cols > 0 {
-					sendResize(sessCtx, conn, uint16(rows), uint16(cols))
-				}
+			case <-changes:
+				resize(sessionCtx)
 			}
 		}
 	}()
 
-	// Server → stdout (with text-frame control parsing).
-	var assignedShellSessionID string
-	var sessionGone bool
-	readDone := make(chan struct{})
-	var readErr error
-	go func() {
-		defer close(readDone)
-		for {
-			frameType, data, err := conn.Read(sessCtx)
-			if err != nil {
-				readErr = err
-				return
-			}
-			if frameType == websocket.MessageText {
-				// Try to parse as a control event; fall through to
-				// stdout if it doesn't match (some servers send xterm
-				// bytes as text frames). This is best-effort and only
-				// matters for the session-id capture.
-				var ev wsShellEvent
-				if jErr := json.Unmarshal(data, &ev); jErr == nil && ev.Type != "" {
-					switch ev.Type {
-					case "session":
-						assignedShellSessionID = ev.SessionID
-					case "session_gone":
-						sessionGone = true
-						cancel()
-					}
-					continue
+	readCtx := attempt
+	var assigned string
+	for {
+		kind, data, err := conn.Read(readCtx)
+		if err != nil {
+			var closeErr websocket.CloseError
+			if errors.As(err, &closeErr) {
+				switch closeErr.Reason {
+				case "sandbox_gone":
+					return assigned, errSandboxGone
+				case "sandbox_recovering":
+					return assigned, errRecovering
+				case "session_gone", "shell session is gone":
+					return assigned, nil
+				}
+				if closeErr.Code == websocket.StatusNormalClosure {
+					return assigned, nil
 				}
 			}
-			if _, wErr := os.Stdout.Write(data); wErr != nil {
-				readErr = wErr
-				return
+			if errors.Is(err, io.EOF) {
+				return assigned, nil
 			}
+			return assigned, err
 		}
-	}()
-
-	// stdin → server
-	stdinDone := make(chan struct{})
-	go func() {
-		defer close(stdinDone)
-		buf := make([]byte, 1024)
-		for {
-			n, err := os.Stdin.Read(buf)
-			if n > 0 {
-				msg := wsShellMessage{Type: "input", Data: string(buf[:n])}
-				payload, _ := json.Marshal(msg)
-				if wErr := conn.Write(sessCtx, websocket.MessageText, payload); wErr != nil {
-					return
+		if kind == websocket.MessageText {
+			var event wsShellEvent
+			if json.Unmarshal(data, &event) == nil && event.Type != "" {
+				switch event.Type {
+				case "session_gone":
+					return assigned, nil
+				case "sandbox_gone":
+					return assigned, errSandboxGone
+				case "sandbox_recovering":
+					return assigned, errRecovering
+				case "session":
+					assigned = event.SessionID
+					readCtx = ctx
+					t.conn.Store(conn)
 				}
-			}
-			if err != nil {
-				return
+				continue
 			}
 		}
-	}()
-
-	// Wait for either side to finish.
-	select {
-	case <-readDone:
-	case <-sessCtx.Done():
-	}
-
-	conn.Close(websocket.StatusNormalClosure, "")
-
-	if sessionGone {
-		return assignedShellSessionID, true, nil
-	}
-
-	// Distinguish "user/ctx ended" from "connection dropped". A
-	// context-cancel from us is clean; anything else is a network
-	// error the reconnect loop should retry.
-	if ctx.Err() != nil {
-		return assignedShellSessionID, false, nil
-	}
-	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		// Was it a normal-close from the server? In coder/websocket
-		// the close arrives as an *websocket.CloseError; treat the
-		// normal-closure status as clean exit.
-		var ce websocket.CloseError
-		if errors.As(readErr, &ce) && ce.Code == websocket.StatusNormalClosure {
-			return assignedShellSessionID, false, nil
+		readCtx = ctx
+		t.conn.Store(conn)
+		if _, err := t.stdout.Write(data); err != nil {
+			return "", err
 		}
-		return assignedShellSessionID, false, readErr
 	}
-	return assignedShellSessionID, false, nil
 }
 
 func sendResize(ctx context.Context, conn *websocket.Conn, rows, cols uint16) {

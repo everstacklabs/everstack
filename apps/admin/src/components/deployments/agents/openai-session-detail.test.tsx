@@ -2,7 +2,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ReactNode } from 'react'
 import { OpenAISessionDetail } from './openai-session-detail'
+
+// The page's toolbar links back to the sessions list; no router is mounted here.
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <a className={className}>{children}</a>
+  ),
+}))
 
 vi.mock('@/hooks/auth/use-auth', () => ({
   useSession: () => ({ data: { user: { user: { id: 'user-1' } } } }),
@@ -91,7 +99,7 @@ describe('OpenAISessionDetail recovery presentation', () => {
         <OpenAISessionDetail sessionId="session-1" />
       </QueryClientProvider>,
     )
-    expect(screen.getByText('Loading session…')).toBeTruthy()
+    expect(screen.getByRole('status', { name: 'Loading session' })).toBeTruthy()
     resolveSession(
       json({
         id: 'session-1',

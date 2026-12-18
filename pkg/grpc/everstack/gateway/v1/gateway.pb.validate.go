@@ -2286,6 +2286,14 @@ func (m *UsageInfo) validate(all bool) error {
 
 	// no validation rules for CacheMisses
 
+	if m.UnpricedModelCalls != nil {
+		// no validation rules for UnpricedModelCalls
+	}
+
+	if m.UnpricedCachedCalls != nil {
+		// no validation rules for UnpricedCachedCalls
+	}
+
 	if len(errors) > 0 {
 		return UsageInfoMultiError(errors)
 	}

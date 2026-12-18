@@ -31,6 +31,7 @@ import { renewSandboxExpiration, type SandboxInstance } from '@/server/sandbox'
 // passes.
 
 interface ShellIdleWarningProps {
+    compact?: boolean
     instance: SandboxInstance | undefined
 }
 
@@ -47,7 +48,7 @@ const EXTEND_SECONDS = 30 * 60
 const WARN_THRESHOLD_MS = 5 * 60 * 1000
 const URGENT_THRESHOLD_MS = 60 * 1000
 
-export function ShellIdleWarning({ instance }: ShellIdleWarningProps) {
+export function ShellIdleWarning({ instance, compact }: ShellIdleWarningProps) {
     const queryClient = useQueryClient()
     const [now, setNow] = useState(() => Date.now())
 
@@ -111,7 +112,7 @@ export function ShellIdleWarning({ instance }: ShellIdleWarningProps) {
 
     return (
         <div
-            className={`flex items-center gap-2 px-4 py-1.5 text-xs ${containerClass}`}
+            className={compact ? `inline-flex items-center gap-1.5 ${isUrgent ? 'text-danger' : 'text-warning'}` : `flex items-center gap-2 px-4 py-1.5 text-xs ${containerClass}`}
             role="status"
             aria-live={isUrgent ? 'assertive' : 'polite'}
         >
@@ -121,15 +122,17 @@ export function ShellIdleWarning({ instance }: ShellIdleWarningProps) {
             />
             <span className="flex-1 truncate">
                 {isPastDeadline
-                    ? 'Idle timeout reached — sandbox will stop shortly.'
+                    ? 'Idle timeout reached. The sandbox will stop shortly.'
                     : `Sandbox will stop in ${formatRemaining(remainingMs)} unless you extend the timeout.`}
             </span>
             <button
                 onClick={handleExtend}
                 disabled={extendMutation.isPending}
-                className="text-xs font-medium px-2 py-0.5 rounded border border-current/40 hover:bg-white/5 light:hover:bg-black/5 disabled:opacity-50 disabled:cursor-not-allowed"
+                className={compact
+                    ? 'rounded-sm font-medium text-brand-main-50 underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] disabled:cursor-not-allowed disabled:opacity-50'
+                    : 'text-xs font-medium px-2 py-0.5 rounded border border-current/40 hover:bg-white/5 light:hover:bg-black/5 disabled:opacity-50 disabled:cursor-not-allowed'}
             >
-                {extendMutation.isPending ? 'Extending…' : 'Stay open (+30m)'}
+                {extendMutation.isPending ? 'Extending…' : compact ? 'Keep it open 30 min' : 'Stay open (+30m)'}
             </button>
         </div>
     )

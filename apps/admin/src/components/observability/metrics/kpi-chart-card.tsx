@@ -1,4 +1,5 @@
 import { ui } from '@everstack/ui'
+import { SkelBlock } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import type { DeltaBadge } from './delta'
 import {
@@ -34,7 +35,7 @@ export function KpiChartCard({
 }: {
   title: string
   info?: string
-  value: string
+  value?: string
   valueState: 'loading' | 'error' | 'ready'
   badge: DeltaBadge | null
   chartState: WidgetState
@@ -54,24 +55,19 @@ export function KpiChartCard({
           <div className="min-w-0">
             <WidgetTitle title={title} info={info} />
             {valueState === 'loading' ? (
-              <div
-                className={cn(
-                  'mt-1 w-24 animate-pulse rounded bg-brand-main-800/60',
-                  large ? 'h-9' : 'h-7',
-                )}
-              />
+              <SkelBlock className={cn('mt-1 w-24', large ? 'h-9' : 'h-7')} />
             ) : valueState === 'error' ? (
               <div className="mt-1">
                 <WidgetError compact onRetry={onRetryValue} />
               </div>
-            ) : (
+            ) : value == null && chartState === 'empty' ? null : (
               <div
                 className={cn(
                   'mt-1 font-mono font-semibold text-white tracking-normal light:text-brand-main-50',
                   large ? 'text-3xl' : 'text-xl',
                 )}
               >
-                {value}
+                {value ?? 'No data'}
               </div>
             )}
           </div>

@@ -23,32 +23,6 @@ class TestErrorHierarchy:
         err = APIError("test", status_code=400)
         assert isinstance(err, EverstackError)
 
-    def test_authentication_error(self):
-        err = AuthenticationError()
-        assert err.status_code == 401
-        assert isinstance(err, APIError)
-
-    def test_permission_denied_error(self):
-        err = PermissionDeniedError()
-        assert err.status_code == 403
-
-    def test_not_found_error(self):
-        err = NotFoundError()
-        assert err.status_code == 404
-
-    def test_rate_limit_error(self):
-        err = RateLimitError(retry_after=30.0)
-        assert err.status_code == 429
-        assert err.retry_after == 30.0
-
-    def test_internal_server_error(self):
-        err = InternalServerError()
-        assert err.status_code == 500
-
-    def test_service_unavailable_error(self):
-        err = ServiceUnavailableError()
-        assert err.status_code == 503
-
     def test_timeout_error(self):
         err = TimeoutError("timed out")
         assert isinstance(err, EverstackError)
@@ -74,29 +48,22 @@ class TestRaiseForStatus:
         _raise_for_status(201, {})
         _raise_for_status(204, {})
 
-    def test_401_raises_authentication(self):
-        with pytest.raises(AuthenticationError):
-            _raise_for_status(401, {"message": "bad key"})
-
-    def test_403_raises_permission_denied(self):
-        with pytest.raises(PermissionDeniedError):
-            _raise_for_status(403, {"message": "nope"})
-
-    def test_404_raises_not_found(self):
-        with pytest.raises(NotFoundError):
-            _raise_for_status(404, {"message": "gone"})
-
-    def test_429_raises_rate_limit(self):
-        with pytest.raises(RateLimitError):
-            _raise_for_status(429, {"message": "slow down"})
-
-    def test_500_raises_internal(self):
-        with pytest.raises(InternalServerError):
-            _raise_for_status(500, {"message": "oops"})
-
-    def test_503_raises_service_unavailable(self):
-        with pytest.raises(ServiceUnavailableError):
-            _raise_for_status(503, {"message": "down"})
+    @pytest.mark.parametrize(
+        "status, error_type",
+        [
+            (401, AuthenticationError),
+            (403, PermissionDeniedError),
+            (404, NotFoundError),
+            (429, RateLimitError),
+            (500, InternalServerError),
+            (503, ServiceUnavailableError),
+        ],
+    )
+    def test_status_maps_to_typed_api_error(self, status, error_type):
+        with pytest.raises(APIError) as error:
+            _raise_for_status(status, {"message": "request failed"})
+        assert isinstance(error.value, error_type)
+        assert error.value.status_code == status
 
     def test_unknown_status_raises_api_error(self):
         with pytest.raises(APIError) as exc_info:

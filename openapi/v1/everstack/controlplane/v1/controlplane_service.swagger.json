@@ -577,6 +577,14 @@
         }
       }
     },
+    "v1RenameInstanceAddressResponse": {
+      "type": "object",
+      "properties": {
+        "gatewayUrl": {
+          "type": "string"
+        }
+      }
+    },
     "v1RestartInstanceResponse": {
       "type": "object",
       "properties": {

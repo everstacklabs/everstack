@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -291,6 +292,12 @@ func AgentRuntimeConfig(agent *agentsquery.AgentDefinitionReadModel) map[string]
 		for key, value := range existing {
 			sandboxConfig[key] = value
 		}
+	}
+	if agent.SandboxGitInstallationID.Valid {
+		sandboxConfig["git_installation_id"] = strconv.FormatInt(agent.SandboxGitInstallationID.Int64, 10)
+		sandboxConfig["git_repo_url"] = agent.SandboxGitRepoURL.String
+		sandboxConfig["git_branch"] = agent.SandboxGitBranch.String
+		config["sandbox"] = sandboxConfig
 	}
 	// The dedicated sandbox columns are authoritative only for persistent
 	// agents. CreateAgent currently projects proto defaults into those columns

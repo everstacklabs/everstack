@@ -92,7 +92,7 @@ func normalizeNetworkMode(mode sandbox.NetworkMode) (sandbox.NetworkMode, error)
 	switch mode {
 	case "", sandbox.NetworkAllow:
 		return sandbox.NetworkAllow, nil
-	case sandbox.NetworkDeny, sandbox.NetworkWhitelist:
+	case sandbox.NetworkDeny, sandbox.NetworkWhitelist, sandbox.NetworkCloudRestricted, sandbox.NetworkCloudInternet:
 		return mode, nil
 	default:
 		return "", fmt.Errorf("unsupported network mode %q", mode)
@@ -130,7 +130,7 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	}
 	mode = normalizedMode
 
-	if len(dnsServers) == 0 {
+	if len(dnsServers) == 0 || mode == sandbox.NetworkCloudRestricted {
 		// Public resolvers unless the operator set FCAGENT_DNS_UPSTREAMS.
 		// The proxy runs in the agent's netns and talks to these; the
 		// guest only ever talks to the proxy on the host TAP IP. See
@@ -221,6 +221,15 @@ func SetupNetwork(vmID string, mode sandbox.NetworkMode, allowedHosts []string, 
 	// resolves NOTHING; snapshot restore relies on that to fail closed,
 	// so never treat an empty whitelist as allow-all. Deny mode has no
 	// networking.
+	if err := installCloudEgress(cfg); err != nil {
+		cleanupTap(tapName)
+		return nil, err
+	}
+	defer func() {
+		if !setupOK && cloudEgressMode(mode) {
+			_ = runCmd("nft", "delete", "table", "inet", cloudTable(tapName))
+		}
+	}()
 	if mode != sandbox.NetworkDeny {
 		proxy, err := startVMDNSProxy(vmID, hostIP, mode, allowedHosts, dnsServers)
 		if err != nil {
@@ -355,16 +364,21 @@ func startVMDNSProxy(vmID, hostIP string, mode sandbox.NetworkMode, allowedHosts
 		upstream = append(upstream, s)
 	}
 
-	proxy := egress.NewDNSProxy(egress.DNSProxyConfig{
+	proxyCfg := egress.DNSProxyConfig{
 		AllowedHosts:     allowedHosts,
 		Upstream:         upstream,
 		ListenAddr:       hostIP + ":53",
 		SandboxID:        vmID,
-		EnforceAllowlist: mode == sandbox.NetworkWhitelist,
+		Audit:            egress.NewLookupHistory(),
+		EnforceAllowlist: mode == sandbox.NetworkWhitelist || mode == sandbox.NetworkCloudRestricted,
 		// Operator-level only. Cluster-internal names are refused in
 		// every mode unless this is set; tenant allowlists cannot.
 		AllowInternalNames: strings.EqualFold(strings.TrimSpace(os.Getenv("FCAGENT_DNS_ALLOW_CLUSTER_NAMES")), "true"),
-	})
+	}
+	if mode == sandbox.NetworkCloudRestricted {
+		proxyCfg.GrantAddresses = cloudDNSGrants(vmID)
+	}
+	proxy := egress.NewDNSProxy(proxyCfg)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -406,6 +420,9 @@ func CleanupNetwork(cfg *NetworkConfig) {
 
 	// Remove TAP device
 	cleanupTap(cfg.TapDevice)
+	if cloudEgressMode(cfg.Mode) {
+		_ = runCmd("nft", "delete", "table", "inet", cloudTable(cfg.TapDevice))
+	}
 
 	// Return the subnet slot to the allocator. Derive the third
 	// octet from HostIP so we don't have to thread it through the

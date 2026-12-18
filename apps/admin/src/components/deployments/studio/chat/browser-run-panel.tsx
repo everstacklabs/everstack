@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useEffect, useMemo, useState } from 'react'
-import { Icon } from '@iconify/react'
+import { Camera, CircleStop, CornerDownRight, ImageOff, LoaderCircle, LockKeyhole, MonitorCheck, MousePointerClick, Power, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { getPresignedDownloadURL } from '@/server/storage'
 import type { ExecutionEvent } from '@/stores/execution-store'
 
@@ -129,14 +130,14 @@ function formatElapsed(
   return `${(elapsed / 1000).toFixed(1)}s`
 }
 
-const stepIcons: Record<BrowserStep['kind'], string> = {
-  start: 'lucide:power',
-  ready: 'lucide:monitor-check',
-  navigate: 'lucide:corner-down-right',
-  action: 'lucide:mouse-pointer-click',
-  snapshot: 'lucide:camera',
-  error: 'lucide:triangle-alert',
-  closed: 'lucide:circle-stop',
+const stepIcons: Record<BrowserStep['kind'], LucideIcon> = {
+  start: Power,
+  ready: MonitorCheck,
+  navigate: CornerDownRight,
+  action: MousePointerClick,
+  snapshot: Camera,
+  error: TriangleAlert,
+  closed: CircleStop,
 }
 
 export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
@@ -193,6 +194,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
     }
   }, [selectedArtifactId, tenantId])
 
+  const SnapshotIcon = snapshotError ? ImageOff : Camera
   const startedAt = steps[0]?.event.timestamp
   const lastNavigation = [...steps]
     .reverse()
@@ -207,22 +209,9 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
 
   if (steps.length === 0) {
     return (
-      <div className="flex min-h-[320px] flex-col items-center justify-center p-8 text-center">
-        <div className="flex size-10 items-center justify-center border border-brand-main-600 bg-brand-main-800 rounded">
-          <Icon
-            icon="lucide:mouse-pointer-click"
-            className="size-5 text-brand-secondary-300"
-          />
-        </div>
-        <p className="mt-4 text-sm font-medium text-brand-main-100">
-          No browser run in this execution
-        </p>
-        <p className="mt-1 max-w-sm text-xs leading-5 text-brand-main-400">
-          Enable Computer use on an inline agent, or select an agent with
-          browser automation enabled. Actions and retained snapshots will appear
-          here.
-        </p>
-      </div>
+      <ListEmpty compact icon={MousePointerClick} title="No browser run in this execution">
+        Enable computer use on an inline agent or choose an agent with browser automation.
+      </ListEmpty>
     )
   }
 
@@ -241,7 +230,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
           </span>
         </div>
         <div className="flex items-center gap-1.5 text-[10px] text-brand-main-400">
-          <Icon icon="lucide:camera" className="size-3" />
+          <Camera aria-hidden className="size-3" />
           <span>{snapshots.length} retained</span>
         </div>
       </div>
@@ -256,8 +245,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                 <span className="size-1.5 rounded-full bg-brand-main-600" />
               </div>
               <div className="flex min-w-0 flex-1 items-center gap-1.5 border border-brand-main-700 bg-brand-main-950 px-2 py-1 rounded">
-                <Icon
-                  icon="lucide:lock-keyhole"
+                <LockKeyhole aria-hidden
                   className="size-2.5 shrink-0 text-brand-main-500"
                 />
                 <span className="truncate font-mono text-[9px] text-brand-main-300">
@@ -271,8 +259,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
 
             <div className="relative flex min-h-0 flex-1 items-center justify-center">
               {snapshotLoading ? (
-                <Icon
-                  icon="lucide:loader-circle"
+                <LoaderCircle aria-hidden
                   className="size-5 animate-spin text-brand-main-500"
                 />
               ) : snapshotUrl ? (
@@ -283,8 +270,7 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                 />
               ) : (
                 <div className="flex flex-col items-center gap-2 px-5 text-center text-brand-main-500">
-                  <Icon
-                    icon={snapshotError ? 'lucide:image-off' : 'lucide:camera'}
+                  <SnapshotIcon aria-hidden
                     className="size-6"
                   />
                   <span className="text-xs">
@@ -315,24 +301,26 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
             {steps.map((step) => {
               const selected =
                 !!step.artifactId && step.artifactId === selectedArtifactId
+              const StepIcon = stepIcons[step.kind]
               const interactive = !!step.artifactId
               return (
                 <button
                   key={`${step.sequence}-${step.event.type}-${step.event.timestamp ?? 0}`}
                   type="button"
                   disabled={!interactive}
+                  aria-pressed={interactive ? selected : undefined}
                   onClick={() =>
                     step.artifactId && setSelectedArtifactId(step.artifactId)
                   }
-                  className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-brand-main-800 px-2 py-2 text-left transition-colors ${
+                  className={`grid w-full grid-cols-[2rem_1.25rem_minmax(0,1fr)_3rem] items-center border-b border-l-2 border-brand-main-800 px-2 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--es-focus)] ${
                     selected
-                      ? 'bg-brand-secondary-500/10'
+                      ? 'border-l-brand-main-200 bg-[var(--es-press)]'
                       : interactive
-                        ? 'hover:bg-brand-main-900'
-                        : ''
+                        ? 'border-l-transparent hover:bg-brand-main-900'
+                        : 'border-l-transparent'
                   }`}
                 >
-                  <span className="font-mono text-[9px] text-brand-main-500">
+                  <span className="font-mono text-[9px] text-brand-main-300">
                     {String(step.sequence).padStart(2, '0')}
                   </span>
                   <span
@@ -340,21 +328,21 @@ export function BrowserRunPanel({ events, tenantId }: BrowserRunPanelProps) {
                       step.kind === 'error'
                         ? 'bg-danger-surface text-danger'
                         : step.kind === 'snapshot'
-                          ? 'bg-brand-secondary-500/10 text-brand-secondary-300'
+                          ? 'bg-[var(--es-press)] text-brand-main-50'
                           : 'bg-brand-main-800 text-brand-main-300'
                     }`}
                   >
-                    <Icon icon={stepIcons[step.kind]} className="size-3" />
+                    <StepIcon aria-hidden className="size-3" />
                   </span>
                   <span className="min-w-0 px-2">
                     <span className="block truncate text-[11px] font-medium text-brand-main-100">
                       {step.title}
                     </span>
-                    <span className="mt-0.5 block truncate text-[10px] text-brand-main-400">
+                    <span className="mt-0.5 block truncate text-[10px] text-brand-main-300">
                       {step.detail}
                     </span>
                   </span>
-                  <span className="text-right font-mono text-[9px] text-brand-main-500">
+                  <span className="text-right font-mono text-[9px] text-brand-main-300">
                     {formatElapsed(step.event.timestamp, startedAt)}
                   </span>
                 </button>

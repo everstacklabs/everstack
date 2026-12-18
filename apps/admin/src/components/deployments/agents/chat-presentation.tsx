@@ -1,7 +1,9 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import { replayMask } from '@/lib/replay-privacy'
-import { ArrowUp, Loader2 } from 'lucide-react'
+import { ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { COMPOSER_FRAME } from '@/components/home/home-layout'
+import { Spinner } from '@/components/deployments/sandbox/status-line'
 import { ui } from '@everstack/ui'
 
 const { Button, Textarea } = ui
@@ -15,7 +17,7 @@ export function ChatTranscript({ children }: { children: ReactNode }) {
 export function ChatUserMessage({ children }: { children: ReactNode }) {
   return (
     <div {...replayMask} className="flex justify-end">
-      <div className="max-w-[80%] rounded-md bg-brand-secondary-600/20 px-4 pb-2 pt-1.5 text-brand-secondary-200">
+      <div className="max-w-[80%] rounded-md bg-[var(--es-press)] px-4 pb-2 pt-1.5 text-brand-main-50">
         {children}
       </div>
     </div>
@@ -34,12 +36,7 @@ export function ChatComposerFrame({
   className?: string
 }) {
   return (
-    <div
-      className={cn(
-        'relative rounded border border-brand-main-600 bg-brand-main-950 transition-colors focus-within:ring-1 focus-within:ring-brand-secondary-500',
-        className,
-      )}
-    >
+    <div className={cn(COMPOSER_FRAME, 'relative', className)}>
       {children}
     </div>
   )
@@ -99,7 +96,7 @@ export function ChatComposer({
           title="Send message"
         >
           {submitting ? (
-            <Loader2 className="size-4 animate-spin" />
+            <Spinner className="size-4" />
           ) : (
             <ArrowUp className="size-4" />
           )}

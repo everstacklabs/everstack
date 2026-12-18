@@ -4,6 +4,7 @@ import { useAuthMode, useSession, useGlobalLogoutWatcher } from '@/hooks/auth'
 import { isCloudManaged } from '@/lib/cloud-mode'
 import { isPublicAuthRoute } from '@/lib/auth-routes'
 import { cloudLoginURLForPage } from '@/lib/auth-redirect'
+import { AuthLoadingScreen } from '@/components/layout/auth-layout'
 
 interface AuthGuardProps {
     children: React.ReactNode
@@ -20,7 +21,7 @@ interface AuthGuardProps {
  *    - Self-hosted with no users → redirect to /register
  *    - Self-hosted with users → redirect to local /login
  *    - **Cloud-managed instance → redirect to the cloud's /login**
- *      (local /login can't actually re-auth the user — only the cloud can)
+ *      (local /login can't actually re-auth the user; only the cloud can)
  */
 export function AuthGuard({ children }: AuthGuardProps) {
     const location = useLocation()
@@ -30,7 +31,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
     // Cross-tab cloud signout watcher. Polls for the `evs_global_logout_at`
     // parent-domain cookie set by the cloud control plane's signout cascade
     // and navigates to `${cloudConsoleUrl}/login` within ~1s when it
-    // changes. Cloud-managed mode only — no-op otherwise.
+    // changes. Cloud-managed mode only; a no-op otherwise.
     useGlobalLogoutWatcher()
 
     // Public routes that don't require authentication
@@ -75,19 +76,11 @@ export function AuthGuard({ children }: AuthGuardProps) {
 
     // Show loading state while checking auth
     if (authModeLoading || sessionLoading) {
-        return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
-                <div className="text-zinc-400 light:text-zinc-600">Loading...</div>
-            </div>
-        )
+        return <AuthLoadingScreen />
     }
 
     if (cloudManaged && (authModeUnknown || unauthed)) {
-        return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
-                <div className="text-zinc-400 light:text-zinc-600">Redirecting to cloud sign-in…</div>
-            </div>
-        )
+        return <AuthLoadingScreen label="Redirecting to cloud sign-in" />
     }
 
     // Self-hosted/local deployments retain the historical behavior when auth
@@ -99,10 +92,10 @@ export function AuthGuard({ children }: AuthGuardProps) {
     // Unauthenticated self-hosted deployment.
     if (unauthed) {
         return (
-            <div className="flex h-screen items-center justify-center bg-zinc-950 light:bg-zinc-50">
-                <div className="text-zinc-400 light:text-zinc-600">Redirecting…</div>
+            <>
+                <AuthLoadingScreen label="Redirecting" />
                 <Navigate to={authMode.mode === 'self_hosted' && !authMode.hasUsers ? '/register' : '/login'} />
-            </div>
+            </>
         )
     }
 

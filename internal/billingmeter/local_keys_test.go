@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
@@ -238,4 +240,11 @@ func TestLocalKeySettlementIsAtomicAcrossUTCBoundary(t *testing.T) {
 	require.Equal(t, int64(800000), after["key-a"].Month.SpentMicros)
 	require.Zero(t, after["key-a"].Month.PendingMicros)
 	require.Equal(t, LocalKeyWindow{}, after["key-a"].Today, "late settlement belongs to its original UTC day")
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }

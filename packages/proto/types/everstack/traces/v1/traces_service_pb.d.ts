@@ -2981,6 +2981,18 @@ export declare type RichTrace = Message<"everstack.traces.v1.RichTrace"> & {
    * @generated from field: optional string thread_id = 12;
    */
   threadId?: string;
+
+  /**
+   * A non-zero unpriced count makes total_cost a known subtotal.
+   *
+   * @generated from field: uint32 priced_span_count = 13;
+   */
+  pricedSpanCount: number;
+
+  /**
+   * @generated from field: uint32 unpriced_span_count = 14;
+   */
+  unpricedSpanCount: number;
 };
 
 /**
@@ -3050,6 +3062,18 @@ export declare type RichTraceJson = {
    * @generated from field: optional string thread_id = 12;
    */
   threadId?: string;
+
+  /**
+   * A non-zero unpriced count makes total_cost a known subtotal.
+   *
+   * @generated from field: uint32 priced_span_count = 13;
+   */
+  pricedSpanCount?: number;
+
+  /**
+   * @generated from field: uint32 unpriced_span_count = 14;
+   */
+  unpricedSpanCount?: number;
 };
 
 /**

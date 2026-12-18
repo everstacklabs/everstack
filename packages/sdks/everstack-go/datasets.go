@@ -54,6 +54,45 @@ func (r *DatasetsResource) Delete(ctx context.Context, datasetID string) error {
 	return r.t.Request(ctx, "DELETE", fmt.Sprintf("/v1/datasets/%s", datasetID), nil, nil, nil)
 }
 
+// CreateVersion snapshots the current dataset.
+func (r *DatasetsResource) CreateVersion(ctx context.Context, datasetID string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/datasets/"+url.PathEscape(datasetID)+"/versions", body, nil, &out)
+	return out, err
+}
+
+// ListVersions lists saved versions for a dataset.
+func (r *DatasetsResource) ListVersions(ctx context.Context, datasetID string, params ...url.Values) (map[string]any, error) {
+	var q url.Values
+	if len(params) > 0 {
+		q = params[0]
+	}
+	var out map[string]any
+	err := r.t.Request(ctx, "GET", "/v1/datasets/"+url.PathEscape(datasetID)+"/versions", nil, q, &out)
+	return out, err
+}
+
+// GetVersion fetches a saved dataset version.
+func (r *DatasetsResource) GetVersion(ctx context.Context, versionID string) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "GET", "/v1/datasets/versions/"+url.PathEscape(versionID), nil, nil, &out)
+	return out, err
+}
+
+// GenerateItems generates and adds examples with a configured model.
+func (r *DatasetsResource) GenerateItems(ctx context.Context, datasetID string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/datasets/"+url.PathEscape(datasetID)+"/items/generate", body, nil, &out)
+	return out, err
+}
+
+// GenerateSafetyCases adds built-in safety cases to a dataset.
+func (r *DatasetsResource) GenerateSafetyCases(ctx context.Context, datasetID string, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/datasets/"+url.PathEscape(datasetID)+"/items/generate-redteam", body, nil, &out)
+	return out, err
+}
+
 // ListBuiltinMetrics lists built-in evaluation metrics.
 func (r *DatasetsResource) ListBuiltinMetrics(ctx context.Context) (map[string]any, error) {
 	var resp map[string]any

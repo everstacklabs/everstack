@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/memory"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
@@ -24,6 +25,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 )
+
+func sandboxGitAdmissionError(err error) error {
+	code := connect.CodeInvalidArgument
+	if errors.Is(err, sandbox.ErrPrivateRepoPlan) || errors.Is(err, github.ErrRepositoryAccess) {
+		code = connect.CodePermissionDenied
+	}
+	return connect.NewError(code, err)
+}
 
 // CreateSandbox implements AgentsServiceHandler.CreateSandbox via ConnectRPC.
 func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentspb.CreateSandboxRequest]) (*connect.Response[agentspb.CreateSandboxResponse], error) {
@@ -75,6 +84,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 	}
+	if store := s.productionProjects().For(tenantID); store != nil && len(msg.GetMounts()) > 0 {
+		if tenantErr != nil {
+			return nil, tenantErr
+		}
+		var ids []string
+		for _, m := range msg.GetMounts() {
+			if id, managed := sandbox.ManagedVolumeID(tenantID, m.GetType(), m.GetBucket(), m.GetSubpath()); managed {
+				ids = append(ids, id)
+			}
+		}
+		if err := store.CheckVolumeMounts(ctx, nil, tenantID, "sbx_"+sessionID, ids); err != nil {
+			return nil, productionError(err)
+		}
+	}
 	logger.WithFields("tenant_id", tenantID, "session_id", sessionID).Info("CreateSandbox: tenant resolved, building config")
 	spanCtx, span := telemetry.StartSandboxCreateSpan(ctx, sessionID, "", "",
 		telemetry.WithTenantID(tenantID),
@@ -116,6 +139,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	} else {
 		cfg = sandbox.DefaultSandboxConfig()
 		cfg.Enabled = true
+	}
+
+	if id := msg.GetCodingAgent(); id != "" {
+		agent := sandbox.GetCodingAgent(id)
+		if agent == nil {
+			err := connect.NewError(connect.CodeInvalidArgument, errUnknownCodingAgent(id))
+			if !sandbox.CodingAgentsEnabled() {
+				err = connect.NewError(connect.CodeFailedPrecondition, errCodingAgentsUnavailable)
+			}
+			telemetry.RecordError(span, err)
+			return nil, err
+		}
+		cfg.CodingAgent = agent.ID
+		span.SetAttributes(attribute.String("sandbox.coding_agent", agent.ID))
 	}
 
 	// Override template defaults with explicit request fields
@@ -174,7 +211,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if msg.GetGitBranch() != "" {
 		cfg.GitBranch = msg.GetGitBranch()
 	}
-	if msg.GetGitInstallationId() > 0 {
+	if msg.GetGitInstallationId() != 0 {
 		cfg.GitInstallationID = msg.GetGitInstallationId()
 	}
 	cfg.SSHEnabled = msg.GetSshEnabled()
@@ -222,13 +259,20 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		cfg.NetworkAllowCIDRs = allowCIDRs
 	}
 
-	// Tailscale VPN: inject auth key as env var for sandbox-agent.
-	if tsKey := msg.GetTailscaleAuthKey(); tsKey != "" {
-		if cfg.EnvVars == nil {
-			cfg.EnvVars = make(map[string]string)
+	// Managed keys are sealed until the gateway enrolls the guest.
+	if tsKey := strings.TrimSpace(msg.GetTailscaleAuthKey()); tsKey != "" {
+		if err := s.checkTailnetPlan(ctx, tenantID); err != nil {
+			return nil, err
 		}
-		cfg.EnvVars["SANDBOX_TAILSCALE_AUTH_KEY"] = tsKey
-		cfg.TailscaleAuthKey = tsKey
+		if !sandbox.ValidTailnetKey(tsKey) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provide a Tailscale auth key"))
+		}
+		if cfg.NetworkBlockAll || (cfg.NetworkMode != "" && cfg.NetworkMode != "allow") {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("Tailscale requires internet access"))
+		}
+		if err := s.sandboxMgr.StoreTailnetKey(&cfg, tenantID, sessionID, tsKey); err != nil {
+			return nil, connect.NewError(connect.CodeUnavailable, err)
+		}
 	}
 
 	// Storage mounts: serialize to JSON and inject as env var.
@@ -289,7 +333,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 		}
 	}
 
-	// Computer Use: inject env var so sandbox-agent starts Xvfb + XFCE4.
+	// Opt this sandbox into desktop operations. Managed guests launch on demand.
 	if msg.GetComputerUse() {
 		if cfg.EnvVars == nil {
 			cfg.EnvVars = make(map[string]string)
@@ -310,6 +354,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	if err := s.sandboxMgr.ValidateSandboxMachineProfile(cfg, tenantID); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := s.sandboxMgr.ValidateGitImport(ctx, tenantID, cfg); err != nil {
+		return nil, sandboxGitAdmissionError(err)
 	}
 	admissionCtx, admissionCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer admissionCancel()
@@ -361,6 +408,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *connect.Request[agentsp
 	logger.WithFields("session_id", sessionID, "tenant_id", tenantID, "err", fmt.Sprintf("%v", err)).
 		Info("CreateSandbox: GetOrCreate returned")
 	if err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			return nil, productionError(err)
+		}
 		logger.WithFields("error", err.Error()).Error("CreateSandbox: failed to create sandbox")
 		telemetry.RecordError(span, err)
 		if errors.Is(err, sandbox.ErrTenantPaused) || errors.Is(err, sandbox.ErrSandboxBillingRequired) {
@@ -474,6 +524,7 @@ func (s *Server) createSandboxAsync(
 		GitBranch:         cfg.GitBranch,
 		GitInstallationID: cfg.GitInstallationID,
 		SSHEnabled:        cfg.SSHEnabled,
+		CodingAgent:       cfg.CodingAgent,
 		BrowserSidecar:    cfg.BrowserSidecar,
 	}
 	configJSON, err := json.Marshal(instCfg)
@@ -570,7 +621,13 @@ func (s *Server) createSandboxAsync(
 	defer cancel()
 	concurrentLimit := s.sandboxMgr.ConcurrentSandboxLimit(tenantID)
 	concurrencyScope := s.sandboxMgr.ConcurrencyScope(insCtx, tenantID)
-	inserted, err := s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
+	var admit func(*sql.Tx) error
+	if store := s.productionProjects().For(tenantID); store != nil {
+		if ids := sandbox.ManagedMounts(tenantID, envVars); len(ids) > 0 {
+			admit = func(tx *sql.Tx) error { return store.CheckVolumeMounts(insCtx, tx, tenantID, row.ID, ids) }
+		}
+	}
+	inserted, err := s.lifecycleRepo.InsertPendingWithAdmission(insCtx, row, concurrentLimit, concurrencyScope, admit)
 	if errors.Is(err, sandboxlc.ErrTerminalRow) && fingerprint != "" {
 		return createRowResponse(inserted), nil
 	}
@@ -580,9 +637,12 @@ func (s *Server) createSandboxAsync(
 		// use a fresh sessionID per Create so this is rare, but we
 		// avoid hard-failing on the user's click.
 		row.ID = row.ID + "_" + uuid.New().String()[:6]
-		inserted, err = s.lifecycleRepo.InsertPendingWithLimit(insCtx, row, concurrentLimit, concurrencyScope)
+		inserted, err = s.lifecycleRepo.InsertPendingWithAdmission(insCtx, row, concurrentLimit, concurrencyScope, admit)
 	}
 	if err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			return nil, productionError(err)
+		}
 		if errors.Is(err, sandboxlc.ErrIdentityConflict) {
 			return nil, connect.NewError(connect.CodeAlreadyExists, sandboxlc.ErrIdentityConflict)
 		}
@@ -695,13 +755,10 @@ func (s *Server) RecreateSandbox(ctx context.Context, req *connect.Request[agent
 		telemetry.RecordError(span, err)
 		return nil, err
 	}
-	source, ok := s.sandboxMgr.GetBySandboxIDOrNameScoped(msg.GetSandboxId(), tenantID)
-	if !ok || source == nil {
-		dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		source, err = s.sandboxMgr.LookupInstanceByIDFromDBScoped(dbCtx, msg.GetSandboxId(), tenantID)
-	}
-	if err != nil || source == nil {
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	source := s.resolveSandboxByScope(dbCtx, msg.GetSandboxId(), sandbox.TenantInstanceScope{TenantID: tenantID})
+	if source == nil {
 		connErr := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 		telemetry.RecordError(span, connErr)
 		return nil, connErr
@@ -813,8 +870,14 @@ func (s *Server) ListSandboxTemplates(_ context.Context, _ *connect.Request[agen
 	for _, t := range templates {
 		out = append(out, sandboxTemplateToProto(t))
 	}
+	agents := sandbox.ListCodingAgents()
+	agentsOut := make([]*agentspb.SandboxCodingAgent, 0, len(agents))
+	for _, a := range agents {
+		agentsOut = append(agentsOut, sandboxCodingAgentToProto(a))
+	}
 	return connect.NewResponse(&agentspb.ListSandboxTemplatesResponse{
-		Templates: out,
+		Templates:    out,
+		CodingAgents: agentsOut,
 	}), nil
 }
 
@@ -902,4 +965,25 @@ var (
 
 func errUnknownTemplate(id string) error {
 	return fmt.Errorf("unknown template: %s", id)
+}
+
+var errCodingAgentsUnavailable = errors.New("coding agents are not available on this gateway")
+
+func errUnknownCodingAgent(id string) error {
+	return fmt.Errorf("unknown coding agent: %s", id)
+}
+
+func sandboxCodingAgentToProto(a sandbox.CodingAgent) *agentspb.SandboxCodingAgent {
+	return &agentspb.SandboxCodingAgent{
+		Id:                  a.ID,
+		Name:                a.Name,
+		Vendor:              a.Vendor,
+		Description:         a.Description,
+		Command:             a.Command,
+		Icon:                a.Icon,
+		LoginHint:           a.LoginHint,
+		ApiKeyEnv:           a.APIKeyEnv,
+		DocsUrl:             a.DocsURL,
+		RecommendedMemoryMb: a.RecommendedMemoryMB,
+	}
 }

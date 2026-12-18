@@ -1788,11 +1788,18 @@ export declare type UpdateSpendUsageRequest = Message<"everstack.license.v1.Upda
   actualCost: number;
 
   /**
-   * UUID for deduplication (reused on retry, cleared on success)
+   * Immutable per organization and instance, reuse with the original payload on retry
    *
    * @generated from field: string idempotency_key = 5;
    */
   idempotencyKey: string;
+
+  /**
+   * UTC usage time. A batch must not span UTC days. Absent for legacy clients.
+   *
+   * @generated from field: google.protobuf.Timestamp observed_at = 6;
+   */
+  observedAt?: Timestamp;
 };
 
 /**
@@ -1828,11 +1835,18 @@ export declare type UpdateSpendUsageRequestJson = {
   actualCost?: number | "NaN" | "Infinity" | "-Infinity";
 
   /**
-   * UUID for deduplication (reused on retry, cleared on success)
+   * Immutable per organization and instance, reuse with the original payload on retry
    *
    * @generated from field: string idempotency_key = 5;
    */
   idempotencyKey?: string;
+
+  /**
+   * UTC usage time. A batch must not span UTC days. Absent for legacy clients.
+   *
+   * @generated from field: google.protobuf.Timestamp observed_at = 6;
+   */
+  observedAt?: TimestampJson;
 };
 
 /**
@@ -1868,6 +1882,20 @@ export declare type UpdateSpendUsageResponse = Message<"everstack.license.v1.Upd
    * @generated from field: everstack.license.v1.SpendLimitAction action = 4;
    */
   action: SpendLimitAction;
+
+  /**
+   * Current counters after commit, including instance overrides
+   *
+   * @generated from field: repeated everstack.license.v1.SpendLimit effective_limits = 5;
+   */
+  effectiveLimits: SpendLimit[];
+
+  /**
+   * Distinguish an empty set from an older server without this field
+   *
+   * @generated from field: bool limits_resolved = 6;
+   */
+  limitsResolved: boolean;
 };
 
 /**
@@ -1897,6 +1925,20 @@ export declare type UpdateSpendUsageResponseJson = {
    * @generated from field: everstack.license.v1.SpendLimitAction action = 4;
    */
   action?: SpendLimitActionJson;
+
+  /**
+   * Current counters after commit, including instance overrides
+   *
+   * @generated from field: repeated everstack.license.v1.SpendLimit effective_limits = 5;
+   */
+  effectiveLimits?: SpendLimitJson[];
+
+  /**
+   * Distinguish an empty set from an older server without this field
+   *
+   * @generated from field: bool limits_resolved = 6;
+   */
+  limitsResolved?: boolean;
 };
 
 /**
@@ -2134,12 +2176,19 @@ export enum UsageLimitsType {
    * @generated from enum value: USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS = 26;
    */
   PERSISTENT_TROOPERS = 26,
+
+  /**
+   * Days captured sandbox command output stays queryable in the Logs tab.
+   *
+   * @generated from enum value: USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS = 27;
+   */
+  SANDBOX_LOG_RETENTION_DAYS = 27,
 }
 
 /**
  * @generated from enum everstack.license.v1.UsageLimitsType
  */
-export declare type UsageLimitsTypeJson = "USAGE_LIMITS_TYPE_UNSPECIFIED" | "USAGE_LIMITS_TYPE_REQUESTS" | "USAGE_LIMITS_TYPE_EXECUTIONS" | "USAGE_LIMITS_TYPE_STORAGE" | "USAGE_LIMITS_TYPE_BANDWIDTH" | "USAGE_LIMITS_TYPE_RPS" | "USAGE_LIMITS_TYPE_RPM" | "USAGE_LIMITS_TYPE_RPH" | "USAGE_LIMITS_TYPE_AGENTS" | "USAGE_LIMITS_TYPE_PERSISTENT_AGENTS" | "USAGE_LIMITS_TYPE_CONCURRENT_RUNNING" | "USAGE_LIMITS_TYPE_SANDBOX_MEMORY_MB" | "USAGE_LIMITS_TYPE_MESSAGES_MONTHLY" | "USAGE_LIMITS_TYPE_CHANNEL_BINDINGS" | "USAGE_LIMITS_TYPE_SPAWN_DEPTH" | "USAGE_LIMITS_TYPE_SESSION_RETENTION_DAYS" | "USAGE_LIMITS_TYPE_HOSTING_STORAGE_BYTES" | "USAGE_LIMITS_TYPE_TOKENS" | "USAGE_LIMITS_TYPE_HOSTED_SITES" | "USAGE_LIMITS_TYPE_DATASET_ITEMS" | "USAGE_LIMITS_TYPE_EVAL_RUNS_MONTHLY" | "USAGE_LIMITS_TYPE_ANNOTATION_QUEUES" | "USAGE_LIMITS_TYPE_CONCURRENT_SANDBOXES" | "USAGE_LIMITS_TYPE_CONCURRENT_BROWSERS" | "USAGE_LIMITS_TYPE_BROWSER_SESSION_MAX_SECONDS" | "USAGE_LIMITS_TYPE_CHANNELS" | "USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS";
+export declare type UsageLimitsTypeJson = "USAGE_LIMITS_TYPE_UNSPECIFIED" | "USAGE_LIMITS_TYPE_REQUESTS" | "USAGE_LIMITS_TYPE_EXECUTIONS" | "USAGE_LIMITS_TYPE_STORAGE" | "USAGE_LIMITS_TYPE_BANDWIDTH" | "USAGE_LIMITS_TYPE_RPS" | "USAGE_LIMITS_TYPE_RPM" | "USAGE_LIMITS_TYPE_RPH" | "USAGE_LIMITS_TYPE_AGENTS" | "USAGE_LIMITS_TYPE_PERSISTENT_AGENTS" | "USAGE_LIMITS_TYPE_CONCURRENT_RUNNING" | "USAGE_LIMITS_TYPE_SANDBOX_MEMORY_MB" | "USAGE_LIMITS_TYPE_MESSAGES_MONTHLY" | "USAGE_LIMITS_TYPE_CHANNEL_BINDINGS" | "USAGE_LIMITS_TYPE_SPAWN_DEPTH" | "USAGE_LIMITS_TYPE_SESSION_RETENTION_DAYS" | "USAGE_LIMITS_TYPE_HOSTING_STORAGE_BYTES" | "USAGE_LIMITS_TYPE_TOKENS" | "USAGE_LIMITS_TYPE_HOSTED_SITES" | "USAGE_LIMITS_TYPE_DATASET_ITEMS" | "USAGE_LIMITS_TYPE_EVAL_RUNS_MONTHLY" | "USAGE_LIMITS_TYPE_ANNOTATION_QUEUES" | "USAGE_LIMITS_TYPE_CONCURRENT_SANDBOXES" | "USAGE_LIMITS_TYPE_CONCURRENT_BROWSERS" | "USAGE_LIMITS_TYPE_BROWSER_SESSION_MAX_SECONDS" | "USAGE_LIMITS_TYPE_CHANNELS" | "USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS" | "USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS";
 
 /**
  * Describes the enum everstack.license.v1.UsageLimitsType.

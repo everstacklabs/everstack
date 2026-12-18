@@ -56,7 +56,7 @@ func (c *shellConn) Close() error {
 // Shell opens an interactive TTY shell session inside the sandbox pod.
 func (b *KubernetesBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	if len(cmd) == 0 {
-		cmd = []string{"/bin/sh"}
+		cmd = sandbox.InteractiveShellCommand()
 	}
 
 	name := podName(id)

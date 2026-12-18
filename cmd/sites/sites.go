@@ -2,6 +2,7 @@
 package sites
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	cliruntime "github.com/everstacklabs/everstack/internal/cli/runtime"
 	hostingv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1"
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 )
 
 const sitePageSize = int32(100)
@@ -72,7 +75,7 @@ func New() *cobra.Command {
 		Long:    "A site is a versioned directory of static files hosted by Everstack at an evs.run URL.",
 		Example: "  evs sites deploy ./dist --name product-docs\n  evs sites list\n  evs sites get product-docs",
 	}
-	cmd.AddCommand(newDeployCmd(), newListCmd(), newGetCmd(), newUpdateCmd(), newOpenCmd(), newDeleteCmd(), newCapabilitiesCmd())
+	cmd.AddCommand(newDeployCmd(), newListCmd(), newGetCmd(), newUpdateCmd(), newOpenCmd(), newVersionsCmd(), newChangeVersionCmd(false), newChangeVersionCmd(true), newDeleteCmd(), newCapabilitiesCmd())
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
 		sub.SilenceErrors = true
@@ -136,6 +139,14 @@ func newDeployCmd() *cobra.Command {
 			if len(files) == 0 {
 				return errors.New("no publishable files found in the directory")
 			}
+			stage, err := os.MkdirTemp("", "evs-sites-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(stage)
+			if err := stageFiles(cmd.Context(), stage, files); err != nil {
+				return err
+			}
 			manifest := make([]*hostingv1.FileManifestEntry, 0, len(files))
 			byPath := make(map[string]localFile, len(files))
 			for _, file := range files {
@@ -168,6 +179,8 @@ func newDeployCmd() *cobra.Command {
 			if noIndex {
 				access = hostingv1.SiteAccess_SITE_ACCESS_NOINDEX
 			}
+			progress := cmdutil.StartProgress(cmd, "Preparing site deployment")
+			defer progress.Stop()
 			started, err := factory.Sites().PublishSite(cmd.Context(), connect.NewRequest(&hostingv1.PublishSiteRequest{Slug: targetName, Files: manifest, SpaFallback: spaFallback, Access: access}))
 			if err != nil {
 				if linkedName && linkedSiteUnavailable(err) {
@@ -178,19 +191,16 @@ func newDeployCmd() *cobra.Command {
 				}
 				return cmdutil.MapError(err)
 			}
-			for _, upload := range started.Msg.GetUploads() {
-				file, ok := byPath[upload.GetPath()]
-				if !ok {
-					return fmt.Errorf("server requested an unknown file %q", upload.GetPath())
-				}
-				if err := uploadFile(cmd, upload, file); err != nil {
-					return publishFailure(err, started.Msg.GetVersion())
-				}
+			progress.Update(fmt.Sprintf("Uploading site (%d files)", len(files)))
+			if err := uploadSite(cmd.Context(), started.Msg.GetUploads(), byPath); err != nil {
+				return publishFailure(err, started.Msg.GetVersion())
 			}
+			progress.Update("Publishing site")
 			finished, err := factory.Sites().FinalizeSite(cmd.Context(), connect.NewRequest(&hostingv1.FinalizeSiteRequest{Slug: started.Msg.GetSlug(), Version: started.Msg.GetVersion(), FinalizeToken: started.Msg.GetFinalizeToken()}))
 			if err != nil {
 				return publishFailure(cmdutil.MapError(err), started.Msg.GetVersion())
 			}
+			progress.Stop()
 			out := publishView{Name: finished.Msg.GetSlug(), Version: finished.Msg.GetVersion(), URL: finished.Msg.GetUrl(), Files: len(files)}
 			// The site is live at this point. A link that cannot be written is
 			// a warning, never a failure: a CI job on a read-only checkout must
@@ -200,6 +210,7 @@ func newDeployCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %d files to %s\n", len(files), out.URL)
+			cmdutil.Next(cmd, "sites", "get", out.Name)
 			return nil
 		},
 	}
@@ -316,7 +327,7 @@ func newCapabilitiesCmd() *cobra.Command {
 		if err != nil {
 			return cmdutil.MapError(err)
 		}
-		out := map[string]any{"hosting_enabled": resp.Msg.GetHostingEnabled(), "anonymous_publishing_enabled": resp.Msg.GetAnonymousPublishingEnabled(), "base_domain": resp.Msg.GetBaseDomain()}
+		out := map[string]any{"hosting_enabled": resp.Msg.GetHostingEnabled(), "anonymous_publishing_enabled": resp.Msg.GetAnonymousPublishingEnabled(), "base_domain": resp.Msg.GetBaseDomain(), "host_label_suffix": resp.Msg.GetHostLabelSuffix()}
 		if handled, err := cmdutil.PrintStructured(cmd, out); handled || err != nil {
 			return err
 		}
@@ -324,7 +335,7 @@ func newCapabilitiesCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		printer.Table([]string{"ENABLED", "ANONYMOUS", "BASE DOMAIN"}, [][]string{{fmt.Sprint(resp.Msg.GetHostingEnabled()), fmt.Sprint(resp.Msg.GetAnonymousPublishingEnabled()), resp.Msg.GetBaseDomain()}})
+		printer.Table([]string{"ENABLED", "ANONYMOUS", "SITE ADDRESS"}, [][]string{{fmt.Sprint(resp.Msg.GetHostingEnabled()), fmt.Sprint(resp.Msg.GetAnonymousPublishingEnabled()), "<name>" + resp.Msg.GetHostLabelSuffix() + "." + resp.Msg.GetBaseDomain()}})
 		return nil
 	}}
 }
@@ -673,7 +684,80 @@ func globRegex(pattern string) string {
 	return out.String()
 }
 
-func uploadFile(cmd *cobra.Command, upload *hostingv1.FileUpload, file localFile) error {
+// Pin the inventoried bytes before reserving any storage. A rebuild in
+// the source tree during upload must never change an in-flight deployment.
+func stageFiles(ctx context.Context, dir string, files []localFile) error {
+	for i, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if f.size == 0 {
+			return fmt.Errorf("empty file %q cannot be published, exclude it in .evsignore", f.relative)
+		}
+		info, err := os.Lstat(f.absolute)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() != f.size {
+			return fmt.Errorf("file %s changed after it was inventoried", f.relative)
+		}
+		src, err := os.Open(f.absolute)
+		if err != nil {
+			return err
+		}
+		if opened, err := src.Stat(); err != nil || !os.SameFile(info, opened) {
+			src.Close()
+			return fmt.Errorf("file %s changed while staging", f.relative)
+		}
+		dst, err := os.CreateTemp(dir, "asset-")
+		if err != nil {
+			src.Close()
+			return err
+		}
+		hash := sha256.New()
+		n, copyErr := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(src, f.size+1))
+		if err := errors.Join(copyErr, src.Close(), dst.Close()); err != nil {
+			return err
+		}
+		if n != f.size || hex.EncodeToString(hash.Sum(nil)) != f.sha256 {
+			return fmt.Errorf("file %s changed after it was inventoried", f.relative)
+		}
+		files[i].absolute = dst.Name()
+	}
+	return nil
+}
+
+func uploadSite(ctx context.Context, uploads []*hostingv1.FileUpload, byPath map[string]localFile) error {
+	// Check the entire plan before the first PUT. Duplicate writes now fail
+	// the create-only condition, and missing objects can never finalize.
+	if len(uploads) != len(byPath) {
+		return errors.New("upload plan does not match the site inventory")
+	}
+	seen := make(map[string]bool, len(uploads))
+	for _, u := range uploads {
+		name := u.GetPath()
+		target, err := url.Parse(u.GetUploadUrl())
+		if _, ok := byPath[name]; !ok || seen[name] || err != nil || target.Hostname() == "" ||
+			target.User != nil || (target.Scheme != "http" && target.Scheme != "https") {
+			return fmt.Errorf("invalid upload plan for %q", name)
+		}
+		seen[name] = true
+	}
+	group, uploadCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	for _, u := range uploads {
+		if uploadCtx.Err() != nil {
+			break
+		}
+		group.Go(func() error { return uploadFile(uploadCtx, u, byPath[u.GetPath()]) })
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func uploadFile(ctx context.Context, upload *hostingv1.FileUpload, file localFile) error {
 	info, err := os.Lstat(file.absolute)
 	if err != nil {
 		return err
@@ -686,7 +770,7 @@ func uploadFile(cmd *cobra.Command, upload *hostingv1.FileUpload, file localFile
 		return err
 	}
 	defer body.Close()
-	req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPut, upload.GetUploadUrl(), body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, upload.GetUploadUrl(), body)
 	if err != nil {
 		return err
 	}
@@ -698,19 +782,23 @@ func uploadFile(cmd *cobra.Command, upload *hostingv1.FileUpload, file localFile
 	uploadClient := &http.Client{Timeout: uploadTimeout, CheckRedirect: client.RefuseCrossHostRedirect}
 	resp, err := uploadClient.Do(req)
 	if err != nil {
+		// url.Error includes the presigned query string.
+		var requestError *url.Error
+		if errors.As(err, &requestError) {
+			err = requestError.Err
+		}
 		return fmt.Errorf("upload %s: %w", file.relative, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
-		return fmt.Errorf("upload %s: server returned %s: %s", file.relative, resp.Status, strings.TrimSpace(string(body)))
+		return fmt.Errorf("upload %s: server returned HTTP %d", file.relative, resp.StatusCode)
 	}
 	return nil
 }
 
 func publishFailure(err error, version int32) error {
 	if version > 1 {
-		return fmt.Errorf("%w; the previous version of the site is still being served", err)
+		return fmt.Errorf("could not confirm deployment of version %d, check the live version with evs sites get: %w", version, err)
 	}
 	return err
 }

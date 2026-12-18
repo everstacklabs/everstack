@@ -20,6 +20,7 @@ const LIGHT_IMAGE_PROVIDERS = new Set([
   // Monochrome lobehub marks for these inference hosts.
   'nebius',
   'baseten',
+  'chutes',
   // Coding-agent marks that ship as monochrome black, inverted to white on the
   // dark UI.
   'cursor',
@@ -72,8 +73,11 @@ export function getProviderAsset(providerName: string): ProviderAsset {
     sambanova: { type: 'image', value: '/providers/lobehub/sambanova.svg' },
     meta: { type: 'image', value: '/providers/lobehub/meta.svg' },
     tencent: { type: 'image', value: '/providers/lobehub/tencent.svg' },
-    // Chutes has no mark in the lobehub icon set, so it keeps the generic
-    // ai-cloud glyph like every other unmapped provider.
+    stepfun: { type: 'image', value: '/providers/lobehub/stepfun.svg' },
+    upstage: { type: 'image', value: '/providers/lobehub/upstage.svg' },
+    siliconflow: { type: 'image', value: '/providers/lobehub/siliconflow.svg' },
+    chutes: { type: 'image', value: '/providers/lobehub/chutes.svg' },
+    voyage: { type: 'image', value: '/providers/lobehub/voyage.svg' },
     // Coding-agent brand marks (used for the trace-name client logo).
     cursor: { type: 'image', value: '/providers/lobehub/cursor.svg' },
     'github-copilot': { type: 'image', value: '/providers/lobehub/githubcopilot.svg' },
@@ -168,7 +172,7 @@ export function ProviderImage({
         className={cn(
           sizeClasses[size],
           'fallback-icon absolute inset-0 hidden',
-          isActive ? 'text-brand-secondary-500' : 'text-white/70 light:text-black/70',
+          isActive ? 'text-brand-main-50' : 'text-white/70 light:text-black/70',
         )}
       />
     </div>
@@ -251,6 +255,10 @@ export function formatProviderName(name: string): string {
     baseten: 'Baseten',
     sambanova: 'SambaNova',
     chutes: 'Chutes',
+    stepfun: 'StepFun',
+    upstage: 'Upstage',
+    siliconflow: 'SiliconFlow',
+    voyage: 'Voyage AI',
     meta: 'Meta',
     tencent: 'Tencent TokenHub',
   }

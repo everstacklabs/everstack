@@ -5,7 +5,9 @@ package gateway
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -41,7 +43,8 @@ func New(cfg Config, lookup PortMappingLookup, webhookHandler http.Handler, sess
 
 	router := NewRouteResolver(cfg.BaseDomain, cfg.EnableSessionRouting)
 	proxy := NewProxyHandler(lookup, pool)
-	proxy.SetRequirePreviewToken(cfg.RequirePreviewToken)
+	proxy.previewTransport.ResponseHeaderTimeout = time.Duration(cfg.RequestTimeoutSecs) * time.Second
+	proxy.SetRequirePreviewToken(cfg.RequirePreviewToken || cfg.PublicPreviewOnly)
 	if cfg.PreviewSigner != nil {
 		proxy.SetPreviewSigner(cfg.PreviewSigner)
 	}
@@ -134,6 +137,9 @@ func (g *Gateway) Shutdown(ctx context.Context) error {
 	if g.pool != nil {
 		g.pool.Close()
 	}
+	if g.proxy != nil {
+		g.proxy.previewTransport.CloseIdleConnections()
+	}
 	if g.server == nil {
 		return nil
 	}
@@ -153,18 +159,36 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 
 	// Request timeout
 	timeout := time.Duration(g.config.RequestTimeoutSecs) * time.Second
-	handler = TimeoutMiddleware(timeout)(handler)
+	routeHandler := handler
+	timedRoutes := TimeoutMiddleware(timeout)(routeHandler)
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// TimeoutHandler buffers SSE. Preview transports time out only while
+		// waiting for upstream response headers.
+		if g.config.PublicPreviewOnly || g.appLabel(r) != "" || g.router.Resolve(r).Type == RouteSubdomain {
+			routeHandler.ServeHTTP(w, r)
+			return
+		}
+		timedRoutes.ServeHTTP(w, r)
+	})
 
 	// Security headers
 	handler = SecurityHeadersMiddleware(g.config.TLS.Enabled)(handler)
 
-	// CORS
+	// Application hosts own all paths (including /healthz) and CORS.
+	appHandler := handler
 	if g.config.CORS.IsEnabled() {
 		handler = CORSMiddleware(g.config.CORS)(handler)
 	}
 
 	// Health check
-	handler = HealthCheckMiddleware(handler)
+	other := HealthCheckMiddleware(handler)
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.appLabel(r) != "" {
+			appHandler.ServeHTTP(w, r)
+			return
+		}
+		other.ServeHTTP(w, r)
+	})
 
 	// Request logging (outermost)
 	handler = LoggingMiddleware(handler)
@@ -175,6 +199,32 @@ func (g *Gateway) buildMiddlewareChain() http.Handler {
 // serveRoute is the core dispatch handler. It resolves the route and delegates
 // to the appropriate handler.
 func (g *Gateway) serveRoute(w http.ResponseWriter, r *http.Request) {
+	if g.ctx != nil && IsWebSocketUpgrade(r) {
+		// http.Server.Shutdown does not close connections that have already
+		// been hijacked. ReverseProxy closes them when the request is cancelled.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(g.ctx, cancel)
+		defer stop()
+		r = r.WithContext(ctx)
+	}
+	if label := g.appLabel(r); label != "" {
+		g.serveApp(w, r, label)
+		return
+	}
+	if g.config.PublicPreviewOnly {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		subdomain := extractSubdomain(strings.ToLower(host), strings.ToLower(g.config.BaseDomain))
+		if subdomain == "" || strings.Contains(subdomain, ".") {
+			ServeNotFound(w, r)
+			return
+		}
+		g.proxy.ServeSubdomain(w, r, subdomain)
+		return
+	}
 	result := g.router.Resolve(r)
 
 	switch result.Type {

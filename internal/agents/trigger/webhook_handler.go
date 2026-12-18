@@ -189,6 +189,13 @@ func GenerateWebhookSecret() (rawSecret string, secretHash string) {
 		panic(fmt.Sprintf("crypto/rand failed: %v", err))
 	}
 	raw := fmt.Sprintf("whsec_%s", hex.EncodeToString(b))
-	h := sha256.Sum256([]byte(raw))
-	return raw, hex.EncodeToString(h[:])
+	return raw, WebhookSigningKey(raw)
+}
+
+// WebhookSigningKey is the HMAC key callers must sign webhook bodies with:
+// the lowercase hex SHA-256 of the raw secret. Only this hash is stored, so
+// verification keys on it rather than on the raw secret.
+func WebhookSigningKey(rawSecret string) string {
+	h := sha256.Sum256([]byte(rawSecret))
+	return hex.EncodeToString(h[:])
 }

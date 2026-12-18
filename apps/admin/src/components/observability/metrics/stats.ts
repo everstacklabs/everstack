@@ -4,6 +4,8 @@
  * with each other and with the Traces list.
  */
 import type { MetricsDashboard } from '@everstack/proto/everstack/traces/v1/observability_pb'
+import { tracePrice, type CostRecord } from '@/utils/trace-price'
+import { deltaBadge } from './delta'
 import { METRICS, isMetricId, type MetricId, type Unit } from './catalog'
 
 export type DerivedStatId = 'requests_per_min' | 'cost_per_1k_tokens' | 'cache_share'
@@ -29,7 +31,7 @@ const DERIVED: Record<DerivedStatId, StatDef> = {
     unit: 'usd',
     lowerIsBetter: true,
     definition:
-      'Estimated spend divided by thousands of input plus output tokens. Counts requests: one per trace.',
+      'Estimated cost per thousand reported tokens, available when all measured model calls have a price.',
   },
   cache_share: {
     label: 'Prompt cache share',
@@ -50,7 +52,7 @@ export function statDef(id: StatId): StatDef {
   return { label: m.label, unit: m.unit, lowerIsBetter: m.lowerIsBetter, definition: m.definition }
 }
 
-type Dashboard = Pick<
+type Dashboard = CostRecord & Pick<
   MetricsDashboard,
   | 'totalRequests'
   | 'totalErrors'
@@ -59,7 +61,6 @@ type Dashboard = Pick<
   | 'p50LatencyMs'
   | 'p95LatencyMs'
   | 'p99LatencyMs'
-  | 'totalCost'
   | 'totalTokens'
   | 'totalInputTokens'
   | 'totalOutputTokens'
@@ -112,9 +113,9 @@ export function readStat(
     case 'p99_latency_ms':
       return overRequests(d.p99LatencyMs)
     case 'total_cost':
-      return d.totalCost
+      return tracePrice(d).amount ?? null
     case 'cost_per_request':
-      return requests > 0 ? d.totalCost / requests : null
+      return requests > 0 && tracePrice(d).status === 'priced' ? d.totalCost / requests : null
     case 'total_tokens':
       return tokens
     case 'input_tokens':
@@ -155,11 +156,35 @@ export function readStat(
     case 'requests_per_min':
       return windowMinutes > 0 ? requests / windowMinutes : null
     case 'cost_per_1k_tokens':
-      return tokens > 0 ? d.totalCost / (tokens / 1000) : null
+      return tokens > 0 && tracePrice(d).status === 'priced' ? d.totalCost / (tokens / 1000) : null
     case 'cache_share':
       return cacheShare(d)
     case 'llm_avg_latency_ms':
       return undefined
+  }
+}
+
+// Both dashboard tile variants use the same comparison and coverage rules.
+// Only a complete priced window with a positive baseline supports a change.
+export function statSummary(
+  id: StatId,
+  current: Dashboard | undefined,
+  previous: Dashboard | undefined,
+  minutes: number,
+  placeholder: boolean,
+) {
+  const def = statDef(id)
+  const value = readStat(id, current, minutes)
+  const before = readStat(id, previous, minutes)
+  const price = def.unit === 'usd' ? tracePrice(current) : undefined
+  const comparable = price
+    ? price.status === 'priced' && tracePrice(previous).status === 'priced' && before != null && before > 0
+    : !!previous || !placeholder
+  return {
+    value,
+    partial: price?.status === 'partial',
+    unpriced: price?.status === 'unpriced',
+    badge: comparable ? deltaBadge(value, before, def.lowerIsBetter) : null,
   }
 }
 

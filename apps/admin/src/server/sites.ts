@@ -4,6 +4,9 @@ import { getApiBaseUrl } from '@/lib/api-url'
 import { SitesService } from '@everstack/proto/everstack/hosting/v1/hosting_service_pb'
 import {
   DeleteSiteRequestSchema,
+  DeleteSiteVersionRequestSchema,
+  ListSiteVersionsRequestSchema,
+  RollbackSiteRequestSchema,
   GetSiteRequestSchema,
   HostingCapabilitiesRequestSchema,
   ListSitesRequestSchema,
@@ -110,16 +113,27 @@ export function normalizeSite(raw: SiteSource): Site {
   }
 }
 
-const baseUrl = getApiBaseUrl()
 const env = ((typeof import.meta !== 'undefined'
   ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
   : undefined) ?? {}) as Record<string, string | undefined>
 const connectBase = env.VITE_CONNECT_BASE_PATH ?? ''
-const transport = createServerTransport(undefined, {
-  baseUrl: `${baseUrl}${connectBase}`,
-  interceptors: [],
-})
-const sitesClient = createClientFor(SitesService)(transport)
+// Resolve the instance when a request starts, including after a switch.
+export function getSitesClient() {
+  const transport = createServerTransport(undefined, {
+    baseUrl: `${getApiBaseUrl()}${connectBase}`,
+    interceptors: [],
+  })
+  return createClientFor(SitesService)(transport)
+}
+
+// Keep the upload client's two methods bound to the gateway at the start
+// of the upload. Finalizing may happen much later, after the file transfers.
+export const sitesClient = {
+  get publishSite() { return getSitesClient().publishSite },
+  get finalizeSite() { return getSitesClient().finalizeSite },
+}
+
+const SITE_READ_TIMEOUT_MS = 15_000
 
 export type ListSitesParams = {
   pageSize?: number
@@ -136,27 +150,33 @@ export interface HostingCapabilities {
   hostingEnabled: boolean
   anonymousPublishingEnabled: boolean
   baseDomain: string
+  hostLabelSuffix?: string
 }
 
-export async function getHostingCapabilities(): Promise<HostingCapabilities> {
-  const response = await sitesClient.getHostingCapabilities(
+export async function getHostingCapabilities(signal?: AbortSignal): Promise<HostingCapabilities> {
+  const response = await getSitesClient().getHostingCapabilities(
     create(HostingCapabilitiesRequestSchema, {}),
+    { signal, timeoutMs: 6_000 },
   )
   return {
     hostingEnabled: response.hostingEnabled,
     anonymousPublishingEnabled: response.anonymousPublishingEnabled,
     baseDomain: response.baseDomain,
+    hostLabelSuffix: response.hostLabelSuffix,
   }
 }
 
 export async function listSites(
   params?: ListSitesParams,
+  signal?: AbortSignal,
+  timeoutMs = SITE_READ_TIMEOUT_MS,
 ): Promise<{ sites: Site[]; nextPageToken: string }> {
-  const response = await sitesClient.listSites(
+  const response = await getSitesClient().listSites(
     create(ListSitesRequestSchema, {
       pageSize: params?.pageSize ?? 0,
       pageToken: params?.pageToken ?? '',
     }),
+    { signal, timeoutMs },
   )
   return {
     sites: response.sites.map(normalizeSite),
@@ -164,26 +184,32 @@ export async function listSites(
   }
 }
 
-export async function listAllSites(): Promise<Site[]> {
+export async function listAllSites(signal?: AbortSignal): Promise<Site[]> {
   const sites: Site[] = []
+  const seen = new Set<string>()
+  const deadline = Date.now() + SITE_READ_TIMEOUT_MS
   let pageToken = ''
 
   do {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('Loading sites timed out.')
+    if (seen.has(pageToken)) throw new Error('The site list returned a repeated page.')
+    seen.add(pageToken)
     const response = await listSites({
       pageSize: 200,
       pageToken: pageToken || undefined,
-    })
+    }, signal, remaining)
     sites.push(...response.sites)
-    if (response.nextPageToken === pageToken) break
     pageToken = response.nextPageToken
   } while (pageToken)
 
   return sites
 }
 
-export async function getSite(slug: string): Promise<Site> {
-  const response = await sitesClient.getSite(
+export async function getSite(slug: string, signal?: AbortSignal): Promise<Site> {
+  const response = await getSitesClient().getSite(
     create(GetSiteRequestSchema, { slug }),
+    { signal, timeoutMs: SITE_READ_TIMEOUT_MS },
   )
   return normalizeSite(response.site ?? {})
 }
@@ -195,7 +221,7 @@ export type UpdateSiteParams = {
 }
 
 export async function updateSite(params: UpdateSiteParams): Promise<Site> {
-  const response = await sitesClient.updateSite(
+  const response = await getSitesClient().updateSite(
     create(UpdateSiteRequestSchema, {
       slug: params.slug,
       spaFallback: params.spaFallback,
@@ -209,5 +235,48 @@ export async function updateSite(params: UpdateSiteParams): Promise<Site> {
 }
 
 export async function deleteSite(slug: string): Promise<void> {
-  await sitesClient.deleteSite(create(DeleteSiteRequestSchema, { slug }))
+  await getSitesClient().deleteSite(create(DeleteSiteRequestSchema, { slug }))
+}
+
+export async function listSiteVersions(slug: string, beforeVersion: number, signal?: AbortSignal) {
+  const page = await getSitesClient().listSiteVersions(
+    create(ListSiteVersionsRequestSchema, { slug, beforeVersion }),
+    { signal, timeoutMs: SITE_READ_TIMEOUT_MS },
+  )
+  return {
+    current: page.currentVersion,
+    next: page.nextBeforeVersion,
+    versions: page.versions.map((v) => ({
+      version: v.version,
+      bytes: Number(v.totalBytes),
+      files: v.fileCount,
+      created: v.finalizedAt ? toDate(v.finalizedAt) : undefined,
+      deleting: v.deletionPending,
+    })),
+  }
+}
+
+export async function restoreSiteVersion(
+  slug: string,
+  version: number,
+  expectedCurrentVersion: number,
+) {
+  const response = await getSitesClient().rollbackSite(
+    create(RollbackSiteRequestSchema, {
+      slug,
+      version,
+      expectedCurrentVersion,
+    }),
+  )
+  if (!response.site || response.site.currentVersion !== version)
+    throw new Error(
+      'Could not confirm which version is live. Refresh deployments.',
+    )
+  return normalizeSite(response.site)
+}
+
+export async function deleteSiteVersion(slug: string, version: number) {
+  await getSitesClient().deleteSiteVersion(
+    create(DeleteSiteVersionRequestSchema, { slug, version }),
+  )
 }

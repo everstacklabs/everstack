@@ -10,6 +10,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"github.com/lib/pq"
 	"time"
 )
 
@@ -50,23 +51,24 @@ func (m JSONMap) Value() (driver.Value, error) {
 // It is cached in-memory and injected into each request's context by the
 // tenant middleware.
 type Config struct {
-	InstanceID       string     `db:"instance_id"   json:"instance_id"`
-	OrganizationID   string     `db:"organization_id" json:"organization_id"`
-	WorkspaceID      string     `db:"workspace_id"  json:"workspace_id"`
-	Slug             string     `db:"slug"          json:"slug"`
-	OrgSlug          string     `db:"org_slug"      json:"org_slug"`
-	Region           string     `db:"region"        json:"region,omitempty"`
-	SchemaName       string     `db:"schema_name"   json:"schema_name"`
-	Status           string     `db:"status"        json:"status"`
-	GatewayURL       string     `db:"gateway_url"   json:"gateway_url"`
-	M2MSigningKey    *string    `db:"m2m_signing_key"     json:"-"`
-	APIKeyHashSecret *string    `db:"api_key_hash_secret" json:"-"`
-	ConfigOverrides  JSONMap    `db:"config_overrides"    json:"config_overrides,omitempty"`
-	SchemaVersion    int64      `db:"schema_version"      json:"schema_version"`
-	ShardID          *string    `db:"shard_id"            json:"shard_id,omitempty"`
-	CreatedAt        time.Time  `db:"created_at"          json:"created_at"`
-	UpdatedAt        time.Time  `db:"updated_at"          json:"updated_at"`
-	PausedAt         *time.Time `db:"paused_at"           json:"paused_at,omitempty"`
+	HostAliases      pq.StringArray `db:"host_aliases" json:"-"`
+	InstanceID       string         `db:"instance_id"   json:"instance_id"`
+	OrganizationID   string         `db:"organization_id" json:"organization_id"`
+	WorkspaceID      string         `db:"workspace_id"  json:"workspace_id"`
+	Slug             string         `db:"slug"          json:"slug"`
+	OrgSlug          string         `db:"org_slug"      json:"org_slug"`
+	Region           string         `db:"region"        json:"region,omitempty"`
+	SchemaName       string         `db:"schema_name"   json:"schema_name"`
+	Status           string         `db:"status"        json:"status"`
+	GatewayURL       string         `db:"gateway_url"   json:"gateway_url"`
+	M2MSigningKey    *string        `db:"m2m_signing_key"     json:"-"`
+	APIKeyHashSecret *string        `db:"api_key_hash_secret" json:"-"`
+	ConfigOverrides  JSONMap        `db:"config_overrides"    json:"config_overrides,omitempty"`
+	SchemaVersion    int64          `db:"schema_version"      json:"schema_version"`
+	ShardID          *string        `db:"shard_id"            json:"shard_id,omitempty"`
+	CreatedAt        time.Time      `db:"created_at"          json:"created_at"`
+	UpdatedAt        time.Time      `db:"updated_at"          json:"updated_at"`
+	PausedAt         *time.Time     `db:"paused_at"           json:"paused_at,omitempty"`
 	// PausedReason says why Status is "paused": "over_limit_choice",
 	// "over_limit_auto" or "extra_billing_unpaid" for the instance-limit
 	// flow (docs/design/instance-over-limit.md), nil for a user stop. The

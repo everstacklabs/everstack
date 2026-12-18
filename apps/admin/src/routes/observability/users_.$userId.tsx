@@ -1,18 +1,14 @@
+import { TriangleAlert, SearchX } from 'lucide-react'
+import { formatTracePrice } from '@/utils/trace-price'
 import { createFileRoute } from '@tanstack/react-router'
 import { useTraceUser } from '@/hooks/observability/use-users'
-import { ui } from '@everstack/ui'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import { DetailHeading } from '@/components/layout/shell/toolbar-controls'
 import { LinkedTracesTable } from '@/components/observability/linked-traces-table'
+import { DetailSection, FigureStrip } from '@/components/observability/detail-parts'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
-
-const {
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
-} = ui
 
 export const Route = createFileRoute('/observability/users_/$userId')({
     component: UserDetailPage,
@@ -27,7 +23,7 @@ function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
 
 function UserDetailPage() {
     const { userId } = Route.useParams()
-    const { data, isLoading } = useTraceUser(userId)
+    const { data, isLoading, error } = useTraceUser(userId)
     const seen = data?.user
         ? `First seen ${tsToDate(data.user.firstSeen)?.toLocaleString() ?? '-'} · last seen ${tsToDate(data.user.lastSeen)?.toLocaleString() ?? '-'}`
         : undefined
@@ -37,78 +33,49 @@ function UserDetailPage() {
         </PageToolbar>
     )
 
-    if (isLoading) {
-        return (
-            <div className="flex flex-col h-full w-full">
-                {header}
-                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
-                    Loading user details...
-                </div>
-            </div>
-        )
-    }
-
     const user = data?.user
 
-    if (!user) {
+    if (!isLoading && !user) {
         return (
-            <div className="flex flex-col h-full w-full">
+            <div className="flex h-full w-full flex-col">
                 {header}
-                <div className="flex flex-1 items-center justify-center text-sm text-white/60 light:text-black/60">
-                    User not found.
-                </div>
+                {error ? (
+                    <ListEmpty icon={TriangleAlert} title="Could not load this user">
+                        {(error as Error).message}
+                    </ListEmpty>
+                ) : (
+                    <ListEmpty icon={SearchX} title="User not found">
+                        No user with this ID in the stored traces.
+                    </ListEmpty>
+                )}
             </div>
         )
     }
 
+    const errorRate = user?.errorRate ?? 0
+
     return (
-        <div className="flex flex-col h-full w-full overflow-hidden">
+        <div className="flex h-full w-full flex-col overflow-hidden">
             {header}
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Sessions</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{user.sessionCount}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Traces</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{user.traceCount}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Total Tokens</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">{Number(user.totalTokens).toLocaleString()}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Total Cost</div>
-                            <div className="text-2xl font-bold text-white light:text-brand-main-50 mt-1">${user.totalCost?.toFixed(4)}</div>
-                        </CardContent>
-                    </Card>
-                    <Card className="border-brand-main-500 rounded-md">
-                        <CardContent className="pt-4 pb-4">
-                            <div className="text-white/60 light:text-black/60 text-sm">Error Rate</div>
-                            <div className={`text-2xl font-bold mt-1 ${user.errorRate > 0.05 ? 'text-danger' : 'text-white light:text-brand-main-50'}`}>
-                                {(user.errorRate * 100).toFixed(1)}%
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="space-y-7 p-4 pb-10 md:p-6">
+                    <FigureStrip
+                        label="User figures"
+                        loading={isLoading}
+                        figures={[
+                            { label: 'Sessions', value: (user?.sessionCount ?? 0).toLocaleString() },
+                            { label: 'Traces', value: (user?.traceCount ?? 0).toLocaleString() },
+                            { label: 'Total tokens', value: Number(user?.totalTokens ?? 0).toLocaleString() },
+                            { label: 'Estimated cost', value: formatTracePrice(user) },
+                            { label: 'Error rate', value: `${(errorRate * 100).toFixed(1)}%`, tone: errorRate > 0.05 ? 'danger' : undefined },
+                        ]}
+                    />
 
-                <Card className="border-brand-main-500 rounded-md">
-                    <CardHeader>
-                        <CardTitle className="text-white light:text-brand-main-50 text-base">Traces by this user</CardTitle>
-                    </CardHeader>
-                    <CardContent className="p-0">
+                    <DetailSection id="user-traces" title="Traces by this user">
                         <LinkedTracesTable userId={userId} />
-                    </CardContent>
-                </Card>
+                    </DetailSection>
+                </div>
             </div>
         </div>
     )

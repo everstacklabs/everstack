@@ -1,4 +1,7 @@
-import { Icon } from '@iconify/react'
+import { nodeTone } from '../canvas/node-appearance'
+import { AgentCalls } from './agent-calls'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Activity, Check, Circle, X } from 'lucide-react'
 import { useExecutionStore, type ExecutionEvent } from '@/stores/execution-store'
 import { NODE_REGISTRY } from '../node-registry'
 import type { StudioNodeType } from '../types'
@@ -19,15 +22,9 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
 
     if (nodeEvents.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-10">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:activity" className="size-6 text-brand-secondary-400" />
-                    </div>
-                </div>
-                <p className="text-sm text-white/50 light:text-black/50">No execution events yet</p>
-            </div>
+            <ListEmpty compact icon={Activity} title="No execution events">
+                Events appear here as the workflow runs.
+            </ListEmpty>
         )
     }
 
@@ -35,12 +32,14 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
         <div className="flex flex-col gap-1 py-2">
             {nodeEvents.map((nodeEvt, idx) => {
                 const meta = NODE_REGISTRY[nodeEvt.nodeType as StudioNodeType]
+                const NodeIcon = meta?.Icon ?? Circle
                 const isActive = !isStatic && nodeEvt.nodeId === activeNodeId
                 const isCompleted = nodeEvt.status === 'completed'
                 const isError = nodeEvt.status === 'error'
 
                 return (
-                    <div key={`${nodeEvt.nodeId}-${idx}`} className="flex items-center gap-2 px-3 py-1.5">
+                    <div key={`${nodeEvt.nodeId}-${idx}`}>
+                        <div className="flex items-center gap-2 px-3 py-1.5">
                         {/* Status indicator */}
                         <div className="flex-shrink-0">
                             {isActive && (
@@ -50,12 +49,12 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                             )}
                             {isCompleted && (
                                 <div className="h-5 w-5 rounded-full bg-success-surface-strong flex items-center justify-center">
-                                    <Icon icon="lucide:check" className="h-3 w-3 text-success" />
+                                    <Check aria-hidden className="h-3 w-3 text-success" />
                                 </div>
                             )}
                             {isError && (
                                 <div className="h-5 w-5 rounded-full bg-danger-surface-strong flex items-center justify-center">
-                                    <Icon icon="lucide:x" className="h-3 w-3 text-danger" />
+                                    <X aria-hidden className="h-3 w-3 text-danger" />
                                 </div>
                             )}
                             {!isActive && !isCompleted && !isError && (
@@ -68,15 +67,9 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                         {/* Node icon + label */}
                         <div
                             className="flex h-5 w-5 items-center justify-center rounded flex-shrink-0"
-                            style={{
-                                backgroundColor: meta ? `${meta.color}20` : '#33333320',
-                                color: meta?.color ?? '#999',
-                            }}
+                            style={{ color: meta ? nodeTone(meta.type) : 'var(--color-brand-main-300)', backgroundColor: 'var(--es-hover)' }}
                         >
-                            <Icon
-                                icon={meta?.icon ?? 'lucide:circle'}
-                                className="h-3 w-3"
-                            />
+                            <NodeIcon aria-hidden className="h-3 w-3" />
                         </div>
 
                         <span className="text-xs text-brand-main-200 truncate flex-1">
@@ -96,6 +89,8 @@ export function ExecutionTimeline({ staticEvents }: ExecutionTimelineProps) {
                                 {nodeEvt.error}
                             </span>
                         )}
+                        </div>
+                        {nodeEvt.nodeType === 'agent' && <AgentCalls events={events} nodeId={nodeEvt.nodeId} historical={isStatic} />}
                     </div>
                 )
             })}
@@ -117,7 +112,7 @@ function getNodeEvents(events: ExecutionEvent[]): NodeEventSummary[] {
     const order: string[] = []
 
     for (const evt of events) {
-        if (evt.type === 'chunk' || evt.type === 'done' || evt.type === 'error') continue
+        if (!evt.type.startsWith('node.')) continue
         if (!evt.nodeId) continue
 
         if (!nodeMap.has(evt.nodeId)) {

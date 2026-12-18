@@ -34,6 +34,7 @@ var CEUsageLimits = map[UsageType]int64{
 	UsageTypeChannelBindings:     -1,
 	UsageTypeSpawnDepth:          1,
 	UsageTypeSessionRetention:    7,
+	UsageTypeSandboxLogRetention: 1,
 }
 
 // ceDivergesFromFree records every CE limit that deliberately differs from the
@@ -67,18 +68,19 @@ var ceFeaturesDivergeFromFree = map[string]bool{"alerts": false}
 // blocking unmodeled keys would take core product surface away from free
 // users (see CEFeatureEnabled).
 var ceFeatures = map[string]bool{
-	"core_api":            true,
-	"persistent_agents":   true,
-	"persistent_troopers": true, // legacy alias of persistent_agents
-	"channel_bindings":    true, // every plan connects channels; free caps the count
-	"browser_headed":      false,
-	"evaluations":         true, // free plan grants DATASET_ITEMS/EVAL_RUNS limits
-	"alerts":              false,
-	"sandbox_firecracker": true,
-	"sandbox_kubernetes":  true, // backend choice is the operator's, not a paywall
-	"memory_external":     false,
-	"spend_limits":        false, // Build and above; Cloud only (docs/design/spend-limits-v2.md 4.4)
-	"custom_dashboards":   false, // Enterprise only (docs/design/observability-metrics-engine.md 4)
+	"core_api":                    true,
+	"persistent_agents":           true,
+	"persistent_troopers":         true, // legacy alias of persistent_agents
+	"channel_bindings":            true, // every plan connects channels; free caps the count
+	"browser_headed":              false,
+	"evaluations":                 true, // free plan grants DATASET_ITEMS/EVAL_RUNS limits
+	"alerts":                      false,
+	"sandbox_private_repo_deploy": false, // matches the catalog check in sandbox/gitplan
+	"sandbox_firecracker":         true,
+	"sandbox_kubernetes":          true, // backend choice is the operator's, not a paywall
+	"memory_external":             false,
+	"spend_limits":                false, // Build and above; Cloud only (docs/design/spend-limits-v2.md 4.4)
+	"custom_dashboards":           false, // Enterprise only (docs/design/observability-metrics-engine.md 4)
 }
 
 // CEFeatureEnabled reports whether a feature key is available under CE

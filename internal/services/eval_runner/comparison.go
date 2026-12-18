@@ -10,6 +10,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -84,6 +85,11 @@ const errorRateRegressionThreshold = 0.05
 // ScorerResult is the per-scorer paired-bootstrap outcome, candidate vs
 // baseline. JSON tags define the comparisons.scorer_results storage shape.
 type ScorerResult struct {
+	ScorerID      string  `json:"scorer_id,omitempty"`
+	Worse         int     `json:"worse"`
+	Better        int     `json:"better"`
+	Unchanged     int     `json:"unchanged"`
+	Boolean       bool    `json:"is_boolean,omitempty"`
 	Name          string  `json:"name"`
 	BaselineMean  float64 `json:"baseline_mean"`
 	CandidateMean float64 `json:"candidate_mean"`
@@ -98,15 +104,20 @@ type ScorerResult struct {
 // ComparisonResult is the engine output. Plain Go struct; PR 2b-ii maps it to
 // the CompareEvalRunsResponse proto.
 type ComparisonResult struct {
-	ComparisonID   string
-	MatchMode      string
-	ScorerResults  []ScorerResult
-	Overall        ComparisonGrade
-	Rationale      string
-	LatencyDelta   float64 // mean per-item latency delta in ms (candidate - baseline)
-	CostDelta      float64 // mean per-item cost delta (candidate - baseline)
-	ErrorRateDelta float64 // failed/total rate delta (candidate - baseline)
-	Coverage       float64 // paired / max(baselineCount, candidateCount)
+	Paired, BaselineCount, CandidateCount int
+	CostPairs, LatencyPairs               int
+	BaselineCostUSD, CandidateCostUSD     float64
+	BaselineP50Ms, CandidateP50Ms         float64
+	ChangedScorers                        []string
+	ComparisonID                          string
+	MatchMode                             string
+	ScorerResults                         []ScorerResult
+	Overall                               ComparisonGrade
+	Rationale                             string
+	LatencyDelta                          float64 // mean per-item latency delta in ms (candidate - baseline)
+	CostDelta                             float64 // mean per-item cost delta (candidate - baseline)
+	ErrorRateDelta                        float64 // failed/total rate delta (candidate - baseline)
+	Coverage                              float64 // paired / max(baselineCount, candidateCount)
 }
 
 // ---------------------------------------------------------------------------
@@ -387,9 +398,7 @@ func materialRegression(pc pairedComparison) bool {
 func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 	// 1. Not enough shared data to say anything.
 	if in.Coverage < 0.5 {
-		return GradeInsufficientData, fmt.Sprintf(
-			"only %.0f%% of items could be paired between the two runs (need at least 50%%)",
-			in.Coverage*100)
+		return GradeInsufficientData, "Fewer than half the examples matched. Compare runs on the same dataset version."
 	}
 	allInsufficient := true
 	var regressed, improved []string
@@ -405,7 +414,7 @@ func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 		}
 	}
 	if allInsufficient {
-		return GradeInsufficientData, "no scorer had enough paired samples for a significance test"
+		return GradeInsufficientData, fmt.Sprintf("No shared scorer had at least %d valid pairs.", comparisonMinN)
 	}
 
 	// 2. Operational regressions: significant AND material cost/latency
@@ -416,19 +425,19 @@ func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 
 	var drivers []string
 	if len(regressed) > 0 {
-		drivers = append(drivers, "scorer regression: "+strings.Join(regressed, ", "))
+		drivers = append(drivers, measureNames(regressed)+" fell.")
 	}
 	if len(improved) > 0 {
-		drivers = append(drivers, "scorer improvement: "+strings.Join(improved, ", "))
+		drivers = append(drivers, measureNames(improved)+" improved.")
 	}
 	if costReg {
-		drivers = append(drivers, fmt.Sprintf("cost up %s per item", relDeltaLabel(in.Cost)))
+		drivers = append(drivers, fmt.Sprintf("Estimated cost per answer rose %s.", relDeltaLabel(in.Cost)))
 	}
 	if latReg {
-		drivers = append(drivers, fmt.Sprintf("latency up %s per item", relDeltaLabel(in.Latency)))
+		drivers = append(drivers, fmt.Sprintf("Mean response time rose %s.", relDeltaLabel(in.Latency)))
 	}
 	if errReg {
-		drivers = append(drivers, fmt.Sprintf("error rate up %.0f points", in.ErrorRateDelta*100))
+		drivers = append(drivers, fmt.Sprintf("The error rate rose %.1f percentage points.", in.ErrorRateDelta*100))
 	}
 
 	// 3-4. Decide.
@@ -438,19 +447,19 @@ func compositeVerdict(in compositeInputs) (ComparisonGrade, string) {
 
 	switch {
 	case anyScorerRegression && anyScorerImprovement:
-		return GradeTradeoff, joinRationale(drivers)
+		return GradeTradeoff, strings.Join(drivers, " ")
 	case anyScorerRegression:
-		return GradeRegression, joinRationale(drivers)
+		return GradeRegression, strings.Join(drivers, " ")
 	case anyScorerImprovement && opsRegression:
-		return GradeTradeoff, joinRationale(drivers)
+		return GradeTradeoff, strings.Join(drivers, " ")
 	case anyScorerImprovement:
-		return GradeImprovement, joinRationale(drivers)
+		return GradeImprovement, strings.Join(drivers, " ")
 	case opsRegression:
 		// Quality flat but the candidate is materially more expensive,
 		// slower, or crashier: that is a regression, not a tie.
-		return GradeRegression, joinRationale(append(drivers, "quality unchanged"))
+		return GradeRegression, strings.Join(append(drivers, "No scorer showed a significant change."), " ")
 	default:
-		return GradeTie, "no significant difference in quality, cost, latency, or error rate"
+		return GradeTie, "No significant change in the available scores, response times, cost or error rate."
 	}
 }
 
@@ -462,11 +471,11 @@ func relDeltaLabel(pc pairedComparison) string {
 	return fmt.Sprintf("%.0f%%", pc.meanDiff/base*100)
 }
 
-func joinRationale(drivers []string) string {
-	if len(drivers) == 0 {
-		return "no significant drivers"
+func measureNames(names []string) string {
+	if len(names) < 3 {
+		return strings.Join(names, " and ")
 	}
-	return strings.Join(drivers, "; ")
+	return strings.Join(names[:len(names)-1], ", ") + ", and " + names[len(names)-1]
 }
 
 // ---------------------------------------------------------------------------
@@ -474,6 +483,7 @@ func joinRationale(drivers []string) string {
 // ---------------------------------------------------------------------------
 
 type comparisonRunRow struct {
+	Scorers   []byte `db:"scorer_snapshot"`
 	ID        string `db:"id"`
 	TenantID  string `db:"tenant_id"`
 	DatasetID string `db:"dataset_id"`
@@ -539,11 +549,11 @@ func ComputeComparison(ctx context.Context, db *sqlx.DB, tenantID, baselineRunID
 
 	// The verdict path never reads output/input_canonical, so skip loading
 	// those payloads (they can be large); GetComparisonRows loads them.
-	baseItems, err := loadComparisonItems(ctx, db, tenantID, baseRun.ID, false)
+	baseItems, err := loadComparisonItems(ctx, db, tenantID, baseRun.ID)
 	if err != nil {
 		return nil, err
 	}
-	candItems, err := loadComparisonItems(ctx, db, tenantID, candRun.ID, false)
+	candItems, err := loadComparisonItems(ctx, db, tenantID, candRun.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -568,55 +578,14 @@ func ComputeComparison(ctx context.Context, db *sqlx.DB, tenantID, baselineRunID
 		coverage = float64(len(pairs)) / float64(denom)
 	}
 
-	// Per-scorer paired arrays: only scorers present on BOTH sides of a pair
-	// contribute that pair.
-	scorerArrays := map[string]*struct{ a, b []float64 }{}
-	for _, p := range pairs {
-		baseScores := itemScoreMap(p.base.Scores)
-		candScores := itemScoreMap(p.cand.Scores)
-		names := make([]string, 0, len(candScores))
-		for name := range candScores {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			av, ok := baseScores[name]
-			if !ok {
-				continue
-			}
-			arr := scorerArrays[name]
-			if arr == nil {
-				arr = &struct{ a, b []float64 }{}
-				scorerArrays[name] = arr
-			}
-			arr.a = append(arr.a, av)
-			arr.b = append(arr.b, candScores[name])
-		}
+	measures, err := alignMeasures(baseRun.Scorers, candRun.Scorers)
+	if err != nil {
+		return nil, err
 	}
-	scorerNames := make([]string, 0, len(scorerArrays))
-	for name := range scorerArrays {
-		scorerNames = append(scorerNames, name)
-	}
-	sort.Strings(scorerNames)
-	scorerResults := make([]ScorerResult, 0, len(scorerNames))
-	for _, name := range scorerNames {
-		arr := scorerArrays[name]
-		pc := comparePaired(arr.a, arr.b)
-		scorerResults = append(scorerResults, ScorerResult{
-			Name:          name,
-			BaselineMean:  pc.meanA,
-			CandidateMean: pc.meanB,
-			MeanDiff:      pc.meanDiff,
-			CILow:         pc.ciLow,
-			CIHigh:        pc.ciHigh,
-			PValue:        pc.pValue,
-			Verdict:       pc.verdict,
-			N:             pc.n,
-		})
-	}
+	scorerResults := measures.compare(pairs)
 
 	// Paired cost/latency deltas over pairs where BOTH sides completed
-	// (failed items have zeroed metrics that would poison the bootstrap).
+	// so failed work is visible in history without skewing quality comparisons.
 	var costA, costB, latA, latB []float64
 	for _, p := range pairs {
 		if p.base.Status != "completed" || p.cand.Status != "completed" {
@@ -644,7 +613,13 @@ func ComputeComparison(ctx context.Context, db *sqlx.DB, tenantID, baselineRunID
 		ErrorRateDelta: errorRateDelta,
 	})
 
+	sort.Float64s(latA)
+	sort.Float64s(latB)
 	result := &ComparisonResult{
+		Paired: len(pairs), BaselineCount: len(baseItems), CandidateCount: len(candItems),
+		ChangedScorers: measures.changed,
+		CostPairs:      len(costA), BaselineCostUSD: costCmp.meanA * float64(costCmp.n), CandidateCostUSD: costCmp.meanB * float64(costCmp.n),
+		LatencyPairs: len(latA), BaselineP50Ms: percentile(latA, .5), CandidateP50Ms: percentile(latB, .5),
 		MatchMode:      matchMode,
 		ScorerResults:  scorerResults,
 		Overall:        grade,
@@ -673,7 +648,7 @@ func (r *Runner) ComputeComparison(ctx context.Context, tenantID, baselineRunID,
 func loadComparisonRun(ctx context.Context, db *sqlx.DB, tenantID, runID string) (*comparisonRunRow, error) {
 	var run comparisonRunRow
 	err := db.GetContext(ctx, &run, `
-		SELECT id, tenant_id, dataset_id, status
+		SELECT id, tenant_id, dataset_id, status,scorer_snapshot
 		FROM eval_runs
 		WHERE id = $1 AND tenant_id = $2
 	`, runID, tenantID)
@@ -688,19 +663,21 @@ func loadComparisonRun(ctx context.Context, db *sqlx.DB, tenantID, runID string)
 	return &run, nil
 }
 
-// loadComparisonItems loads one run's items in deterministic order. With
-// includePayloads=false the potentially large input_canonical/output columns
-// are not fetched (the verdict path never reads them); the struct fields stay
-// nil. GetComparisonRows passes true.
-func loadComparisonItems(ctx context.Context, db *sqlx.DB, tenantID, runID string, includePayloads bool) ([]comparisonItemRow, error) {
-	cols := `id, dataset_item_id, input_hash, scores, cost, latency_ms, status, error`
-	if includePayloads {
-		cols += `, input_canonical, output`
-	}
+// Historic zeroes are ambiguous. Count a free answer only if its
+// immutable snapshot explicitly recorded an estimate of zero.
+// alias is a SQL constant at each call site.
+func comparableAnswerCost(alias string) string {
+	return `CASE WHEN ` + alias + `cost > 0 OR (` + alias + `cost = 0 AND ` + alias + `token_usage->'answer_inference'->'estimatedUsd' = '0'::jsonb) THEN ` + alias + `cost END`
+}
+
+// Both the summary and drill-down use this lightweight pass. Fetch the
+// full text only for the visible page, even on runs with very long outputs.
+func loadComparisonItems(ctx context.Context, db sqlx.ExtContext, tenantID, runID string) ([]comparisonItemRow, error) {
+	cols := `id, dataset_item_id, input_hash, scores, ` + comparableAnswerCost("") + ` AS cost, latency_ms, status, error`
 	var items []comparisonItemRow
 	// Ordered by created_at (id tiebreak) so occurrence ranks for duplicate
 	// hashes are deterministic.
-	err := db.SelectContext(ctx, &items, `
+	err := sqlx.SelectContext(ctx, db, &items, `
 		SELECT `+cols+`
 		FROM eval_run_items
 		WHERE eval_run_id = $1 AND tenant_id = $2
@@ -787,6 +764,12 @@ func pairComparisonItems(matchMode string, baseItems, candItems []comparisonItem
 		if !ok {
 			continue
 		}
+		// A mutable dataset can keep the same row ID after an input edit.
+		// Don't call those a pair. Legacy rows without hashes still match by ID.
+		a, b := base.InputHash, candItems[i].InputHash
+		if a.Valid && b.Valid && a.String != "" && b.String != "" && a.String != b.String {
+			continue
+		}
 		seen[id] = true
 		pairs = append(pairs, comparisonPair{base: base, cand: &candItems[i]})
 	}
@@ -844,21 +827,31 @@ func materializeComparison(ctx context.Context, db *sqlx.DB, tenantID, baselineR
 // delta (candidate - baseline). Only scorers present on BOTH sides of the
 // pair appear.
 type ScorerCellDelta struct {
-	Name      string
-	Baseline  float64
-	Candidate float64
-	Delta     float64
+	Reason, BaselineReason string
+	Boolean                bool
+	Name                   string
+	Baseline               float64
+	Candidate              float64
+	Delta                  float64
 }
 
 // ComparisonRowData is one paired item of a materialized comparison, ready
 // for the ListComparisonRows RPC.
 type ComparisonRowData struct {
-	InputHash       string
-	InputPreview    string
-	BaselineOutput  string
-	CandidateOutput string
-	ScorerDeltas    []ScorerCellDelta
-	Regression      bool
+	RowNumber                                                      int
+	DatasetItemID                                                  string
+	Input, Expected, CandidateScores, BaselineScores               []byte
+	TraceID, CorrelationID                                         string
+	CandidateUpdatedAt                                             time.Time
+	CandidateCost                                                  float64
+	CandidateError, BaselineError, CandidateStatus, BaselineStatus string
+	BaselineItemID, CandidateItemID                                string
+	InputHash                                                      string
+	InputPreview                                                   string
+	BaselineOutput                                                 string
+	CandidateOutput                                                string
+	ScorerDeltas                                                   []ScorerCellDelta
+	Regression                                                     bool
 }
 
 // Row pagination bounds: limit<=0 falls back to the default, and no page can
@@ -867,134 +860,6 @@ const (
 	comparisonRowsDefaultLimit = 100
 	comparisonRowsMaxLimit     = 500
 )
-
-// comparisonMetaRow is the slice of the comparisons table GetComparisonRows
-// needs to re-derive per-item pairs.
-type comparisonMetaRow struct {
-	BaselineRunID  string `db:"baseline_run_id"`
-	CandidateRunID string `db:"candidate_run_id"`
-	MatchMode      string `db:"match_mode"`
-}
-
-// GetComparisonRows re-pairs the two runs of a materialized comparison (same
-// loader + pairing as the verdict path, so rows always agree with the stored
-// verdict) and returns one row per pair, paginated. total is the row count
-// after the onlyRegressions filter, before offset/limit.
-//
-// The comparison is looked up by (id, tenant_id): a foreign-tenant comparison
-// id must not resolve and hard-errors with ErrComparisonNotFound.
-func GetComparisonRows(ctx context.Context, db *sqlx.DB, tenantID, comparisonID string, limit, offset int, onlyRegressions bool) (rows []ComparisonRowData, total int, err error) {
-	if tenantID == "" {
-		return nil, 0, fmt.Errorf("list comparison rows: tenant id is required")
-	}
-	if comparisonID == "" {
-		return nil, 0, fmt.Errorf("list comparison rows: comparison id is required")
-	}
-
-	var meta comparisonMetaRow
-	err = db.GetContext(ctx, &meta, `
-		SELECT baseline_run_id, candidate_run_id, match_mode
-		FROM comparisons
-		WHERE id = $1 AND tenant_id = $2
-	`, comparisonID, tenantID)
-	if err == sql.ErrNoRows {
-		return nil, 0, fmt.Errorf("list comparison rows: %w: %s", ErrComparisonNotFound, comparisonID)
-	}
-	if err != nil {
-		return nil, 0, fmt.Errorf("list comparison rows: load comparison %s: %w", comparisonID, err)
-	}
-
-	baseItems, err := loadComparisonItems(ctx, db, tenantID, meta.BaselineRunID, true)
-	if err != nil {
-		return nil, 0, err
-	}
-	candItems, err := loadComparisonItems(ctx, db, tenantID, meta.CandidateRunID, true)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	all := buildComparisonRows(meta.MatchMode, baseItems, candItems)
-	rows, total = paginateComparisonRows(all, limit, offset, onlyRegressions)
-	return rows, total, nil
-}
-
-// buildComparisonRows pairs the items (pairs inherit the deterministic
-// created_at order of the item loads) and materializes one row per pair.
-func buildComparisonRows(matchMode string, baseItems, candItems []comparisonItemRow) []ComparisonRowData {
-	pairs := pairComparisonItems(matchMode, baseItems, candItems)
-	rows := make([]ComparisonRowData, 0, len(pairs))
-	for _, p := range pairs {
-		baseScores := itemScoreMap(p.base.Scores)
-		candScores := itemScoreMap(p.cand.Scores)
-		names := make([]string, 0, len(candScores))
-		for name := range candScores {
-			if _, ok := baseScores[name]; ok {
-				names = append(names, name)
-			}
-		}
-		sort.Strings(names)
-
-		deltas := make([]ScorerCellDelta, 0, len(names))
-		regression := false
-		for _, name := range names {
-			bv := baseScores[name]
-			cv := candScores[name]
-			d := cv - bv
-			if d < 0 {
-				regression = true
-			}
-			deltas = append(deltas, ScorerCellDelta{
-				Name:      name,
-				Baseline:  bv,
-				Candidate: cv,
-				Delta:     d,
-			})
-		}
-
-		rows = append(rows, ComparisonRowData{
-			InputHash:       p.base.InputHash.String,
-			InputPreview:    previewString(p.base.InputCanonical, 200),
-			BaselineOutput:  compactJSONString(p.base.Output),
-			CandidateOutput: compactJSONString(p.cand.Output),
-			ScorerDeltas:    deltas,
-			Regression:      regression,
-		})
-	}
-	return rows
-}
-
-// paginateComparisonRows applies the onlyRegressions filter, then
-// offset/limit. total is the post-filter, pre-page count.
-func paginateComparisonRows(rows []ComparisonRowData, limit, offset int, onlyRegressions bool) ([]ComparisonRowData, int) {
-	if onlyRegressions {
-		filtered := make([]ComparisonRowData, 0, len(rows))
-		for _, r := range rows {
-			if r.Regression {
-				filtered = append(filtered, r)
-			}
-		}
-		rows = filtered
-	}
-	total := len(rows)
-
-	if limit <= 0 {
-		limit = comparisonRowsDefaultLimit
-	}
-	if limit > comparisonRowsMaxLimit {
-		limit = comparisonRowsMaxLimit
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	if offset >= total {
-		return nil, total
-	}
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	return rows[offset:end], total
-}
 
 // previewString returns the first maxBytes bytes of b as a string, cut back
 // to a rune boundary so a multibyte character is never split.

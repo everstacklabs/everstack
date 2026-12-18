@@ -23,6 +23,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
@@ -37,7 +39,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/autoscorer"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -435,6 +436,25 @@ func normalizedOptionalString(raw *string) *string {
 // Agent CRUD
 // ============================================================================
 
+// Reuse the sandbox creation admission check for a linked installation.
+func (s *Server) validateAgentGitInstallation(ctx context.Context, tenantID, repo, branch string, installationID int64) error {
+	if installationID == 0 {
+		return nil
+	}
+	if installationID < 0 || repo == "" {
+		return sandboxGitAdmissionError(sandbox.ErrGitSource)
+	}
+	if s.sandboxMgr == nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("sandbox GitHub validation is unavailable"))
+	}
+	if err := s.sandboxMgr.ValidateLinkedGitImport(ctx, tenantID, sandbox.SandboxConfig{
+		GitRepoURL: repo, GitBranch: branch, GitInstallationID: installationID,
+	}); err != nil {
+		return sandboxGitAdmissionError(err)
+	}
+	return nil
+}
+
 func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.CreateAgentRequest]) (*connect.Response[agentspb.CreateAgentResponse], error) {
 
 	sys, err := cqrs.GetSystemFromContext(ctx)
@@ -461,6 +481,19 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 	}
 	if err := sandbox.ValidateSandboxName(sandboxConfig.Name); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
+	sc := req.Msg.GetSandboxConfig()
+	if err := s.validateAgentLink(ctx, tenantID, req.Msg.GetConfig(), sc.GetLinkedSessionId()); err != nil {
+		return nil, err
+	}
+	if err := s.validateAgentGitInstallation(ctx, tenantID, sc.GetGitRepoUrl(), sc.GetGitBranch(), sc.GetGitInstallationId()); err != nil {
+		return nil, err
+	}
+	if sandboxConfig.GitInstallationID != 0 {
+		if err := s.validateAgentGitInstallation(ctx, tenantID, sandboxConfig.GitRepoURL, sandboxConfig.GitBranch, sandboxConfig.GitInstallationID); err != nil {
+			return nil, err
+		}
 	}
 
 	mode := protoAgentModeToString(req.Msg.GetMode())
@@ -614,6 +647,10 @@ func (s *Server) CreateAgent(ctx context.Context, req *connect.Request[agentspb.
 		userID,
 		"", // traceID
 	)
+
+	if sc != nil {
+		cmd.SandboxGitInstallationID = sc.GitInstallationId
+	}
 
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, agentSaveError(err, req.Msg.GetName())
@@ -902,6 +939,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		return nil, err
 	}
 
+	if err := s.validateAgentLink(ctx, tenantID, req.Msg.GetConfig(), req.Msg.GetSandboxConfig().GetLinkedSessionId()); err != nil {
+		return nil, err
+	}
 	cmd := agentscmd.NewUpdateAgentCommand(req.Msg.GetId(), tenantID, userID, "")
 
 	if req.Msg.Name != nil {
@@ -933,6 +973,9 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		}
 		if err := sandbox.ValidateSandboxName(sandboxConfig.Name); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		if err := s.validateAgentGitInstallation(ctx, tenantID, sandboxConfig.GitRepoURL, sandboxConfig.GitBranch, sandboxConfig.GitInstallationID); err != nil {
+			return nil, err
 		}
 	}
 	if req.Msg.MaxTurns != nil {
@@ -1072,13 +1115,31 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		}
 		sshEnabled := sc.GetSshEnabled()
 		cmd.SandboxSSHEnabled = &sshEnabled
-		gitURL := sc.GetGitRepoUrl()
-		if gitURL != "" {
+		// Git fields keep their stored value when omitted. An explicit empty
+		// repository removes it, and its branch and installation with it.
+		gitURL, gitBranch := rm.SandboxGitRepoURL.String, rm.SandboxGitBranch.String
+		installation := rm.SandboxGitInstallationID.Int64
+		if sc.GitRepoUrl != nil {
+			gitURL = strings.TrimSpace(sc.GetGitRepoUrl())
 			cmd.SandboxGitRepoURL = &gitURL
+			if gitURL == "" {
+				gitBranch, installation = "", 0
+				cmd.SandboxGitBranch = &gitBranch
+				cmd.SandboxGitInstallationID = &installation
+			}
 		}
-		gitBranch := sc.GetGitBranch()
-		if gitBranch != "" {
+		if sc.GitBranch != nil && gitURL != "" {
+			gitBranch = strings.TrimSpace(sc.GetGitBranch())
 			cmd.SandboxGitBranch = &gitBranch
+		}
+		if sc.GitInstallationId != nil && gitURL != "" {
+			installation = sc.GetGitInstallationId()
+			cmd.SandboxGitInstallationID = &installation
+		}
+		if cmd.SandboxGitInstallationID != nil || cmd.SandboxGitRepoURL != nil || cmd.SandboxGitBranch != nil {
+			if err := s.validateAgentGitInstallation(ctx, tenantID, gitURL, gitBranch, installation); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if req.Msg.GetDatabaseConfig() != nil {
@@ -1107,12 +1168,24 @@ func (s *Server) UpdateAgent(ctx context.Context, req *connect.Request[agentspb.
 		cmd.Icon = normalizedOptionalString(req.Msg.Icon)
 	}
 
+	// An authorized metadata edit (including unlinking) can still be
+	// saved. Do not let a failed backend probe clear a protected workspace
+	// and schedule a replacement as a side effect.
+	canProvision := s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil
+	if canProvision {
+		if err := s.checkAgentWorkspace(ctx, tenantID, "", rm); err != nil {
+			if !errors.Is(err, sandbox.ErrAgentProduction) && !errors.Is(err, sandbox.ErrSessionOwnedElsewhere) {
+				return nil, err
+			}
+			canProvision = false
+		}
+	}
 	if err := sys.CommandBus.Dispatch(ctx, cmd); err != nil {
 		return nil, agentSaveError(err, req.Msg.GetName())
 	}
 
 	// Persistent agent reprovision check
-	if s.trooperMgr != nil && s.sandboxMgr != nil && rm != nil {
+	if canProvision {
 		isPersistent := strings.ToLower(rm.LifecycleMode) == "persistent"
 		// Check if lifecycle_mode is being changed to persistent in this update
 		if cmd.LifecycleMode != nil && strings.ToLower(*cmd.LifecycleMode) == "persistent" {
@@ -1883,7 +1956,7 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 	}
 
 	// Check max turns (0 = unlimited)
-	nextTurnNumber := int32(len(swt.Turns)) + 1
+	nextTurnNumber := swt.LastTurnNumber() + 1
 	if agent.MaxTurns > 0 && nextTurnNumber > agent.MaxTurns {
 		// Auto-complete the session when max turns are reached
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, contextkeys.GetUserID(ctx), "")
@@ -1985,10 +2058,8 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		toolCallCount = len(toolCallsArr)
 	}
 
-	// ExpectedTurnCount is the current session turn_count before this turn.
-	// Used for optimistic concurrency: the projection will only update metrics
-	// if the session's turn_count still matches, preventing double-increments
-	// from concurrent RunTurn calls.
+	// Legacy event consumers still read this field. The projection
+	// reconciles from stored turns independently of arrival order.
 	expectedTurnCount := swt.Session.TurnCount
 
 	completeTurnCmd := agentscmd.NewCompleteTurnCommand(
@@ -2005,28 +2076,19 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 		result.Error,
 		sessionStatus,
 	)
+	completeTurnCmd.TenantID = swt.Session.TenantID
+	completeTurnCmd.ModelCalls = result.ModelCalls
 	completeTurnCmd.CacheReadInputTokens = result.CacheReadTokens
 	completeTurnCmd.CacheWriteInputTokens = result.CacheWriteTokens
 
-	if err := sys.CommandBus.Dispatch(ctx, completeTurnCmd); err != nil {
+	// A completed provider call remains usage even if persistence fails
+	// or the client cancels while we are saving its result.
+	s.reportRunUsage(result.ModelCalls)
+	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer saveCancel()
+	if err := sys.CommandBus.Dispatch(saveCtx, completeTurnCmd); err != nil {
 		telemetry.RecordError(span, err)
 		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-
-	// Record usage metrics to license monitor (best-effort, don't fail the turn)
-	if result.TotalTokens > 0 {
-		provider := s.getProviderForModel(ctx, agent.Model)
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			provider,
-			agent.Model,
-			int(result.PromptTokens),
-			int(result.CompletionTokens),
-			int(result.CacheReadTokens),
-			int(result.CacheWriteTokens),
-		)
-		if err := s.recordUsageMetrics(int64(result.PromptTokens), int64(result.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-			logger.Warnf("agents: RunTurn: spend limit exceeded after turn completion: %v", err)
-		}
 	}
 
 	// Build turn proto
@@ -2047,7 +2109,9 @@ func (s *Server) RunTurn(ctx context.Context, req *connect.Request[agentspb.RunT
 
 	return connect.NewResponse(&agentspb.RunTurnResponse{
 		Turn: &agentspb.AgentSessionTurn{
-			Id:               completeTurnCmd.ID,
+			Id:                   completeTurnCmd.ID,
+			Inference:            inferenceusage.Receipt(result.ModelCalls),
+			CacheReadInputTokens: result.CacheReadTokens, CacheWriteInputTokens: result.CacheWriteTokens,
 			SessionId:        swt.Session.ID,
 			TurnNumber:       nextTurnNumber,
 			Status:           turnStatus,
@@ -2129,8 +2193,8 @@ func (s *Server) CancelSession(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// Clean up sandbox if session was in waiting_for_input state (no active runner)
-	if s.sandboxMgr != nil {
-		_ = s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId())
+	if err := s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(&agentspb.CancelSessionResponse{
@@ -2178,8 +2242,8 @@ func (s *Server) CompleteSession(ctx context.Context, req *connect.Request[agent
 	}
 
 	// Clean up sandbox if session was in waiting_for_input state (no active runner)
-	if s.sandboxMgr != nil {
-		_ = s.sandboxMgr.Destroy(ctx, req.Msg.GetSessionId())
+	if err := s.cleanupSessionMachine(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+		return nil, err
 	}
 
 	return connect.NewResponse(&agentspb.CompleteSessionResponse{
@@ -2396,9 +2460,12 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 
 	logger.WithFields("agent_id", agent.ID, "agent_name", agent.Name).Debug("agents: agent loaded")
 
+	if err := s.checkAgentWorkspace(ctx, tenantID, swt.Session.ID, agent); err != nil {
+		return err
+	}
 	// Check session-level max turns BEFORE auto-wake to avoid waking a sandbox
 	// only to immediately reject the turn.
-	nextStreamTurnNumber := int32(len(swt.Turns)) + 1
+	nextStreamTurnNumber := swt.LastTurnNumber() + 1
 	if agent.MaxTurns > 0 && nextStreamTurnNumber > agent.MaxTurns {
 		completeCmd := agentscmd.NewCompleteSessionCommand(tenantID, swt.Session.ID, "", "")
 		_ = sys.CommandBus.Dispatch(ctx, completeCmd)
@@ -2583,6 +2650,11 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	sandboxConfig, err := sandbox.ParseSandboxConfig(agentConfig)
 	if err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if agent.SandboxGitInstallationID.Valid {
+		sandboxConfig.GitInstallationID = agent.SandboxGitInstallationID.Int64
+		sandboxConfig.GitRepoURL = agent.SandboxGitRepoURL.String
+		sandboxConfig.GitBranch = agent.SandboxGitBranch.String
 	}
 	forkConfig := agentrt.ParseForkConfig(agentConfig)
 	monitorConfig := agentrt.ParseMonitorConfig(agentConfig)
@@ -3262,9 +3334,10 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 	}
 
 	config := agentrt.SessionRunnerConfig{
+		OnRunUsage: s.reportRunUsage,
 		LoopConfig: loopConfig,
 		InitialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)), // so loop's TurnNumber++ gives the correct next turn
+			TurnNumber:         swt.LastTurnNumber(), // so loop's TurnNumber++ gives the correct next turn
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},
@@ -3529,21 +3602,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 			}
 			// Stop streaming when session ends
 			if event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError {
-				// Record cumulative usage to license monitor before returning
-				if event.Usage != nil && event.Usage.TotalTokens > 0 {
-					provider := s.getProviderForModel(ctx, agent.Model)
-					costDetails := metrics.CalculateCostWithCacheTokens(
-						provider,
-						agent.Model,
-						event.Usage.PromptTokens,
-						event.Usage.CompletionTokens,
-						event.Usage.CacheReadTokens,
-						event.Usage.CacheWriteTokens,
-					)
-					if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-						logger.Warnf("agents: streaming: spend limit exceeded after session end: %v", err)
-					}
-				}
 				logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "reason", string(event.Type)).
 					Info("agents: streaming loop ended")
 				telemetry.AddSpanEvent(span, attrs.EventRequestComplete,
@@ -3574,22 +3632,6 @@ func (s *Server) runTurnStreamInternal(ctx context.Context, req *connect.Request
 						logger.WithFields("session_id", swt.Session.ID, "event_type", string(event.Type), "error", err.Error()).
 							Warn("agents: failed to send drained event")
 						telemetry.RecordError(span, err)
-					}
-					// Record usage on session end/error during drain
-					if (event.Type == agentrt.EventSessionEnd || event.Type == agentrt.EventSessionError) &&
-						event.Usage != nil && event.Usage.TotalTokens > 0 {
-						provider := s.getProviderForModel(ctx, agent.Model)
-						costDetails := metrics.CalculateCostWithCacheTokens(
-							provider,
-							agent.Model,
-							event.Usage.PromptTokens,
-							event.Usage.CompletionTokens,
-							event.Usage.CacheReadTokens,
-							event.Usage.CacheWriteTokens,
-						)
-						if err := s.recordUsageMetrics(int64(event.Usage.PromptTokens), int64(event.Usage.CompletionTokens), costDetails.EstimatedUSD, 0, false); err != nil {
-							logger.Warnf("agents: streaming drain: spend limit exceeded: %v", err)
-						}
 					}
 				default:
 					logger.WithFields("session_id", swt.Session.ID, "events_sent", eventCount, "drained", drainCount, "reason", "runner_done").
@@ -3867,6 +3909,18 @@ func runtimeEventToProto(e *agentrt.Event) *agentspb.AgentEvent {
 		proto.TotalTokens = int32(e.Usage.TotalTokens)
 		proto.CacheReadTokens = int32(e.Usage.CacheReadTokens)
 		proto.CacheWriteTokens = int32(e.Usage.CacheWriteTokens)
+	}
+
+	if e.Type == agentrt.EventTurnEnd && e.Usage != nil {
+		text, _ := e.Data["assistant_text"].(string)
+		tools, _ := e.Data["tool_calls_json"].(string)
+		proto.Turn = &agentspb.AgentSessionTurn{
+			SessionId: e.SessionID, TurnNumber: e.TurnNumber, Status: agentspb.TurnStatus_TURN_STATUS_COMPLETED,
+			AssistantOutput: text, ToolCalls: tools,
+			PromptTokens: proto.PromptTokens, CompletionTokens: proto.CompletionTokens, TotalTokens: proto.TotalTokens,
+			CacheReadInputTokens: proto.CacheReadTokens, CacheWriteInputTokens: proto.CacheWriteTokens,
+			Inference: inferenceusage.Receipt(e.ModelCalls),
+		}
 	}
 
 	// Populate spawn-specific fields in the proto Data
@@ -4254,6 +4308,14 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 		agent.ActiveRevisionId = rm.ActiveRevisionID.String
 	}
 
+	if rm.LifecycleMode != "persistent" && rm.SandboxGitInstallationID.Valid {
+		agent.SandboxConfig = &agentspb.AgentSandboxConfig{
+			GitRepoUrl:        strPtr(rm.SandboxGitRepoURL.String),
+			GitBranch:         strPtr(rm.SandboxGitBranch.String),
+			GitInstallationId: &rm.SandboxGitInstallationID.Int64,
+		}
+	}
+
 	// Identity (only populated for persistent agents)
 	if rm.LifecycleMode == "persistent" {
 		agent.Identity = &agentspb.AgentIdentity{
@@ -4286,11 +4348,14 @@ func agentReadModelToProto(rm *agentsquery.AgentDefinitionReadModel) *agentspb.A
 		if rm.SandboxSSHEnabled.Valid {
 			sbCfg.SshEnabled = rm.SandboxSSHEnabled.Bool
 		}
+		if rm.SandboxGitInstallationID.Valid {
+			sbCfg.GitInstallationId = &rm.SandboxGitInstallationID.Int64
+		}
 		if rm.SandboxGitRepoURL.Valid {
-			sbCfg.GitRepoUrl = rm.SandboxGitRepoURL.String
+			sbCfg.GitRepoUrl = strPtr(rm.SandboxGitRepoURL.String)
 		}
 		if rm.SandboxGitBranch.Valid {
-			sbCfg.GitBranch = rm.SandboxGitBranch.String
+			sbCfg.GitBranch = strPtr(rm.SandboxGitBranch.String)
 		}
 		if len(rm.SandboxEnvVars) > 0 {
 			var envVars map[string]string
@@ -4367,6 +4432,7 @@ func sessionReadModelToProto(rm *agentsquery.AgentSessionReadModel) *agentspb.Ag
 
 func turnReadModelToProto(rm *agentsquery.AgentSessionTurnReadModel) *agentspb.AgentSessionTurn {
 	turn := &agentspb.AgentSessionTurn{
+		Inference:             inferenceusage.StoredReceipt(rm.ModelCalls),
 		Id:                    rm.ID,
 		SessionId:             rm.SessionID,
 		TurnNumber:            rm.TurnNumber,
@@ -4516,7 +4582,8 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	if s.sandboxMgr == nil {
 		return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
 			Overview: &agentspb.SandboxOverview{
-				Healthy: false,
+				Healthy:            false,
+				ComputeUnavailable: true,
 			},
 		}), nil
 	}
@@ -4541,13 +4608,14 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 	healthCancel()
 
 	overview := &agentspb.SandboxOverview{
-		TotalInstances:   int32(len(instances)),
-		RunningInstances: int32(running),
-		MaxSandboxes:     int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
-		Backend:          publicBackendLabel(s.sandboxMgr.BackendName()),
-		MaxCpu:           config.MaxCPU,
-		MaxMemoryMb:      config.MaxMemoryMB,
-		Healthy:          healthy,
+		ComputeUnavailable: true,
+		TotalInstances:     int32(len(instances)),
+		RunningInstances:   int32(running),
+		MaxSandboxes:       int32(s.sandboxMgr.ConcurrentSandboxLimit(tenantID)),
+		Backend:            publicBackendLabel(s.sandboxMgr.BackendName()),
+		MaxCpu:             config.MaxCPU,
+		MaxMemoryMb:        config.MaxMemoryMB,
+		Healthy:            healthy,
 	}
 
 	// Aggregate resource stats across all running instances.
@@ -4591,48 +4659,20 @@ func (s *Server) GetSandboxOverview(ctx context.Context, req *connect.Request[ag
 		}
 		statsCancel()
 
-		// Lifetime billing aggregate.
-		//
-		// "Cost so far" must satisfy three properties:
-		//   1. Never rewind when a sandbox terminates — terminated time
-		//      stays charged.
-		//   2. Never undercount currently-running sandboxes whose
-		//      ledger row hasn't been written yet (usage records are
-		//      written at lifecycle events, not continuously).
-		//   3. Not jump at termination — the live estimate for an
-		//      in-flight sandbox must equal the ledger row it eventually
-		//      becomes.
-		//
-		// Property 1 comes from reading sandbox_usage_records, which is
-		// the immutable ledger that also feeds Stripe meters.
-		// Properties 2 and 3 come from adding the sandbox manager's
-		// LiveAccruedCost — running instances priced through the same
-		// computeSandboxCost helper that the ledger writer uses.
-		//
-		// SUM covered by idx_sandbox_usage_records_tenant_created
-		// (tenant_id, period_end DESC); leading tenant_id column means
-		// the aggregate scans only this tenant's rows.
+		// Cost and active allocation must refer to the same ledger snapshot.
+		// Keep the capacity and health response available if billing is down.
 		billingCtx, billingCancel := context.WithTimeout(ctx, 2*time.Second)
-		var billingStats struct {
-			TotalCostUSD     float64 `db:"total_cost_usd"`
-			TotalDurationSec int64   `db:"total_duration_sec"`
-		}
-		if err := s.db.GetContext(billingCtx, &billingStats, `
-			SELECT COALESCE(SUM(cost_total_usd), 0) AS total_cost_usd,
-			       COALESCE(SUM(duration_seconds), 0) AS total_duration_sec
-			FROM sandbox_usage_records
-			WHERE tenant_id = $1
-		`, tenantID); err != nil {
-			logger.WithFields("tenant_id", tenantID, "error", err.Error()).
-				Warn("sandbox-billing: usage_records query failed; live accrual still computed")
-		}
+		compute, err := s.sandboxMgr.TenantComputeSnapshot(billingCtx, s.db, []string{tenantID}, time.Now())
 		billingCancel()
-
-		liveCost, liveSecs := s.sandboxMgr.LiveAccruedCost(ctx, tenantID)
-		overview.LifetimeCostUsd = billingStats.TotalCostUSD + liveCost
-		overview.LifetimeComputeSeconds = billingStats.TotalDurationSec + liveSecs
-		overview.ActiveCostUsd = liveCost
-		overview.ActiveComputeSeconds = liveSecs
+		if err != nil {
+			logger.WithError(err).Warn("sandbox-billing: compute snapshot unavailable")
+		} else {
+			overview.LifetimeCostUsd = compute.TotalUSD
+			overview.LifetimeComputeSeconds = compute.Seconds
+			overview.ActiveCostUsd = compute.ActiveUSD
+			overview.ActiveComputeSeconds = compute.ActiveSeconds
+			overview.ComputeUnavailable = false
+		}
 	}
 
 	return connect.NewResponse(&agentspb.GetSandboxOverviewResponse{
@@ -4680,11 +4720,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 				continue
 			}
 			pb := sandboxInstanceToProto(inst)
-			periodEnd := time.Now()
-			if !inst.BillingEndedAt.IsZero() {
-				periodEnd = inst.BillingEndedAt
-			}
-			s.populateSandboxBillingSnapshot(ctx, pb, inst.Config, inst.Config.TenantID, inst.BillingStartedAt, periodEnd)
+			s.populateInstanceBillingSnapshot(ctx, pb, inst)
 			protoInstances = append(protoInstances, pb)
 		}
 	} else {
@@ -4775,13 +4811,14 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 					}
 					pb := sandboxInstanceReadModelToProto(rm)
 					if rm.BillingStartedAt.Valid {
+						pb.CurrentComputeUnavailable = true
 						var cfg sandbox.InstanceConfig
 						if err := json.Unmarshal(rm.Config, &cfg); err == nil {
 							periodEnd := time.Now()
 							if rm.BillingEndedAt.Valid {
 								periodEnd = rm.BillingEndedAt.Time
 							}
-							s.populateSandboxBillingSnapshot(ctx, pb, cfg, rm.TenantID, rm.BillingStartedAt.Time, periodEnd)
+							s.populateSandboxBillingSnapshot(ctx, pb, cfg, rm.TenantID, rm.BillingStartedAt.Time, periodEnd, rm.BillingTerms)
 						}
 					}
 					protoInstances = append(protoInstances, pb)
@@ -4790,6 +4827,7 @@ func (s *Server) ListSandboxInstances(ctx context.Context, req *connect.Request[
 		}
 	}
 
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
 	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
 		Instances: protoInstances,
 		Total:     int32(len(protoInstances)),
@@ -4816,23 +4854,33 @@ func (s *Server) listSandboxInstancesViaRepo(
 	now := time.Now()
 	for i := range rows {
 		row := &rows[i]
-		pb := lifecycleRowToProto(row)
-		if row.BillingStartedAt.Valid {
-			var cfg sandbox.InstanceConfig
-			if err := json.Unmarshal(row.Config, &cfg); err == nil {
-				periodEnd := now
-				if row.BillingEndedAt.Valid {
-					periodEnd = row.BillingEndedAt.Time
-				}
-				s.populateSandboxBillingSnapshot(ctx, pb, cfg, row.TenantID, row.BillingStartedAt.Time, periodEnd)
-			}
-		}
+		pb := s.sandboxLifecycleDetail(ctx, row, now)
 		protoInstances = append(protoInstances, pb)
 	}
-	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{
-		Instances: protoInstances,
-		Total:     int32(total),
-	}), nil
+	s.enrichSandboxInstances(ctx, tenantID, protoInstances)
+	return connect.NewResponse(&agentspb.ListSandboxInstancesResponse{Instances: protoInstances, Total: int32(total)}), nil
+}
+
+func (s *Server) sandboxLifecycleDetail(ctx context.Context, row *sandboxlc.Row, now time.Time) *agentspb.SandboxInstance {
+	pb := lifecycleRowToProto(row)
+	pb.Continuity = s.sandboxContinuity(row)
+	if pb.Continuity.SaveState == "verified" && s.sandboxMgr.SupportsMachineClass(sandbox.LinuxCPUClass) {
+		if _, custom := s.sandboxMgr.MachineSizes(row.TenantID); !custom {
+			_, pb.ResizeRevision = row.SavedMachine()
+		}
+	}
+	if row.BillingStartedAt.Valid {
+		pb.CurrentComputeUnavailable = true
+		var cfg sandbox.InstanceConfig
+		if err := json.Unmarshal(row.Config, &cfg); err == nil {
+			periodEnd := now
+			if row.BillingEndedAt.Valid {
+				periodEnd = row.BillingEndedAt.Time
+			}
+			s.populateSandboxBillingSnapshot(ctx, pb, cfg, row.TenantID, row.BillingStartedAt.Time, periodEnd, row.BillingTerms)
+		}
+	}
+	return pb
 }
 
 // lifecycleRowToProto maps a sandboxlc.Row to the protobuf wire type.
@@ -4850,6 +4898,7 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 		CreatedAt:      timestamppb.New(row.CreatedAt),
 		Name:           row.Name,
 		LifecycleState: sandbox.PublicLifecycleState(row.LifecycleState, sandbox.Status(row.Status)),
+		RuntimeState:   sandbox.RuntimeState(row.LifecycleState, sandbox.Status(row.Status)),
 		// agent_healthy is a real-time signal, not persisted in the
 		// DB. DB-row reads are typically used for listing terminated
 		// sandboxes where in-guest health is irrelevant; we report
@@ -4871,6 +4920,12 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	}
 	pb.AutoArchiveAfterDays = int32(row.AutoArchiveAfterDays)
 	pb.AutoDeleteAfterDays = int32(row.AutoDeleteAfterDays)
+	if row.LastUsedAt.Valid {
+		pb.LastUsedAt = timestamppb.New(row.LastUsedAt.Time)
+	}
+	if row.StoppedAt.Valid {
+		pb.StoppedAt = timestamppb.New(row.StoppedAt.Time)
+	}
 	if row.ArchivedAt.Valid {
 		pb.ArchivedAt = timestamppb.New(row.ArchivedAt.Time)
 	}
@@ -4880,25 +4935,22 @@ func lifecycleRowToProto(row *sandboxlc.Row) *agentspb.SandboxInstance {
 	if row.BillingEndedAt.Valid {
 		pb.BillingEndedAt = timestamppb.New(row.BillingEndedAt.Time)
 	}
-	if len(row.Config) > 0 {
-		var configMap map[string]interface{}
-		if err := json.Unmarshal(row.Config, &configMap); err == nil {
-			if cfg, err := structpb.NewStruct(configMap); err == nil {
-				pb.Config = cfg
-			}
-		}
-	}
+	pb.Config = storedSandboxSettings(row.Config)
 
 	// Daytona-style public surface: clients branch on `state` (label
 	// vocabulary) and the minute intervals; lifecycle_state and the
 	// day-granularity fields above remain for backward compatibility.
 	pb.State = sandboxlc.PublicState(row.LifecycleState)
+	pb.Persistent, pb.KeepWarm = row.Persistent, row.KeepWarm
 	pb.DesiredState = row.DesiredState
 	if row.ErrorReason.Valid {
 		pb.ErrorReason = row.ErrorReason.String
 	}
 	if row.AutoStopMinutes.Valid {
+		pb.AutoStopConfigured = true
 		pb.AutoStopInterval = int32(row.AutoStopMinutes.Int64)
+	} else if !row.Persistent && !row.KeepWarm {
+		pb.AutoStopInterval = sandbox.DefaultAutoStopMinutes
 	}
 	if row.AutoArchiveMinutes.Valid {
 		pb.AutoArchiveInterval = int32(row.AutoArchiveMinutes.Int64)
@@ -4944,28 +4996,40 @@ func (s *Server) GetSandboxInstance(ctx context.Context, req *connect.Request[ag
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
 	}
 
-	id := req.Msg.GetSandboxId()
-
-	// Live in-memory cache first, constrained to the authenticated scope.
-	if inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(id, scope); ok {
-		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-			Instance: sandboxInstanceToProto(inst),
-		}), nil
-	}
-
-	// Cache miss → DB fallback. Without this every existing sandbox
-	// 404s on its detail card during the gateway's post-rollout
-	// cold-start window. Single index hit; matches id, name, or
-	// short_code.
 	dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, id, scope); dbErr == nil && dbInst != nil {
-		return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{
-			Instance: sandboxInstanceToProto(dbInst),
-		}), nil
+	inst := s.resolveSandboxByScope(dbCtx, req.Msg.GetSandboxId(), scope)
+	if inst == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
 	}
-
-	return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox instance not found"))
+	pb := sandboxInstanceToProto(inst)
+	fromRepo := false
+	// Only enrich an instance already resolved in the caller's scope, using its canonical ID.
+	if s.lifecycleRepo != nil {
+		row, err := s.lifecycleRepo.GetByID(dbCtx, inst.ID)
+		if err == nil && row.ID == inst.ID && row.TenantID == scope.SandboxTenantID() {
+			fromRepo = true
+			detail := s.sandboxLifecycleDetail(ctx, &row, time.Now())
+			applySavedSandboxSettings(pb, detail)
+			pb.AutoStopConfigured = detail.AutoStopConfigured
+			pb.AutoStopInterval, pb.AutoArchiveInterval, pb.AutoDeleteInterval = detail.AutoStopInterval, detail.AutoArchiveInterval, detail.AutoDeleteInterval
+			pb.Labels, pb.ErrorReason, pb.ArchivedAt = detail.Labels, detail.ErrorReason, detail.ArchivedAt
+			pb.State, pb.LifecycleState, pb.DesiredState, pb.Status = detail.State, detail.LifecycleState, detail.DesiredState, detail.Status
+			pb.RuntimeState, pb.StoppedAt, pb.Continuity = detail.RuntimeState, detail.StoppedAt, detail.Continuity
+			if detail.LastUsedAt.AsTime().After(pb.LastUsedAt.AsTime()) {
+				pb.LastUsedAt = detail.LastUsedAt
+			}
+			pb.Persistent, pb.KeepWarm, pb.AgentId = detail.Persistent, detail.KeepWarm, detail.AgentId
+			pb.BillingStartedAt, pb.BillingEndedAt = detail.BillingStartedAt, detail.BillingEndedAt
+			pb.CurrentComputeCostUsd, pb.CurrentComputeSeconds = detail.CurrentComputeCostUsd, detail.CurrentComputeSeconds
+			pb.CurrentComputeUnavailable = detail.CurrentComputeUnavailable
+		}
+	}
+	if !fromRepo {
+		s.populateInstanceBillingSnapshot(ctx, pb, inst)
+	}
+	s.enrichSandboxInstances(dbCtx, scope.SandboxTenantID(), []*agentspb.SandboxInstance{pb})
+	return connect.NewResponse(&agentspb.GetSandboxInstanceResponse{Instance: pb}), nil
 }
 
 func (s *Server) DestroySandbox(ctx context.Context, req *connect.Request[agentspb.DestroySandboxRequest]) (*connect.Response[agentspb.DestroySandboxResponse], error) {
@@ -5126,6 +5190,14 @@ func sandboxEventToProto(e *agentsquery.SandboxEventReadModel) *agentspb.Sandbox
 // Port Exposure
 // ============================================================================
 
+func (s *Server) ownedSessionPorts(ctx context.Context, sessionID, tenantID string) (sandbox.InstancePorts, error) {
+	inst, ok := s.resolveOwnedSandbox(ctx, map[string]string{"session_id": sessionID}, tenantID)
+	if !ok || inst == nil || !(sandbox.TenantInstanceScope{TenantID: tenantID}).MatchesInstance(inst) {
+		return sandbox.InstancePorts{}, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	}
+	return s.sandboxMgr.PortsForInstance(sessionID, inst), nil
+}
+
 func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.ExposePortRequest]) (*connect.Response[agentspb.ExposePortResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
@@ -5135,11 +5207,12 @@ func (s *Server) ExposePort(ctx context.Context, req *connect.Request[agentspb.E
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	mapping, err := s.sandboxMgr.ExposePort(ctx, req.Msg.GetSessionId(), int(req.Msg.GetPort()), req.Msg.GetProtocol())
+	mapping, err := ports.ExposePort(ctx, int(req.Msg.GetPort()), req.Msg.GetProtocol())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -5167,11 +5240,12 @@ func (s *Server) UnexposePort(ctx context.Context, req *connect.Request[agentspb
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := s.sandboxMgr.UnexposePort(ctx, req.Msg.GetSessionId(), int(req.Msg.GetPort())); err != nil {
+	if err := ports.UnexposePort(ctx, int(req.Msg.GetPort())); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -5190,11 +5264,12 @@ func (s *Server) ListExposedPorts(ctx context.Context, req *connect.Request[agen
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnedSandboxSession(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	mappings, err := s.sandboxMgr.ListExposedPorts(ctx, req.Msg.GetSessionId())
+	mappings, err := ports.ListExposedPorts(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -5226,18 +5301,18 @@ func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 
-	sessionID := req.Msg.GetSessionId()
-	if err := s.requireOwnedSandboxSession(ctx, sessionID, tenantID); err != nil {
+	ports, err := s.ownedSessionPorts(ctx, req.Msg.GetSessionId(), tenantID)
+	if err != nil {
 		return nil, err
 	}
 
-	detected, err := s.sandboxMgr.DetectListeningPorts(ctx, sessionID)
+	detected, err := ports.DetectListeningPorts(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	// Cross-reference with exposed ports to set is_exposed flag
-	exposed, _ := s.sandboxMgr.ListExposedPorts(ctx, sessionID)
+	exposed, _ := ports.ListExposedPorts(ctx)
 	exposedSet := make(map[int]bool, len(exposed))
 	for _, m := range exposed {
 		exposedSet[m.Port] = true
@@ -5262,6 +5337,13 @@ func (s *Server) DetectListeningPorts(ctx context.Context, req *connect.Request[
 // Crons
 // ============================================================================
 
+func automationError(op string, err error) error {
+	if errors.Is(err, projects.ErrForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+		return productionError(err)
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to %s: %w", op, err))
+}
+
 func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.CreateCronRequest]) (*connect.Response[agentspb.CreateCronResponse], error) {
 	if s.sandboxMgr == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox feature is not enabled"))
@@ -5278,8 +5360,12 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 	}
 
 	// The job will run by this session id. It must not be another tenant's.
-	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.sessionIDUsableByTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	sandboxID, err := s.jobSandboxID(ctx, req.Msg.GetSessionId(), req.Msg.GetSandboxId(), tenantID)
+	if err != nil {
+		return nil, err
 	}
 
 	var sandboxConfig []byte
@@ -5309,19 +5395,23 @@ func (s *Server) CreateCron(ctx context.Context, req *connect.Request[agentspb.C
 		ID        int64  `db:"id"`
 		CreatedAt string `db:"created_at"`
 	}
-	if err := db.GetContext(ctx, &row, q,
-		tenantID, req.Msg.GetSandboxId(), req.Msg.GetSessionId(),
-		req.Msg.GetName(), req.Msg.GetSchedule(), req.Msg.GetCommand(),
-		workDir, timeoutSecs, req.Msg.GetAutoRecreate(), sandboxConfig,
-	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create cron: %w", err))
+	target := projects.AutomationTarget{SandboxID: sandboxID, SessionID: req.Msg.GetSessionId()}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &row, q,
+			tenantID, sandboxID, req.Msg.GetSessionId(),
+			req.Msg.GetName(), req.Msg.GetSchedule(), req.Msg.GetCommand(),
+			workDir, timeoutSecs, req.Msg.GetAutoRecreate(), sandboxConfig,
+		)
+	})
+	if err != nil {
+		return nil, automationError("create cron", err)
 	}
 
 	return connect.NewResponse(&agentspb.CreateCronResponse{
 		Cron: &agentspb.SandboxCron{
 			Id:             row.ID,
 			TenantId:       tenantID,
-			SandboxId:      req.Msg.GetSandboxId(),
+			SandboxId:      sandboxID,
 			SessionId:      req.Msg.GetSessionId(),
 			Name:           req.Msg.GetName(),
 			Schedule:       req.Msg.GetSchedule(),
@@ -5426,11 +5516,15 @@ func (s *Server) UpdateCron(ctx context.Context, req *connect.Request[agentspb.U
 	queryStr := fmt.Sprintf("UPDATE sandbox_crons SET %s WHERE id = $1 AND tenant_id = $%d RETURNING *", strings.Join(sets, ", "), argIdx)
 	args = append(args, tenantID)
 	var c agentsquery.SandboxCronReadModel
-	if err := db.GetContext(ctx, &c, queryStr, args...); err != nil {
+	target := projects.AutomationTarget{ID: req.Msg.GetId()}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &c, queryStr, args...)
+	})
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("cron not found"))
 		}
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update cron: %w", err))
+		return nil, automationError("update cron", err)
 	}
 
 	return connect.NewResponse(&agentspb.UpdateCronResponse{
@@ -5453,9 +5547,15 @@ func (s *Server) DeleteCron(ctx context.Context, req *connect.Request[agentspb.D
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	result, err := db.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+	var result sql.Result
+	target := projects.AutomationTarget{ID: req.Msg.GetId(), Remove: true}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		var err error
+		result, err = writer.ExecContext(ctx, `DELETE FROM sandbox_crons WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+		return err
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete cron: %w", err))
+		return nil, automationError("delete cron", err)
 	}
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("cron not found"))
@@ -5552,8 +5652,12 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 	}
 
 	// The job will run by this session id. It must not be another tenant's.
-	if err := s.sessionIDAvailableToTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
+	if err := s.sessionIDUsableByTenant(ctx, req.Msg.GetSessionId(), tenantID); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	sandboxID, err := s.jobSandboxID(ctx, req.Msg.GetSessionId(), req.Msg.GetSandboxId(), tenantID)
+	if err != nil {
+		return nil, err
 	}
 
 	var sandboxConfig []byte
@@ -5587,19 +5691,23 @@ func (s *Server) CreateWebhook(ctx context.Context, req *connect.Request[agentsp
 		ID        int64  `db:"id"`
 		CreatedAt string `db:"created_at"`
 	}
-	if err := db.GetContext(ctx, &row, q,
-		tenantID, req.Msg.GetSandboxId(), req.Msg.GetSessionId(),
-		req.Msg.GetName(), path, secret, req.Msg.GetCommand(),
-		workDir, timeoutSecs, rateLimitRPM, req.Msg.GetAutoRecreate(), sandboxConfig,
-	); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create webhook: %w", err))
+	target := projects.AutomationTarget{SandboxID: sandboxID, SessionID: req.Msg.GetSessionId()}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &row, q,
+			tenantID, sandboxID, req.Msg.GetSessionId(),
+			req.Msg.GetName(), path, secret, req.Msg.GetCommand(),
+			workDir, timeoutSecs, rateLimitRPM, req.Msg.GetAutoRecreate(), sandboxConfig,
+		)
+	})
+	if err != nil {
+		return nil, automationError("create webhook", err)
 	}
 
 	return connect.NewResponse(&agentspb.CreateWebhookResponse{
 		Webhook: &agentspb.SandboxWebhookDef{
 			Id:             row.ID,
 			TenantId:       tenantID,
-			SandboxId:      req.Msg.GetSandboxId(),
+			SandboxId:      sandboxID,
 			SessionId:      req.Msg.GetSessionId(),
 			Name:           req.Msg.GetName(),
 			Path:           path,
@@ -5630,9 +5738,15 @@ func (s *Server) DeleteWebhook(ctx context.Context, req *connect.Request[agentsp
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
 	}
 
-	result, err := db.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+	var result sql.Result
+	target := projects.AutomationTarget{ID: req.Msg.GetId(), Remove: true, Webhook: true}
+	err = s.productionProjects().WriteAutomation(ctx, db, tenantID, target, func(writer sqlx.ExtContext) error {
+		var err error
+		result, err = writer.ExecContext(ctx, `DELETE FROM sandbox_webhooks WHERE id = $1 AND tenant_id = $2`, req.Msg.GetId(), tenantID)
+		return err
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete webhook: %w", err))
+		return nil, automationError("delete webhook", err)
 	}
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("webhook not found"))
@@ -5939,20 +6053,87 @@ func publicBackendLabel(name string) string {
 	}
 }
 
+func (s *Server) populateInstanceBillingSnapshot(ctx context.Context, pb *agentspb.SandboxInstance, inst *sandbox.Instance) {
+	periodEnd := inst.BillingEndedAt
+	if periodEnd.IsZero() {
+		periodEnd = time.Now()
+	}
+	s.populateSandboxBillingSnapshot(ctx, pb, inst.Config, inst.Config.TenantID, inst.BillingStartedAt, periodEnd, inst.OpeningRates())
+}
+
 func (s *Server) populateSandboxBillingSnapshot(
 	ctx context.Context,
 	pb *agentspb.SandboxInstance,
 	cfg sandbox.InstanceConfig,
 	tenantID string,
 	startedAt, now time.Time,
+	terms []byte,
 ) {
-	if pb == nil || s.sandboxMgr == nil || startedAt.IsZero() {
+	if pb == nil || startedAt.IsZero() {
 		return
 	}
 	pb.BillingStartedAt = timestamppb.New(startedAt)
-	cost, seconds := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now)
+	cost, seconds, err := s.sandboxMgr.AccruedCostForWindow(ctx, tenantID, cfg, startedAt, now, terms)
+	pb.CurrentComputeUnavailable = err != nil
 	pb.CurrentComputeSeconds = seconds
 	pb.CurrentComputeCostUsd = cost
+}
+
+// Public config is a selection of settings. Guest environment variables,
+// allocation IDs, restore references and host paths are private to the runner.
+func storedSandboxSettings(data []byte) *structpb.Struct {
+	var stored map[string]any
+	if json.Unmarshal(data, &stored) != nil || stored == nil {
+		return nil
+	}
+	public := make(map[string]any)
+	for _, key := range []string{"machine_class", "image", "cpu_limit", "memory_mb", "disk_mb", "timeout_seconds", "network_mode", "network_block_all", "network_allow_cidrs", "allowed_hosts", "work_dir", "git_repo_url", "git_branch", "git_installation_id", "ssh_enabled", "coding_agent", "computer_use"} {
+		if v, ok := stored[key]; ok {
+			public[key] = v
+		}
+	}
+	if env, ok := stored["env_vars"].(map[string]any); ok {
+		if key, ok := env["EVS_SEALED_TAILNET_KEY"].(string); ok && key != "" {
+			public["tailscale_auto_join"] = true
+		}
+		if env["SANDBOX_COMPUTER_USE"] == "1" {
+			public["computer_use"] = true
+		}
+		if env["SANDBOX_NETWORK_BLOCK_ALL"] == "1" {
+			public["network_block_all"] = true
+			if raw, ok := env["SANDBOX_NETWORK_ALLOW_CIDRS"].(string); ok && raw != "" {
+				var cidrs []any
+				for _, cidr := range strings.Split(raw, ",") {
+					cidrs = append(cidrs, cidr)
+				}
+				public["network_allow_cidrs"] = cidrs
+			}
+		}
+	}
+	cfg, _ := structpb.NewStruct(public)
+	return cfg
+}
+
+// A cached instance may predate its name, a completed stop or a resize.
+func applySavedSandboxSettings(pb, detail *agentspb.SandboxInstance) {
+	pb.ResizeRevision = detail.ResizeRevision
+	if detail.Name != "" {
+		pb.Name = detail.Name
+	}
+	if detail.Config == nil {
+		return
+	}
+	if pb.Config == nil {
+		pb.Config = &structpb.Struct{Fields: map[string]*structpb.Value{}}
+	}
+	for key, value := range detail.Config.Fields {
+		pb.Config.Fields[key] = value
+	}
+	for key, alias := range map[string]string{"cpu_limit": "cpuLimit", "memory_mb": "memoryMb", "disk_mb": "diskMb", "computer_use": "computerUse"} {
+		if v := detail.Config.Fields[key]; v != nil {
+			pb.Config.Fields[alias] = v
+		}
+	}
 }
 
 func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
@@ -5973,6 +6154,7 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		GitBranch:         inst.GitBranch,
 		GitCommitSha:      inst.GitCommitSHA,
 		LifecycleState:    sandbox.PublicLifecycleState(inst.LifecycleState, inst.Status),
+		RuntimeState:      sandbox.RuntimeState(inst.LifecycleState, inst.Status),
 		SshEnabled:        inst.Config.SSHEnabled,
 		Persistent:        inst.Persistent,
 		AgentId:           inst.AgentID,
@@ -6017,6 +6199,15 @@ func sandboxInstanceToProto(inst *sandbox.Instance) *agentspb.SandboxInstance {
 		"networkMode":     string(inst.Config.NetworkMode),
 		"work_dir":        inst.Config.WorkDir,
 		"workDir":         inst.Config.WorkDir,
+	}
+	if inst.Config.EnvVars["SANDBOX_COMPUTER_USE"] == "1" {
+		configMap["computer_use"] = true
+		configMap["computerUse"] = true
+	}
+	if inst.Config.CodingAgent != "" {
+		// Lets "start another like this" carry the picked agent over.
+		configMap["coding_agent"] = inst.Config.CodingAgent
+		configMap["codingAgent"] = inst.Config.CodingAgent
 	}
 	if cfg, err := structpb.NewStruct(configMap); err == nil {
 		pi.Config = cfg
@@ -6077,6 +6268,7 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 		lifecycleState = rm.LifecycleState.String
 	}
 	pi.LifecycleState = sandbox.PublicLifecycleState(lifecycleState, sandbox.Status(rm.Status))
+	pi.RuntimeState = sandbox.RuntimeState(lifecycleState, sandbox.Status(rm.Status))
 	if rm.RevivableUntil.Valid {
 		pi.RevivableUntil = utils.ParseTimestamp(rm.RevivableUntil.String)
 	}
@@ -6092,14 +6284,7 @@ func sandboxInstanceReadModelToProto(rm *agentsquery.SandboxInstanceReadModel) *
 	if rm.ShortCode.Valid {
 		pi.ShortCode = rm.ShortCode.String
 	}
-	if len(rm.Config) > 0 {
-		var configMap map[string]interface{}
-		if err := json.Unmarshal(rm.Config, &configMap); err == nil {
-			if cfg, err := structpb.NewStruct(configMap); err == nil {
-				pi.Config = cfg
-			}
-		}
-	}
+	pi.Config = storedSandboxSettings(rm.Config)
 	return pi
 }
 

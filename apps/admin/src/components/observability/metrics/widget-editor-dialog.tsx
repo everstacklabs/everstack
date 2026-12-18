@@ -117,7 +117,7 @@ export function WidgetEditorDialog({
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>{isNew ? 'Add widget' : 'Edit widget'}</DialogTitle>
-            <DialogDescription className="text-xs text-white/50 light:text-black/50">
+            <DialogDescription className="text-xs text-brand-main-300">
               Widgets follow the page's time range, filters and Compare switch.
             </DialogDescription>
           </DialogHeader>
@@ -131,7 +131,7 @@ export function WidgetEditorDialog({
               className={evaluationInputClass}
             />
             <div className="flex justify-end text-xs">
-              <span className={titleLength > MAX_WIDGET_TITLE ? 'text-danger' : 'text-white/35 light:text-black/35'}>
+              <span className={titleLength > MAX_WIDGET_TITLE ? 'text-danger' : 'text-brand-main-450'}>
                 {titleLength}/{MAX_WIDGET_TITLE}
               </span>
             </div>
@@ -167,7 +167,7 @@ export function WidgetEditorDialog({
               </Select>
             </Field>
           </div>
-          <p className="-mt-2 text-xs text-white/40 light:text-black/40">{VIZ_HELP[draft.viz]}</p>
+          <p className="-mt-2 text-xs text-brand-main-400">{VIZ_HELP[draft.viz]}</p>
 
           {draft.viz === 'kpi' && (
             <>
@@ -209,7 +209,7 @@ export function WidgetEditorDialog({
                     </CheckGroup>
                   ))}
                 </CheckList>
-                <p className="text-xs text-white/40 light:text-black/40">
+                <p className="text-xs text-brand-main-400">
                   Lines share one axis, so metrics after the first must use its unit.
                 </p>
               </Field>
@@ -254,7 +254,7 @@ export function WidgetEditorDialog({
                   onChange={(limit) => update({ ...draft, limit })}
                 />
               </div>
-              <p className="-mt-2 text-xs text-white/40 light:text-black/40">
+              <p className="-mt-2 text-xs text-brand-main-400">
                 {draft.viz === 'topn'
                   ? `Up to ${MAX_WIDGET_LIMIT} rows; 0 shows ${DEFAULT_TOPN_LIMIT}.`
                   : `Up to ${MAX_WIDGET_LIMIT} groups; 0 uses the default.`}
@@ -319,7 +319,7 @@ export function WidgetEditorDialog({
                       ))}
                   </CheckList>
                 ) : (
-                  <p className="text-xs text-white/40 light:text-black/40">
+                  <p className="text-xs text-brand-main-400">
                     Pick a dimension first; only metrics that split by it are listed.
                   </p>
                 )}
@@ -349,7 +349,7 @@ export function WidgetEditorDialog({
                   onChange={(limit) => update({ ...draft, limit })}
                 />
               </div>
-              <p className="-mt-2 text-xs text-white/40 light:text-black/40">
+              <p className="-mt-2 text-xs text-brand-main-400">
                 {`Up to ${MAX_TABLE_LIMIT} rows; 0 shows ${DEFAULT_TABLE_LIMIT}.`}
               </p>
             </>
@@ -444,10 +444,10 @@ function SwitchRow({
   onChange: (checked: boolean) => void
 }) {
   return (
-    <label className="flex items-center justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-800/50 px-3 py-2 text-xs text-white/80 light:text-black/80">
+    <label className="flex items-center justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-800/50 px-3 py-2 text-xs text-brand-main-200">
       <span>
         {label}
-        {hint && <span className="block text-white/40 light:text-black/40">{hint}</span>}
+        {hint && <span className="block text-brand-main-400">{hint}</span>}
       </span>
       <Switch checked={checked} onCheckedChange={onChange} />
     </label>
@@ -465,7 +465,7 @@ function CheckList({ children }: { children: ReactNode }) {
 function CheckGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <div className="px-1 pb-1 text-xs font-medium text-white/50 light:text-black/50">{label}</div>
+      <div className="px-1 pb-1 text-xs font-medium text-brand-main-300">{label}</div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-1">{children}</div>
     </div>
   )
@@ -486,8 +486,8 @@ function CheckRow({
     <label
       className={
         disabled
-          ? 'flex cursor-not-allowed items-center gap-2 px-1 py-0.5 text-xs text-white/35 light:text-black/35'
-          : 'flex cursor-pointer items-center gap-2 px-1 py-0.5 text-xs text-white/80 light:text-black/80'
+          ? 'flex cursor-not-allowed items-center gap-2 px-1 py-0.5 text-xs text-brand-main-450'
+          : 'flex cursor-pointer items-center gap-2 px-1 py-0.5 text-xs text-brand-main-200'
       }
     >
       <Checkbox checked={checked} disabled={disabled} onCheckedChange={onChange} />

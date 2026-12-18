@@ -45,6 +45,24 @@
         }
       }
     },
+    "v1GetOnboardingProgressResponse": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OnboardingMilestone"
+          }
+        }
+      }
+    },
     "v1GetOnboardingStateResponse": {
       "type": "object",
       "properties": {
@@ -52,6 +70,28 @@
           "$ref": "#/definitions/v1OnboardingState"
         }
       }
+    },
+    "v1MarkOnboardingEventResponse": {
+      "type": "object"
+    },
+    "v1OnboardingMilestone": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "firstAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "backfilled": {
+          "type": "boolean"
+        },
+        "client": {
+          "type": "string"
+        }
+      },
+      "description": "OnboardingMilestone records the first occurrence of a real setup event."
     },
     "v1OnboardingState": {
       "type": "object",

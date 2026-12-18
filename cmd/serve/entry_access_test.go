@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/google/uuid"
@@ -50,6 +51,7 @@ func TestGatewayCookieEntryExclusion(t *testing.T) {
 			}
 			defer platform.Close()
 			policyDB := sqlx.NewDb(platform, "sqlmock")
+			entryaccesstest.StartGateway(policyDB, policy)
 			m.ExpectQuery(sessionlivetest.QueryPattern).WithArgs("cookie").WillReturnRows(sessionlivetest.LegacyRows("22222222-2222-2222-2222-222222222222", time.Now().Add(time.Hour)))
 			m.ExpectQuery(`SELECT[\s\S]*tc\.instance_id::text[\s\S]*FROM everstack\.tenant_config AS tc`).WithArgs("prod-a1b2c3").WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "organization_slug"}).AddRow("instance", "11111111-1111-1111-1111-111111111111", "acme"))
 			m.ExpectQuery(`SELECT COALESCE\(role, ''\) FROM everstack\.organization_members`).WithArgs("22222222-2222-2222-2222-222222222222", "11111111-1111-1111-1111-111111111111").WillReturnRows(sqlmock.NewRows([]string{"role"}).AddRow("member"))
@@ -107,7 +109,7 @@ func TestRejectedLocalCookiePreservesPrivateControlsTarget(t *testing.T) {
 	called := false
 	cookieSessionAuthMiddleware(func() *sqlx.DB { return db }, func() *sqlx.DB { return db })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		if entryaccess.Allowed(r.Context(), db, "22222222-2222-2222-2222-222222222222", entryaccess.FromContext(r.Context()), "local-cookie-target") {
+		if entryaccess.Decide(r.Context(), db, "22222222-2222-2222-2222-222222222222", entryaccess.FromContext(r.Context()), "local-cookie-target").Allowed {
 			t.Fatal("excluded local cookie admitted")
 		}
 		if _, ok := contextkeys.RequestInstanceScopeFromContext(r.Context()); ok {
@@ -164,6 +166,8 @@ func TestGatewayCookiePolicyUnavailableWithLivePrimary(t *testing.T) {
 	e.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url) VALUES($1,$2,'entry','Entry','https://instance.test')`, workspace, org)
 	label := "entry-" + strings.ReplaceAll(instance.String(), "-", "")[26:]
 	host := label + ".example.test"
+	e.Exec(t, `INSERT INTO everstack.managed_instances(id,organization_id,workspace_id,slug,gateway_url,version)
+ VALUES($1,$2,$3,'entry',$4,'test')`, instance, org, workspace, "https://"+host)
 	e.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url) VALUES($1,$2,$3,'entry','org',$4,$5)`, instance, org, workspace, "tenant_"+instance.String()[:8], "https://"+host)
 	token := e.LegacySession(t)
 	for _, mode := range []string{"enforce", "shadow"} {

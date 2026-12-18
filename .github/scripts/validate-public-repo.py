@@ -90,6 +90,15 @@ COMMERCIAL_PATHS = (
     "apps/landing/",
     "internal/api/grpc/controlplane/",
     "internal/controlplane/",
+    "internal/commands/handlers/license/",
+    "internal/query/handlers/license/",
+    "internal/license/",
+    "internal/services/trial/",
+    "internal/billingallowance/",
+    "internal/billingcredit/",
+    "internal/billingspend/",
+    "internal/billingtrial/",
+    "cmd/hostingprices/",
     "internal/instance/",
     "services/README.md",
     "services/auth/",
@@ -112,11 +121,32 @@ UNPUBLISHED_APIS = ("operations", "identity", "moderation", "backups")
 # What else stays private: deployment data, internal documents, production
 # operations and tooling state.
 FORBIDDEN_PREFIXES = (
+    "internal/auth/sessionlive/hosted_migrations_test.go",
+    "internal/sandbox/cloud_network_policy.go",
+    "internal/sandbox/cloud_network_test.go",
     ".agents",
     ".claude",
     ".cursor",
     ".github/public",
     ".github/scripts/sync-public-repo.sh",
+    ".github/scripts/project_community.py",
+    ".github/scripts/test_project_community.py",
+    "internal/api/http/middleware/license_enforcer.go",
+    "internal/api/http/middleware/license_vendor_key.go",
+    "internal/api/grpc/server/middleware/license_enforcer_interceptor.go",
+    "internal/api/grpc/gateway/v1/billing_meter.go",
+    "internal/api/grpc/gateway/v1/model_trial.go",
+    "internal/api/grpc/gateway/v1/upgrade_callback.go",
+    "internal/services/config/billing.go",
+    "internal/services/config/license.go",
+    "internal/services/config/activation.go",
+    "cmd/serve/license_proxy.go",
+    "cmd/serve/billing_proxy.go",
+    "apps/admin/src/server/upgrade.ts",
+    "apps/admin/src/lib/activation-token-url.ts",
+    "apps/admin/src/lib/activation-token-url.test.ts",
+    "packages/admin-core/src/server/license.ts",
+    "packages/admin-core/src/server/controlplane.ts",
     ".github/scripts/private-markers.tsv",
     ".github/workflows/oss-readiness.yml",
     ".worktrees",
@@ -146,6 +176,11 @@ FORBIDDEN_PREFIXES = (
     # Application Backups, served only by the hosted services process.
     "internal/backups",
     "internal/api/grpc/backups",
+    # Bucket integration tests that start the hosted control plane.
+    "internal/hosting/buckets/custody_test.go",
+    "internal/hosting/buckets/dashboard_test.go",
+    "internal/hosting/buckets/lifecycle_integration_test.go",
+    "internal/hosting/buckets/lifecycle_safety_test.go",
     "local_scripts",
     "model-catalog/research",
     "sandbox-agent",
@@ -387,7 +422,7 @@ def private_shape_findings(text: str) -> list[tuple[str, int]]:
 
 MARKDOWN_LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 HTML_LINK = re.compile(r"(?:href|src)=[\"']([^\"']+)[\"']", re.IGNORECASE)
-POSITIVE_PRIVATE_BUILD_TAG = re.compile(r"(?<![!A-Za-z0-9_])(enterprise|dev)\b")
+POSITIVE_PRIVATE_BUILD_TAG = re.compile(r"(?<![!A-Za-z0-9_])(enterprise|dev|internal)\b")
 RAW_MDX_PATH_PLACEHOLDER = re.compile(
     r"<code\b[^>]*>(?!\{)[^<\n]*/[^<\n]*"
     r"\{[A-Za-z_][A-Za-z0-9_]*\}[^<\n]*</code>"
@@ -453,6 +488,36 @@ def validate_projection_marker(root: Path, errors: list[str]) -> None:
         errors.append("public projection marker is invalid")
 
 
+# Shared packages contain public contracts or local-only implementations.
+# Require review before adding anything else, including embeds and fixtures.
+PUBLIC_PACKAGE_FILES = {
+    "internal/hosting/pricing": {"community.go", "community_test.go", "contract.go"},
+    "internal/services/license_monitor": {"errors.go"},
+    "internal/billingidentity": {
+        "identity.go", "identity_test.go", "exempt_flag_guard_test.go", "limit_scope.go",
+        "limit_scope_pg_test.go", "limit_scope_migration_test.go",
+    },
+    "internal/enterprise": {
+        "ce_defaults.go", "ce_defaults_test.go", "ce_limits.go", "ce_limits_test.go", "context.go",
+        "creation_slot.go", "creation_slot_test.go", "enforcement_policy_test.go", "entitlement_metrics.go",
+        "entitlement_metrics_test.go", "entitlements.go", "entitlements_managed_test.go", "interfaces.go",
+        "licensed_identity.go", "limit_check.go", "limit_check_test.go", "limit_lock_guard_test.go",
+        "limit_queries.go", "limit_scope.go", "limit_scope_pg_test.go", "managed_alerts.go",
+        "managed_alerts_test.go", "managed_features.go", "managed_features_test.go", "managed_tier.go",
+        "noop.go", "plan_resolver.go", "plan_resolver_test.go", "resource_limit_error_test.go", "wire_ce.go",
+    },
+    "internal/billingperiod": {"resources.go"},
+    "internal/billingmeter": {
+        "attempt_roles.go", "attempt_roles_test.go", "local_keys.go", "local_keys_test.go",
+        "local_types.go", "pending_output.go", "settle_observer.go",
+    },
+    "internal/providers/billing": {
+        "community.go", "community_test.go", "middleware.go", "middleware_test.go",
+        "optional_capabilities.go", "local_fixtures_test.go", "optional_capabilities_test.go", "metrics.go", "estimates.go",
+    },
+}
+
+
 def validate_forbidden(paths: list[Path], errors: list[str]) -> None:
     names = [path.as_posix() for path in paths]
     for prefix in FORBIDDEN_PREFIXES:
@@ -465,6 +530,9 @@ def validate_forbidden(paths: list[Path], errors: list[str]) -> None:
         if leaked:
             errors.append(f"private path leaked into public tree: {prefix} ({leaked[0]})")
     for name in names:
+        for package, allowed in PUBLIC_PACKAGE_FILES.items():
+            if name.startswith(package + "/") and name[len(package) + 1:] not in allowed:
+                errors.append(f"unreviewed file in Community Edition package: {name}")
         if name.startswith(".github/workflows/") and name not in PUBLIC_WORKFLOWS:
             errors.append(f"unreviewed workflow in public tree: {name}")
     for path in paths:
@@ -541,17 +609,20 @@ def validate_community_edition(root: Path, paths: list[Path], errors: list[str])
             lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
         except OSError:
             continue
+        if any(line.lstrip().startswith(("// everstack:private", "// everstack:end")) for line in lines):
+            errors.append(f"unprocessed private section in public tree: {name}")
         # A build constraint is valid anywhere before the package clause, so a
         # licence header of any length can sit above it. Read up to the clause
         # rather than a fixed number of lines.
         for line in lines:
+            line = line.lstrip()
             if line.startswith("package "):
                 break
             if line.startswith("//") and COMMERCIAL_LICENCE_NAME in line:
                 errors.append(f"commercial licence header in public tree: {name}")
                 break
             if line.startswith(("//go:build", "// +build")) and POSITIVE_PRIVATE_BUILD_TAG.search(line):
-                errors.append(f"enterprise or dev build tag in public tree: {name}")
+                errors.append(f"private Go build tag in public tree: {name}")
                 break
 
     # Only the named Apache-2.0 service and app directories are published. A

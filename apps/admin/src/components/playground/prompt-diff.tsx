@@ -1,4 +1,4 @@
-import { DiffEditor } from '@monaco-editor/react'
+import { DiffEditor } from '@/lib/monaco'
 import yaml from 'js-yaml'
 import type { PlaygroundVariant } from '@/stores/playground-store'
 
@@ -16,7 +16,10 @@ export function variantToYaml(v: PlaygroundVariant): string {
     return yaml.dump(
         {
             options: {
+                type: v.type,
+                workflow: v.workflow?.name,
                 model: v.model || null,
+                output: v.outputFormat ?? 'text',
                 params,
                 templating: v.templating,
             },

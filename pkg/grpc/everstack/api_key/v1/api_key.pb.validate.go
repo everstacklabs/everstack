@@ -1345,6 +1345,10 @@ func (m *ListApiKeysResponse) validate(all bool) error {
 
 	}
 
+	if m.OrganizationSpendLimitsEnforced != nil {
+		// no validation rules for OrganizationSpendLimitsEnforced
+	}
+
 	if len(errors) > 0 {
 		return ListApiKeysResponseMultiError(errors)
 	}

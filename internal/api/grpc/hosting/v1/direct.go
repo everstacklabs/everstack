@@ -54,6 +54,9 @@ func (s *Server) PublishDirect(ctx context.Context, tenantID, slug string, spaFa
 		if total > maxTotalBytes {
 			return "", errors.New("site exceeds the total size limit")
 		}
+		if err := validateContentType(f.ContentType); err != nil {
+			return "", err
+		}
 		sum := sha256.Sum256(f.Content)
 		entries = append(entries, manifestFile{
 			path:        p,
@@ -70,7 +73,7 @@ func (s *Server) PublishDirect(ctx context.Context, tenantID, slug string, spaFa
 	if err != nil {
 		return "", err
 	}
-	resolvedSlug, version, err := s.resolveAndRegister(ctx, tenantID, "", slug, "public", spaFallback, entries, total, hashToken(token))
+	resolvedSlug, version, err := s.resolveAndRegister(ctx, tenantID, "", slug, "", spaFallback, entries, total, hashToken(token), false)
 	if err != nil {
 		return "", err
 	}

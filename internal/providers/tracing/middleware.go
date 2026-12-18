@@ -1,9 +1,11 @@
 package tracing
 
 import (
+	"cmp"
 	"context"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/modelidentity"
@@ -13,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	"github.com/everstacklabs/everstack/internal/telemetry/tokens"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -169,7 +172,8 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 	// Call actual provider
 	start := time.Now()
-	resp, err := m.provider.Chat(ctx, req)
+	attemptCtx, observed := inferenceusage.CaptureWithCalculator(ctx, m.costCalculator)
+	resp, err := m.provider.Chat(attemptCtx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Record health metrics (skip for internal calls like semantic cache embeddings)
@@ -179,6 +183,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 
 	// Record response metrics
 	if err != nil {
+		m.recordPartialUsage(ctx, span, observed, cmp.Or(resp.Model, req.Model), &resp.Usage)
 		// Add provider call complete event with error
 		telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
 			attribute.Int64("latency_ms", latencyMs),
@@ -188,6 +193,12 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 		telemetry.RecordError(span, err)
 		recordErrorOrigin(ctx, span, err, time.Since(start), false)
 		telemetry.SetObservationLevel(span, telemetry.ObservationLevelError)
+		// A caller without a billing observer still needs measured usage for
+		// the failed attempt. Never return partial content or a response ID.
+		if measuredUsage(&resp.Usage) {
+			resp.Usage.Provider = m.provider.Name()
+			return gw.ChatCompletionResponse{Model: cmp.Or(resp.Model, req.Model), Usage: resp.Usage}, err
+		}
 		return gw.ChatCompletionResponse{}, err
 	}
 	if m.selectedKeySource != "" {
@@ -239,19 +250,8 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, perMessageTokens)
 		}
 
-		// Calculate costs if calculator is available
+		breakdown := m.recordCost(span, observed, cmp.Or(resp.Model, req.Model), modelusage.FromChat(&resp.Usage))
 		if m.costCalculator != nil {
-			breakdown := m.costCalculator.CalculateCostWithCacheTokens(
-				m.provider.Name(),
-				resp.Model,
-				resp.Usage.PromptTokens,
-				resp.Usage.CompletionTokens,
-				resp.Usage.CacheReadCount(),
-				resp.Usage.CacheWriteCount(),
-			)
-
-			attrs.SetLLMCost(span, breakdown.InputCost+breakdown.CachedCost, breakdown.OutputCost, breakdown.EstimatedUSD)
-
 			// Also set usage_details JSON for consistency with cost_details
 			usageDetailsJSON := attrs.SerializeToJSON(map[string]int64{
 				"input":  int64(resp.Usage.PromptTokens),
@@ -272,13 +272,7 @@ func (m *TracingMiddleware) Chat(ctx context.Context, req gw.ChatCompletionReque
 			// Also record latency
 			span.SetAttributes(attribute.Int64("latency_ms", latencyMs))
 		} else {
-			// Fallback to old method without cost breakdown
-			telemetry.RecordLLMMetrics(span,
-				int64(resp.Usage.PromptTokens),
-				int64(resp.Usage.CompletionTokens),
-				0.0,
-				latencyMs,
-			)
+			span.SetAttributes(attribute.Int64(attrs.LatencyMs, latencyMs))
 		}
 	}
 
@@ -418,7 +412,8 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 		attribute.String("model", req.Model))
 
 	// Call actual provider stream
-	err := m.provider.ChatStream(ctx, req, wrappedCallback)
+	attemptCtx, observed := inferenceusage.CaptureWithCalculator(ctx, m.costCalculator)
+	err := m.provider.ChatStream(attemptCtx, req, wrappedCallback)
 	totalLatencyMs := time.Since(start).Milliseconds()
 
 	// Calculate average chunk latency
@@ -441,6 +436,11 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 
 	// Record token usage and costs from the stream's accumulated usage.
 	// Most providers (OpenAI, Anthropic, etc.) send usage data in the final chunk.
+	if streamUsage == nil {
+		if usage, model := settledUsage(observed, m.provider.Name()); usage != nil {
+			streamUsage, streamModel = usage, model
+		}
+	}
 	if streamUsage != nil && (streamUsage.PromptTokens > 0 || streamUsage.CompletionTokens > 0) {
 		attrs.SetLLMTokens(span,
 			int64(streamUsage.PromptTokens),
@@ -452,24 +452,10 @@ func (m *TracingMiddleware) ChatStream(ctx context.Context, req gw.ChatCompletio
 			attrs.SetLLMTokenBreakdown(span, promptBreakdown, completionBreakdown, nil)
 		}
 
-		// Calculate costs if calculator is available
-		if m.costCalculator != nil {
-			model := streamModel
-			if model == "" {
-				model = req.Model
-			}
-			breakdown := m.costCalculator.CalculateCostWithCacheTokens(
-				m.provider.Name(),
-				model,
-				streamUsage.PromptTokens,
-				streamUsage.CompletionTokens,
-				streamUsage.CacheReadCount(),
-				streamUsage.CacheWriteCount(),
-			)
-			attrs.SetLLMCost(span, breakdown.InputCost+breakdown.CachedCost, breakdown.OutputCost, breakdown.EstimatedUSD)
-		}
+		m.recordCost(span, observed, cmp.Or(streamModel, req.Model), modelusage.FromChat(streamUsage))
 	}
 	if streamModel != "" {
+		span.SetAttributes(attribute.String(attrs.LLMResponseModel, streamModel))
 		m.setModelMetricsIdentity(span, ctx, streamModel)
 	}
 
@@ -557,7 +543,8 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 	// Call actual provider
 	start := time.Now()
-	resp, err := m.provider.Embed(ctx, req)
+	attemptCtx, observed := inferenceusage.CaptureWithCalculator(ctx, m.costCalculator)
+	resp, err := m.provider.Embed(attemptCtx, req)
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Record health metrics (skip for internal calls like semantic cache embeddings)
@@ -566,6 +553,10 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 	}
 
 	if err != nil {
+		if resp.Usage != nil {
+			resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
+		}
+		m.recordPartialUsage(ctx, span, observed, cmp.Or(resp.Model, req.Model), resp.Usage)
 		// Add provider call complete event with error
 		telemetry.AddSpanEvent(span, attrs.EventProviderCallComplete,
 			attribute.Int64("latency_ms", latencyMs),
@@ -574,33 +565,17 @@ func (m *TracingMiddleware) Embed(ctx context.Context, req gw.EmbeddingsRequest)
 
 		telemetry.RecordError(span, err)
 		recordErrorOrigin(ctx, span, err, time.Since(start), false)
+		if measuredUsage(resp.Usage) {
+			resp.Usage.Provider = m.provider.Name()
+			return gw.EmbeddingsResponse{Model: cmp.Or(resp.Model, req.Model), Usage: resp.Usage}, err
+		}
 		return gw.EmbeddingsResponse{}, err
 	}
 
-	// Estimate tokens for embeddings (approximate: ~4 chars per token)
-	estimatedTokens := len(req.Input) / 4
-	if estimatedTokens < 1 {
-		estimatedTokens = 1
-	}
-
-	// Set usage in response if not already set
-	if resp.Usage == nil {
-		resp.Usage = &gw.Usage{
-			PromptTokens: estimatedTokens,
-			TotalTokens:  estimatedTokens,
-		}
-	}
-
-	// Calculate and record costs if calculator available
-	if m.costCalculator != nil {
-		breakdown := m.costCalculator.CalculateCost(
-			m.provider.Name(),
-			req.Model,
-			resp.Usage.PromptTokens,
-			0, // No output tokens for embeddings
-			0, // Embeddings are not served from a prompt cache
-		)
-		attrs.SetLLMCost(span, breakdown.InputCost, 0, breakdown.EstimatedUSD)
+	resp.Usage = gw.NormalizeEmbeddingUsage(req.Input, resp.Usage)
+	m.recordCost(span, observed, cmp.Or(resp.Model, req.Model), modelusage.FromChat(resp.Usage))
+	if resp.Usage.Estimated {
+		span.SetAttributes(attribute.Bool("cost.usage_estimated", true))
 	}
 
 	// Record token usage
@@ -662,13 +637,14 @@ func tokenBreakdowns(usage *gw.Usage) (*attrs.TokenBreakdown, *attrs.TokenBreakd
 	var prompt, completion *attrs.TokenBreakdown
 	if usage.PromptDetails != nil {
 		prompt = &attrs.TokenBreakdown{
-			CachedTokens:     int64(usage.PromptDetails.CachedTokens),
-			CacheReadTokens:  int64(usage.PromptDetails.CacheReadTokens),
-			CacheWriteTokens: int64(usage.PromptDetails.CacheWriteTokens),
-			ReasoningTokens:  int64(usage.PromptDetails.ReasoningTokens),
-			AudioTokens:      int64(usage.PromptDetails.AudioTokens),
-			ImageTokens:      int64(usage.PromptDetails.ImageTokens),
-			TextTokens:       int64(usage.PromptDetails.TextTokens),
+			CachedTokens:       int64(usage.PromptDetails.CachedTokens),
+			CacheReadTokens:    int64(usage.PromptDetails.CacheReadTokens),
+			CacheWriteTokens:   int64(usage.PromptDetails.CacheWriteTokens),
+			CacheWrite1hTokens: int64(usage.PromptDetails.CacheWrite1hTokens),
+			ReasoningTokens:    int64(usage.PromptDetails.ReasoningTokens),
+			AudioTokens:        int64(usage.PromptDetails.AudioTokens),
+			ImageTokens:        int64(usage.PromptDetails.ImageTokens),
+			TextTokens:         int64(usage.PromptDetails.TextTokens),
 		}
 	}
 	if usage.CompletionDetails != nil {

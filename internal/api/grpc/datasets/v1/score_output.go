@@ -2,7 +2,10 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
+	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -32,11 +35,11 @@ func (s *EvalServer) ScoreOutput(
 
 	if s.samplingRunner == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("eval runner not configured — start_api must call SetSamplingRunner"))
+			errors.New("the evaluation runner is unavailable"))
 	}
 
 	configIDs := req.Msg.GetScorerConfigIds()
-	if len(configIDs) == 0 {
+	if len(configIDs) == 0 && req.Msg.Draft == nil {
 		// No scorers requested: return an empty scores struct rather than error.
 		empty, _ := structpb.NewStruct(map[string]interface{}{})
 		return connect.NewResponse(&datasetspb.ScoreOutputResponse{Scores: empty}), nil
@@ -59,9 +62,25 @@ func (s *EvalServer) ScoreOutput(
 	// Synthetic namespace scopes any sandbox execution for this one-off score.
 	namespace := "playground-" + uuid.NewString()
 
-	scores, err := s.samplingRunner.ScoreOutputByConfigIDs(ctx, tenantID, namespace, in, configIDs)
+	var scores map[string]any
+	var err error
+	if draft := req.Msg.Draft; draft != nil {
+		if len(configIDs) != 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("provide either a draft or saved scorers"))
+		}
+		cfg := draftScorer(draft)
+		if err := eval_runner.ValidateAutomatedScorer(cfg); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		scores = s.samplingRunner.ScorePreview(ctx, tenantID, namespace, in, []eval_runner.ScoreConfig{cfg})
+	} else {
+		scores, err = s.samplingRunner.ScoreOutputByConfigIDs(ctx, tenantID, namespace, in, configIDs)
+	}
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("scoring failed: %w", err))
+		if errors.Is(err, eval_runner.ErrInvalidEvaluation) {
+			return nil, evaluationError(err)
+		}
+		return nil, connect.NewError(connect.CodeInternal, errors.New("could not load the selected scorers"))
 	}
 
 	scoresStruct, err := structpb.NewStruct(sanitizeScores(scores))
@@ -103,4 +122,88 @@ func sanitizeScores(scores map[string]interface{}) map[string]interface{} {
 		}
 	}
 	return out
+}
+
+func draftScorer(d *datasetspb.CreateScoreConfigRequest) eval_runner.ScoreConfig {
+	cfg := eval_runner.ScoreConfig{
+		ID: uuid.NewString(), Name: firstNonEmpty(d.Name, "Draft"), DataType: d.DataType, ScorerType: d.GetScorerType(),
+		OutputType: d.GetOutputType(), EvalPrompt: d.GetEvalPrompt(), EvalModel: d.GetEvalModel(),
+		ScorerCode: d.GetScorerCode(), ScorerLanguage: d.GetScorerLanguage(), UseSandbox: d.GetUseSandbox(),
+		UseCot: d.GetUseCot(), MinValue: d.MinValue, MaxValue: d.MaxValue, PassThreshold: d.PassThreshold, DagDefinition: d.DagDefinition,
+	}
+	for _, msg := range d.Messages {
+		cfg.Messages = append(cfg.Messages, eval_runner.ScoreConfigMessage{Role: msg.GetRole(), Content: msg.GetContent()})
+	}
+	for _, c := range d.ChoiceScores {
+		cfg.ChoiceScores = append(cfg.ChoiceScores, eval_runner.ScoreConfigChoice{Choice: c.GetChoice(), Score: c.GetScore()})
+	}
+	if p := d.ModelParams; p != nil {
+		cfg.ModelParams = eval_runner.ScoreConfigModelParams{Temperature: p.Temperature, TopP: p.TopP, MaxTokens: p.MaxTokens, Stop: p.Stop, ToolChoice: p.ToolChoice}
+	}
+	return cfg
+}
+
+// Older integrations use only data_type. Preserve their inference path while
+// checking the entire shape supplied by the editor before writing the event.
+func validateScorerDefinition(d *datasetspb.CreateScoreConfigRequest) error {
+	name := strings.TrimSpace(d.Name)
+	if name == "" || strings.HasSuffix(name, "_reason") || strings.HasSuffix(name, "_error") {
+		return fmt.Errorf("provide a scorer name without a reserved suffix")
+	}
+	for _, v := range []*float64{d.MinValue, d.MaxValue, d.PassThreshold} {
+		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+			return fmt.Errorf("provide finite score bounds")
+		}
+	}
+	if d.MinValue != nil && d.MaxValue != nil && *d.MinValue > *d.MaxValue {
+		return fmt.Errorf("minimum must not exceed maximum")
+	}
+	if d.PassThreshold != nil && (*d.PassThreshold < 0 || *d.PassThreshold > 1) {
+		return fmt.Errorf("pass threshold must be between 0 and 1")
+	}
+	if d.GetScorerType() == "manual" {
+		switch strings.ToUpper(d.DataType) {
+		case "BOOLEAN", "NUMERIC", "CATEGORICAL":
+			return nil
+		default:
+			return fmt.Errorf("select a human review grade type")
+		}
+	}
+	if d.GetScorerType() == "" && !eval_runner.IsBuiltinScorer(d.DataType) {
+		return nil
+	}
+	if d.DataType == "" {
+		return fmt.Errorf("provide a scorer data type")
+	}
+	return eval_runner.ValidateAutomatedScorer(draftScorer(d))
+}
+
+// Resolve references in one read regardless of library size. The scorer
+// library and these two resources have the same evals.read permission.
+// Review queues are authorized separately and never included here.
+func (s *DatasetServer) loadScorerUses(ctx context.Context, tenantID string, configs []*datasetspb.ScoreConfig) error {
+	byID := make(map[string]*datasetspb.ScoreConfig, len(configs))
+	for _, c := range configs {
+		byID[c.Id] = c
+	}
+	rows, err := s.db.QueryxContext(ctx, `
+		SELECT id, name, 'evaluation' AS kind, unnest(scorer_config_ids) AS scorer FROM eval_schedules WHERE tenant_id=$1
+		UNION ALL
+		SELECT id, name, 'live', unnest(scorer_config_ids) FROM sampling_eval_rules WHERE tenant_id=$1
+		ORDER BY kind, name, id`, tenantID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		u := new(datasetspb.ScorerUse)
+		var key string
+		if err := rows.Scan(&u.Id, &u.Name, &u.Kind, &key); err != nil {
+			return err
+		}
+		if c := byID[key]; c != nil {
+			c.Uses = append(c.Uses, u)
+		}
+	}
+	return rows.Err()
 }

@@ -133,6 +133,10 @@ func (m *AnnotationQueue) validate(all bool) error {
 		}
 	}
 
+	// no validation rules for ItemsInProgress
+
+	// no validation rules for ItemsSkipped
+
 	if len(errors) > 0 {
 		return AnnotationQueueMultiError(errors)
 	}
@@ -367,6 +371,46 @@ func (m *AnnotationQueueItem) validate(all bool) error {
 		}
 	}
 
+	// no validation rules for EvalRunId
+
+	// no validation rules for EvalRunItemId
+
+	for idx, item := range m.GetScores() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, AnnotationQueueItemValidationError{
+						field:  fmt.Sprintf("Scores[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, AnnotationQueueItemValidationError{
+						field:  fmt.Sprintf("Scores[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return AnnotationQueueItemValidationError{
+					field:  fmt.Sprintf("Scores[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for ReviewRevision
+
 	if len(errors) > 0 {
 		return AnnotationQueueItemMultiError(errors)
 	}
@@ -507,6 +551,41 @@ func (m *AnnotationItemScore) validate(all bool) error {
 			}
 		}
 	}
+
+	if all {
+		switch v := interface{}(m.GetValue()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, AnnotationItemScoreValidationError{
+					field:  "Value",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, AnnotationItemScoreValidationError{
+					field:  "Value",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetValue()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return AnnotationItemScoreValidationError{
+				field:  "Value",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Reason
+
+	// no validation rules for ScorerName
+
+	// no validation rules for OutputType
 
 	if len(errors) > 0 {
 		return AnnotationItemScoreMultiError(errors)
@@ -1465,6 +1544,8 @@ func (m *UpdateQueueRequest) validate(all bool) error {
 
 	// no validation rules for Id
 
+	// no validation rules for ReplaceAnnotators
+
 	if m.Name != nil {
 		// no validation rules for Name
 	}
@@ -1936,6 +2017,8 @@ func (m *AddItemToQueueRequest) validate(all bool) error {
 
 	// no validation rules for TraceId
 
+	// no validation rules for EvalRunItemId
+
 	if m.ObservationId != nil {
 		// no validation rules for ObservationId
 	}
@@ -2215,6 +2298,22 @@ func (m *AddItemsToQueueBatchRequest) validate(all bool) error {
 
 	}
 
+	// no validation rules for EvalRunId
+
+	// no validation rules for DatasetId
+
+	// no validation rules for ZeroScores
+
+	// no validation rules for MaxItems
+
+	// no validation rules for ComparisonId
+
+	// no validation rules for ScorerId
+
+	// no validation rules for TrafficRuleId
+
+	// no validation rules for Days
+
 	if len(errors) > 0 {
 		return AddItemsToQueueBatchRequestMultiError(errors)
 	}
@@ -2319,6 +2418,8 @@ func (m *AddItemToQueueBatchEntry) validate(all bool) error {
 	var errors []error
 
 	// no validation rules for TraceId
+
+	// no validation rules for EvalRunItemId
 
 	if m.ObservationId != nil {
 		// no validation rules for ObservationId
@@ -2850,6 +2951,10 @@ func (m *SubmitAnnotationRequest) validate(all bool) error {
 
 	}
 
+	if m.ExpectedRevision != nil {
+		// no validation rules for ExpectedRevision
+	}
+
 	if len(errors) > 0 {
 		return SubmitAnnotationRequestMultiError(errors)
 	}
@@ -2955,6 +3060,37 @@ func (m *AnnotationScoreEntry) validate(all bool) error {
 	// no validation rules for ScoreConfigId
 
 	// no validation rules for ScoreId
+
+	if all {
+		switch v := interface{}(m.GetValue()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, AnnotationScoreEntryValidationError{
+					field:  "Value",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, AnnotationScoreEntryValidationError{
+					field:  "Value",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetValue()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return AnnotationScoreEntryValidationError{
+				field:  "Value",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Reason
 
 	if len(errors) > 0 {
 		return AnnotationScoreEntryMultiError(errors)
@@ -3444,6 +3580,10 @@ func (m *ListQueueItemsRequest) validate(all bool) error {
 
 	if m.Offset != nil {
 		// no validation rules for Offset
+	}
+
+	if m.ItemId != nil {
+		// no validation rules for ItemId
 	}
 
 	if len(errors) > 0 {

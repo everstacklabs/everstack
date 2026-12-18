@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv1";
 import type { Message } from "@bufbuild/protobuf";
-import type { DeleteInstanceRequestSchema, DeleteInstanceResponseSchema, GetInstanceLimitStatusRequestSchema, GetInstanceLimitStatusResponseSchema, GetInstanceLogsRequestSchema, GetInstanceLogsResponseSchema, GetInstanceRequestSchema, GetInstanceResponseSchema, GetOrgActivityRequestSchema, GetOrgActivityResponseSchema, ListInstancesRequestSchema, ListInstancesResponseSchema, ListRegionsRequestSchema, ListRegionsResponseSchema, PauseInstanceRequestSchema, PauseInstanceResponseSchema, ProvisionInstanceRequestSchema, ProvisionInstanceResponseSchema, PushConfigRequestSchema, PushConfigResponseSchema, RemoveCustomDomainRequestSchema, RemoveCustomDomainResponseSchema, RestartInstanceRequestSchema, RestartInstanceResponseSchema, ResumeInstanceRequestSchema, ResumeInstanceResponseSchema, SetCustomDomainRequestSchema, SetCustomDomainResponseSchema, SetInstanceExtraBillingRequestSchema, SetInstanceExtraBillingResponseSchema, StartInstanceRequestSchema, StartInstanceResponseSchema, StopInstanceRequestSchema, StopInstanceResponseSchema, VerifyCustomDomainRequestSchema, VerifyCustomDomainResponseSchema } from "./controlplane_pb.js";
+import type { DeleteInstanceRequestSchema, DeleteInstanceResponseSchema, GetInstanceLimitStatusRequestSchema, GetInstanceLimitStatusResponseSchema, GetInstanceLogsRequestSchema, GetInstanceLogsResponseSchema, GetInstanceRequestSchema, GetInstanceResponseSchema, GetOrgActivityRequestSchema, GetOrgActivityResponseSchema, ListInstancesRequestSchema, ListInstancesResponseSchema, ListRegionsRequestSchema, ListRegionsResponseSchema, PauseInstanceRequestSchema, PauseInstanceResponseSchema, ProvisionInstanceRequestSchema, ProvisionInstanceResponseSchema, PushConfigRequestSchema, PushConfigResponseSchema, RemoveCustomDomainRequestSchema, RemoveCustomDomainResponseSchema, RenameInstanceAddressRequestSchema, RenameInstanceAddressResponseSchema, RestartInstanceRequestSchema, RestartInstanceResponseSchema, ResumeInstanceRequestSchema, ResumeInstanceResponseSchema, SetCustomDomainRequestSchema, SetCustomDomainResponseSchema, SetInstanceExtraBillingRequestSchema, SetInstanceExtraBillingResponseSchema, StartInstanceRequestSchema, StartInstanceResponseSchema, StopInstanceRequestSchema, StopInstanceResponseSchema, VerifyCustomDomainRequestSchema, VerifyCustomDomainResponseSchema } from "./controlplane_pb.js";
 
 /**
  * Describes the file everstack/controlplane/v1/controlplane_service.proto.
@@ -344,6 +344,16 @@ export declare const ControlPlaneService: GenService<{
     methodKind: "unary";
     input: typeof PushConfigRequestSchema;
     output: typeof PushConfigResponseSchema;
+  },
+  /**
+   * RenameInstanceAddress changes the managed prefix and retains the previous host.
+   *
+   * @generated from rpc everstack.controlplane.v1.ControlPlaneService.RenameInstanceAddress
+   */
+  renameInstanceAddress: {
+    methodKind: "unary";
+    input: typeof RenameInstanceAddressRequestSchema;
+    output: typeof RenameInstanceAddressResponseSchema;
   },
   /**
    * SetCustomDomain registers a tenant-owned domain on an instance and

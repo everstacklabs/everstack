@@ -200,8 +200,10 @@ func TestPGRunIDChangesOnlyWhenARunStarts(t *testing.T) {
 		t.Fatal("re-applying running started a new run")
 	}
 
-	// Sleep keeps the run the stop uploaded under.
-	if _, err := db.Exec(`UPDATE sandbox_instances SET lifecycle_state = 'stopping', desired_state = 'sleeping' WHERE id = 'sbx_r'`); err != nil {
+	// Sleep keeps the run the stop uploaded under. Simulate the executor
+	// closing the allocation in its ledger transaction before write-back.
+	if _, err := db.Exec(`UPDATE sandbox_instances SET lifecycle_state = 'stopping', desired_state = 'sleeping',
+		billing_started_at = NULL WHERE id = 'sbx_r'`); err != nil {
 		t.Fatal(err)
 	}
 	sleep := newRow(StateSleeping, DesireSleeping)

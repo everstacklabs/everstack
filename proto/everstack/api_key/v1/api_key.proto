@@ -88,6 +88,9 @@ message ListApiKeysRequest {
 
 message ListApiKeysResponse {
   repeated ApiKey api_keys = 1;
+  // Present on a managed gateway with a configured Cloud meter. The
+  // organization rollout switch does not disable per-key enforcement.
+  optional bool organization_spend_limits_enforced = 2;
 }
 
 message RegenerateApiKeyRequest {

@@ -995,7 +995,7 @@ func (s *Server) buildTrooperLoopInput(
 		spawnConfig: spawnConfig,
 		sandboxCfg:  sandboxConfig,
 		initialState: &agentrt.LoopState{
-			TurnNumber:         int32(len(swt.Turns)),
+			TurnNumber:         swt.LastTurnNumber(),
 			Messages:           messages,
 			PriorSessionTokens: int(swt.Session.TotalTokens),
 		},
@@ -1052,12 +1052,15 @@ func (s *Server) ensureTrooperReadyForMessage(ctx context.Context, sys *cqrs.Sys
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkAgentTarget(ctx, tenantID, sandbox.AgentTarget{AgentID: trooperID, SandboxID: ws.SandboxID.String}); err != nil {
+		return nil, err
+	}
 	if ws.Status == "running" {
 		return ws, nil
 	}
 
 	if ws.Status == "sleeping" && s.trooperMgr != nil {
-		if wakeErr := s.trooperMgr.Wake(ctx, trooperID); wakeErr != nil {
+		if wakeErr := s.trooperMgr.WakeForAgent(ctx, trooperID, tenantID); wakeErr != nil {
 			logger.WithFields("trooper_id", trooperID, "error", wakeErr.Error()).
 				Warn("trooper session: auto-wake failed")
 		}
@@ -1098,6 +1101,10 @@ func (s *Server) prepareAndLaunchTrooperSession(
 	emitter, err := s.sessionMgr.PrepareSession(ctx, sessionID, "", result.loopInput.TenantID, result.loopInput, config)
 	if err != nil {
 		return nil, fmt.Errorf("prepare session: %w", err)
+	}
+
+	if s.db != nil {
+		s.reconcileTurnNumber(ctx, sessionID, result.initialState)
 	}
 
 	// Wire interceptor handlers that need emitter reference

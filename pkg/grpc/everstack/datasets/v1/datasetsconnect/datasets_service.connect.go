@@ -103,6 +103,24 @@ const (
 	// DatasetServiceListBuiltinMetricsProcedure is the fully-qualified name of the DatasetService's
 	// ListBuiltinMetrics RPC.
 	DatasetServiceListBuiltinMetricsProcedure = "/everstack.datasets.v1.DatasetService/ListBuiltinMetrics"
+	// EvalServiceSaveEvaluationProcedure is the fully-qualified name of the EvalService's
+	// SaveEvaluation RPC.
+	EvalServiceSaveEvaluationProcedure = "/everstack.datasets.v1.EvalService/SaveEvaluation"
+	// EvalServiceGetEvaluationProcedure is the fully-qualified name of the EvalService's GetEvaluation
+	// RPC.
+	EvalServiceGetEvaluationProcedure = "/everstack.datasets.v1.EvalService/GetEvaluation"
+	// EvalServiceListEvaluationsProcedure is the fully-qualified name of the EvalService's
+	// ListEvaluations RPC.
+	EvalServiceListEvaluationsProcedure = "/everstack.datasets.v1.EvalService/ListEvaluations"
+	// EvalServiceDeleteEvaluationProcedure is the fully-qualified name of the EvalService's
+	// DeleteEvaluation RPC.
+	EvalServiceDeleteEvaluationProcedure = "/everstack.datasets.v1.EvalService/DeleteEvaluation"
+	// EvalServiceStartEvaluationCheckProcedure is the fully-qualified name of the EvalService's
+	// StartEvaluationCheck RPC.
+	EvalServiceStartEvaluationCheckProcedure = "/everstack.datasets.v1.EvalService/StartEvaluationCheck"
+	// EvalServiceGetEvaluationCheckProcedure is the fully-qualified name of the EvalService's
+	// GetEvaluationCheck RPC.
+	EvalServiceGetEvaluationCheckProcedure = "/everstack.datasets.v1.EvalService/GetEvaluationCheck"
 	// EvalServiceCreateEvalRunProcedure is the fully-qualified name of the EvalService's CreateEvalRun
 	// RPC.
 	EvalServiceCreateEvalRunProcedure = "/everstack.datasets.v1.EvalService/CreateEvalRun"
@@ -149,6 +167,27 @@ const (
 	// EvalServiceDeleteEvalScheduleProcedure is the fully-qualified name of the EvalService's
 	// DeleteEvalSchedule RPC.
 	EvalServiceDeleteEvalScheduleProcedure = "/everstack.datasets.v1.EvalService/DeleteEvalSchedule"
+	// EvalServiceGetPlaygroundPageProcedure is the fully-qualified name of the EvalService's
+	// GetPlaygroundPage RPC.
+	EvalServiceGetPlaygroundPageProcedure = "/everstack.datasets.v1.EvalService/GetPlaygroundPage"
+	// EvalServiceGetDatasetQualityProcedure is the fully-qualified name of the EvalService's
+	// GetDatasetQuality RPC.
+	EvalServiceGetDatasetQualityProcedure = "/everstack.datasets.v1.EvalService/GetDatasetQuality"
+	// EvalServiceGetTrafficQualityProcedure is the fully-qualified name of the EvalService's
+	// GetTrafficQuality RPC.
+	EvalServiceGetTrafficQualityProcedure = "/everstack.datasets.v1.EvalService/GetTrafficQuality"
+	// EvalServiceGetReviewQualityProcedure is the fully-qualified name of the EvalService's
+	// GetReviewQuality RPC.
+	EvalServiceGetReviewQualityProcedure = "/everstack.datasets.v1.EvalService/GetReviewQuality"
+	// EvalServiceListRunScoresProcedure is the fully-qualified name of the EvalService's ListRunScores
+	// RPC.
+	EvalServiceListRunScoresProcedure = "/everstack.datasets.v1.EvalService/ListRunScores"
+	// EvalServiceListTrafficScoresProcedure is the fully-qualified name of the EvalService's
+	// ListTrafficScores RPC.
+	EvalServiceListTrafficScoresProcedure = "/everstack.datasets.v1.EvalService/ListTrafficScores"
+	// EvalServiceListReviewScoresProcedure is the fully-qualified name of the EvalService's
+	// ListReviewScores RPC.
+	EvalServiceListReviewScoresProcedure = "/everstack.datasets.v1.EvalService/ListReviewScores"
 	// EvalServiceCreateSamplingEvalRuleProcedure is the fully-qualified name of the EvalService's
 	// CreateSamplingEvalRule RPC.
 	EvalServiceCreateSamplingEvalRuleProcedure = "/everstack.datasets.v1.EvalService/CreateSamplingEvalRule"
@@ -807,6 +846,12 @@ func (UnimplementedDatasetServiceHandler) ListBuiltinMetrics(context.Context, *c
 
 // EvalServiceClient is a client for the everstack.datasets.v1.EvalService service.
 type EvalServiceClient interface {
+	SaveEvaluation(context.Context, *connect.Request[v1.SaveEvaluationRequest]) (*connect.Response[v1.SaveEvaluationResponse], error)
+	GetEvaluation(context.Context, *connect.Request[v1.GetEvaluationRequest]) (*connect.Response[v1.GetEvaluationResponse], error)
+	ListEvaluations(context.Context, *connect.Request[v1.ListEvaluationsRequest]) (*connect.Response[v1.ListEvaluationsResponse], error)
+	DeleteEvaluation(context.Context, *connect.Request[v1.DeleteEvaluationRequest]) (*connect.Response[v1.DeleteEvaluationResponse], error)
+	StartEvaluationCheck(context.Context, *connect.Request[v1.StartEvaluationCheckRequest]) (*connect.Response[v1.StartEvaluationCheckResponse], error)
+	GetEvaluationCheck(context.Context, *connect.Request[v1.GetEvaluationCheckRequest]) (*connect.Response[v1.GetEvaluationCheckResponse], error)
 	CreateEvalRun(context.Context, *connect.Request[v1.CreateEvalRunRequest]) (*connect.Response[v1.CreateEvalRunResponse], error)
 	GetEvalRun(context.Context, *connect.Request[v1.GetEvalRunRequest]) (*connect.Response[v1.GetEvalRunResponse], error)
 	ListEvalRuns(context.Context, *connect.Request[v1.ListEvalRunsRequest]) (*connect.Response[v1.ListEvalRunsResponse], error)
@@ -823,6 +868,13 @@ type EvalServiceClient interface {
 	ListEvalSchedules(context.Context, *connect.Request[v1.ListEvalSchedulesRequest]) (*connect.Response[v1.ListEvalSchedulesResponse], error)
 	UpdateEvalSchedule(context.Context, *connect.Request[v1.UpdateEvalScheduleRequest]) (*connect.Response[v1.UpdateEvalScheduleResponse], error)
 	DeleteEvalSchedule(context.Context, *connect.Request[v1.DeleteEvalScheduleRequest]) (*connect.Response[v1.DeleteEvalScheduleResponse], error)
+	GetPlaygroundPage(context.Context, *connect.Request[v1.GetPlaygroundPageRequest]) (*connect.Response[v1.GetPlaygroundPageResponse], error)
+	GetDatasetQuality(context.Context, *connect.Request[v1.GetDatasetQualityRequest]) (*connect.Response[v1.GetDatasetQualityResponse], error)
+	GetTrafficQuality(context.Context, *connect.Request[v1.GetTrafficQualityRequest]) (*connect.Response[v1.GetTrafficQualityResponse], error)
+	GetReviewQuality(context.Context, *connect.Request[v1.GetReviewQualityRequest]) (*connect.Response[v1.GetReviewQualityResponse], error)
+	ListRunScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error)
+	ListTrafficScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error)
+	ListReviewScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error)
 	CreateSamplingEvalRule(context.Context, *connect.Request[v1.CreateSamplingEvalRuleRequest]) (*connect.Response[v1.CreateSamplingEvalRuleResponse], error)
 	GetSamplingEvalRule(context.Context, *connect.Request[v1.GetSamplingEvalRuleRequest]) (*connect.Response[v1.GetSamplingEvalRuleResponse], error)
 	ListSamplingEvalRules(context.Context, *connect.Request[v1.ListSamplingEvalRulesRequest]) (*connect.Response[v1.ListSamplingEvalRulesResponse], error)
@@ -853,6 +905,42 @@ func NewEvalServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 	baseURL = strings.TrimRight(baseURL, "/")
 	evalServiceMethods := v1.File_everstack_datasets_v1_datasets_service_proto.Services().ByName("EvalService").Methods()
 	return &evalServiceClient{
+		saveEvaluation: connect.NewClient[v1.SaveEvaluationRequest, v1.SaveEvaluationResponse](
+			httpClient,
+			baseURL+EvalServiceSaveEvaluationProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("SaveEvaluation")),
+			connect.WithClientOptions(opts...),
+		),
+		getEvaluation: connect.NewClient[v1.GetEvaluationRequest, v1.GetEvaluationResponse](
+			httpClient,
+			baseURL+EvalServiceGetEvaluationProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("GetEvaluation")),
+			connect.WithClientOptions(opts...),
+		),
+		listEvaluations: connect.NewClient[v1.ListEvaluationsRequest, v1.ListEvaluationsResponse](
+			httpClient,
+			baseURL+EvalServiceListEvaluationsProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("ListEvaluations")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteEvaluation: connect.NewClient[v1.DeleteEvaluationRequest, v1.DeleteEvaluationResponse](
+			httpClient,
+			baseURL+EvalServiceDeleteEvaluationProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("DeleteEvaluation")),
+			connect.WithClientOptions(opts...),
+		),
+		startEvaluationCheck: connect.NewClient[v1.StartEvaluationCheckRequest, v1.StartEvaluationCheckResponse](
+			httpClient,
+			baseURL+EvalServiceStartEvaluationCheckProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("StartEvaluationCheck")),
+			connect.WithClientOptions(opts...),
+		),
+		getEvaluationCheck: connect.NewClient[v1.GetEvaluationCheckRequest, v1.GetEvaluationCheckResponse](
+			httpClient,
+			baseURL+EvalServiceGetEvaluationCheckProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("GetEvaluationCheck")),
+			connect.WithClientOptions(opts...),
+		),
 		createEvalRun: connect.NewClient[v1.CreateEvalRunRequest, v1.CreateEvalRunResponse](
 			httpClient,
 			baseURL+EvalServiceCreateEvalRunProcedure,
@@ -949,6 +1037,48 @@ func NewEvalServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(evalServiceMethods.ByName("DeleteEvalSchedule")),
 			connect.WithClientOptions(opts...),
 		),
+		getPlaygroundPage: connect.NewClient[v1.GetPlaygroundPageRequest, v1.GetPlaygroundPageResponse](
+			httpClient,
+			baseURL+EvalServiceGetPlaygroundPageProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("GetPlaygroundPage")),
+			connect.WithClientOptions(opts...),
+		),
+		getDatasetQuality: connect.NewClient[v1.GetDatasetQualityRequest, v1.GetDatasetQualityResponse](
+			httpClient,
+			baseURL+EvalServiceGetDatasetQualityProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("GetDatasetQuality")),
+			connect.WithClientOptions(opts...),
+		),
+		getTrafficQuality: connect.NewClient[v1.GetTrafficQualityRequest, v1.GetTrafficQualityResponse](
+			httpClient,
+			baseURL+EvalServiceGetTrafficQualityProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("GetTrafficQuality")),
+			connect.WithClientOptions(opts...),
+		),
+		getReviewQuality: connect.NewClient[v1.GetReviewQualityRequest, v1.GetReviewQualityResponse](
+			httpClient,
+			baseURL+EvalServiceGetReviewQualityProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("GetReviewQuality")),
+			connect.WithClientOptions(opts...),
+		),
+		listRunScores: connect.NewClient[v1.ListScoreEvidenceRequest, v1.ListScoreEvidenceResponse](
+			httpClient,
+			baseURL+EvalServiceListRunScoresProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("ListRunScores")),
+			connect.WithClientOptions(opts...),
+		),
+		listTrafficScores: connect.NewClient[v1.ListScoreEvidenceRequest, v1.ListScoreEvidenceResponse](
+			httpClient,
+			baseURL+EvalServiceListTrafficScoresProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("ListTrafficScores")),
+			connect.WithClientOptions(opts...),
+		),
+		listReviewScores: connect.NewClient[v1.ListScoreEvidenceRequest, v1.ListScoreEvidenceResponse](
+			httpClient,
+			baseURL+EvalServiceListReviewScoresProcedure,
+			connect.WithSchema(evalServiceMethods.ByName("ListReviewScores")),
+			connect.WithClientOptions(opts...),
+		),
 		createSamplingEvalRule: connect.NewClient[v1.CreateSamplingEvalRuleRequest, v1.CreateSamplingEvalRuleResponse](
 			httpClient,
 			baseURL+EvalServiceCreateSamplingEvalRuleProcedure,
@@ -1002,6 +1132,12 @@ func NewEvalServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 
 // evalServiceClient implements EvalServiceClient.
 type evalServiceClient struct {
+	saveEvaluation         *connect.Client[v1.SaveEvaluationRequest, v1.SaveEvaluationResponse]
+	getEvaluation          *connect.Client[v1.GetEvaluationRequest, v1.GetEvaluationResponse]
+	listEvaluations        *connect.Client[v1.ListEvaluationsRequest, v1.ListEvaluationsResponse]
+	deleteEvaluation       *connect.Client[v1.DeleteEvaluationRequest, v1.DeleteEvaluationResponse]
+	startEvaluationCheck   *connect.Client[v1.StartEvaluationCheckRequest, v1.StartEvaluationCheckResponse]
+	getEvaluationCheck     *connect.Client[v1.GetEvaluationCheckRequest, v1.GetEvaluationCheckResponse]
 	createEvalRun          *connect.Client[v1.CreateEvalRunRequest, v1.CreateEvalRunResponse]
 	getEvalRun             *connect.Client[v1.GetEvalRunRequest, v1.GetEvalRunResponse]
 	listEvalRuns           *connect.Client[v1.ListEvalRunsRequest, v1.ListEvalRunsResponse]
@@ -1018,6 +1154,13 @@ type evalServiceClient struct {
 	listEvalSchedules      *connect.Client[v1.ListEvalSchedulesRequest, v1.ListEvalSchedulesResponse]
 	updateEvalSchedule     *connect.Client[v1.UpdateEvalScheduleRequest, v1.UpdateEvalScheduleResponse]
 	deleteEvalSchedule     *connect.Client[v1.DeleteEvalScheduleRequest, v1.DeleteEvalScheduleResponse]
+	getPlaygroundPage      *connect.Client[v1.GetPlaygroundPageRequest, v1.GetPlaygroundPageResponse]
+	getDatasetQuality      *connect.Client[v1.GetDatasetQualityRequest, v1.GetDatasetQualityResponse]
+	getTrafficQuality      *connect.Client[v1.GetTrafficQualityRequest, v1.GetTrafficQualityResponse]
+	getReviewQuality       *connect.Client[v1.GetReviewQualityRequest, v1.GetReviewQualityResponse]
+	listRunScores          *connect.Client[v1.ListScoreEvidenceRequest, v1.ListScoreEvidenceResponse]
+	listTrafficScores      *connect.Client[v1.ListScoreEvidenceRequest, v1.ListScoreEvidenceResponse]
+	listReviewScores       *connect.Client[v1.ListScoreEvidenceRequest, v1.ListScoreEvidenceResponse]
 	createSamplingEvalRule *connect.Client[v1.CreateSamplingEvalRuleRequest, v1.CreateSamplingEvalRuleResponse]
 	getSamplingEvalRule    *connect.Client[v1.GetSamplingEvalRuleRequest, v1.GetSamplingEvalRuleResponse]
 	listSamplingEvalRules  *connect.Client[v1.ListSamplingEvalRulesRequest, v1.ListSamplingEvalRulesResponse]
@@ -1026,6 +1169,36 @@ type evalServiceClient struct {
 	runSamplingEvalRuleNow *connect.Client[v1.RunSamplingEvalRuleNowRequest, v1.RunSamplingEvalRuleNowResponse]
 	generateScorer         *connect.Client[v1.GenerateScorerRequest, v1.GenerateScorerResponse]
 	scoreOutput            *connect.Client[v1.ScoreOutputRequest, v1.ScoreOutputResponse]
+}
+
+// SaveEvaluation calls everstack.datasets.v1.EvalService.SaveEvaluation.
+func (c *evalServiceClient) SaveEvaluation(ctx context.Context, req *connect.Request[v1.SaveEvaluationRequest]) (*connect.Response[v1.SaveEvaluationResponse], error) {
+	return c.saveEvaluation.CallUnary(ctx, req)
+}
+
+// GetEvaluation calls everstack.datasets.v1.EvalService.GetEvaluation.
+func (c *evalServiceClient) GetEvaluation(ctx context.Context, req *connect.Request[v1.GetEvaluationRequest]) (*connect.Response[v1.GetEvaluationResponse], error) {
+	return c.getEvaluation.CallUnary(ctx, req)
+}
+
+// ListEvaluations calls everstack.datasets.v1.EvalService.ListEvaluations.
+func (c *evalServiceClient) ListEvaluations(ctx context.Context, req *connect.Request[v1.ListEvaluationsRequest]) (*connect.Response[v1.ListEvaluationsResponse], error) {
+	return c.listEvaluations.CallUnary(ctx, req)
+}
+
+// DeleteEvaluation calls everstack.datasets.v1.EvalService.DeleteEvaluation.
+func (c *evalServiceClient) DeleteEvaluation(ctx context.Context, req *connect.Request[v1.DeleteEvaluationRequest]) (*connect.Response[v1.DeleteEvaluationResponse], error) {
+	return c.deleteEvaluation.CallUnary(ctx, req)
+}
+
+// StartEvaluationCheck calls everstack.datasets.v1.EvalService.StartEvaluationCheck.
+func (c *evalServiceClient) StartEvaluationCheck(ctx context.Context, req *connect.Request[v1.StartEvaluationCheckRequest]) (*connect.Response[v1.StartEvaluationCheckResponse], error) {
+	return c.startEvaluationCheck.CallUnary(ctx, req)
+}
+
+// GetEvaluationCheck calls everstack.datasets.v1.EvalService.GetEvaluationCheck.
+func (c *evalServiceClient) GetEvaluationCheck(ctx context.Context, req *connect.Request[v1.GetEvaluationCheckRequest]) (*connect.Response[v1.GetEvaluationCheckResponse], error) {
+	return c.getEvaluationCheck.CallUnary(ctx, req)
 }
 
 // CreateEvalRun calls everstack.datasets.v1.EvalService.CreateEvalRun.
@@ -1108,6 +1281,41 @@ func (c *evalServiceClient) DeleteEvalSchedule(ctx context.Context, req *connect
 	return c.deleteEvalSchedule.CallUnary(ctx, req)
 }
 
+// GetPlaygroundPage calls everstack.datasets.v1.EvalService.GetPlaygroundPage.
+func (c *evalServiceClient) GetPlaygroundPage(ctx context.Context, req *connect.Request[v1.GetPlaygroundPageRequest]) (*connect.Response[v1.GetPlaygroundPageResponse], error) {
+	return c.getPlaygroundPage.CallUnary(ctx, req)
+}
+
+// GetDatasetQuality calls everstack.datasets.v1.EvalService.GetDatasetQuality.
+func (c *evalServiceClient) GetDatasetQuality(ctx context.Context, req *connect.Request[v1.GetDatasetQualityRequest]) (*connect.Response[v1.GetDatasetQualityResponse], error) {
+	return c.getDatasetQuality.CallUnary(ctx, req)
+}
+
+// GetTrafficQuality calls everstack.datasets.v1.EvalService.GetTrafficQuality.
+func (c *evalServiceClient) GetTrafficQuality(ctx context.Context, req *connect.Request[v1.GetTrafficQualityRequest]) (*connect.Response[v1.GetTrafficQualityResponse], error) {
+	return c.getTrafficQuality.CallUnary(ctx, req)
+}
+
+// GetReviewQuality calls everstack.datasets.v1.EvalService.GetReviewQuality.
+func (c *evalServiceClient) GetReviewQuality(ctx context.Context, req *connect.Request[v1.GetReviewQualityRequest]) (*connect.Response[v1.GetReviewQualityResponse], error) {
+	return c.getReviewQuality.CallUnary(ctx, req)
+}
+
+// ListRunScores calls everstack.datasets.v1.EvalService.ListRunScores.
+func (c *evalServiceClient) ListRunScores(ctx context.Context, req *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error) {
+	return c.listRunScores.CallUnary(ctx, req)
+}
+
+// ListTrafficScores calls everstack.datasets.v1.EvalService.ListTrafficScores.
+func (c *evalServiceClient) ListTrafficScores(ctx context.Context, req *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error) {
+	return c.listTrafficScores.CallUnary(ctx, req)
+}
+
+// ListReviewScores calls everstack.datasets.v1.EvalService.ListReviewScores.
+func (c *evalServiceClient) ListReviewScores(ctx context.Context, req *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error) {
+	return c.listReviewScores.CallUnary(ctx, req)
+}
+
 // CreateSamplingEvalRule calls everstack.datasets.v1.EvalService.CreateSamplingEvalRule.
 func (c *evalServiceClient) CreateSamplingEvalRule(ctx context.Context, req *connect.Request[v1.CreateSamplingEvalRuleRequest]) (*connect.Response[v1.CreateSamplingEvalRuleResponse], error) {
 	return c.createSamplingEvalRule.CallUnary(ctx, req)
@@ -1150,6 +1358,12 @@ func (c *evalServiceClient) ScoreOutput(ctx context.Context, req *connect.Reques
 
 // EvalServiceHandler is an implementation of the everstack.datasets.v1.EvalService service.
 type EvalServiceHandler interface {
+	SaveEvaluation(context.Context, *connect.Request[v1.SaveEvaluationRequest]) (*connect.Response[v1.SaveEvaluationResponse], error)
+	GetEvaluation(context.Context, *connect.Request[v1.GetEvaluationRequest]) (*connect.Response[v1.GetEvaluationResponse], error)
+	ListEvaluations(context.Context, *connect.Request[v1.ListEvaluationsRequest]) (*connect.Response[v1.ListEvaluationsResponse], error)
+	DeleteEvaluation(context.Context, *connect.Request[v1.DeleteEvaluationRequest]) (*connect.Response[v1.DeleteEvaluationResponse], error)
+	StartEvaluationCheck(context.Context, *connect.Request[v1.StartEvaluationCheckRequest]) (*connect.Response[v1.StartEvaluationCheckResponse], error)
+	GetEvaluationCheck(context.Context, *connect.Request[v1.GetEvaluationCheckRequest]) (*connect.Response[v1.GetEvaluationCheckResponse], error)
 	CreateEvalRun(context.Context, *connect.Request[v1.CreateEvalRunRequest]) (*connect.Response[v1.CreateEvalRunResponse], error)
 	GetEvalRun(context.Context, *connect.Request[v1.GetEvalRunRequest]) (*connect.Response[v1.GetEvalRunResponse], error)
 	ListEvalRuns(context.Context, *connect.Request[v1.ListEvalRunsRequest]) (*connect.Response[v1.ListEvalRunsResponse], error)
@@ -1166,6 +1380,13 @@ type EvalServiceHandler interface {
 	ListEvalSchedules(context.Context, *connect.Request[v1.ListEvalSchedulesRequest]) (*connect.Response[v1.ListEvalSchedulesResponse], error)
 	UpdateEvalSchedule(context.Context, *connect.Request[v1.UpdateEvalScheduleRequest]) (*connect.Response[v1.UpdateEvalScheduleResponse], error)
 	DeleteEvalSchedule(context.Context, *connect.Request[v1.DeleteEvalScheduleRequest]) (*connect.Response[v1.DeleteEvalScheduleResponse], error)
+	GetPlaygroundPage(context.Context, *connect.Request[v1.GetPlaygroundPageRequest]) (*connect.Response[v1.GetPlaygroundPageResponse], error)
+	GetDatasetQuality(context.Context, *connect.Request[v1.GetDatasetQualityRequest]) (*connect.Response[v1.GetDatasetQualityResponse], error)
+	GetTrafficQuality(context.Context, *connect.Request[v1.GetTrafficQualityRequest]) (*connect.Response[v1.GetTrafficQualityResponse], error)
+	GetReviewQuality(context.Context, *connect.Request[v1.GetReviewQualityRequest]) (*connect.Response[v1.GetReviewQualityResponse], error)
+	ListRunScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error)
+	ListTrafficScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error)
+	ListReviewScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error)
 	CreateSamplingEvalRule(context.Context, *connect.Request[v1.CreateSamplingEvalRuleRequest]) (*connect.Response[v1.CreateSamplingEvalRuleResponse], error)
 	GetSamplingEvalRule(context.Context, *connect.Request[v1.GetSamplingEvalRuleRequest]) (*connect.Response[v1.GetSamplingEvalRuleResponse], error)
 	ListSamplingEvalRules(context.Context, *connect.Request[v1.ListSamplingEvalRulesRequest]) (*connect.Response[v1.ListSamplingEvalRulesResponse], error)
@@ -1192,6 +1413,42 @@ type EvalServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewEvalServiceHandler(svc EvalServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	evalServiceMethods := v1.File_everstack_datasets_v1_datasets_service_proto.Services().ByName("EvalService").Methods()
+	evalServiceSaveEvaluationHandler := connect.NewUnaryHandler(
+		EvalServiceSaveEvaluationProcedure,
+		svc.SaveEvaluation,
+		connect.WithSchema(evalServiceMethods.ByName("SaveEvaluation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceGetEvaluationHandler := connect.NewUnaryHandler(
+		EvalServiceGetEvaluationProcedure,
+		svc.GetEvaluation,
+		connect.WithSchema(evalServiceMethods.ByName("GetEvaluation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceListEvaluationsHandler := connect.NewUnaryHandler(
+		EvalServiceListEvaluationsProcedure,
+		svc.ListEvaluations,
+		connect.WithSchema(evalServiceMethods.ByName("ListEvaluations")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceDeleteEvaluationHandler := connect.NewUnaryHandler(
+		EvalServiceDeleteEvaluationProcedure,
+		svc.DeleteEvaluation,
+		connect.WithSchema(evalServiceMethods.ByName("DeleteEvaluation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceStartEvaluationCheckHandler := connect.NewUnaryHandler(
+		EvalServiceStartEvaluationCheckProcedure,
+		svc.StartEvaluationCheck,
+		connect.WithSchema(evalServiceMethods.ByName("StartEvaluationCheck")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceGetEvaluationCheckHandler := connect.NewUnaryHandler(
+		EvalServiceGetEvaluationCheckProcedure,
+		svc.GetEvaluationCheck,
+		connect.WithSchema(evalServiceMethods.ByName("GetEvaluationCheck")),
+		connect.WithHandlerOptions(opts...),
+	)
 	evalServiceCreateEvalRunHandler := connect.NewUnaryHandler(
 		EvalServiceCreateEvalRunProcedure,
 		svc.CreateEvalRun,
@@ -1288,6 +1545,48 @@ func NewEvalServiceHandler(svc EvalServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(evalServiceMethods.ByName("DeleteEvalSchedule")),
 		connect.WithHandlerOptions(opts...),
 	)
+	evalServiceGetPlaygroundPageHandler := connect.NewUnaryHandler(
+		EvalServiceGetPlaygroundPageProcedure,
+		svc.GetPlaygroundPage,
+		connect.WithSchema(evalServiceMethods.ByName("GetPlaygroundPage")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceGetDatasetQualityHandler := connect.NewUnaryHandler(
+		EvalServiceGetDatasetQualityProcedure,
+		svc.GetDatasetQuality,
+		connect.WithSchema(evalServiceMethods.ByName("GetDatasetQuality")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceGetTrafficQualityHandler := connect.NewUnaryHandler(
+		EvalServiceGetTrafficQualityProcedure,
+		svc.GetTrafficQuality,
+		connect.WithSchema(evalServiceMethods.ByName("GetTrafficQuality")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceGetReviewQualityHandler := connect.NewUnaryHandler(
+		EvalServiceGetReviewQualityProcedure,
+		svc.GetReviewQuality,
+		connect.WithSchema(evalServiceMethods.ByName("GetReviewQuality")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceListRunScoresHandler := connect.NewUnaryHandler(
+		EvalServiceListRunScoresProcedure,
+		svc.ListRunScores,
+		connect.WithSchema(evalServiceMethods.ByName("ListRunScores")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceListTrafficScoresHandler := connect.NewUnaryHandler(
+		EvalServiceListTrafficScoresProcedure,
+		svc.ListTrafficScores,
+		connect.WithSchema(evalServiceMethods.ByName("ListTrafficScores")),
+		connect.WithHandlerOptions(opts...),
+	)
+	evalServiceListReviewScoresHandler := connect.NewUnaryHandler(
+		EvalServiceListReviewScoresProcedure,
+		svc.ListReviewScores,
+		connect.WithSchema(evalServiceMethods.ByName("ListReviewScores")),
+		connect.WithHandlerOptions(opts...),
+	)
 	evalServiceCreateSamplingEvalRuleHandler := connect.NewUnaryHandler(
 		EvalServiceCreateSamplingEvalRuleProcedure,
 		svc.CreateSamplingEvalRule,
@@ -1338,6 +1637,18 @@ func NewEvalServiceHandler(svc EvalServiceHandler, opts ...connect.HandlerOption
 	)
 	return "/everstack.datasets.v1.EvalService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case EvalServiceSaveEvaluationProcedure:
+			evalServiceSaveEvaluationHandler.ServeHTTP(w, r)
+		case EvalServiceGetEvaluationProcedure:
+			evalServiceGetEvaluationHandler.ServeHTTP(w, r)
+		case EvalServiceListEvaluationsProcedure:
+			evalServiceListEvaluationsHandler.ServeHTTP(w, r)
+		case EvalServiceDeleteEvaluationProcedure:
+			evalServiceDeleteEvaluationHandler.ServeHTTP(w, r)
+		case EvalServiceStartEvaluationCheckProcedure:
+			evalServiceStartEvaluationCheckHandler.ServeHTTP(w, r)
+		case EvalServiceGetEvaluationCheckProcedure:
+			evalServiceGetEvaluationCheckHandler.ServeHTTP(w, r)
 		case EvalServiceCreateEvalRunProcedure:
 			evalServiceCreateEvalRunHandler.ServeHTTP(w, r)
 		case EvalServiceGetEvalRunProcedure:
@@ -1370,6 +1681,20 @@ func NewEvalServiceHandler(svc EvalServiceHandler, opts ...connect.HandlerOption
 			evalServiceUpdateEvalScheduleHandler.ServeHTTP(w, r)
 		case EvalServiceDeleteEvalScheduleProcedure:
 			evalServiceDeleteEvalScheduleHandler.ServeHTTP(w, r)
+		case EvalServiceGetPlaygroundPageProcedure:
+			evalServiceGetPlaygroundPageHandler.ServeHTTP(w, r)
+		case EvalServiceGetDatasetQualityProcedure:
+			evalServiceGetDatasetQualityHandler.ServeHTTP(w, r)
+		case EvalServiceGetTrafficQualityProcedure:
+			evalServiceGetTrafficQualityHandler.ServeHTTP(w, r)
+		case EvalServiceGetReviewQualityProcedure:
+			evalServiceGetReviewQualityHandler.ServeHTTP(w, r)
+		case EvalServiceListRunScoresProcedure:
+			evalServiceListRunScoresHandler.ServeHTTP(w, r)
+		case EvalServiceListTrafficScoresProcedure:
+			evalServiceListTrafficScoresHandler.ServeHTTP(w, r)
+		case EvalServiceListReviewScoresProcedure:
+			evalServiceListReviewScoresHandler.ServeHTTP(w, r)
 		case EvalServiceCreateSamplingEvalRuleProcedure:
 			evalServiceCreateSamplingEvalRuleHandler.ServeHTTP(w, r)
 		case EvalServiceGetSamplingEvalRuleProcedure:
@@ -1394,6 +1719,30 @@ func NewEvalServiceHandler(svc EvalServiceHandler, opts ...connect.HandlerOption
 
 // UnimplementedEvalServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedEvalServiceHandler struct{}
+
+func (UnimplementedEvalServiceHandler) SaveEvaluation(context.Context, *connect.Request[v1.SaveEvaluationRequest]) (*connect.Response[v1.SaveEvaluationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.SaveEvaluation is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) GetEvaluation(context.Context, *connect.Request[v1.GetEvaluationRequest]) (*connect.Response[v1.GetEvaluationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.GetEvaluation is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) ListEvaluations(context.Context, *connect.Request[v1.ListEvaluationsRequest]) (*connect.Response[v1.ListEvaluationsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.ListEvaluations is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) DeleteEvaluation(context.Context, *connect.Request[v1.DeleteEvaluationRequest]) (*connect.Response[v1.DeleteEvaluationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.DeleteEvaluation is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) StartEvaluationCheck(context.Context, *connect.Request[v1.StartEvaluationCheckRequest]) (*connect.Response[v1.StartEvaluationCheckResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.StartEvaluationCheck is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) GetEvaluationCheck(context.Context, *connect.Request[v1.GetEvaluationCheckRequest]) (*connect.Response[v1.GetEvaluationCheckResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.GetEvaluationCheck is not implemented"))
+}
 
 func (UnimplementedEvalServiceHandler) CreateEvalRun(context.Context, *connect.Request[v1.CreateEvalRunRequest]) (*connect.Response[v1.CreateEvalRunResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.CreateEvalRun is not implemented"))
@@ -1457,6 +1806,34 @@ func (UnimplementedEvalServiceHandler) UpdateEvalSchedule(context.Context, *conn
 
 func (UnimplementedEvalServiceHandler) DeleteEvalSchedule(context.Context, *connect.Request[v1.DeleteEvalScheduleRequest]) (*connect.Response[v1.DeleteEvalScheduleResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.DeleteEvalSchedule is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) GetPlaygroundPage(context.Context, *connect.Request[v1.GetPlaygroundPageRequest]) (*connect.Response[v1.GetPlaygroundPageResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.GetPlaygroundPage is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) GetDatasetQuality(context.Context, *connect.Request[v1.GetDatasetQualityRequest]) (*connect.Response[v1.GetDatasetQualityResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.GetDatasetQuality is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) GetTrafficQuality(context.Context, *connect.Request[v1.GetTrafficQualityRequest]) (*connect.Response[v1.GetTrafficQualityResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.GetTrafficQuality is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) GetReviewQuality(context.Context, *connect.Request[v1.GetReviewQualityRequest]) (*connect.Response[v1.GetReviewQualityResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.GetReviewQuality is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) ListRunScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.ListRunScores is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) ListTrafficScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.ListTrafficScores is not implemented"))
+}
+
+func (UnimplementedEvalServiceHandler) ListReviewScores(context.Context, *connect.Request[v1.ListScoreEvidenceRequest]) (*connect.Response[v1.ListScoreEvidenceResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.datasets.v1.EvalService.ListReviewScores is not implemented"))
 }
 
 func (UnimplementedEvalServiceHandler) CreateSamplingEvalRule(context.Context, *connect.Request[v1.CreateSamplingEvalRuleRequest]) (*connect.Response[v1.CreateSamplingEvalRuleResponse], error) {

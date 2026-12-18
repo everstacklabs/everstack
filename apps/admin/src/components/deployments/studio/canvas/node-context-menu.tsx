@@ -1,5 +1,7 @@
+import { owner, isResource } from '../utils/agent-bindings'
+import { useExecutionStore } from '@/stores/execution-store'
 import { useCallback } from 'react'
-import { Settings, Copy, Trash2 } from 'lucide-react'
+import { Settings, Copy, Trash2, Play } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useStudioStore } from '@/stores/studio-store'
 
@@ -23,9 +25,18 @@ interface NodeContextMenuProps {
 }
 
 export function NodeContextMenu({ menu, onClose }: NodeContextMenuProps) {
+    const testThrough = useExecutionStore((s) => s.testThrough)
+    const running = useExecutionStore((s) => s.isExecuting)
+    const workflowId = useStudioStore((s) => s.workflowId)
     const selectNode = useStudioStore((s) => s.selectNode)
     const duplicateNode = useStudioStore((s) => s.duplicateNode)
     const removeNode = useStudioStore((s) => s.removeNode)
+
+    const type = useStudioStore((s) => s.nodes.find((n) => n.id === menu?.nodeId)?.data.nodeType)
+    const parent = useStudioStore((s) => owner(menu?.nodeId ?? '', s.edges)?.source)
+    const resource = !!type && isResource(type)
+    const direct = type === 'agentTool' && !!parent
+    const testId = direct ? menu?.nodeId : resource ? parent : menu?.nodeId
 
     const handleSettings = useCallback(() => {
         if (menu) selectNode(menu.nodeId)
@@ -57,14 +68,22 @@ export function NodeContextMenu({ menu, onClose }: NodeContextMenuProps) {
             >
                 <DropdownMenuItem
                     onSelect={handleSettings}
-                    className="text-brand-main-50 border border-transparent hover:border-brand-secondary-500/50 hover:bg-brand-secondary-500/15"
+                    className="text-brand-main-50 border border-transparent hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)]"
                 >
                     <Settings className="h-4 w-4 text-brand-main-300" />
                     Settings
                 </DropdownMenuItem>
+                <DropdownMenuItem disabled={!workflowId || running || !testId} onSelect={() => {
+                    if (testId) testThrough(testId)
+                    onClose()
+                }}>
+                    <Play className="size-4 text-brand-main-300" />
+                    {direct ? 'Test tool' : resource ? 'Test agent' : 'Test here'}
+                </DropdownMenuItem>
                 <DropdownMenuItem
+                    disabled={resource}
                     onSelect={handleDuplicate}
-                    className="text-brand-main-50 border border-transparent hover:border-brand-secondary-500/50  hover:bg-brand-secondary-500/15"
+                    className="text-brand-main-50 border border-transparent hover:border-[var(--es-edge-strong)] hover:bg-[var(--es-hover)]"
                 >
                     <Copy className="h-4 w-4 text-brand-main-300" />
                     Duplicate

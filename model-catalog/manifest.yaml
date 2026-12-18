@@ -2,8 +2,8 @@
 # Auto-generated - DO NOT EDIT MANUALLY
 # Run: ./scripts/generate-manifest.sh to regenerate
 
-version: "2.14.0"
-generated_at: "2026-12-02T11:01:18Z"
+version: "2.15.0"
+generated_at: "2026-12-12T09:05:03Z"
 schema_version: "1.0"
 
 providers:
@@ -464,6 +464,7 @@ providers:
       - providers/minimax/models/MiniMax-M2.yaml
       - providers/minimax/models/MiniMax-M3.1-Flash.yaml
       - providers/minimax/models/MiniMax-M3.yaml
+      - providers/minimax/models/MiniMax-M4.yaml
 
   - name: mistral
     files:
@@ -509,6 +510,7 @@ providers:
       - providers/mistral/models/voxtral-small-latest.yaml
       - providers/mistral/models/zai-glm-5-3-flash.yaml
       - providers/mistral/models/zai-glm-5-3.yaml
+      - providers/mistral/models/zai-glm-5-4.yaml
 
   - name: moonshot
     files:
@@ -722,6 +724,7 @@ providers:
       - providers/openai/models/gpt-6.1-terra.yaml
       - providers/openai/models/gpt-6.2-astra.yaml
       - providers/openai/models/gpt-6.2-sol.yaml
+      - providers/openai/models/gpt-6.3-astra.yaml
       - providers/openai/models/gpt-audio-2025-08-28.yaml
       - providers/openai/models/gpt-audio-mini-2025-10-06.yaml
       - providers/openai/models/gpt-audio-mini-2025-12-15.yaml
@@ -825,6 +828,7 @@ providers:
       - providers/openrouter/models/meta-muse-wonder.yaml
       - providers/openrouter/models/minimax-minimax-m3.1-flash.yaml
       - providers/openrouter/models/minimax-minimax-m3.yaml
+      - providers/openrouter/models/minimax-minimax-m4.yaml
       - providers/openrouter/models/mistralai-mistral-large-4-0.yaml
       - providers/openrouter/models/mistralai-mistral-large.yaml
       - providers/openrouter/models/mistralai-pixtral-large-2502.yaml
@@ -867,6 +871,7 @@ providers:
       - providers/openrouter/models/openai-gpt-6.2-astra.yaml
       - providers/openrouter/models/openai-gpt-6.2-sol-pro.yaml
       - providers/openrouter/models/openai-gpt-6.2-sol.yaml
+      - providers/openrouter/models/openai-gpt-6.3-astra.yaml
       - providers/openrouter/models/openai-text-embedding-3-large.yaml
       - providers/openrouter/models/openai-text-embedding-ada-002.yaml
       - providers/openrouter/models/particle-ai-particle-1-free.yaml
@@ -882,6 +887,7 @@ providers:
       - providers/openrouter/models/qwen-qwen3.8-max-prime.yaml
       - providers/openrouter/models/qwen-qwen3.8-max.yaml
       - providers/openrouter/models/qwen-qwen3.8-omni-flash.yaml
+      - providers/openrouter/models/qwen-qwen4-35b-a3b.yaml
       - providers/openrouter/models/qwen-qwen4-max.yaml
       - providers/openrouter/models/radixark-daisyrose-27b.yaml
       - providers/openrouter/models/recursive-flint-v1.0-free.yaml
@@ -920,6 +926,7 @@ providers:
       - providers/openrouter/models/z-ai-glm-5.3-flashx.yaml
       - providers/openrouter/models/z-ai-glm-5.3-prime.yaml
       - providers/openrouter/models/z-ai-glm-5.3.yaml
+      - providers/openrouter/models/z-ai-glm-5.4.yaml
 
   - name: perplexity
     files:
@@ -992,6 +999,7 @@ providers:
       - providers/qwen/models/qwen3.7-text-embedding.yaml
       - providers/qwen/models/qwen3.8-flash.yaml
       - providers/qwen/models/qwen3.8-max.yaml
+      - providers/qwen/models/qwen4-35b-a3b.yaml
       - providers/qwen/models/qwen4-max.yaml
       - providers/qwen/models/qwq-plus.yaml
       - providers/qwen/models/text-embedding-v3.yaml
@@ -1006,6 +1014,21 @@ providers:
       - providers/sambanova/models/MiniMax-M3.1-Flash.yaml
       - providers/sambanova/models/gemma-4-31B-it.yaml
       - providers/sambanova/models/gpt-oss-120b.yaml
+
+  - name: siliconflow
+    files:
+      - providers/siliconflow/provider.yaml
+    models:
+      - providers/siliconflow/models/deepseek-ai__DeepSeek-V4-Pro-0813.yaml
+      - providers/siliconflow/models/zai-org__GLM-5.3-Flash.yaml
+      - providers/siliconflow/models/zai-org__GLM-5.3.yaml
+
+  - name: stepfun
+    files:
+      - providers/stepfun/provider.yaml
+    models:
+      - providers/stepfun/models/step-3.7-flash.yaml
+      - providers/stepfun/models/step-5.yaml
 
   - name: tencent
     files:
@@ -1061,6 +1084,13 @@ providers:
       - providers/typesafe/provider.yaml
     models:
       - providers/typesafe/models/jev-1.13.0.yaml
+
+  - name: upstage
+    files:
+      - providers/upstage/provider.yaml
+    models:
+      - providers/upstage/models/solar-mini-4-5.yaml
+      - providers/upstage/models/solar-pro-4.yaml
 
   - name: vertex-ai
     files:
@@ -1158,12 +1188,13 @@ providers:
       - providers/zai/models/glm-5.3-flashx-legal.yaml
       - providers/zai/models/glm-5.3-flashx.yaml
       - providers/zai/models/glm-5.3.yaml
+      - providers/zai/models/glm-5.4.yaml
       - providers/zai/models/glm-5.yaml
       - providers/zai/models/glm-5v-turbo.yaml
 
 # Statistics
 stats:
-  total_providers: 35
-  total_models: 914
-  static_providers: 22
-  meta_providers: 13
+  total_providers: 38
+  total_models: 930
+  static_providers: 24
+  meta_providers: 14

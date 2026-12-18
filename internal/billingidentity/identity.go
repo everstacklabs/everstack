@@ -34,17 +34,6 @@ const resolveActiveOrganizationQuery = `
 	WHERE o.id::text = $1 OR mi.id::text = $1 OR tc.instance_id::text = $1
 	LIMIT 1`
 
-const listOrganizationAliasesQuery = `
-	SELECT $1::text AS tenant_id
-	UNION
-	SELECT id::text AS tenant_id
-	FROM everstack.managed_instances
-	WHERE organization_id::text = $1
-	UNION
-	SELECT instance_id::text AS tenant_id
-	FROM everstack.tenant_config
-	WHERE organization_id::text = $1`
-
 // ResolveOrganization maps an organization, managed-instance, or legacy
 // tenant-config ID to the canonical organization. Soft-deleted instances stay
 // resolvable because their historical usage remains billable.
@@ -68,37 +57,4 @@ func resolveOrganization(ctx context.Context, db *sqlx.DB, tenantID, query strin
 		return Organization{}, err
 	}
 	return organization, nil
-}
-
-// ListOrganizationAliases returns every durable tenant identity whose usage
-// belongs to an organization. Deleted managed instances are intentionally
-// included so a cumulative lifetime meter can never move backwards.
-func ListOrganizationAliases(ctx context.Context, db *sqlx.DB, organizationID string) ([]string, error) {
-	if db == nil || strings.TrimSpace(organizationID) == "" {
-		return nil, fmt.Errorf("managed organization database and organization ID are required")
-	}
-	var aliases []string
-	if err := db.SelectContext(ctx, &aliases, listOrganizationAliasesQuery, organizationID); err != nil {
-		return nil, err
-	}
-	return aliases, nil
-}
-
-const listOrganizationIDsQuery = `
-	SELECT id::text AS organization_id
-	FROM everstack.organizations
-	ORDER BY id`
-
-// ListOrganizationIDs returns every organization. Reporters that must file a
-// value for each organization (zeros included) enumerate from here rather than
-// from the tenants that happen to own rows on the serving plane.
-func ListOrganizationIDs(ctx context.Context, db *sqlx.DB) ([]string, error) {
-	if db == nil {
-		return nil, fmt.Errorf("managed organization database is required")
-	}
-	var ids []string
-	if err := db.SelectContext(ctx, &ids, listOrganizationIDsQuery); err != nil {
-		return nil, err
-	}
-	return ids, nil
 }

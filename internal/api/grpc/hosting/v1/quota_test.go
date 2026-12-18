@@ -198,6 +198,7 @@ func TestBindClaimedSiteEnforcesDestinationTenantQuota(t *testing.T) {
 			"site-1", "demo", nil, nil, "active", false, "noindex",
 			int32(1), "sites/demo/manifest.json", 10, 1, claimHash, nil, false, 0, now.Add(time.Hour), now, &now,
 		))
+	mock.ExpectExec("UPDATE sites SET manifest_repair_at").WithArgs("site-1").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT COALESCE\\(SUM\\(total_bytes\\), 0\\)::bigint").
 		WithArgs("site-1").

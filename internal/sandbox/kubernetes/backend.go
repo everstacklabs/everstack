@@ -446,6 +446,9 @@ func (b *KubernetesBackend) Destroy(ctx context.Context, id string) error {
 func (b *KubernetesBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
 	name := podName(id)
 	pod, err := b.clientset.CoreV1().Pods(b.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return nil, &sandbox.SandboxAbsentError{Err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get pod: %w", err)
 	}

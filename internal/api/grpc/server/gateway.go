@@ -4,23 +4,25 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"net/http"
 	"strings"
 
-	"github.com/everstacklabs/everstack/internal/activity"
-	"github.com/everstacklabs/everstack/internal/api/common"
-	client_middleware "github.com/everstacklabs/everstack/internal/api/grpc/client/middleware"
-	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
-	"github.com/everstacklabs/everstack/internal/api/internalauth"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
-	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/everstacklabs/everstack/internal/activity"
+	"github.com/everstacklabs/everstack/internal/api/common"
+	client_middleware "github.com/everstacklabs/everstack/internal/api/grpc/client/middleware"
+	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
+	"github.com/everstacklabs/everstack/internal/api/internalauth"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
+	gatewayv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 )
 
 var (
@@ -148,6 +150,7 @@ func gatewayRequestMetadata(ctx context.Context, req *http.Request) metadata.MD 
 	appendHeader(common.XUserID)
 	appendHeader(common.ForwardedFor)
 	appendHeader("x-real-ip")
+	appendHeader("x-everstack-client")
 	// Forward security headers for same-origin detection in gRPC interceptor
 	appendHeader("sec-fetch-site")
 	appendHeader(common.Origin)
@@ -156,9 +159,27 @@ func gatewayRequestMetadata(ctx context.Context, req *http.Request) metadata.MD 
 	// (canonical + legacy).
 	appendHeader("x-evs-mock")
 	appendHeader("x-mf-mock")
-	// Never forward an incoming identity header. Mint only from verified context.
+	// Never forward a caller's identity header or the internal credential.
+	// The direct and HTTP/2 RPC hops both start with a new context.
+	var identity internalauth.GatewayIdentity
 	if hash := contextkeys.GetAPIKeyHash(req.Context()); hash != "" && contextkeys.IsTenantAuthenticated(req.Context()) {
-		identity := internalauth.GatewayIdentity{TenantID: contextkeys.GetTenantID(req.Context()), KeyID: contextkeys.GetAPIKeyID(req.Context()), Hash: hash, Surfaces: contextkeys.GetAPIKeySurfaces(req.Context()), RateLimitRPM: contextkeys.GetAPIKeyRateLimit(req.Context()), Processed: apikeylib.Processed(req.Context(), contextkeys.GetAPIKeyID(req.Context()), apikeylib.SurfaceInference)}
+		identity = internalauth.GatewayIdentity{TenantID: contextkeys.GetTenantID(req.Context()), KeyID: contextkeys.GetAPIKeyID(req.Context()), Hash: hash, Surfaces: contextkeys.GetAPIKeySurfaces(req.Context()), RateLimitRPM: contextkeys.GetAPIKeyRateLimit(req.Context()), Processed: apikeylib.Processed(req.Context(), contextkeys.GetAPIKeyID(req.Context()), apikeylib.SurfaceInference)}
+	} else if internalauth.IsInternalRequest(req) && contextkeys.IsTenantAuthenticated(req.Context()) {
+		identity.TenantID = contextkeys.GetTenantID(req.Context())
+		switch {
+		case req.Method == http.MethodPost && req.URL.Path == "/v1/chat/completions":
+			identity.EvaluationProcedure = gatewayv1.GatewayService_ChatCompletion_FullMethodName
+		case req.Method == http.MethodGet && req.URL.Path == "/v1/gateway/models":
+			identity.EvaluationProcedure = gatewayv1.GatewayService_ListModels_FullMethodName
+		}
+	}
+	if identity.TenantID != "" && (identity.Hash != "" || identity.EvaluationProcedure != "") {
+		// Use only the request ID established at the HTTP edge. The model
+		// trace and the response header must refer to the same request.
+		if req.URL.Path == "/v1/chat/completions" {
+			identity.CorrelationID = correlation.GetCorrelationID(req.Context())
+			identity.SessionID = req.Header.Get("x-session-id")
+		}
 		pairs = append(pairs, internalauth.GatewayIdentityHeader, internalauth.SignGatewayIdentity(identity))
 		transport := http.Header{}
 		internalauth.SetGatewayTransportHeader(transport)

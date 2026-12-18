@@ -1,0 +1,84 @@
+---
+title: Testing workflows
+description: Exercise a draft with sample inputs, pinned results, checks, tool calls and the CLI.
+icon: FlaskConical
+---
+
+Select **Test** to work on the graph currently on your canvas. Studio can use edits that have not finished saving. The CLI reads the saved workflow. Wait for **Saved** before comparing their results.
+
+## Choose what may run
+
+**Isolated** is the default. Data transformations and branching run normally. Wait simulates the delay. State can read committed values and stages changes only within the test. Replace external steps with pinned outputs. If the selected path reaches an unsupported operation without a pin, the test stops. Some steps, including guardrails and routing checks, cannot be replaced with pins.
+
+**Live** permits real calls to unpinned services. It can spend credits, send messages, create records, invoke tools and change external systems. **Stop** cancels the remaining work where possible. It cannot undo calls already delivered. Pins still apply in Live.
+
+Both modes discard pending workflow state updates and skip normal workflow execution history. External services can retain their own records. Trigger runs use the published graph and live services independently of this setting.
+
+The [workflow test API](/api-reference/workflows/test-a-workflow-with-isolated-state-and-optional-pinned-outputs) streams one event per line. Leave out `nodes` and `edges` to test the saved draft. Supply `pinnedOutputs` keyed by node ID to simulate integrations. Keep `allowExternalCalls` set to `false` for an isolated test.
+
+## Create a case
+
+1. Open **Tests** and enter a text or JSON input. **Format JSON** checks and formats structured input.
+2. Optionally set **Run through**. Studio follows the actual path from Start and stops after that step. If the input takes a different branch, the test fails. You can also use **Test here** on a step.
+3. Open **Case variables** to supply a JSON object. These values override workflow defaults and temporary editor overrides.
+4. Add checks. Use **Run case** for one input or **Run all** for the suite. Cases run serially against a snapshot of the graph.
+5. Open the case trace to see executed steps, outputs, timings and tool activity. Selecting an earlier case restores its retained trace when available. After editing the graph, run the affected cases again.
+
+**Chat** lets you send conversational inputs, **Browser** displays captured browser activity when available, and **Nodes** shows individual step results. **Runs** lists recorded workflow executions. You can replay a conversation in isolation or copy the last input into a case. **Triggers** also lets you copy a recent rendered input into an isolated case. Review the copied data before exporting it.
+
+### Checks
+
+| Check | What passes |
+| --- | --- |
+| Response equals, contains or JSON equals | The output matches the text or parsed JSON. JSON object key order is ignored. |
+| Output field equals or exists | The step returned the selected path. Enter the expected value as JSON, including quotes for a string. Present null and false count as existing values. |
+| Step ran or skipped | The step appears in the execution trace or was skipped. |
+| Branch taken | The chosen output ID matches the actual branch, including a recovery branch. |
+| Tool succeeded or never called | A particular connected tool completed successfully or had no calls. |
+| Skill loaded | The agent loaded the selected skill during the run. |
+| Fallback succeeded | The connected fallback completed a model call successfully. |
+| Duration below | The completed workflow took less than the specified milliseconds. |
+| Run fails with | A workflow error contains the expected text. A transport failure cannot satisfy this check. |
+
+### Test a tool without asking the model
+
+Select **Test tool** on a connected tool. Enter the agent's ordinary workflow input and supply **Tool inputs** as a JSON object. The test runs the upstream path to the agent, then calls only the chosen tool in its place. It checks the declared parameters and keeps the configured target and fixed values. It skips the agent model, sibling resources and downstream path.
+
+Pin the tool to test it in isolation. A tool pin also works when a live agent chooses that tool. Pinning the entire agent skips its model and tools.
+
+### Pin an output
+
+Open **Pinned outputs**, choose **Mock a step**, enter a JSON object and select **Pin output**. You can also start from a previous output. The pin applies to all cases and chat tests in the session.
+
+For a model or agent use a `content` string. For example, the Triage a ticket agent can return this fixture.
+
+```json
+{
+  "content": "{\"queue\":\"billing\",\"summary\":\"Duplicate charge\"}"
+}
+```
+
+The connected parser validates the JSON in `content`. For a paginated HTTP step, provide the `items` array your next step reads. **Unpin** before checking the real call. Removing a pin turns off live calls.
+
+## Save and reuse tests
+
+**Import and export** saves the suite as `studio-tests.json`. The file contains inputs, case variables, direct tool arguments, checks, target IDs and pins. Treat it as private data. Test headers, editor overrides, previous results and the Live switch are excluded. Import validates against this workflow and requires confirmation to replace the current cases.
+
+**Datasets** can bring evaluation examples into the current suite. A single string property named `input` or `output` becomes plain text. Other objects use JSON. **Save inputs to dataset** appends inputs and their first exact text expectations after confirmation. Use JSON export to preserve the complete suite.
+
+Studio supports up to 100 cases, 50 checks per case and 256 KiB per pin or tool input object. A suite file and an individual gateway test request can each be up to 4 MiB. A request supports up to 500 nodes and 2,000 edges and has a five-minute timeout.
+
+## Run from the CLI
+
+Use the exact workflow name or ID. These examples assume the saved **Route orders** starter and its exported suite.
+
+```sh
+evs workflows test "Route orders" --input '{"items":[{"price":40}]}' --expect 'Accepted · 40'
+evs workflows test "Route orders" --input '{"items":[{"price":40}]}' --variables '{"threshold":40}' --expect 'Review · 40'
+evs workflows test "Route orders" --suite studio-tests.json -o json
+evs workflows test "Route orders" --suite studio-tests.json --case 'Above threshold' --fail-fast
+```
+
+Use `--through` with a step ID. Direct tool tests also require `--tool-inputs`, including `{}` when a tool takes no parameters. For single cases, `--input`, `--pins`, `--variables` and `--tool-inputs` accept `@file`. Provide test metadata separately with `--headers-file`. Avoid committing credentials or including them in example files.
+
+The CLI requires `--live` for external calls. It omits the response text unless you request `--show-output`. Failed checks return exit status 1. Missing test support on an older gateway produces an error and never starts a normal workflow execution.

@@ -1,6 +1,10 @@
+import { Search, Logs as LogsIcon, Radio } from 'lucide-react'
+import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { type RequestLog } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import type { LogCustomColumnDef } from '@everstack/proto/everstack/logs/v1/logs_service_pb'
-import { Iconify, Loader2, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useRef, useEffect, memo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { cn } from '@everstack/utils/functions/cn'
@@ -89,9 +93,9 @@ const LogLine = memo(({ log, isSelected, isPeeked, customColumnDefs, onClick, ro
 		<div
 			ref={rowRef}
 			className={cn(
-				'text-sm px-4 h-full cursor-pointer hover:bg-brand-main-800/50 transition-colors border-b border-white/5 light:border-black/5 flex items-center w-full',
-				isSelected && 'bg-brand-secondary-500/20',
-				isPeeked && 'bg-brand-main-800/50 shadow-[inset_2px_0_0_var(--color-brand-secondary-500)]'
+				'text-sm px-4 h-full cursor-pointer hover:bg-[var(--es-hover)] transition-colors border-b border-[var(--es-edge)] flex items-center w-full',
+				isSelected && 'bg-[var(--es-press)]',
+				isPeeked && 'bg-brand-main-800/50 shadow-[inset_2px_0_0_var(--color-brand-main-50)]'
 			)}
 			onClick={onClick}
 			onMouseEnter={onHover}
@@ -127,7 +131,7 @@ const LogLine = memo(({ log, isSelected, isPeeked, customColumnDefs, onClick, ro
 				if (!value) return null
 				return (
 					<span key={def.key} className='text-brand-main-100 ml-4 text-xs shrink-0' title={def.label}>
-						<span className='text-white/40 light:text-black/40'>{def.label}:</span> {value}
+						<span className='text-brand-main-400'>{def.label}:</span> {value}
 					</span>
 				)
 			})}
@@ -140,6 +144,7 @@ export const LogsConsole = ({
 	isLoading,
 	selectedLogId: selectedLogIdProp,
 	hasInstanceData,
+	searching,
 	isLiveMode,
 	fetchNextPage,
 	isFetchingMore,
@@ -149,6 +154,7 @@ export const LogsConsole = ({
 	isLiveMode?: boolean
 	selectedLogId?: string
 	hasInstanceData?: boolean
+	searching?: boolean
 	fetchNextPage?: () => void
 	isFetchingMore?: boolean
 }) => {
@@ -226,9 +232,7 @@ export const LogsConsole = ({
 	useKeyboardKeys(
 		NAV_KEYS,
 		(key, event) => {
-			const el = event.target as HTMLElement | null
-			if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
-			if (event.metaKey || event.ctrlKey || event.altKey) return
+			if (shortcutBlocked(event, 'log')) return
 			event.preventDefault()
 			if (key === 'ArrowUp' || key === 'k') {
 				handlePrevious()
@@ -278,46 +282,24 @@ export const LogsConsole = ({
 		<div className='flex-1 flex flex-col overflow-hidden'>
 			{/* Empty state or log lines */}
 			{pageLogs.length === 0 ? (
-				<div className='flex-1 flex items-center justify-center'>
-					{hasInstanceData === false && pageLogs.length === 0 && !isLoading ? (
-						<div className='flex flex-col items-center justify-center'>
-							<div className='relative mb-6'>
-								<div className='absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl' />
-								<div className='relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4'>
-									<Iconify.Icon icon='tabler:logs' className='size-8 text-brand-secondary-400' />
-								</div>
-							</div>
-							<h3 className='text-base font-medium text-white light:text-brand-main-50 mb-2'>Welcome to Everstack Logs</h3>
-							<p className='text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed'>
-								Start sending requests through your gateway to see logs appear here in real-time.
-							</p>
-						</div>
-					) : pageLogs.length === 0 ? (
-						isLiveMode ? (
-							!isLoading ? (
-								<div className='flex items-center justify-center h-full space-x-2'>
-									<Loader2 className='w-4 h-4 animate-spin text-brand-main-100' />
-									<span className='text-brand-main-100 text-sm'>Listening for logs...</span>
-								</div>
-							) : (
-								<div className='flex items-center justify-center h-full space-x-2'>
-									<Loader2 className='w-4 h-4 animate-spin text-brand-main-300' />
-									<span className='text-brand-main-100 text-sm'>Loading logs...</span>
-								</div>
-							)
-						) : (
-							isLoading ? (
-								<div className='flex items-center justify-center h-full space-x-2'>
-									<Loader2 className='w-4 h-4 animate-spin text-brand-main-300' />
-									<span className='text-brand-main-100 text-sm'>Loading logs...</span>
-								</div>
-							) : (
-								<div className='flex items-center justify-center h-full space-x-2'>
-									<span className='text-brand-main-300'>No logs found for this time range.</span>
-								</div>
-							)
-						)
-					) : null}
+				<div className='flex-1 overflow-y-auto'>
+					{isLoading ? (
+						<SkelRows count={12} label='Loading logs' lead='none' lines={1} meta trail='text' flush className='es-rule-b' />
+					) : searching ? (
+						<ListEmpty icon={Search} title='No loaded logs match your search' />
+					) : hasInstanceData === false ? (
+						<ListEmpty icon={LogsIcon} title='No logs yet'>
+							Send requests through your gateway and their logs appear here as they arrive.
+						</ListEmpty>
+					) : isLiveMode ? (
+						<ListEmpty icon={Radio} title='Listening for logs'>
+							New requests appear here as they arrive.
+						</ListEmpty>
+					) : (
+						<ListEmpty icon={LogsIcon} title='No logs in this time range'>
+							Widen the range to look further back.
+						</ListEmpty>
+					)}
 				</div>
 			) : (
 				<div className='relative flex flex-1 overflow-hidden'>
@@ -367,10 +349,7 @@ export const LogsConsole = ({
 								})}
 							</div>
 							{isFetchingMore && (
-								<div className='flex items-center justify-center py-4 space-x-2'>
-									<Loader2 className='w-4 h-4 animate-spin text-brand-main-100' />
-									<span className='text-brand-main-100 text-sm'>Loading more...</span>
-								</div>
+								<SkelRows count={2} label='Loading more logs' lead='none' lines={1} meta trail='text' flush />
 							)}
 						</div>
 					</div>

@@ -1,107 +1,155 @@
+import { useRef } from 'react'
 import { Plus, X } from 'lucide-react'
-import { cn } from '@everstack/utils/functions/cn'
+import { Button } from '@everstack/ui/components'
 import {
-    usePlaygroundStore,
-    type ComposerMessage,
-    type PlaygroundRole,
+  usePlaygroundStore,
+  type ComposerMessage,
+  type PlaygroundRole,
 } from '@/stores/playground-store'
-import { ui } from '@everstack/ui'
+import {
+  TemplateTextarea,
+  templateVariableClass,
+} from '@/components/evaluations/template-textarea'
 
-const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
+// Shared by the plain and the highlighted textarea, so the highlight layer
+// wraps exactly like the text the user types.
+const messageText = 'px-3 py-2 text-sm leading-relaxed'
 
-const ROLES: PlaygroundRole[] = ['system', 'user', 'assistant']
-
-const roleStyles: Record<PlaygroundRole, string> = {
-    system: 'text-amber-300/90 border-amber-400/30',
-    user: 'text-brand-secondary-300 border-brand-secondary-500/35',
-    assistant: 'text-emerald-300/90 border-emerald-400/30',
+const placeholders = {
+  system: 'Describe how the model should respond (optional)',
+  user: 'Write a message or insert a variable…',
+  assistant: 'Add a previous response for context…',
 }
 
-const rolePlaceholders: Record<PlaygroundRole, string> = {
-    system: 'Set the behavior of the model (optional)',
-    user: 'What should the model do? Use {{input}} to insert each row.',
-    assistant: 'Prior assistant turn (for multi-turn context)',
-}
-
-function MessageRow({ variantId, message }: { variantId: string; message: ComposerMessage }) {
-    const setMessageText = usePlaygroundStore((s) => s.setMessageText)
-    const setMessageRole = usePlaygroundStore((s) => s.setMessageRole)
-    const removeMessage = usePlaygroundStore((s) => s.removeMessage)
-
-    return (
-        <div className="group border-b border-brand-main-800/80 py-3 last:border-b-0 focus-within:border-brand-secondary-500/50 transition-colors">
-            <div className="mb-2 flex items-center justify-between">
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <button
-                            type="button"
-                            className={cn(
-                                'rounded border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide transition-colors hover:border-brand-secondary-500/50',
-                                roleStyles[message.role],
-                            )}
-                        >
-                            {message.role}
-                        </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                        align="start"
-                        className="bg-brand-main-900 border-brand-main-500 min-w-[8rem]"
-                    >
-                        {ROLES.map((role) => (
-                            <DropdownMenuItem
-                                key={role}
-                                className="text-xs text-white/80 capitalize light:text-black/80"
-                                onSelect={() => setMessageRole(variantId, message.id, role)}
-                            >
-                                {role}
-                            </DropdownMenuItem>
-                        ))}
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                <button
-                    type="button"
-                    onClick={() => removeMessage(variantId, message.id)}
-                    className="p-0.5 rounded text-white/0 group-hover:text-white/40 hover:!text-danger transition-colors light:text-black/0 light:group-hover:text-black/40"
-                    title="Remove message"
-                >
-                    <X className="h-3 w-3" />
-                </button>
-            </div>
-            <textarea
-                value={message.text}
-                onChange={(e) => setMessageText(variantId, message.id, e.target.value)}
-                placeholder={rolePlaceholders[message.role]}
-                rows={message.role === 'system' ? 3 : 4}
-                className="w-full resize-y bg-transparent text-sm leading-relaxed text-zinc-100 outline-none placeholder:text-white/25 light:text-brand-main-50 light:placeholder:text-black/25"
-            />
-        </div>
+function MessageRow({
+  variantId,
+  message,
+  removable,
+  templating,
+}: {
+  variantId: string
+  message: ComposerMessage
+  removable: boolean
+  templating: boolean
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const { setMessageText, setMessageRole, removeMessage } = usePlaygroundStore()
+  const insert = (variable: string) => {
+    const el = ref.current!
+    const start = el.selectionStart
+    setMessageText(
+      variantId,
+      message.id,
+      el.value.slice(0, start) + variable + el.value.slice(el.selectionEnd),
     )
-}
-
-/**
- * Editable conversation for a single task column: a list of role-tagged
- * messages owned by that variant. Lives in the persisted playground store.
- */
-export function MessageComposer({ variantId }: { variantId: string }) {
-    const messages = usePlaygroundStore(
-        (s) => s.variants.find((v) => v.id === variantId)?.messages ?? EMPTY_MESSAGES,
-    )
-    const addMessage = usePlaygroundStore((s) => s.addMessage)
-
-    return (
-        <div className="flex flex-col gap-2">
-            {messages.map((m) => (
-                <MessageRow key={m.id} variantId={variantId} message={m} />
-            ))}
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(start + variable.length, start + variable.length)
+    })
+  }
+  const label =
+    message.role === 'system'
+      ? 'System message'
+      : message.role === 'assistant'
+        ? 'Assistant message'
+        : 'User message'
+  return (
+    <div className="rounded-lg border border-brand-main-600 bg-brand-main-900/60 transition-colors focus-within:border-[var(--es-edge-strong)]">
+      <div className="flex items-center gap-2 px-3 pt-2 text-xs text-brand-main-100">
+        <select
+          aria-label="Message role"
+          className="mr-auto cursor-pointer bg-transparent font-medium text-brand-main-50"
+          value={message.role}
+          onChange={(e) =>
+            setMessageRole(
+              variantId,
+              message.id,
+              e.target.value as PlaygroundRole,
+            )
+          }
+        >
+          <option value="system">System</option>
+          <option value="user">User</option>
+          <option value="assistant">Assistant</option>
+        </select>
+        {templating &&
+          ['{{input}}', '{{expected}}'].map((variable) => (
             <button
-                type="button"
-                onClick={() => addMessage(variantId)}
-                className="inline-flex items-center gap-1 self-start py-1 text-xs text-white/50 transition-colors hover:text-white light:text-black/50 light:hover:text-brand-main-50"
+              type="button"
+              className={`${templateVariableClass} px-1 py-0.5 text-[11px] transition-colors hover:bg-[var(--es-press)]`}
+              key={variable}
+              title="Insert variable"
+              onClick={() => insert(variable)}
             >
-                <Plus className="h-3 w-3" /> Message
+              {variable}
             </button>
-        </div>
-    )
+          ))}
+        {removable && (
+          <button
+            className="p-1 hover:text-danger"
+            aria-label="Remove message"
+            onClick={() => removeMessage(variantId, message.id)}
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
+      </div>
+      {templating ? (
+        <TemplateTextarea
+          ref={ref}
+          aria-label={label}
+          value={message.text}
+          onChange={(e) =>
+            setMessageText(variantId, message.id, e.target.value)
+          }
+          placeholder={placeholders[message.role]}
+          rows={message.role === 'system' ? 3 : 5}
+          textClassName={messageText}
+          className="min-h-16 resize-y placeholder:text-brand-main-200"
+        />
+      ) : (
+        <textarea
+          ref={ref}
+          aria-label={label}
+          value={message.text}
+          onChange={(e) =>
+            setMessageText(variantId, message.id, e.target.value)
+          }
+          placeholder={placeholders[message.role]}
+          rows={message.role === 'system' ? 3 : 5}
+          className={`${messageText} block min-h-16 w-full resize-y bg-transparent text-brand-main-50 outline-none placeholder:text-brand-main-200`}
+        />
+      )}
+    </div>
+  )
 }
 
-const EMPTY_MESSAGES: ComposerMessage[] = []
+export function MessageComposer({ variantId }: { variantId: string }) {
+  const task = usePlaygroundStore((s) =>
+    s.variants.find((v) => v.id === variantId),
+  )
+  const addMessage = usePlaygroundStore((s) => s.addMessage)
+  if (!task) return null
+  return (
+    <div className="flex flex-col gap-3">
+      {task.messages.map((message) => (
+        <MessageRow
+          key={message.id}
+          variantId={variantId}
+          message={message}
+          removable={task.messages.length > 1}
+          templating={task.templating !== 'none'}
+        />
+      ))}
+      <Button
+        size="xs"
+        variant="transparent"
+        className="self-start text-brand-main-100"
+        onClick={() => addMessage(variantId)}
+      >
+        <Plus className="size-3.5" />
+        Add message
+      </Button>
+    </div>
+  )
+}

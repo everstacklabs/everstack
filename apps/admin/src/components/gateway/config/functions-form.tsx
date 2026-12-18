@@ -33,7 +33,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
+        <h4 className="text-[13px] font-medium text-brand-main-200">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -129,7 +129,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
     <div>
       <DeploymentTimeNote>
         Default timeout and memory take effect per tenant. Container image
-        prefix, Docker host, and pool sizing are set at deployment time —
+        prefix, Docker host, and pool sizing are set at deployment time ,
         these can&rsquo;t safely vary per tenant on a shared gateway.
       </DeploymentTimeNote>
       {/* ── General ── */}
@@ -144,7 +144,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
           <CollapsibleContent>
             <div className="pb-4 space-y-4">
               <div className="grid grid-cols-3 gap-4">
-                <Field label="Image Prefix" hint="Container registry prefix">
+                <Field label="Image prefix" hint="Container registry prefix">
                   <Input
                     value={config.isolatedFunctions?.imagePrefix ?? ''}
                     onChange={(e) =>
@@ -154,7 +154,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Default Timeout" hint="Milliseconds">
+                <Field label="Default timeout" hint="Milliseconds">
                   <Input
                     type="number"
                     value={config.isolatedFunctions?.defaultTimeoutMs ?? 30000}
@@ -166,7 +166,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Default Memory" hint="Megabytes">
+                <Field label="Default memory" hint="Megabytes">
                   <Input
                     type="number"
                     value={config.isolatedFunctions?.defaultMemoryMb ?? 512}
@@ -182,7 +182,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
 
               <div className="grid grid-cols-2 gap-4">
                 <SwitchField
-                  label="Docker Auto Detect"
+                  label="Docker auto detect"
                   hint="Try common Docker socket paths"
                   checked={config.isolatedFunctions?.dockerAutoDetect ?? true}
                   onCheckedChange={(checked) =>
@@ -191,7 +191,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                 />
               </div>
 
-              <Field label="Docker Fallback Hosts" hint="Comma-separated list of fallback Docker hosts">
+              <Field label="Docker fallback hosts" hint="Comma-separated list of fallback Docker hosts">
                 <Input
                   value={(config.isolatedFunctions?.dockerFallbackHosts ?? []).join(', ')}
                   onChange={(e) =>
@@ -212,7 +212,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
       <Collapsible open={openSections.pool} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="Warm Pool"
+            title="Warm pool"
             description="Pre-created container pool for faster cold starts"
             open={!!openSections.pool}
             onToggle={() => toggle('pool')}
@@ -221,14 +221,14 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
             <div className="pb-4 space-y-4">
               <div className="grid grid-cols-3 gap-4">
                 <SwitchField
-                  label="Pool Enabled"
+                  label="Pool enabled"
                   hint="Reuse warm containers"
                   checked={config.isolatedFunctions?.pool?.enabled ?? false}
                   onCheckedChange={(checked) =>
                     updateIsolatedPool({ enabled: checked })
                   }
                 />
-                <Field label="Min / Runtime">
+                <Field label="Min / runtime">
                   <Input
                     type="number"
                     value={config.isolatedFunctions?.pool?.minPerRuntime ?? 1}
@@ -240,7 +240,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Max / Runtime">
+                <Field label="Max / runtime">
                   <Input
                     type="number"
                     value={config.isolatedFunctions?.pool?.maxPerRuntime ?? 10}
@@ -254,7 +254,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                 </Field>
               </div>
               <div className="grid grid-cols-3 gap-4">
-                <Field label="Idle Timeout" hint="Seconds">
+                <Field label="Idle timeout" hint="Seconds">
                   <Input
                     type="number"
                     value={config.isolatedFunctions?.pool?.idleTimeoutSeconds ?? 300}
@@ -266,7 +266,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                     className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                   />
                 </Field>
-                <Field label="Max Uses">
+                <Field label="Max uses">
                   <Input
                     type="number"
                     value={config.isolatedFunctions?.pool?.maxUses ?? 100}
@@ -279,7 +279,7 @@ export function FunctionsForm({ config, onChange }: FunctionsFormProps) {
                   />
                 </Field>
                 <SwitchField
-                  label="Warmup On Start"
+                  label="Warmup on start"
                   hint="Pre-create warm containers"
                   checked={config.isolatedFunctions?.pool?.warmupOnStart ?? false}
                   onCheckedChange={(checked) =>

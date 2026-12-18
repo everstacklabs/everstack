@@ -10,6 +10,7 @@ import (
 
 	validator "github.com/everstacklabs/everstack/cmd/config/gateway/validator"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -42,6 +43,10 @@ type TurnHistory struct {
 // fresh = PromptTokens − CacheReadTokens − CacheWriteTokens for the
 // cost breakdown.
 type TurnResult struct {
+	ModelCalls []inferenceusage.Call `json:"-"`
+	// The exact route used for a single turn, for callers computing a receipt.
+	ResolvedProvider string          `json:"-"`
+	ResolvedModel    string          `json:"-"`
 	AssistantOutput  string          `json:"assistant_output"`
 	ToolCalls        json.RawMessage `json:"tool_calls"`
 	PromptTokens     int32           `json:"prompt_tokens"`
@@ -205,26 +210,23 @@ func (e *Engine) ExecuteTurn(ctx context.Context, input *TurnInput) (*TurnResult
 		"message_count", len(messages),
 	).Debug("executing agent turn")
 
-	// Call LLM provider
-	resp, err := chatProvider.Chat(ctx, req)
+	callCtx, observed := inferenceusage.Capture(ctx)
+	resp, err := chatProvider.Chat(callCtx, req)
 	latency := time.Since(start).Milliseconds()
-
-	if err != nil {
-		return &TurnResult{
-			LatencyMs: latency,
-			Error:     fmt.Sprintf("LLM call failed: %v", err),
-		}, nil
-	}
-
 	result := &TurnResult{
-		PromptTokens:     int32(resp.Usage.PromptTokens),
-		CompletionTokens: int32(resp.Usage.CompletionTokens),
-		TotalTokens:      int32(resp.Usage.TotalTokens),
+		ResolvedProvider: resolvedModel.ProviderName,
+		ResolvedModel:    req.Model,
 		LatencyMs:        latency,
 		ToolCalls:        []byte("[]"),
 	}
-	result.CacheReadTokens = int32(resp.Usage.CacheReadCount())
-	result.CacheWriteTokens = int32(resp.Usage.CacheWriteCount())
+	if resp.Model != "" {
+		result.ResolvedModel = resp.Model
+	}
+	result.setCalls(trackAgentDispatch(callCtx, chatProvider, req.Model, resp, false, observed))
+	if err != nil {
+		result.Error = fmt.Sprintf("LLM call failed: %v", err)
+		return result, nil
+	}
 
 	// Extract assistant output from first choice
 	if len(resp.Choices) > 0 {
@@ -370,19 +372,15 @@ func (e *Engine) ExecuteTurnWithToolLoop(ctx context.Context, input *TurnInput) 
 		ToolCalls: []byte("[]"),
 	}
 
+	result.AssistantOutput = finalState.LastAssistantText
+	result.FinishReason = finalState.FinishReason
+	result.ResolvedProvider, result.ResolvedModel = finalState.LastProvider, finalState.LastModel
+	result.setCalls(finalState.TurnCalls)
 	if err != nil {
 		result.Error = err.Error()
 		result.FinishReason = "error"
 		return result, nil
 	}
-
-	result.AssistantOutput = finalState.LastAssistantText
-	result.FinishReason = finalState.FinishReason
-	result.PromptTokens = int32(finalState.TurnUsage.PromptTokens)
-	result.CompletionTokens = int32(finalState.TurnUsage.CompletionTokens)
-	result.TotalTokens = int32(finalState.TurnUsage.TotalTokens)
-	result.CacheReadTokens = int32(finalState.TurnUsage.CacheReadTokens)
-	result.CacheWriteTokens = int32(finalState.TurnUsage.CacheWriteTokens)
 
 	// Extract tool calls from the final state
 	if len(finalState.Messages) > 0 {
@@ -512,6 +510,11 @@ func (e *Engine) ExecuteTurnStream(ctx context.Context, provider gw.ChatProvider
 	var contentParts []gw.ContentPart
 
 	err := provider.ChatStream(ctx, req, func(chunk gw.ChatResponseChunk) error {
+		// A downstream send can end the stream on the same chunk
+		// that reports usage. Capture it before invoking the callback.
+		if chunk.Usage != nil {
+			accumulated.Usage = *chunk.Usage
+		}
 		// Accumulate model and ID
 		if chunk.Model != "" {
 			accumulated.Model = chunk.Model
@@ -585,16 +588,11 @@ func (e *Engine) ExecuteTurnStream(ctx context.Context, provider gw.ChatProvider
 			}
 		}
 
-		// Accumulate usage if present
-		if chunk.Usage != nil {
-			accumulated.Usage = *chunk.Usage
-		}
-
 		return nil
 	})
 
 	if err != nil {
-		return nil, err
+		return &accumulated, err
 	}
 
 	// Build final response from accumulated data

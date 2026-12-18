@@ -12,7 +12,7 @@ const { file_google_protobuf_timestamp } = require("@bufbuild/protobuf/wkt");
  * Describes the file everstack/onboarding/v1/onboarding.proto.
  */
 const file_everstack_onboarding_v1_onboarding = /*@__PURE__*/
-  fileDesc("CihldmVyc3RhY2svb25ib2FyZGluZy92MS9vbmJvYXJkaW5nLnByb3RvEhdldmVyc3RhY2sub25ib2FyZGluZy52MSKfAQoPT25ib2FyZGluZ1N0YXRlEhEKCWRpc21pc3NlZBgBIAEoCBIZChFjZWxlYnJhdGlvbl9zaG93bhgCIAEoCBIVCg1zZWxlY3RlZF9wYXRoGAMgASgJEhcKD3NhbmRib3hfc2tpcHBlZBgEIAEoCBIuCgp1cGRhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEL+AQobY29tLmV2ZXJzdGFjay5vbmJvYXJkaW5nLnYxQg9PbmJvYXJkaW5nUHJvdG9QAVpQZ2l0aHViLmNvbS9ldmVyc3RhY2tsYWJzL2V2ZXJzdGFjay9wa2cvZ3JwYy9ldmVyc3RhY2svb25ib2FyZGluZy92MTtvbmJvYXJkaW5ncGKiAgNFT1iqAhdFdmVyc3RhY2suT25ib2FyZGluZy5WMcoCF0V2ZXJzdGFja1xPbmJvYXJkaW5nXFYx4gIjRXZlcnN0YWNrXE9uYm9hcmRpbmdcVjFcR1BCTWV0YWRhdGHqAhlFdmVyc3RhY2s6Ok9uYm9hcmRpbmc6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("CihldmVyc3RhY2svb25ib2FyZGluZy92MS9vbmJvYXJkaW5nLnByb3RvEhdldmVyc3RhY2sub25ib2FyZGluZy52MSKfAQoPT25ib2FyZGluZ1N0YXRlEhEKCWRpc21pc3NlZBgBIAEoCBIZChFjZWxlYnJhdGlvbl9zaG93bhgCIAEoCBIVCg1zZWxlY3RlZF9wYXRoGAMgASgJEhcKD3NhbmRib3hfc2tpcHBlZBgEIAEoCBIuCgp1cGRhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJzChNPbmJvYXJkaW5nTWlsZXN0b25lEgoKAmlkGAEgASgJEiwKCGZpcnN0X2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpiYWNrZmlsbGVkGAMgASgIEg4KBmNsaWVudBgEIAEoCSIeChxHZXRPbmJvYXJkaW5nUHJvZ3Jlc3NSZXF1ZXN0InAKHUdldE9uYm9hcmRpbmdQcm9ncmVzc1Jlc3BvbnNlEg0KBXN0ZXBzGAEgAygJEkAKCm1pbGVzdG9uZXMYAiADKAsyLC5ldmVyc3RhY2sub25ib2FyZGluZy52MS5PbmJvYXJkaW5nTWlsZXN0b25lIisKGk1hcmtPbmJvYXJkaW5nRXZlbnRSZXF1ZXN0Eg0KBWV2ZW50GAEgASgJIh0KG01hcmtPbmJvYXJkaW5nRXZlbnRSZXNwb25zZUL+AQobY29tLmV2ZXJzdGFjay5vbmJvYXJkaW5nLnYxQg9PbmJvYXJkaW5nUHJvdG9QAVpQZ2l0aHViLmNvbS9ldmVyc3RhY2tsYWJzL2V2ZXJzdGFjay9wa2cvZ3JwYy9ldmVyc3RhY2svb25ib2FyZGluZy92MTtvbmJvYXJkaW5ncGKiAgNFT1iqAhdFdmVyc3RhY2suT25ib2FyZGluZy5WMcoCF0V2ZXJzdGFja1xPbmJvYXJkaW5nXFYx4gIjRXZlcnN0YWNrXE9uYm9hcmRpbmdcVjFcR1BCTWV0YWRhdGHqAhlFdmVyc3RhY2s6Ok9uYm9hcmRpbmc6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * Describes the message everstack.onboarding.v1.OnboardingState.
@@ -21,6 +21,46 @@ const file_everstack_onboarding_v1_onboarding = /*@__PURE__*/
 const OnboardingStateSchema = /*@__PURE__*/
   messageDesc(file_everstack_onboarding_v1_onboarding, 0);
 
+/**
+ * Describes the message everstack.onboarding.v1.OnboardingMilestone.
+ * Use `create(OnboardingMilestoneSchema)` to create a new message.
+ */
+const OnboardingMilestoneSchema = /*@__PURE__*/
+  messageDesc(file_everstack_onboarding_v1_onboarding, 1);
+
+/**
+ * Describes the message everstack.onboarding.v1.GetOnboardingProgressRequest.
+ * Use `create(GetOnboardingProgressRequestSchema)` to create a new message.
+ */
+const GetOnboardingProgressRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_onboarding_v1_onboarding, 2);
+
+/**
+ * Describes the message everstack.onboarding.v1.GetOnboardingProgressResponse.
+ * Use `create(GetOnboardingProgressResponseSchema)` to create a new message.
+ */
+const GetOnboardingProgressResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_onboarding_v1_onboarding, 3);
+
+/**
+ * Describes the message everstack.onboarding.v1.MarkOnboardingEventRequest.
+ * Use `create(MarkOnboardingEventRequestSchema)` to create a new message.
+ */
+const MarkOnboardingEventRequestSchema = /*@__PURE__*/
+  messageDesc(file_everstack_onboarding_v1_onboarding, 4);
+
+/**
+ * Describes the message everstack.onboarding.v1.MarkOnboardingEventResponse.
+ * Use `create(MarkOnboardingEventResponseSchema)` to create a new message.
+ */
+const MarkOnboardingEventResponseSchema = /*@__PURE__*/
+  messageDesc(file_everstack_onboarding_v1_onboarding, 5);
+
 
 exports.file_everstack_onboarding_v1_onboarding = file_everstack_onboarding_v1_onboarding;
 exports.OnboardingStateSchema = OnboardingStateSchema;
+exports.OnboardingMilestoneSchema = OnboardingMilestoneSchema;
+exports.GetOnboardingProgressRequestSchema = GetOnboardingProgressRequestSchema;
+exports.GetOnboardingProgressResponseSchema = GetOnboardingProgressResponseSchema;
+exports.MarkOnboardingEventRequestSchema = MarkOnboardingEventRequestSchema;
+exports.MarkOnboardingEventResponseSchema = MarkOnboardingEventResponseSchema;

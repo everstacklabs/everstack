@@ -17,6 +17,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	fcpb "github.com/everstacklabs/everstack/pkg/grpc/everstack/firecracker/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
@@ -42,10 +43,8 @@ import (
 //     dying pod within milliseconds — without waiting for a TCP-level
 //     failure or the discovery refresh tick.
 //
-// Streaming RPCs (Shell, Logs) are deliberately NOT in the retry list.
-// They reattach at the application layer via persistent session ids,
-// and a silent retry mid-stream would clobber the user's terminal
-// state. The application-layer reattach is what makes streams resilient.
+// Streaming RPCs (including Shell and PortForward) are excluded from the
+// retry policy because their state belongs to the open stream.
 const fcagentServiceConfig = `{
   "healthCheckConfig": { "serviceName": "" },
   "methodConfig": [{
@@ -149,6 +148,7 @@ func New(cfg Config) (*FCAgentBackend, error) {
 	}
 
 	cfg.AuthToken = resolveAuthToken(cfg.AuthToken)
+	cfg.TLS = resolveTLS(cfg.TLS)
 	dialOpts, err := buildDialOptions(cfg.TLS, cfg.AuthToken)
 	if err != nil {
 		return nil, fmt.Errorf("fcagent: tls: %w", err)
@@ -188,7 +188,9 @@ func (b *FCAgentBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Health:    sandbox.RunnerHealthRemoteAgent,
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
+			GitImport:         true,
 			PortExposure:      true,
+			PortDetection:     true,
 			PersistentShell:   true,
 			SSH:               true,
 			Volumes:           true,
@@ -509,6 +511,7 @@ func (b *FCAgentBackend) Exec(ctx context.Context, id string, cmd sandbox.ExecRe
 		WorkDir:   cmd.WorkDir,
 		Env:       cmd.Env,
 		TimeoutMs: int32(cmd.Timeout / time.Millisecond),
+		SilentLog: cmd.SilentLog,
 	})
 	if err != nil {
 		// Do not replay an Exec whose outcome may be ambiguous, but do discard a
@@ -576,6 +579,29 @@ func (b *FCAgentBackend) Destroy(ctx context.Context, id string) error {
 	delete(b.portMappings, id)
 	b.portMu.Unlock()
 	return nil
+}
+
+func (b *FCAgentBackend) DetectListeningPorts(ctx context.Context, id string) ([]sandbox.ListeningPort, error) {
+	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
+		Command:   []string{"ss", "-tlnp"},
+		Timeout:   5 * time.Second,
+		SilentLog: true, // port polling from the console; not user activity
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf("could not list listening TCP sockets")
+	}
+	ports := sandbox.ParseListeningSockets(result.Stdout)
+	apps := ports[:0]
+	for _, p := range ports {
+		// Exclude the guest's SSH daemon and sandbox-agent toolbox listener.
+		if p.Port != 22 && p.Port != 8080 {
+			apps = append(apps, p)
+		}
+	}
+	return apps, nil
 }
 
 func (b *FCAgentBackend) ExposePort(ctx context.Context, id string, port int, protocol string) (int, error) {
@@ -739,26 +765,33 @@ func (b *FCAgentBackend) Logs(ctx context.Context, id string, opts sandbox.LogsO
 
 func (b *FCAgentBackend) Stats(ctx context.Context, id string) (*sandbox.ContainerStats, error) {
 	resp, err := withRoute(b, ctx, id, func(cli fcpb.FirecrackerAgentClient) (*fcpb.SandboxStats, error) {
-		return cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id})
+		return cli.Stats(ctx, &fcpb.StatsRequest{SandboxId: id, IncludeDnsHistory: sandbox.DNSHistoryRequested(ctx)})
 	})
 	if err != nil {
 		return nil, err
+	}
+	var counts []egress.LookupCount
+	for _, c := range resp.DnsCounts {
+		counts = append(counts, egress.LookupCount{Domain: c.Domain, Action: c.Action, Count: c.Count, FirstUnix: c.FirstUnix, LastUnix: c.LastUnix})
 	}
 	ts := time.Now()
 	if resp.TimestampUnix > 0 {
 		ts = time.Unix(resp.TimestampUnix, 0)
 	}
 	return &sandbox.ContainerStats{
-		CPUPercent:     resp.CpuPercent,
-		MemoryUsage:    resp.MemoryUsage,
-		MemoryLimit:    resp.MemoryLimit,
-		MemoryPercent:  resp.MemoryPercent,
-		NetworkRxBytes: resp.NetworkRxBytes,
-		NetworkTxBytes: resp.NetworkTxBytes,
-		BlockRead:      resp.BlockRead,
-		BlockWrite:     resp.BlockWrite,
-		PIDs:           int(resp.Pids),
-		Timestamp:      ts,
+		CPUPercent:               resp.CpuPercent,
+		MemoryUsage:              resp.MemoryUsage,
+		MemoryLimit:              resp.MemoryLimit,
+		MemoryPercent:            resp.MemoryPercent,
+		NetworkCountersAvailable: resp.GetNetworkCountersAvailable(),
+		DNSSource:                resp.DnsSource,
+		DNSCounts:                counts,
+		NetworkRxBytes:           resp.NetworkRxBytes,
+		NetworkTxBytes:           resp.NetworkTxBytes,
+		BlockRead:                resp.BlockRead,
+		BlockWrite:               resp.BlockWrite,
+		PIDs:                     int(resp.Pids),
+		Timestamp:                ts,
 	}, nil
 }
 

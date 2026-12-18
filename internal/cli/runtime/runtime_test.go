@@ -136,3 +136,53 @@ func TestResolveRejectsCredentialWithoutResourceEndpoint(t *testing.T) {
 		t.Fatalf("Resolve() error = %v, want missing endpoint guidance", err)
 	}
 }
+
+func TestResolveKeepsCloudTokenOnItsInstance(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("EVS_API_URL", "")
+	t.Setenv("EVS_API_KEY", "")
+	t.Setenv("EVS_TENANT_ID", "")
+
+	cfg := &clicfg.Config{
+		ActiveContext: "default",
+		Contexts:      map[string]clicfg.Context{"default": {APIURL: "https://instance.example/"}},
+	}
+	if err := clicfg.Save(cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	save := func(cloudURL string) {
+		t.Helper()
+		if err := credentials.Save("default", credentials.Token{AccessToken: "org-token", CloudURL: cloudURL}); err != nil {
+			t.Fatalf("save credentials: %v", err)
+		}
+	}
+
+	save("https://cloud.example")
+	for _, target := range []string{"", "https://INSTANCE.example"} {
+		got, err := cliruntime.Resolve(cliruntime.Overrides{APIURL: target})
+		if err != nil {
+			t.Fatalf("Resolve(%q) error = %v", target, err)
+		}
+		if got.AccessToken != "org-token" {
+			t.Fatalf("Resolve(%q) dropped the token", target)
+		}
+	}
+	for _, target := range []string{"https://other.example", "http://instance.example"} {
+		if _, err := cliruntime.Resolve(cliruntime.Overrides{APIURL: target}); err == nil ||
+			!strings.Contains(err.Error(), "evs instances use") {
+			t.Fatalf("Resolve(%q) error = %v, want a refusal", target, err)
+		}
+	}
+	t.Setenv("EVS_API_URL", "https://other.example")
+	if _, err := cliruntime.Resolve(cliruntime.Overrides{}); err == nil {
+		t.Fatal("Resolve sent the cloud token to EVS_API_URL")
+	}
+	t.Setenv("EVS_API_URL", "")
+
+	// A token from `evs auth login --api-url` keeps today's override behavior.
+	save("")
+	got, err := cliruntime.Resolve(cliruntime.Overrides{APIURL: "https://other.example"})
+	if err != nil || got.APIURL != "https://other.example" {
+		t.Fatalf("instance token override = %q, %v", got.APIURL, err)
+	}
+}

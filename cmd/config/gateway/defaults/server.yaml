@@ -394,35 +394,9 @@ categories:
 security:
   policy:
     bypass_services:
-      - "everstack.license.v1.LicenseService"
-      - "everstack.license.v1.InstanceService"
       - "everstack.health.v1.HealthService"
       - "everstack.events.v1.EventsService"
     bypass_prefixes:
-      - "/everstack.license.v1.LicenseService/"
-      - "/everstack.license.v1.InstanceService/"
-      - "/everstack.gateway.v1.GatewayService/ActivateGatewayInstance"
       - "/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus"
       - "/everstack.gateway.v1.GatewayService/GetTrialStatus"
       - "/everstack.gateway.v1.GatewayService/GetLicenseMonitorStatus"
-      - "/everstack.gateway.v1.GatewayService/GetPlans"
-      - "/everstack.gateway.v1.GatewayService/ActivationCallback"
-      - "/everstack.gateway.v1.GatewayService/SubscriptionStatusCallback"
-      - "/everstack.gateway.v1.GatewayService/StoreUpgradeCallbackSecret"
-      - "/everstack.gateway.v1.GatewayService/GetUpgradeCallbackSecret"
-
-# Gateway proxy configuration for internal services
-# Upstream URLs are loaded from config/default.yaml (services.license.url)
-# Override via EVS_SERVICES_LICENSE_URL environment variable for local development
-gateway:
-  proxy:
-    license:
-      enabled: true
-      mount_prefix: "/everstack.license.v1.LicenseService/"
-      # upstream is set dynamically from services.license.url at runtime
-      # Default: https://license.everstack.ai (baked into binary)
-      # Override: EVS_SERVICES_LICENSE_URL=http://localhost:8091
-    instance:
-      enabled: true
-      mount_prefix: "/everstack.license.v1.InstanceService/"
-      # upstream is set dynamically from services.license.url at runtime

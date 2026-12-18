@@ -1,11 +1,15 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Terminal, CalendarClock } from 'lucide-react'
 import { useState } from 'react'
-import { useSandboxCrons, useCreateCron, useUpdateCron, useDeleteCron } from '@/hooks/deployments/use-sandbox'
+import { useSandboxCrons, useUpdateCron, useDeleteCron } from '@/hooks/deployments/use-sandbox'
 import { useSandboxContext, SandboxSessionPicker } from './sandbox-context'
 import { Loader, toast } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
 import { ui } from '@everstack/ui'
+import { CreateCronDialog } from './create-cron-dialog'
 
-const { Button, Input, Label, Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, Switch } = ui
+const { Button } = ui
+
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -23,44 +27,13 @@ const STATUS_STYLES: Record<string, string> = {
 
 export function CronsTab() {
     const [dialogOpen, setDialogOpen] = useState(false)
-    const [newName, setNewName] = useState('')
-    const [newSchedule, setNewSchedule] = useState('')
-    const [newCommand, setNewCommand] = useState('')
-    const [newTimeout, setNewTimeout] = useState('300')
-    const [newAutoRecreate, setNewAutoRecreate] = useState(false)
 
-    const { activeSessionId: sessionId } = useSandboxContext()
+    const { activeSessionId: sessionId, activeSandboxId } = useSandboxContext()
 
-    const { data: cronData, isLoading, error } = useSandboxCrons(sessionId)
+    const { data: cronData, isLoading, error } = useSandboxCrons(sessionId, activeSandboxId)
     const crons = cronData?.crons ?? []
-    const createMutation = useCreateCron()
     const updateMutation = useUpdateCron()
     const deleteMutation = useDeleteCron()
-
-    const handleCreate = () => {
-        if (!newName.trim() || !newSchedule.trim() || !newCommand.trim()) {
-            toast.error('Name, schedule, and command are required')
-            return
-        }
-        createMutation.mutate(
-            {
-                sessionId: sessionId!,
-                name: newName.trim(),
-                schedule: newSchedule.trim(),
-                command: newCommand.trim(),
-                timeoutSeconds: parseInt(newTimeout, 10) || 300,
-                autoRecreate: newAutoRecreate,
-            },
-            {
-                onSuccess: () => {
-                    toast.success(`Cron "${newName}" created`)
-                    setDialogOpen(false)
-                    resetForm()
-                },
-                onError: (err) => toast.error(err.message),
-            }
-        )
-    }
 
     const handleToggle = (cronId: string, enabled: boolean) => {
         updateMutation.mutate(
@@ -79,13 +52,6 @@ export function CronsTab() {
         })
     }
 
-    const resetForm = () => {
-        setNewName('')
-        setNewSchedule('')
-        setNewCommand('')
-        setNewTimeout('300')
-        setNewAutoRecreate(false)
-    }
 
     return (
         <div className="flex flex-col h-full">
@@ -95,31 +61,18 @@ export function CronsTab() {
 
                 <div className="flex-1" />
 
-                <button
-                    onClick={() => setDialogOpen(true)}
-                    disabled={!sessionId}
-                    className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30 disabled:opacity-50"
-                >
+                <Button size="sm" className="h-7" onClick={() => setDialogOpen(true)} disabled={!sessionId}>
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     New Cron
-                </button>
+                </Button>
             </div>
 
             {/* Content */}
             <div className="flex-1 overflow-y-auto">
                 {!sessionId ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No session selected</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Select a running session to manage crons.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Terminal} title="No session selected">
+                        Select a running session to manage cron jobs.
+                    </ListEmpty>
                 ) : isLoading ? (
                     <div className="flex-1 flex items-center justify-center h-full">
                         <Loader loaderText="Loading crons..." />
@@ -129,18 +82,9 @@ export function CronsTab() {
                         Error loading crons: {error.message}
                     </div>
                 ) : crons.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:clock" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No cron jobs</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a cron to run commands on a schedule.
-                        </p>
-                    </div>
+                    <ListEmpty icon={CalendarClock} title="No cron jobs">
+                        Create a cron job to run commands on a schedule.
+                    </ListEmpty>
                 ) : (
                     <div className="p-4">
                         <table className="w-full text-sm">
@@ -211,77 +155,7 @@ export function CronsTab() {
                 )}
             </div>
 
-            {/* Create Cron Dialog */}
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                <DialogContent className="bg-brand-main-900 border-brand-main-600">
-                    <DialogHeader>
-                        <DialogTitle className="text-white light:text-brand-main-50">New Cron Job</DialogTitle>
-                    </DialogHeader>
-                    <div className="space-y-4 py-2">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="cronName" className="text-xs text-white/60 light:text-black/60">Name</Label>
-                            <Input
-                                id="cronName"
-                                value={newName}
-                                onChange={(e) => setNewName(e.target.value)}
-                                placeholder="e.g. health-check"
-                                className="w-full"
-                            />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="cronSchedule" className="text-xs text-white/60 light:text-black/60">Schedule (cron expression)</Label>
-                            <Input
-                                id="cronSchedule"
-                                value={newSchedule}
-                                onChange={(e) => setNewSchedule(e.target.value)}
-                                placeholder="*/5 * * * *"
-                                className="w-full font-mono"
-                            />
-                            <p className="text-[10px] text-white/30 light:text-black/30">minute hour day-of-month month day-of-week</p>
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="cronCommand" className="text-xs text-white/60 light:text-black/60">Command</Label>
-                            <Input
-                                id="cronCommand"
-                                value={newCommand}
-                                onChange={(e) => setNewCommand(e.target.value)}
-                                placeholder="python check.py"
-                                className="w-full font-mono"
-                            />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="cronTimeout" className="text-xs text-white/60 light:text-black/60">Timeout (seconds)</Label>
-                            <Input
-                                id="cronTimeout"
-                                type="number"
-                                value={newTimeout}
-                                onChange={(e) => setNewTimeout(e.target.value)}
-                                min={1}
-                                max={3600}
-                                className="w-full"
-                            />
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Switch
-                                checked={newAutoRecreate}
-                                onCheckedChange={setNewAutoRecreate}
-                            />
-                            <Label className="text-xs text-white/60 light:text-black/60">Auto-recreate sandbox if destroyed</Label>
-                        </div>
-                    </div>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => { setDialogOpen(false); resetForm() }}>
-                            Cancel
-                        </Button>
-                        <Button
-                            onClick={handleCreate}
-                            disabled={createMutation.isPending || !newName || !newSchedule || !newCommand}
-                        >
-                            {createMutation.isPending ? 'Creating...' : 'Create'}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            {sessionId && <CreateCronDialog sessionId={sessionId} open={dialogOpen} onOpenChange={setDialogOpen} />}
         </div>
     )
 }

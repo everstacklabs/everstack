@@ -1747,6 +1747,13 @@ export declare type ResponseUsageDetails = Message<"everstack.gateway.v1.Respons
    * @generated from field: int32 cache_write_tokens = 6;
    */
   cacheWriteTokens: number;
+
+  /**
+   * One-hour subset of cache_write_tokens.
+   *
+   * @generated from field: int32 cache_write_1h_tokens = 7;
+   */
+  cacheWrite1hTokens: number;
 };
 
 /**
@@ -1794,6 +1801,13 @@ export declare type ResponseUsageDetailsJson = {
    * @generated from field: int32 cache_write_tokens = 6;
    */
   cacheWriteTokens?: number;
+
+  /**
+   * One-hour subset of cache_write_tokens.
+   *
+   * @generated from field: int32 cache_write_1h_tokens = 7;
+   */
+  cacheWrite1hTokens?: number;
 };
 
 /**

@@ -1,5 +1,20 @@
+import { Segmented } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Brain, Plus, Trash2, Eye, EyeOff, ChevronDown, Check, X, Pencil, LayoutList, Network } from 'lucide-react'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import {
+  Plus,
+  Trash2,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  Check,
+  X,
+  Pencil,
+  LayoutList,
+  Network,
+  Brain,
+} from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import {
@@ -98,10 +113,7 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
 
     if (isLoading) {
         return (
-            <div className="flex-1 flex items-center justify-center text-zinc-400">
-                <Brain className="w-5 h-5 animate-pulse mr-2" />
-                Loading memories...
-            </div>
+            <SkelRows count={5} label="Loading memories" lead="dot" lines={2} meta flush className="es-rule-b" />
         )
     }
 
@@ -150,10 +162,12 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
                         </Select>
 
                         <button
+                            type="button"
+                            aria-pressed={showInactive}
                             onClick={() => setShowInactive(!showInactive)}
                             className={`flex items-center gap-1 px-2 py-1 rounded text-xs border transition-colors ${showInactive
-                                ? 'bg-warning-surface-strong text-warning border-warning-border'
-                                : 'text-zinc-500 border-brand-main-700/50 hover:text-zinc-300'
+                                ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)] border-transparent'
+                                : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50 border-brand-main-700/50'
                                 }`}
                         >
                             {showInactive ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
@@ -174,28 +188,15 @@ export function AgentMemoryTab({ agentId, memoryEnabled }: AgentMemoryTabProps) 
                                 {memoryEnabled ? 'Auto-extract on' : 'Auto-extract off'}
                             </span>
                         )}
-                        <div className="flex items-center rounded-md border border-brand-main-600 overflow-hidden">
-                            <button
-                                onClick={() => setViewMode('list')}
-                                className={`flex items-center gap-1 px-2 py-1 text-xs transition-colors ${viewMode === 'list'
-                                    ? 'bg-brand-main-700/60 text-zinc-200'
-                                    : 'text-zinc-500 hover:text-zinc-300'
-                                    }`}
-                            >
-                                <LayoutList className="w-3 h-3" />
-                                List
-                            </button>
-                            <button
-                                onClick={() => setViewMode('graph')}
-                                className={`flex items-center gap-1 px-2 py-1 text-xs transition-colors border-l border-brand-main-600 ${viewMode === 'graph'
-                                    ? 'bg-brand-main-700/60 text-zinc-200'
-                                    : 'text-zinc-500 hover:text-zinc-300'
-                                    }`}
-                            >
-                                <Network className="w-3 h-3" />
-                                Graph
-                            </button>
-                        </div>
+                        <Segmented
+                            label="Memory view"
+                            value={viewMode}
+                            options={[
+                                { value: 'list', label: 'List', icon: <LayoutList /> },
+                                { value: 'graph', label: 'Graph', icon: <Network /> },
+                            ]}
+                            onChange={setViewMode}
+                        />
                         <Button
                             variant="outline"
                             size="sm"
@@ -267,24 +268,11 @@ function sortByAccess(memories: AgentMemoryEntry[]): AgentMemoryEntry[] {
 
 function EmptyState({ memoryEnabled }: { memoryEnabled?: boolean }) {
     return (
-        <div className="flex-1 flex flex-col items-center justify-center py-12">
-            <div className="relative mb-6">
-                <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                    <Brain className="size-8 text-brand-secondary-400" />
-                </div>
-            </div>
-            <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">No memories yet</h3>
-            <p className="text-sm text-white/50 max-w-sm text-center leading-relaxed light:text-black/50">
-                Memories are automatically extracted from agent conversations.
-                {memoryEnabled === false && (
-                    <> Auto-extract is currently disabled — enable it in the agent's Memory config.</>
-                )}
-                {memoryEnabled === true && (
-                    <> Run a session to start building your agent's memory.</>
-                )}
-            </p>
-        </div>
+        <ListEmpty icon={Brain} title="No memories yet">
+            Memories are extracted from this agent's conversations.
+            {memoryEnabled === false && <> Auto-extract is off; turn it on in the agent's Memory settings.</>}
+            {memoryEnabled === true && <> Run a session to start building them.</>}
+        </ListEmpty>
     )
 }
 

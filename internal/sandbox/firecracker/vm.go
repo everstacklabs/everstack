@@ -26,6 +26,7 @@ type MicroVM struct {
 	ID         string
 	SocketPath string // Unix socket for Firecracker API
 	Process    *os.Process
+	procDone   <-chan struct{}
 	VsockPath  string // Unix socket for vsock host-side
 	RootfsPath string // Copy-on-write overlay of base rootfs
 	Status     sandbox.Status
@@ -36,6 +37,10 @@ type MicroVM struct {
 	MemoryMB   int64
 	Vsock      *VsockClient
 	Network    *NetworkConfig
+
+	// poolMemMB is the memory the VMPool reserved for this VM, given back on
+	// Release. Zero for VMs the pool doesn't track.
+	poolMemMB int64
 
 	// AgentToken is the per-VM bearer token required on every authenticated
 	// :8080 endpoint. Generated at create, pushed to the guest over vsock
@@ -217,16 +222,12 @@ func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id str
 		vcpus++
 	}
 
-	// The standard guest rootfs is a full Ubuntu with systemd, dockerd
-	// and sshd; small guests are prone to in-guest OOM within minutes
-	// of boot once services settle and the page cache fills, and with
-	// boot args "panic=1 reboot=k" a fatal guest OOM exits the VMM
-	// (the sandbox just vanishes). Warn rather than override: sizing
-	// is the caller's billing-visible choice, but the operator needs
-	// a breadcrumb when a VM dies shortly after boot.
-	if memoryMB < 2048 {
+	// The managed guest disables Docker at boot and supports Nano (512 MiB).
+	// Custom sizes below that floor can starve the guest during boot.
+	// Never silently increase a billing-visible allocation.
+	if memoryMB < 512 {
 		logger.WithFields("sandbox_id", id, "memory_mb", memoryMB).
-			Warn("firecracker: guest memory below 2048MB, the default Ubuntu rootfs (systemd+dockerd) may OOM under load")
+			Warn("firecracker: guest memory below the minimum managed size of 512 MiB")
 	}
 
 	// Launch firecracker via the dispatcher. Goes through the
@@ -448,6 +449,7 @@ func createVMFromRootfs(parentCtx context.Context, cfg FirecrackerConfig, id str
 		ID:         id,
 		SocketPath: socketPath,
 		Process:    launch.Process,
+		procDone:   launch.procDone,
 		ScopeName:  launch.ScopeName,
 		VsockPath:  vsockPath,
 		RootfsPath: rootfsPath,

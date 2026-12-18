@@ -14,29 +14,36 @@ import (
 )
 
 func permissionProcedure(capabilities []string, procedure string) bool {
-	r := procedureRules[procedure]
-	return r.Key != "" && apikey.Permits(capabilities, r.Key)
+	return procedureRules[procedure].permitsKey(capabilities)
+}
+
+// A review agreement joins two resources. Machine credentials do not go
+// through the dashboard member checks, so enforce every grant at the edge.
+func (r rule) permitsKey(capabilities []string) bool {
+	return r.Key != "" && apikey.Permits(capabilities, r.Key) &&
+		(r.AlsoKey == "" || apikey.Permits(capabilities, r.AlsoKey))
 }
 
 type permissionRoute struct {
-	method string
-	path   *regexp.Regexp
-	scope  string
+	procedure string
+	method    string
+	path      *regexp.Regexp
+	access    rule
 }
 
-var permissionRoutes []permissionRoute
+var permissionRoutes, sandboxRoutes []permissionRoute
 var permissionRoutesOnce sync.Once
 
 // Reuse the protobuf's actual HTTP bindings, never HTTP verb/name guessing.
-// Only bindings with a legacy Key scope are eligible. Access is not consulted.
+// Machine credentials and CLI logins consult separate grants on each binding.
 func loadPermissionRoutes() {
-	var add func(*annotations.HttpRule, string)
-	add = func(rule *annotations.HttpRule, scope string) {
-		if rule == nil {
+	var add func(*annotations.HttpRule, rule, string)
+	add = func(binding *annotations.HttpRule, access rule, procedure string) {
+		if binding == nil {
 			return
 		}
 		method, path := "", ""
-		switch p := rule.Pattern.(type) {
+		switch p := binding.Pattern.(type) {
 		case *annotations.HttpRule_Get:
 			method, path = http.MethodGet, p.Get
 		case *annotations.HttpRule_Post:
@@ -48,7 +55,7 @@ func loadPermissionRoutes() {
 		case *annotations.HttpRule_Delete:
 			method, path = http.MethodDelete, p.Delete
 		}
-		if path != "" {
+		if path != "" && (access.Key != "" || sandboxPath(path)) {
 			// Complex wildcard bindings require an explicit classification.
 			if !strings.Contains(path, "=") {
 				parts := regexp.MustCompile(`\{[^}]+\}`).Split(path, -1)
@@ -59,11 +66,17 @@ func loadPermissionRoutes() {
 					}
 					pattern += regexp.QuoteMeta(part)
 				}
-				permissionRoutes = append(permissionRoutes, permissionRoute{method, regexp.MustCompile(pattern + "$"), scope})
+				route := permissionRoute{procedure, method, regexp.MustCompile(pattern + "$"), access}
+				if access.Key != "" {
+					permissionRoutes = append(permissionRoutes, route)
+				}
+				if sandboxPath(path) {
+					sandboxRoutes = append(sandboxRoutes, route)
+				}
 			}
 		}
-		for _, binding := range rule.AdditionalBindings {
-			add(binding, scope)
+		for _, extra := range binding.AdditionalBindings {
+			add(extra, access, procedure)
 		}
 	}
 	protoregistry.GlobalFiles.RangeFiles(func(file protoreflect.FileDescriptor) bool {
@@ -72,12 +85,13 @@ func loadPermissionRoutes() {
 			svc := services.Get(i)
 			for j := 0; j < svc.Methods().Len(); j++ {
 				method := svc.Methods().Get(j)
-				r := procedureRules["/"+string(svc.FullName())+"/"+string(method.Name())]
-				if r.Key == "" || !proto.HasExtension(method.Options(), annotations.E_Http) {
+				procedure := "/" + string(svc.FullName()) + "/" + string(method.Name())
+				r := procedureRules[procedure]
+				if !proto.HasExtension(method.Options(), annotations.E_Http) {
 					continue
 				}
 				if rule, ok := proto.GetExtension(method.Options(), annotations.E_Http).(*annotations.HttpRule); ok {
-					add(rule, r.Key)
+					add(rule, r, procedure)
 				}
 			}
 		}
@@ -88,7 +102,7 @@ func loadPermissionRoutes() {
 func permissionHTTP(capabilities []string, method, path string) bool {
 	// Connect and gRPC URLs pass through HTTP auth on some installations.
 	if r := procedureRules[path]; r.Key != "" {
-		return method == http.MethodPost && apikey.Permits(capabilities, r.Key)
+		return method == http.MethodPost && r.permitsKey(capabilities)
 	}
 	path = strings.TrimPrefix(path, "/openai")
 	switch method + " " + path {
@@ -105,10 +119,42 @@ func permissionHTTP(capabilities []string, method, path string) bool {
 	for _, route := range permissionRoutes {
 		if route.method == method && route.path.MatchString(path) {
 			matched = true
-			if !apikey.Permits(capabilities, route.scope) {
+			if !route.access.permitsKey(capabilities) {
 				return false
 			}
 		}
 	}
 	return matched
+}
+
+// SandboxProcedure maps only unambiguous, classified AgentsService bindings.
+// The in-process REST server does not run Connect interceptors. Never infer a
+// permission from the HTTP verb or admit an entire path prefix.
+func SandboxProcedure(method, path string) (string, bool) {
+	// This custom handler shadows GET /v1/sandbox/{sandbox_id}/events.
+	if !sandboxPath(path) || path == "/v1/sandbox/egress/events" {
+		return "", false
+	}
+	permissionRoutesOnce.Do(loadPermissionRoutes)
+	var proc string
+	for _, route := range sandboxRoutes {
+		if route.method != method || !route.path.MatchString(path) {
+			continue
+		}
+		if proc != "" && proc != route.procedure {
+			return "", false
+		}
+		proc = route.procedure
+	}
+	_, known := AccessFor(proc)
+	return proc, known && strings.HasPrefix(proc, "/everstack.agents.v1.AgentsService/")
+}
+
+func sandboxPath(path string) bool {
+	for _, base := range []string{"/v1/sandbox", "/v1/sandbox-recovery", "/v1/volumes", "/v1/settings/ssh-keys"} {
+		if path == base || strings.HasPrefix(path, base+"/") {
+			return true
+		}
+	}
+	return false
 }

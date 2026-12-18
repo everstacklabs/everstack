@@ -1,240 +1,363 @@
-import { useMemo } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
-import { FeatureKey } from '@/config/features'
-import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
-import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
-import { useAnnotationQueue, useQueueItems, useQueueStats } from '@/hooks/evaluations/use-annotations'
+import { evaluationSheetContentClass } from '@/components/evaluations/evaluation-form'
+import { useState } from 'react'
+import { createFileRoute, Link } from '@tanstack/react-router'
+import {
+  ListChecks,
+  CircleAlert,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  ListPlus,
+  Settings2,
+} from 'lucide-react'
+import { RelativeTime } from '@everstack/admin-core'
 import { ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { ClipboardList, Clock, CheckCircle, SkipForward } from 'lucide-react'
-import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { Button } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import {
+  useAnnotationQueue,
+  useQueueItems,
+} from '@/hooks/evaluations/use-annotations'
+import { usePermissions, useSession } from '@/hooks/auth'
+import { PopulateQueueSheet } from '@/components/evaluations/populate-queue-sheet'
+import { CreateAnnotationQueuePage } from '@/components/evaluations/create-annotation-queue-page'
+import { EvaluationsGate } from '@/components/evaluations/overview-controls'
+import { gradeLabel, previousGrades } from '@/components/evaluations/review'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import {
+  DetailHeading,
+  QUIET_BUTTON,
+} from '@/components/layout/shell/toolbar-controls'
+import {
+  QueueStatus,
+  QueueItemStatus,
+  type AnnotationQueue,
+  type AnnotationQueueItem,
+} from '@/server/annotations'
+import { replayMask } from '@/lib/replay-privacy'
 
-const {
-    Card,
-    CardContent,
-} = ui
-
-export const Route = createFileRoute('/evaluations/annotation-queues_/$queueId')({
-    component: AnnotationQueueDetailPage,
+export const Route = createFileRoute(
+  '/evaluations/annotation-queues_/$queueId',
+)({
+  component: () => (
+    <EvaluationsGate>
+      <QueuePage />
+    </EvaluationsGate>
+  ),
 })
+const labels: Record<QueueItemStatus, string> = {
+  [QueueItemStatus.UNSPECIFIED]: 'Unknown',
+  [QueueItemStatus.PENDING]: 'Pending',
+  [QueueItemStatus.IN_PROGRESS]: 'In progress',
+  [QueueItemStatus.COMPLETED]: 'Reviewed',
+  [QueueItemStatus.SKIPPED]: 'Skipped',
+}
+const row =
+  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 @[680px]:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1.3fr)_6rem_1rem] @[960px]:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1.3fr)_9rem_7rem_1rem]'
+const text = 'text-xs leading-5 text-brand-main-300'
 
-function MetricCard({
-    icon,
-    label,
-    value,
-}: {
-    icon: React.ReactNode
-    label: string
-    value: string | number
-}) {
-    return (
-        <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-            <CardContent>
-                <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                        <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-                            <div className="text-brand-secondary-300">{icon}</div>
-                        </div>
-                        <div className="min-w-0">
-                            <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
-                                {label}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="text-sm font-semibold text-white light:text-brand-main-50">
-                        {value}
-                    </div>
-                </div>
-            </CardContent>
-        </Card>
-    )
+function QueuePage() {
+  const { queueId } = Route.useParams()
+  const query = useAnnotationQueue(queueId)
+  if (query.data) return <QueueDetail key={queueId} queue={query.data} />
+  return (
+    <>
+      <PageToolbar>
+        <DetailHeading
+          backTo="/evaluations/annotation-queues"
+          backLabel="Review"
+          title="Queue"
+        />
+      </PageToolbar>
+      {query.isPending ? (
+        <SkelRows count={5} label="Loading queue" />
+      ) : (
+        <ListEmpty
+          icon={ListChecks}
+          title="Could not open this queue"
+          action={
+            <Button variant="outline" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {query.error?.message || 'This queue may have been removed.'}
+        </ListEmpty>
+      )}
+    </>
+  )
 }
 
-const ITEM_STATUS_ENUM_TO_KEY: Record<number, string> = {
-    0: 'pending',    // UNSPECIFIED
-    1: 'pending',    // PENDING
-    2: 'in_progress', // IN_PROGRESS
-    3: 'completed',  // COMPLETED
-    4: 'skipped',    // SKIPPED
-}
-
-function itemStatusBadge(status: string | number) {
-    const map: Record<string, { className: string; label: string }> = {
-        pending: { className: 'bg-warning-surface-strong text-warning', label: 'Pending' },
-        in_progress: { className: 'bg-info-surface-strong text-info', label: 'In Progress' },
-        completed: { className: 'bg-success-surface-strong text-success', label: 'Completed' },
-        skipped: { className: 'bg-white/10 light:bg-black/10 text-white/45 light:text-black/45', label: 'Skipped' },
-    }
-    const key = typeof status === 'number' ? ITEM_STATUS_ENUM_TO_KEY[status] ?? 'pending' : status?.toLowerCase()
-    const s = map[key] ?? map.pending
-    return (
-        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${s.className}`}>
-            {s.label}
-        </span>
-    )
-}
-
-function AnnotationQueueDetailPage() {
-    const gate = useFeatureGate(FeatureKey.EVALUATIONS)
-
-    if (gate.isBlocked) {
-        return (
-            <FeatureGateBanner
-                featureName="Annotation Queues"
-                description="Human review queues for data labeling and quality assurance."
-                requiredTier="Pro"
-                upgradeUrl={gate.upgradeUrl}
-                isCE={gate.isCE}
-            />
-        )
-    }
-
-    return <AnnotationQueueDetailPageContent />
-}
-
-function AnnotationQueueDetailPageContent() {
-    const { queueId } = Route.useParams()
-    const { data: queue, isLoading: queueLoading } = useAnnotationQueue(queueId)
-    const { data: items, isLoading: itemsLoading } = useQueueItems(queueId)
-    const { data: stats } = useQueueStats(queueId)
-
-    const columns: ColumnConfig<any>[] = useMemo(() => [
-        {
-            id: 'traceId',
-            header: 'Trace ID',
-            width: 180,
-            minWidth: 120,
-            render: (item: any) => (
-                <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
-                    {item.traceId?.substring(0, 12) ?? '-'}...
-                </span>
-            ),
-        },
-        {
-            id: 'status',
-            header: 'Status',
-            width: 110,
-            minWidth: 90,
-            render: (item: any) => itemStatusBadge(item.status),
-        },
-        {
-            id: 'annotator',
-            header: 'Annotator',
-            width: 150,
-            minWidth: 100,
-            render: (item: any) => (
-                <span className="truncate text-xs text-brand-main-100">
-                    {item.annotatorId || '-'}
-                </span>
-            ),
-        },
-        {
-            id: 'scores',
-            header: 'Scores',
-            width: 220,
-            minWidth: 120,
-            render: (item: any) => (
-                <span className="text-xs text-white/60 light:text-black/60">
-                    {item.scores && Object.keys(item.scores).length > 0
-                        ? Object.entries(item.scores).map(([k, v]) => `${k}: ${v}`).join(', ')
-                        : '-'}
-                </span>
-            ),
-        },
-        {
-            id: 'annotatedAt',
-            header: 'Annotated At',
-            width: 160,
-            minWidth: 140,
-            render: (item: any) => (
-                <span className="truncate text-xs text-brand-main-100">
-                    {item.annotatedAt ? new Date(item.annotatedAt).toLocaleString() : '-'}
-                </span>
-            ),
-        },
-    ], [])
-
-    if (queueLoading) {
-        return (
-            <div className="flex-1 flex items-center justify-center">
-                <Loader loaderText="Loading annotation queue..." />
-            </div>
-        )
-    }
-
-    if (!queue) {
-        return (
-            <div className="flex flex-col flex-1 items-center justify-center text-white/70 light:text-black/70 gap-4">
-                <div className="text-center flex flex-col justify-center items-center space-y-2">
-                    <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
-                        <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-10 text-brand-secondary-700" />
-                    </span>
-                    <h3 className="text-lg font-medium text-white light:text-brand-main-50">Queue not found</h3>
-                    <p className="text-sm w-2/3 mb-4 text-center text-white/60 light:text-black/60">
-                        The annotation queue you're looking for doesn't exist or has been deleted.
-                    </p>
-                </div>
-            </div>
-        )
-    }
-
-    const totalItems = (stats as any)?.totalItems ?? 0
-    const pendingItems = (stats as any)?.pendingItems ?? 0
-    const completedItems = (stats as any)?.completedItems ?? 0
-    const skippedItems = (stats as any)?.skippedItems ?? 0
-
-    return (
-        <div className="flex flex-col h-full w-full overflow-hidden">
-            {/* Metric cards */}
-            <div className="flex-shrink-0 p-3 space-y-3">
-                {/* Metric cards */}
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-                    <MetricCard
-                        icon={<ClipboardList className="h-4 w-4" />}
-                        label="Total Items"
-                        value={totalItems}
-                    />
-                    <MetricCard
-                        icon={<Clock className="h-4 w-4" />}
-                        label="Pending"
-                        value={pendingItems}
-                    />
-                    <MetricCard
-                        icon={<CheckCircle className="h-4 w-4" />}
-                        label="Completed"
-                        value={completedItems}
-                    />
-                    <MetricCard
-                        icon={<SkipForward className="h-4 w-4" />}
-                        label="Skipped"
-                        value={skippedItems}
-                    />
-                </div>
-            </div>
-
-            {/* Table */}
-            {itemsLoading ? (
-                <div className="flex-1 flex items-center justify-center">
-                    <Loader loaderText="Loading items..." />
-                </div>
-            ) : (
-                <ResponsiveTable
-                    columns={columns}
-                    data={items ?? []}
-                    enableResizing={true}
-                    minTableWidth="100%"
-                    rowKey={(item: any) => item.id}
-                    emptyMessage={
-                        <div className="flex flex-col items-center justify-center gap-3">
-                            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
-                                <Iconify.Icon icon="heroicons:inbox" className="size-8 text-brand-secondary-700" />
-                            </span>
-                            <p className="text-sm text-white/40 light:text-black/40">No items in this queue. Add items from traces to get started.</p>
-                        </div>
-                    }
-                />
-            )}
+function QueueDetail({ queue }: { queue: AnnotationQueue }) {
+  const queueId = queue.id
+  const [populate, setPopulate] = useState(false)
+  const [edit, setEdit] = useState(false)
+  const [page, setPage] = useState(0)
+  const [view, setView] = useState('0')
+  const { can } = usePermissions()
+  const { data: session } = useSession()
+  const canEdit = can('resource:edit')
+  const active = queue.status === QueueStatus.ACTIVE
+  const done = queue.itemsCompleted + queue.itemsSkipped
+  const count = done + queue.itemsPending + queue.itemsInProgress
+  const limit = 50
+  const items = useQueueItems(queueId, {
+    limit,
+    offset: page * limit,
+    status: Number(view) || undefined,
+  })
+  const rows = items.data?.items ?? []
+  const total = items.data?.total ?? 0
+  const progress = active
+    ? `${done} of ${count} done`
+    : queue.status === QueueStatus.ARCHIVED
+      ? 'Archived'
+      : 'Paused'
+  function grades(item: AnnotationQueueItem) {
+    if (!item.scores.length)
+      return item.status === QueueItemStatus.SKIPPED ? 'Skipped' : ''
+    const book = previousGrades(item)
+    return item.scores
+      .map((s) =>
+        [s.scorerName, gradeLabel(book[s.scoreConfigId]?.value) || s.scoreId]
+          .filter(Boolean)
+          .join(' '),
+      )
+      .join(' · ')
+  }
+  return (
+    <>
+      <PageToolbar>
+        <div className="min-w-0 flex-1 basis-0">
+          <DetailHeading
+            backTo="/evaluations/annotation-queues"
+            backLabel="Review"
+            title={queue.name}
+            meta={progress}
+          />
         </div>
-    )
+        {canEdit && (
+          <>
+            <button
+              className={QUIET_BUTTON}
+              aria-label="Queue settings"
+              onClick={() => setEdit(true)}
+            >
+              <Settings2 />
+              <span className="max-lg:hidden">Settings</span>
+            </button>
+            {queue.status !== QueueStatus.ARCHIVED && (
+              <button
+                className={QUIET_BUTTON}
+                aria-label="Add examples"
+                onClick={() => setPopulate(true)}
+              >
+                <ListPlus />
+                <span className="max-md:hidden">Add examples</span>
+              </button>
+            )}
+            {active && done < count && (
+              <Button size="sm" asChild>
+                <Link
+                  to="/evaluations/annotation-queues/$queueId/annotate"
+                  params={{ queueId }}
+                >
+                  {queue.itemsInProgress ? 'Continue review' : 'Start review'}
+                  <ArrowRight />
+                </Link>
+              </Button>
+            )}
+          </>
+        )}
+      </PageToolbar>
+      {queue.description && (
+        <div
+          className={
+            text +
+            ' max-h-28 overflow-y-auto whitespace-pre-wrap break-words border-b border-[var(--es-edge)] px-4 py-3'
+          }
+        >
+          {queue.description}
+        </div>
+      )}
+      {count > 0 && (
+        <div className="overflow-x-auto border-b border-[var(--es-edge)] px-3 py-1.5 scrollbar-hide">
+          <PageViews
+            label="Review status"
+            value={view}
+            onChange={(v) => {
+              setView(v)
+              setPage(0)
+            }}
+            tabs={[
+              { key: '0', label: 'All', count },
+              { key: '1', label: 'Pending', count: queue.itemsPending },
+              { key: '2', label: 'In progress', count: queue.itemsInProgress },
+              { key: '3', label: 'Reviewed', count: queue.itemsCompleted },
+              { key: '4', label: 'Skipped', count: queue.itemsSkipped },
+            ]}
+          />
+        </div>
+      )}
+      {items.isPending ? (
+        <SkelRows count={5} label="Loading examples" />
+      ) : items.isError ? (
+        <ListEmpty
+          icon={CircleAlert}
+          title="Could not load examples"
+          action={
+            <Button variant="outline" onClick={() => void items.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          {items.error.message}
+        </ListEmpty>
+      ) : !rows.length ? (
+        <ListEmpty
+          icon={ListChecks}
+          title={
+            count ? 'No examples in this view' : 'No examples to review yet'
+          }
+          action={
+            count ? (
+              <button
+                className={QUIET_BUTTON}
+                onClick={() => {
+                  setView('0')
+                  setPage(0)
+                }}
+              >
+                Show all
+              </button>
+            ) : canEdit && active ? (
+              <Button variant="outline" onClick={() => setPopulate(true)}>
+                Add examples
+              </Button>
+            ) : undefined
+          }
+        >
+          {!count && 'Send a response from a run, or select traces to grade.'}
+        </ListEmpty>
+      ) : (
+        <div
+          className="@container min-h-0 flex-1 overflow-auto scrollbar-macos"
+          {...replayMask}
+        >
+          <div
+            className={
+              row +
+              ' sticky top-0 hidden border-b border-[var(--es-edge)] bg-[var(--es-surface)] text-xs text-brand-main-300 @[680px]:grid'
+            }
+          >
+            <span>Source</span>
+            <span>Status</span>
+            <span>Grades</span>
+            <span className="hidden @[960px]:block">Reviewer</span>
+            <span>Updated</span>
+            <span />
+          </div>
+          {rows.map((item) => {
+            const actor = item.completedBy || item.assignedTo
+            const reference = item.evalRunItemId || item.traceId
+            return (
+              <Link
+                key={item.id}
+                to="/evaluations/annotation-queues/$queueId/annotate"
+                params={{ queueId }}
+                search={{ item: item.id }}
+                className={
+                  row +
+                  ' border-b border-[var(--es-edge)] text-[13px] text-brand-main-100 hover:bg-[var(--es-hover)]'
+                }
+              >
+                <span className="min-w-0 truncate font-medium text-brand-main-50">
+                  {item.evalRunItemId ? 'Run example' : 'Trace'}{' '}
+                  <span className="ml-1 font-mono text-xs font-normal text-brand-main-300">
+                    {reference.slice(0, 12)}
+                  </span>
+                </span>
+                <span
+                  className={
+                    item.status === QueueItemStatus.IN_PROGRESS
+                      ? 'text-xs text-warning'
+                      : text
+                  }
+                >
+                  {labels[item.status]}
+                </span>
+                <span className="min-w-0 truncate text-xs">
+                  {grades(item) || <span className={text}>No grades yet</span>}
+                </span>
+                <span className={text + ' hidden truncate @[960px]:block'}>
+                  {actor === session?.user?.user?.id
+                    ? 'You'
+                    : actor || 'Unassigned'}
+                </span>
+                <span className={text + ' truncate'}>
+                  <RelativeTime value={item.updatedAt} />
+                </span>
+                <ChevronRight
+                  className="hidden text-brand-main-300 @[680px]:block"
+                  size={15}
+                />
+              </Link>
+            )
+          })}
+        </div>
+      )}
+      {(total > limit || page > 0) && (
+        <div
+          className={
+            text +
+            ' flex items-center justify-end gap-2 border-t border-[var(--es-edge)] px-4 py-2'
+          }
+        >
+          {page * limit + 1}–{page * limit + rows.length} of {total}
+          <button
+            className={QUIET_BUTTON}
+            aria-label="Previous page"
+            disabled={!page}
+            onClick={() => setPage(page - 1)}
+          >
+            <ChevronLeft />
+          </button>
+          <button
+            className={QUIET_BUTTON}
+            aria-label="Next page"
+            disabled={(page + 1) * limit >= total}
+            onClick={() => setPage(page + 1)}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      )}
+      {populate && (
+        <PopulateQueueSheet
+          queueId={queue.id}
+          open
+          onOpenChange={setPopulate}
+        />
+      )}
+      <ui.Sheet open={edit} onOpenChange={setEdit}>
+        <ui.SheetContent
+          side="right"
+          className={`${evaluationSheetContentClass} sm:max-w-[580px]`}
+        >
+          <ui.SheetHeader>
+            <ui.SheetTitle>Queue settings</ui.SheetTitle>
+            <ui.SheetDescription className="sr-only">
+              Change the queue's name, scorers and reviewers.
+            </ui.SheetDescription>
+          </ui.SheetHeader>
+          <CreateAnnotationQueuePage
+            queue={queue}
+            onClose={() => setEdit(false)}
+          />
+        </ui.SheetContent>
+      </ui.Sheet>
+    </>
+  )
 }

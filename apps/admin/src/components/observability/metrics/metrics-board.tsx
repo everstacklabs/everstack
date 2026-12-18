@@ -22,7 +22,7 @@ const SIZE_CLASS: Record<WidgetSize, string> = {
 export function BoardGrid({ children }: { children: ReactNode }) {
   return (
     <TooltipProvider>
-      <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-12">{children}</div>
+      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-12">{children}</div>
     </TooltipProvider>
   )
 }
@@ -53,7 +53,7 @@ export function MetricsBoard({
         </BoardCell>
       ))}
       {shown.length === 0 && (
-        <div className="col-span-full py-16 text-center text-xs text-white/40 light:text-black/40">
+        <div className="col-span-full py-16 text-center text-xs text-brand-main-400">
           All graphs on this tab are hidden. Turn them back on from the Graphs menu.
         </div>
       )}

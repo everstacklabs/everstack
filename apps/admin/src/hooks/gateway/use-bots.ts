@@ -169,6 +169,7 @@ const BOT_ERRORS: Record<string, string> = {
     json_required: 'The gateway expected a JSON request.',
     unauthorized: 'Your session has ended. Sign in again to manage bots.',
     tenant_required: 'Your session is not linked to an organization. Sign in again.',
+    permission_required: "Your role doesn't allow this. Managing bots needs the Bots permission, and a bot can't have access its creator doesn't have.",
     internal_error: 'The gateway could not complete the request. Try again.',
     gateway_unreachable: 'Could not reach the gateway.',
     gateway_timeout: 'The gateway did not answer in time. Check the bot list before trying again.',

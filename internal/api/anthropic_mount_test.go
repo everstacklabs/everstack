@@ -18,7 +18,7 @@ func TestNewAPIMessagesRouter(t *testing.T) {
 	router := mux.NewRouter()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a, err := NewAPI(ctx, 0, "localhost", nil, nil, router)
+	a, err := NewAPI(ctx, 0, "localhost", nil, nil, router, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

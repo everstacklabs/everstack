@@ -587,8 +587,35 @@ func (c *Client) ExecProcessSessionCommand(sandboxID, sessionID, command, cwd st
 	}
 	path := "/v1/sandbox/instances/" + url.PathEscape(sandboxID) + "/process/sessions/" + url.PathEscape(sessionID) + "/exec"
 	var out map[string]interface{}
-	_, err := c.doJSON(http.MethodPost, path, nil, c.processRequestBody(body), &out)
+	_, err := c.doJSONWith(c.execHTTPClient(timeoutSeconds), http.MethodPost, path, nil, c.processRequestBody(body), &out)
 	return out, err
+}
+
+// The gateway answers a synchronous exec only when the command ends. It runs a
+// command for timeout_seconds (60 s when unset, at most an hour).
+const (
+	execDefaultSeconds = 60
+	execMaxSeconds     = 3600
+	execGrace          = time.Minute
+)
+
+// execHTTPClient returns the HTTP client for a synchronous exec: the usual one,
+// with its timeout raised to outlast the command when --timeout is shorter.
+func (c *Client) execHTTPClient(timeoutSeconds int) *http.Client {
+	seconds := timeoutSeconds
+	if seconds <= 0 {
+		seconds = execDefaultSeconds
+	}
+	if seconds > execMaxSeconds {
+		seconds = execMaxSeconds
+	}
+	need := time.Duration(seconds)*time.Second + execGrace
+	if c.httpClient == nil || c.httpClient.Timeout <= 0 || c.httpClient.Timeout >= need {
+		return c.httpClient
+	}
+	longer := *c.httpClient
+	longer.Timeout = need
+	return &longer
 }
 
 func (c *Client) GetProcessCommand(ctx context.Context, sandboxID, sessionID, commandID string) (map[string]interface{}, error) {
@@ -619,6 +646,42 @@ func (c *Client) StopSandbox(sandboxID string) (map[string]interface{}, error) {
 		return nil, cliClient.MapError(err)
 	}
 	return protoMap(resp.Msg)
+}
+
+// A name can identify multiple retained workspaces. Never start a billable
+// instance based on whichever one happens to be cached on the gateway.
+func (c *Client) resolveStartID(ref string) (string, error) {
+	if strings.HasPrefix(ref, "sbx_") {
+		return ref, nil
+	}
+	var matches []string
+	for offset := 0; ; {
+		page, total, err := c.ListSandboxInstances("", 100, offset)
+		if err != nil {
+			return "", err
+		}
+		for _, item := range page {
+			id := stringField(item, "id")
+			if id == ref {
+				return id, nil
+			}
+			if id != "" && stringField(item, "name") == ref {
+				matches = append(matches, id)
+			}
+		}
+		offset += len(page)
+		if offset >= total || len(page) == 0 {
+			break
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("sandbox %q not found. Run evs sandbox list", ref)
+	case 1:
+		return matches[0], nil
+	default:
+		return "", fmt.Errorf("multiple sandboxes named %q. Run evs sandbox start with one of these IDs: %s", ref, strings.Join(matches, ", "))
+	}
 }
 
 func (c *Client) ReviveSandbox(sandboxID string) (map[string]interface{}, error) {

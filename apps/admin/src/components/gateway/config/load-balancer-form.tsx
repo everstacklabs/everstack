@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import {
   Label,
   Select,
@@ -9,7 +10,7 @@ import {
   Input,
   Button,
 } from '@everstack/ui/components'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, Boxes, GitBranch } from 'lucide-react'
 import { useGatewayModels } from '@/hooks/deployments/use-gateway-models'
 import { getProviderAsset, formatProviderName } from '@/components/providers/provider-icon'
 import { Iconify } from '@everstack/ui/icons'
@@ -44,7 +45,7 @@ export function BilledAttemptsNote() {
       role="note"
       className="flex items-start gap-2 rounded-lg border border-brand-main-600 bg-brand-main-800/30 p-3"
     >
-      <Iconify.Icon icon="lucide:receipt" className="mt-0.5 size-4 shrink-0 text-brand-secondary-400" aria-hidden />
+      <Iconify.Icon icon="lucide:receipt" className="mt-0.5 size-4 shrink-0 text-brand-main-300" aria-hidden />
       <p className="text-xs leading-5 text-brand-main-200">
         Each attempt is billed for the tokens it generated. With fallback on,
         an attempt that fails after generating tokens is charged before the
@@ -108,7 +109,7 @@ function ProviderLabel({ provider }: { provider: string }) {
 
 const FALLBACK_STRATEGIES = [
   { value: 'priority', label: 'Priority (sequential)' },
-  { value: 'round_robin', label: 'Round Robin' },
+  { value: 'round_robin', label: 'Round robin' },
   { value: 'parallel', label: 'Parallel (race)' },
 ] as const
 
@@ -188,7 +189,7 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
       {/* Enable Toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white light:text-brand-main-50 text-sm">Enable Load Balancer</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable load balancer</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Distribute requests across multiple providers
           </p>
@@ -219,7 +220,7 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Session Key" hint="How to maintain session affinity">
+            <Field label="Session key" hint="How to maintain session affinity">
               <Select
                 value={config.keySource}
                 onValueChange={(value) => updateConfig({ keySource: value })}
@@ -242,7 +243,7 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
           <div className="border-t border-brand-main-600 pt-4">
             <div className="flex items-center justify-between py-2.5">
               <div>
-                <Label className="text-white light:text-brand-main-50 text-sm">Enable Fallback</Label>
+                <Label className="text-white light:text-brand-main-50 text-sm">Enable fallback</Label>
                 <p className="text-xs text-brand-main-200 mt-0.5">
                   Automatically try alternative providers when the primary fails
                 </p>
@@ -258,7 +259,7 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                 {billedAttempts && <BilledAttemptsNote />}
                 {/* Default fallback model */}
                 <div className="rounded-lg border border-brand-main-600 bg-brand-main-800/30 p-4 space-y-3">
-                  <Label className="text-white light:text-brand-main-50 text-xs font-medium">Default Fallback Model</Label>
+                  <Label className="text-white light:text-brand-main-50 text-xs font-medium">Default fallback model</Label>
                   <p className="text-[11px] text-brand-main-300">
                     Used when the primary model fails and no factor matches
                   </p>
@@ -303,13 +304,12 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                 {/* Fallback Factors */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <Label className="text-white light:text-brand-main-50 text-xs font-medium">Fallback Factors</Label>
+                    <Label className="text-white light:text-brand-main-50 text-xs font-medium">Fallback factors</Label>
                     <Button
                       variant="ghost"
                       onClick={addFactor}
-                      className="text-brand-secondary-400 hover:text-brand-secondary-300"
                     >
-                      Add Factor
+                      Add factor
                     </Button>
                   </div>
 
@@ -370,7 +370,7 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                           />
                         </div>
                         <div>
-                          <Label className="text-brand-main-300 text-[10px] mb-1 block">Max Attempts</Label>
+                          <Label className="text-brand-main-300 text-[10px] mb-1 block">Max attempts</Label>
                           <Input
                             type="number"
                             value={factor.maxAttempts ?? 3}
@@ -383,11 +383,10 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                       {/* Models in this factor */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <Label className="text-brand-main-300 text-[10px]">Fallback Models</Label>
+                          <Label className="text-brand-main-300 text-[10px]">Fallback models</Label>
                           <Button
                             variant="ghost"
                             onClick={() => addModelToFactor(fi)}
-                            className="text-brand-secondary-400 hover:text-brand-secondary-300"
                           >
                             <Plus className="size-2.5" />
                             Add
@@ -433,18 +432,18 @@ export function LoadBalancerForm({ config, onChange, billedAttempts = false }: L
                           </div>
                         ))}
                         {factor.models.length === 0 && (
-                          <p className="text-[10px] text-brand-main-300/50 py-1">
-                            No fallback models added yet
-                          </p>
+                          <ListEmpty compact icon={Boxes} title="No fallback models">
+                            Choose a model to use when this condition matches.
+                          </ListEmpty>
                         )}
                       </div>
                     </div>
                   ))}
 
                   {(fallback.factors ?? []).length === 0 && (
-                    <p className="text-xs text-brand-main-300/50 py-2 text-center">
-                      No fallback factors configured. Add one to define fallback behavior.
-                    </p>
+                    <ListEmpty compact icon={GitBranch} title="No fallback factors">
+                      Add a factor to choose how requests are rerouted.
+                    </ListEmpty>
                   )}
                 </div>
               </div>

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Icon } from '@iconify/react'
+import { ArrowLeft, CircleAlert, LoaderCircle } from 'lucide-react'
 import {
   useExecutionStore,
   type ExecutionEvent,
 } from '@/stores/execution-store'
 import { useStudioStore } from '@/stores/studio-store'
 import { getWorkflowExecution } from '@/server/workflow-executions'
+import { InferenceEstimate } from '../../inference-estimate'
 import { ExecutionTimeline } from './execution-timeline'
 import { NodeExecutionDetails } from './node-execution-details'
 import { BrowserRunPanel } from './browser-run-panel'
@@ -65,7 +66,8 @@ export function ExecutionDetail() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [staticEvents, setStaticEvents] = useState<ExecutionEvent[]>([])
-  const [replaying, setReplaying] = useState(false)
+  const running = useExecutionStore((s) => s.isExecuting)
+  const canAdd = useExecutionStore((s) => s.suite.length < 100)
 
   useEffect(() => {
     if (!selectedExecutionId || !tenantId) return
@@ -119,64 +121,24 @@ export function ExecutionDetail() {
       })
   }, [selectedExecutionId, tenantId])
 
-  const handleReplay = () => {
-    if (!execution || replaying) return
-
-    const workflowId = execution.workflowId
-    if (!workflowId || !tenantId) return
-
-    setReplaying(true)
-
-    // Reconstruct input messages from the execution
-    const messages = execution.inputMessages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }))
-
-    const metadata: Record<string, string> = {}
-    for (const [k, v] of Object.entries(execution.requestMetadata)) {
-      metadata[k] = v
-    }
-
-    // Cancel any existing execution first
-    const prevCtrl = useExecutionStore.getState().abortController
-    if (prevCtrl) prevCtrl.abort()
-
-    // Clear selected execution and switch to chat tab
-    useExecutionStore.getState().clearSelectedExecution()
-
-    // Set metadata from the original execution so sendMessage picks it up
-    useExecutionStore.setState({ metadata })
-
-    // Use the store's sendMessage which handles the full lifecycle properly.
-    // Send the last user message content — sendMessage will prepend it to
-    // the existing messages array. We seed the messages with the original
-    // conversation history minus the last user message.
-    const userMessages = messages.filter((m) => m.role === 'user')
-    const lastUserContent =
-      userMessages.length > 0
-        ? userMessages[userMessages.length - 1].content
-        : (messages[messages.length - 1]?.content ?? '')
-
-    // Seed the conversation history (everything except the last user message)
-    const seedMessages = messages.slice(0, -1).map((m) => ({
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
-    }))
-
+  const input = execution?.inputMessages.filter((m) => m.role === 'user').at(-1)?.content
+  function replay() {
+    if (!execution || running || input === undefined) return
+    const messages = execution.inputMessages.filter((m) => m.role === 'assistant' || m.role === 'user')
+    const last = messages.map((m) => m.role).lastIndexOf('user')
+    // Keep historical request credentials out of the editor. A test replay
+    // always starts isolated, including after a previous live test.
     useExecutionStore.setState({
-      messages: seedMessages,
-      activeTab: 'chat',
+      selectedExecutionId: null, activeTab: 'chat', live: false, metadata: {},
+      messages: messages.slice(0, last).map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })),
     })
-
-    useExecutionStore.getState().sendMessage(lastUserContent)
+    void useExecutionStore.getState().sendMessage(input)
   }
 
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-brand-main-400">
-        <Icon
-          icon="lucide:loader-2"
+        <LoaderCircle aria-hidden
           className="h-8 w-8 animate-spin mb-2 opacity-50"
         />
         <span className="text-sm">Loading execution...</span>
@@ -191,7 +153,7 @@ export function ExecutionDetail() {
           onClick={clearSelectedExecution}
           className="flex items-center gap-1 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors mb-3"
         >
-          <Icon icon="lucide:arrow-left" className="h-3 w-3" />
+          <ArrowLeft aria-hidden className="h-3 w-3" />
           Back
         </button>
         <div className="rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger">
@@ -215,7 +177,7 @@ export function ExecutionDetail() {
         onClick={clearSelectedExecution}
         className="flex items-center gap-1 text-xs text-brand-main-400 hover:text-white light:hover:text-brand-main-50 transition-colors self-start"
       >
-        <Icon icon="lucide:arrow-left" className="h-3 w-3" />
+        <ArrowLeft aria-hidden className="h-3 w-3" />
         Back to runs
       </button>
 
@@ -269,12 +231,15 @@ export function ExecutionDetail() {
         </div>
       )}
 
+      {(execution.totalTokens > 0 || execution.inference) && (
+        <InferenceEstimate receipt={execution.inference} />
+      )}
+
       {/* Error message */}
       {execution.errorMessage && (
         <div className="rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger">
           <div className="flex items-start gap-2">
-            <Icon
-              icon="lucide:alert-circle"
+            <CircleAlert aria-hidden
               className="mt-0.5 h-3 w-3 flex-shrink-0"
             />
             <pre className="whitespace-pre-wrap font-sans">
@@ -296,7 +261,7 @@ export function ExecutionDetail() {
                 key={idx}
                 className={`rounded-lg px-2.5 py-1.5 text-xs ${
                   msg.role === 'user'
-                    ? 'bg-brand-secondary-600/20 text-brand-secondary-200'
+                    ? 'bg-[var(--es-press)] text-brand-main-100'
                     : 'bg-brand-main-800 text-brand-main-200'
                 }`}
               >
@@ -361,24 +326,14 @@ export function ExecutionDetail() {
         </div>
       )}
 
-      {/* Replay button */}
-      <Button
-        onClick={handleReplay}
-        disabled={replaying || execution.status === 'running'}
-        className="flex items-center justify-center gap-1.5 rounded bg-brand-secondary-600 px-3 py-2 text-xs font-medium text-white hover:bg-brand-secondary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-      >
-        {replaying ? (
-          <>
-            <Icon icon="lucide:loader-2" className="h-3 w-3 animate-spin" />
-            Replaying...
-          </>
-        ) : (
-          <>
-            <Icon icon="lucide:refresh-cw" className="h-3 w-3" />
-            Replay execution
-          </>
-        )}
-      </Button>
+      <div className="space-y-2">
+        <p className="text-xs leading-5 text-brand-main-400">Replay the conversation against this canvas in isolation, or copy its last input into a case. Saved headers stay out of tests.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={replay} disabled={running || input === undefined} size="sm" variant="outline">Replay in chat</Button>
+          <Button size="sm" disabled={running || !canAdd || input === undefined}
+            onClick={() => input !== undefined && useExecutionStore.getState().caseFromRun(input)}>Use as test case</Button>
+        </div>
+      </div>
     </div>
   )
 }

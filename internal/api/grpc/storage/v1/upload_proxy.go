@@ -78,6 +78,9 @@ func (s *Server) UploadProxyHandler() http.HandlerFunc {
 			Body:           file,
 		})
 		if err != nil {
+			if writeSharedQuotaError(w, err, s.uploadLifecycle.SharedQuotaEnabled(tenantID)) {
+				return
+			}
 			http.Error(w, "upload failed", http.StatusInternalServerError)
 			return
 		}

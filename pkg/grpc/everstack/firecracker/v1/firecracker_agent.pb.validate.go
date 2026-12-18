@@ -1028,6 +1028,8 @@ func (m *ExecRequest) validate(all bool) error {
 
 	// no validation rules for TimeoutMs
 
+	// no validation rules for SilentLog
+
 	if len(errors) > 0 {
 		return ExecRequestMultiError(errors)
 	}
@@ -1899,6 +1901,8 @@ func (m *StatsRequest) validate(all bool) error {
 
 	// no validation rules for SandboxId
 
+	// no validation rules for IncludeDnsHistory
+
 	if len(errors) > 0 {
 		return StatsRequestMultiError(errors)
 	}
@@ -2018,6 +2022,46 @@ func (m *SandboxStats) validate(all bool) error {
 
 	// no validation rules for TimestampUnix
 
+	// no validation rules for DnsSource
+
+	for idx, item := range m.GetDnsCounts() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, SandboxStatsValidationError{
+						field:  fmt.Sprintf("DnsCounts[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, SandboxStatsValidationError{
+						field:  fmt.Sprintf("DnsCounts[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return SandboxStatsValidationError{
+					field:  fmt.Sprintf("DnsCounts[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if m.NetworkCountersAvailable != nil {
+		// no validation rules for NetworkCountersAvailable
+	}
+
 	if len(errors) > 0 {
 		return SandboxStatsMultiError(errors)
 	}
@@ -2094,6 +2138,116 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = SandboxStatsValidationError{}
+
+// Validate checks the field values on DNSLookupCount with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *DNSLookupCount) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DNSLookupCount with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in DNSLookupCountMultiError,
+// or nil if none found.
+func (m *DNSLookupCount) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DNSLookupCount) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Domain
+
+	// no validation rules for Action
+
+	// no validation rules for Count
+
+	// no validation rules for FirstUnix
+
+	// no validation rules for LastUnix
+
+	if len(errors) > 0 {
+		return DNSLookupCountMultiError(errors)
+	}
+
+	return nil
+}
+
+// DNSLookupCountMultiError is an error wrapping multiple validation errors
+// returned by DNSLookupCount.ValidateAll() if the designated constraints
+// aren't met.
+type DNSLookupCountMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DNSLookupCountMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DNSLookupCountMultiError) AllErrors() []error { return m }
+
+// DNSLookupCountValidationError is the validation error returned by
+// DNSLookupCount.Validate if the designated constraints aren't met.
+type DNSLookupCountValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DNSLookupCountValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DNSLookupCountValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DNSLookupCountValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DNSLookupCountValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DNSLookupCountValidationError) ErrorName() string { return "DNSLookupCountValidationError" }
+
+// Error satisfies the builtin error interface
+func (e DNSLookupCountValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDNSLookupCount.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DNSLookupCountValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DNSLookupCountValidationError{}
 
 // Validate checks the field values on ExposePortRequest with the rules defined
 // in the proto definition for this message. If any rules are violated, the
@@ -5954,3 +6108,1187 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = ImportFilesystemChunkValidationError{}
+
+// Validate checks the field values on PortForwardInit with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *PortForwardInit) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PortForwardInit with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// PortForwardInitMultiError, or nil if none found.
+func (m *PortForwardInit) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PortForwardInit) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	// no validation rules for Port
+
+	if len(errors) > 0 {
+		return PortForwardInitMultiError(errors)
+	}
+
+	return nil
+}
+
+// PortForwardInitMultiError is an error wrapping multiple validation errors
+// returned by PortForwardInit.ValidateAll() if the designated constraints
+// aren't met.
+type PortForwardInitMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PortForwardInitMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PortForwardInitMultiError) AllErrors() []error { return m }
+
+// PortForwardInitValidationError is the validation error returned by
+// PortForwardInit.Validate if the designated constraints aren't met.
+type PortForwardInitValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PortForwardInitValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PortForwardInitValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PortForwardInitValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PortForwardInitValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PortForwardInitValidationError) ErrorName() string { return "PortForwardInitValidationError" }
+
+// Error satisfies the builtin error interface
+func (e PortForwardInitValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPortForwardInit.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PortForwardInitValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PortForwardInitValidationError{}
+
+// Validate checks the field values on PortForwardData with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *PortForwardData) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PortForwardData with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// PortForwardDataMultiError, or nil if none found.
+func (m *PortForwardData) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PortForwardData) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Data
+
+	if len(errors) > 0 {
+		return PortForwardDataMultiError(errors)
+	}
+
+	return nil
+}
+
+// PortForwardDataMultiError is an error wrapping multiple validation errors
+// returned by PortForwardData.ValidateAll() if the designated constraints
+// aren't met.
+type PortForwardDataMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PortForwardDataMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PortForwardDataMultiError) AllErrors() []error { return m }
+
+// PortForwardDataValidationError is the validation error returned by
+// PortForwardData.Validate if the designated constraints aren't met.
+type PortForwardDataValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PortForwardDataValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PortForwardDataValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PortForwardDataValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PortForwardDataValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PortForwardDataValidationError) ErrorName() string { return "PortForwardDataValidationError" }
+
+// Error satisfies the builtin error interface
+func (e PortForwardDataValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPortForwardData.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PortForwardDataValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PortForwardDataValidationError{}
+
+// Validate checks the field values on PortForwardClose with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *PortForwardClose) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PortForwardClose with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// PortForwardCloseMultiError, or nil if none found.
+func (m *PortForwardClose) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PortForwardClose) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Error
+
+	if len(errors) > 0 {
+		return PortForwardCloseMultiError(errors)
+	}
+
+	return nil
+}
+
+// PortForwardCloseMultiError is an error wrapping multiple validation errors
+// returned by PortForwardClose.ValidateAll() if the designated constraints
+// aren't met.
+type PortForwardCloseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PortForwardCloseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PortForwardCloseMultiError) AllErrors() []error { return m }
+
+// PortForwardCloseValidationError is the validation error returned by
+// PortForwardClose.Validate if the designated constraints aren't met.
+type PortForwardCloseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PortForwardCloseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PortForwardCloseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PortForwardCloseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PortForwardCloseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PortForwardCloseValidationError) ErrorName() string { return "PortForwardCloseValidationError" }
+
+// Error satisfies the builtin error interface
+func (e PortForwardCloseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPortForwardClose.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PortForwardCloseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PortForwardCloseValidationError{}
+
+// Validate checks the field values on PortForwardClientMessage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *PortForwardClientMessage) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PortForwardClientMessage with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// PortForwardClientMessageMultiError, or nil if none found.
+func (m *PortForwardClientMessage) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PortForwardClientMessage) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	switch v := m.Msg.(type) {
+	case *PortForwardClientMessage_Init:
+		if v == nil {
+			err := PortForwardClientMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetInit()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Init",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Init",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetInit()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardClientMessageValidationError{
+					field:  "Init",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	case *PortForwardClientMessage_Data:
+		if v == nil {
+			err := PortForwardClientMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetData()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Data",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Data",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetData()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardClientMessageValidationError{
+					field:  "Data",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	case *PortForwardClientMessage_Close:
+		if v == nil {
+			err := PortForwardClientMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetClose()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Close",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Close",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetClose()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardClientMessageValidationError{
+					field:  "Close",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	case *PortForwardClientMessage_Release:
+		if v == nil {
+			err := PortForwardClientMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetRelease()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Release",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardClientMessageValidationError{
+						field:  "Release",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetRelease()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardClientMessageValidationError{
+					field:  "Release",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	default:
+		_ = v // ensures v is used
+	}
+
+	if len(errors) > 0 {
+		return PortForwardClientMessageMultiError(errors)
+	}
+
+	return nil
+}
+
+// PortForwardClientMessageMultiError is an error wrapping multiple validation
+// errors returned by PortForwardClientMessage.ValidateAll() if the designated
+// constraints aren't met.
+type PortForwardClientMessageMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PortForwardClientMessageMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PortForwardClientMessageMultiError) AllErrors() []error { return m }
+
+// PortForwardClientMessageValidationError is the validation error returned by
+// PortForwardClientMessage.Validate if the designated constraints aren't met.
+type PortForwardClientMessageValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PortForwardClientMessageValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PortForwardClientMessageValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PortForwardClientMessageValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PortForwardClientMessageValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PortForwardClientMessageValidationError) ErrorName() string {
+	return "PortForwardClientMessageValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e PortForwardClientMessageValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPortForwardClientMessage.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PortForwardClientMessageValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PortForwardClientMessageValidationError{}
+
+// Validate checks the field values on PortForwardServerMessage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *PortForwardServerMessage) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PortForwardServerMessage with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// PortForwardServerMessageMultiError, or nil if none found.
+func (m *PortForwardServerMessage) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PortForwardServerMessage) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	switch v := m.Msg.(type) {
+	case *PortForwardServerMessage_Ready:
+		if v == nil {
+			err := PortForwardServerMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetReady()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardServerMessageValidationError{
+						field:  "Ready",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardServerMessageValidationError{
+						field:  "Ready",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetReady()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardServerMessageValidationError{
+					field:  "Ready",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	case *PortForwardServerMessage_Data:
+		if v == nil {
+			err := PortForwardServerMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetData()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardServerMessageValidationError{
+						field:  "Data",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardServerMessageValidationError{
+						field:  "Data",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetData()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardServerMessageValidationError{
+					field:  "Data",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	case *PortForwardServerMessage_Close:
+		if v == nil {
+			err := PortForwardServerMessageValidationError{
+				field:  "Msg",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetClose()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, PortForwardServerMessageValidationError{
+						field:  "Close",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, PortForwardServerMessageValidationError{
+						field:  "Close",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetClose()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return PortForwardServerMessageValidationError{
+					field:  "Close",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	default:
+		_ = v // ensures v is used
+	}
+
+	if len(errors) > 0 {
+		return PortForwardServerMessageMultiError(errors)
+	}
+
+	return nil
+}
+
+// PortForwardServerMessageMultiError is an error wrapping multiple validation
+// errors returned by PortForwardServerMessage.ValidateAll() if the designated
+// constraints aren't met.
+type PortForwardServerMessageMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PortForwardServerMessageMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PortForwardServerMessageMultiError) AllErrors() []error { return m }
+
+// PortForwardServerMessageValidationError is the validation error returned by
+// PortForwardServerMessage.Validate if the designated constraints aren't met.
+type PortForwardServerMessageValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PortForwardServerMessageValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PortForwardServerMessageValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PortForwardServerMessageValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PortForwardServerMessageValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PortForwardServerMessageValidationError) ErrorName() string {
+	return "PortForwardServerMessageValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e PortForwardServerMessageValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPortForwardServerMessage.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PortForwardServerMessageValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PortForwardServerMessageValidationError{}
+
+// Validate checks the field values on ReleaseTarget with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *ReleaseTarget) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ReleaseTarget with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in ReleaseTargetMultiError, or
+// nil if none found.
+func (m *ReleaseTarget) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ReleaseTarget) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SandboxId
+
+	// no validation rules for TenantId
+
+	// no validation rules for OwnerRunId
+
+	// no validation rules for ReleaseId
+
+	if len(errors) > 0 {
+		return ReleaseTargetMultiError(errors)
+	}
+
+	return nil
+}
+
+// ReleaseTargetMultiError is an error wrapping multiple validation errors
+// returned by ReleaseTarget.ValidateAll() if the designated constraints
+// aren't met.
+type ReleaseTargetMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ReleaseTargetMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ReleaseTargetMultiError) AllErrors() []error { return m }
+
+// ReleaseTargetValidationError is the validation error returned by
+// ReleaseTarget.Validate if the designated constraints aren't met.
+type ReleaseTargetValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ReleaseTargetValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ReleaseTargetValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ReleaseTargetValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ReleaseTargetValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ReleaseTargetValidationError) ErrorName() string { return "ReleaseTargetValidationError" }
+
+// Error satisfies the builtin error interface
+func (e ReleaseTargetValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sReleaseTarget.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ReleaseTargetValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ReleaseTargetValidationError{}
+
+// Validate checks the field values on InstallReleaseEnvironmentRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the first error encountered is returned, or nil if there are
+// no violations.
+func (m *InstallReleaseEnvironmentRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on InstallReleaseEnvironmentRequest with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// InstallReleaseEnvironmentRequestMultiError, or nil if none found.
+func (m *InstallReleaseEnvironmentRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *InstallReleaseEnvironmentRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetTarget()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, InstallReleaseEnvironmentRequestValidationError{
+					field:  "Target",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, InstallReleaseEnvironmentRequestValidationError{
+					field:  "Target",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetTarget()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return InstallReleaseEnvironmentRequestValidationError{
+				field:  "Target",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Environment
+
+	if len(errors) > 0 {
+		return InstallReleaseEnvironmentRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// InstallReleaseEnvironmentRequestMultiError is an error wrapping multiple
+// validation errors returned by
+// InstallReleaseEnvironmentRequest.ValidateAll() if the designated
+// constraints aren't met.
+type InstallReleaseEnvironmentRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m InstallReleaseEnvironmentRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m InstallReleaseEnvironmentRequestMultiError) AllErrors() []error { return m }
+
+// InstallReleaseEnvironmentRequestValidationError is the validation error
+// returned by InstallReleaseEnvironmentRequest.Validate if the designated
+// constraints aren't met.
+type InstallReleaseEnvironmentRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e InstallReleaseEnvironmentRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e InstallReleaseEnvironmentRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e InstallReleaseEnvironmentRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e InstallReleaseEnvironmentRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e InstallReleaseEnvironmentRequestValidationError) ErrorName() string {
+	return "InstallReleaseEnvironmentRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e InstallReleaseEnvironmentRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sInstallReleaseEnvironmentRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = InstallReleaseEnvironmentRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = InstallReleaseEnvironmentRequestValidationError{}
+
+// Validate checks the field values on ReleaseLinkInit with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *ReleaseLinkInit) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ReleaseLinkInit with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ReleaseLinkInitMultiError, or nil if none found.
+func (m *ReleaseLinkInit) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ReleaseLinkInit) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetTarget()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ReleaseLinkInitValidationError{
+					field:  "Target",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ReleaseLinkInitValidationError{
+					field:  "Target",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetTarget()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ReleaseLinkInitValidationError{
+				field:  "Target",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for GuestConfig
+
+	if len(errors) > 0 {
+		return ReleaseLinkInitMultiError(errors)
+	}
+
+	return nil
+}
+
+// ReleaseLinkInitMultiError is an error wrapping multiple validation errors
+// returned by ReleaseLinkInit.ValidateAll() if the designated constraints
+// aren't met.
+type ReleaseLinkInitMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ReleaseLinkInitMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ReleaseLinkInitMultiError) AllErrors() []error { return m }
+
+// ReleaseLinkInitValidationError is the validation error returned by
+// ReleaseLinkInit.Validate if the designated constraints aren't met.
+type ReleaseLinkInitValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ReleaseLinkInitValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ReleaseLinkInitValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ReleaseLinkInitValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ReleaseLinkInitValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ReleaseLinkInitValidationError) ErrorName() string { return "ReleaseLinkInitValidationError" }
+
+// Error satisfies the builtin error interface
+func (e ReleaseLinkInitValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sReleaseLinkInit.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ReleaseLinkInitValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ReleaseLinkInitValidationError{}

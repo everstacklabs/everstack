@@ -52,9 +52,11 @@ function setup(
   canManage = true,
   billing?: ReturnType<typeof billingFixture>,
   key = existing,
+  renderSummary?: React.ComponentProps<typeof ApiKeysPage>['renderSummary'],
+  organizationSpendLimitsEnforced?: boolean,
 ) {
   const client = {
-    listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key] }),
+    listApiKeys: vi.fn().mockResolvedValue({ apiKeys: [key], organizationSpendLimitsEnforced }),
     createApiKey: vi.fn().mockResolvedValue({
       apiKey: create(ApiKeySchema, {
         ...existing,
@@ -74,6 +76,7 @@ function setup(
       <ApiKeysPage
         client={client as never}
         canManage={canManage}
+        renderSummary={renderSummary}
         billing={billing as never}
         organizationId={billing ? 'org-a' : undefined}
       />
@@ -104,7 +107,7 @@ describe('API key top bar controls', () => {
   it('filters the list from the top bar search', async () => {
     setup()
     await screen.findByText('Production')
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search API keys' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search API keys' }), {
       target: { value: 'nothing-matches' },
     })
     expect(await screen.findByText('No matching API keys.')).toBeTruthy()
@@ -112,6 +115,36 @@ describe('API key top bar controls', () => {
   })
 })
 describe('API key permission matrix', () => {
+  it('keeps evaluation and review reads out of a customised Read only preset', async () => {
+    const client = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    for (const label of ['Evaluations', 'Review queues']) {
+      expect(access(label, 'None').getAttribute('aria-checked')).toBe('true')
+      expect(access(label, 'Write').hasAttribute('disabled')).toBe(true)
+    }
+    fireEvent.click(access('Agents', 'None'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() => expect(client.updateApiKey).toHaveBeenCalled())
+    const { scopes } = client.updateApiKey.mock.calls[0]![0].permissions
+    expect(scopes).toContain('models.read')
+    expect(scopes).not.toContain('evals.read')
+    expect(scopes).not.toContain('annotations.read')
+  })
+  it('grants only the two selected read scopes for review quality', async () => {
+    const client = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    fireEvent.click(profile('Restricted'))
+    fireEvent.click(access('Review queues', 'Read'))
+    expect(access('Evaluations', 'None').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(access('Evaluations', 'Read'))
+    expect(access('Evaluation checks', 'None').getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save permissions' }))
+    await waitFor(() => expect(client.updateApiKey).toHaveBeenCalled())
+    expect(client.updateApiKey.mock.calls[0]![0].permissions).toEqual({
+      mode: ApiKeyPermissionMode.RESTRICTED,
+      scopes: ['annotations.read', 'evals.read'],
+    })
+  })
   it('starts a Restricted copy of the preset when one row is changed', async () => {
     const client = setup(
       true,
@@ -273,7 +306,7 @@ describe('Self-hosted key spend controls', () => {
     const client = setup(true, undefined, key)
     fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
     expect(
-      await screen.findByText('Exhausted. New inference requests are blocked.'),
+      await screen.findByText(/Pending requests have reserved the remaining budget/),
     ).toBeTruthy()
     expect(screen.getByText(/Pending estimates:/)).toBeTruthy()
     expect(screen.getByText(/100 input tokens/)).toBeTruthy()
@@ -377,6 +410,25 @@ function billingFixture(available = true) {
   }
 }
 describe('API key spend controls', () => {
+  it('shows pending reservations without presenting them as settled spend', async () => {
+    const billing = billingFixture()
+    billing.getSpendStatus.mockResolvedValue(create(GetSpendStatusResponseSchema, {
+      apiKeyLimitsAvailable: true,
+      apiKeys: [{ apiKeyId: 'key-a', month: { spentMicros: 4_500_000n, pendingMicros: 500_000n } }],
+    }))
+    setup(true, billing, existing, undefined, false)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(await screen.findByText(/Organization limits are monitored/)).toBeTruthy()
+    expect(screen.getAllByText('$4.50').length).toBeGreaterThan(0)
+    expect(screen.getByText(/Pending estimates.*\$0.50 this month/)).toBeTruthy()
+    expect(screen.getByText(/Pending requests have reserved the remaining budget/)).toBeTruthy()
+    expect(screen.queryByText(/Exhausted/)).toBeNull()
+  })
+  it('shows enforcement only when the gateway confirms it',async () => {
+    setup(true,billingFixture(),existing,undefined,true)
+    fireEvent.click(await screen.findByRole('button',{name:'Details'}))
+    expect(await screen.findByText(/Organization limits can block/)).toBeTruthy()
+  })
   it('keeps exhausted usage visible and always saves a blocking key budget', async () => {
     const billing = billingFixture()
     setup(true, billing)
@@ -460,17 +512,18 @@ describe('API key expiry', () => {
     expect(days).toBeGreaterThan(29.99)
     expect(days).toBeLessThan(30.01)
   })
-  it('refuses a custom date that is not after today', async () => {
+  it('prevents choosing a past custom date in the calendar', async () => {
     const client = setup()
     await openCreate()
     fireEvent.click(expiryOption('Custom'))
-    fireEvent.change(screen.getByLabelText('Expiration date'), {
-      target: { value: '2020-01-01' },
-    })
-    expect(screen.getByText('Choose a date after today.')).toBeTruthy()
-    expect(
-      (screen.getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Expiration date' }))
+    const today = new Date()
+    const shown = new Date(Date.now() + 60 * 86_400_000)
+    const months = (shown.getFullYear() - today.getFullYear()) * 12 + shown.getMonth() - today.getMonth()
+    for (let i = 0; i < months; i++) fireEvent.click(screen.getByRole('button', { name: 'Go to the Previous Month' }))
+    const todayButton = document.querySelector<HTMLButtonElement>('button[data-today="true"]')
+    expect(todayButton).not.toBeNull()
+    expect(todayButton!.disabled).toBe(true)
     expect(client.createApiKey).not.toHaveBeenCalled()
   })
   it('warns when the gateway drops the requested expiry', async () => {
@@ -505,6 +558,15 @@ describe('API key expiry', () => {
       undefined,
       expiringKey(Date.now() + 3 * 86_400_000),
     )
-    expect(await screen.findByText('in 3 days')).toBeTruthy()
+    expect(await screen.findByText('in 3d')).toBeTruthy()
   })
+})
+
+it('replaces duplicate count and stat bands with the supplied summary and preserves usage', async () => {
+  const summary = vi.fn(({ count, active, calls }) => <p>{count}, {active} active, {calls} calls</p>)
+  setup(true, undefined, existing, summary)
+  expect(await screen.findByText('1 key, 1 active, 7 calls')).toBeTruthy()
+  expect(screen.queryByText('Active keys')).toBeNull()
+  expect(screen.queryByText('Showing')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
 })

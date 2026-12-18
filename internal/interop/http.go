@@ -1,6 +1,7 @@
 package interop
 
 import (
+	"context"
 	"encoding/json"
 	"mime"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/mcp"
 	"github.com/everstacklabs/everstack/internal/retention"
 )
 
@@ -18,13 +21,18 @@ type Router interface {
 	HandleFunc(path string, f http.HandlerFunc)
 }
 
-// Handlers serves the interop admin control plane under /v1/interop/*. These are
+type MCPCatalog interface {
+	ConfigurableTools(context.Context, string) ([]mcp.ConfigurableTool, error)
+}
+
+// Handlers serves the interop admin control plane under /api/interop/*. These are
 // first-party (admin UI) endpoints: tenant is resolved from the request context
 // (set by the standard admin auth/tenant middleware), and every handler fails
 // closed if no tenant is present. There is deliberately NO single-tenant
 // fallback - these settings gate externally reachable surfaces.
 type Handlers struct {
 	store      *Store
+	catalog    MCPCatalog
 	runs       *RunService
 	sharedMode bool // true in managed cloud (multi-tenant); false self-hosted
 	adkCapable bool // true when the ADK runtime is constructed (sandbox backend present)
@@ -38,6 +46,12 @@ func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 	return &Handlers{store: store, runs: NewRunService(store), sharedMode: sharedMode, adkCapable: adkCapable}
 }
 
+// WithMCPCatalog uses the same provider as the instance's /mcp endpoint.
+func (h *Handlers) WithMCPCatalog(catalog MCPCatalog) *Handlers {
+	h.catalog = catalog
+	return h
+}
+
 // Mount registers the admin routes.
 //
 // NOTE: these are deliberately mounted under /api/interop, NOT /v1/interop. The
@@ -46,16 +60,19 @@ func NewHandlers(store *Store, sharedMode bool, adkCapable bool) *Handlers {
 // gateway-transcoded RPC is swallowed and 404s. /api/* has no such catch-all,
 // mirroring how /mcp and /api/v1/storage/* avoid the same collision.
 func (h *Handlers) Mount(r Router) {
-	r.HandleFunc("/api/interop/a2a/published", h.dashboardOnly(jsonWrites(h.publishedList)))
-	r.HandleFunc("/api/interop/a2a/published/{agentId}", h.dashboardOnly(jsonWrites(h.publishedSet)))
-	r.HandleFunc("/api/interop/mcp/tools", h.dashboardOnly(jsonWrites(h.toolSettings)))
-	r.HandleFunc("/api/interop/mcp/tools/{tool}", h.dashboardOnly(jsonWrites(h.toolSet)))
-	r.HandleFunc("/api/interop/remotes", h.dashboardOnly(jsonWrites(h.remotes)))
-	r.HandleFunc("/api/interop/remotes/{id}", h.dashboardOnly(jsonWrites(h.remoteDelete)))
-	r.HandleFunc("/api/interop/adk/status", h.dashboardOnly(jsonWrites(h.adkStatus)))
-	r.HandleFunc("/api/interop/runs", h.dashboardOnly(jsonWrites(h.externalRuns)))
-	r.HandleFunc("/api/interop/runs/{id}", h.dashboardOnly(jsonWrites(h.externalRun)))
-	r.HandleFunc("/api/interop/runs/{id}/{action}", h.dashboardOnly(jsonWrites(h.externalRunAction)))
+	route := func(template, read, write string, handler http.HandlerFunc) {
+		r.HandleFunc(template, h.dashboardOnly(template, read, write, jsonWrites(handler)))
+	}
+	route("/api/interop/a2a/published", "a2a.view", "", h.publishedList)
+	route("/api/interop/a2a/published/{agentId}", "", "a2a.write", h.publishedSet)
+	route("/api/interop/mcp/tools", "mcp.view", "", h.toolSettings)
+	route("/api/interop/mcp/tools/{tool}", "", "mcp.write", h.toolSet)
+	route("/api/interop/remotes", "a2a.view", "a2a.write", h.remotes)
+	route("/api/interop/remotes/{id}", "", "a2a.delete", h.remoteDelete)
+	route("/api/interop/adk/status", "agents.read", "", h.adkStatus)
+	route("/api/interop/runs", "agents.view", "agents.write", h.externalRuns)
+	route("/api/interop/runs/{id}", "agents.read", "", h.externalRun)
+	route("/api/interop/runs/{id}/{action}", "", "agents.write", h.externalRunAction)
 	// No adk/enabled route: ADK is a universal capability - not gated, no off-switch.
 }
 
@@ -163,7 +180,22 @@ func (h *Handlers) toolSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"failed to list tool settings"}`, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"tools": m})
+	// Keep tools as the sparse overrides map for existing dashboard clients.
+	response := map[string]any{"tools": m}
+	if h.catalog != nil {
+		catalog, err := h.catalog.ConfigurableTools(r.Context(), tenant)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load MCP tools"})
+			return
+		}
+		response["catalog"] = catalog
+		// An unknown write gate must not look like a default-on tool. Other
+		// tools can still be managed while the rollout state is unavailable.
+		if enabled, err := h.store.readWriteToolsEnabled(r.Context(), tenant, m); err == nil {
+			response["write_tools_enabled"] = enabled
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handlers) toolSet(w http.ResponseWriter, r *http.Request) {
@@ -275,10 +307,21 @@ func (h *Handlers) adkStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handlers) dashboardOnly(next http.HandlerFunc) http.HandlerFunc {
+func (h *Handlers) dashboardOnly(template, read, write string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !contextkeys.IsDashboardUser(r.Context()) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		need := write
+		if r.Method == http.MethodGet {
+			need = read
+		}
+		if need == "" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if !entryaccess.PermitHTTP(w, r, nil, template, need) {
 			return
 		}
 		next(w, r)

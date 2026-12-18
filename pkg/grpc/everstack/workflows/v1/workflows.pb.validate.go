@@ -441,6 +441,8 @@ func (m *WorkflowViewport) validate(all bool) error {
 
 	// no validation rules for Zoom
 
+	// no validation rules for NodeDesign
+
 	if len(errors) > 0 {
 		return WorkflowViewportMultiError(errors)
 	}
@@ -2425,6 +2427,843 @@ var _ interface {
 	ErrorName() string
 } = ExecuteWorkflowRequestValidationError{}
 
+// Validate checks the field values on TestWorkflowRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *TestWorkflowRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on TestWorkflowRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// TestWorkflowRequestMultiError, or nil if none found.
+func (m *TestWorkflowRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *TestWorkflowRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for WorkflowId
+
+	for idx, item := range m.GetMessages() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("Messages[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("Messages[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return TestWorkflowRequestValidationError{
+					field:  fmt.Sprintf("Messages[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for Metadata
+
+	if all {
+		switch v := interface{}(m.GetVariables()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, TestWorkflowRequestValidationError{
+					field:  "Variables",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, TestWorkflowRequestValidationError{
+					field:  "Variables",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetVariables()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return TestWorkflowRequestValidationError{
+				field:  "Variables",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	{
+		sorted_keys := make([]string, len(m.GetPinnedOutputs()))
+		i := 0
+		for key := range m.GetPinnedOutputs() {
+			sorted_keys[i] = key
+			i++
+		}
+		sort.Slice(sorted_keys, func(i, j int) bool { return sorted_keys[i] < sorted_keys[j] })
+		for _, key := range sorted_keys {
+			val := m.GetPinnedOutputs()[key]
+			_ = val
+
+			// no validation rules for PinnedOutputs[key]
+
+			if all {
+				switch v := interface{}(val).(type) {
+				case interface{ ValidateAll() error }:
+					if err := v.ValidateAll(); err != nil {
+						errors = append(errors, TestWorkflowRequestValidationError{
+							field:  fmt.Sprintf("PinnedOutputs[%v]", key),
+							reason: "embedded message failed validation",
+							cause:  err,
+						})
+					}
+				case interface{ Validate() error }:
+					if err := v.Validate(); err != nil {
+						errors = append(errors, TestWorkflowRequestValidationError{
+							field:  fmt.Sprintf("PinnedOutputs[%v]", key),
+							reason: "embedded message failed validation",
+							cause:  err,
+						})
+					}
+				}
+			} else if v, ok := interface{}(val).(interface{ Validate() error }); ok {
+				if err := v.Validate(); err != nil {
+					return TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("PinnedOutputs[%v]", key),
+						reason: "embedded message failed validation",
+						cause:  err,
+					}
+				}
+			}
+
+		}
+	}
+
+	// no validation rules for StopAfterNodeId
+
+	// no validation rules for AllowExternalCalls
+
+	for idx, item := range m.GetNodes() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("Nodes[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("Nodes[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return TestWorkflowRequestValidationError{
+					field:  fmt.Sprintf("Nodes[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	for idx, item := range m.GetEdges() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("Edges[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, TestWorkflowRequestValidationError{
+						field:  fmt.Sprintf("Edges[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return TestWorkflowRequestValidationError{
+					field:  fmt.Sprintf("Edges[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if all {
+		switch v := interface{}(m.GetToolInputs()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, TestWorkflowRequestValidationError{
+					field:  "ToolInputs",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, TestWorkflowRequestValidationError{
+					field:  "ToolInputs",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetToolInputs()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return TestWorkflowRequestValidationError{
+				field:  "ToolInputs",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return TestWorkflowRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// TestWorkflowRequestMultiError is an error wrapping multiple validation
+// errors returned by TestWorkflowRequest.ValidateAll() if the designated
+// constraints aren't met.
+type TestWorkflowRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m TestWorkflowRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m TestWorkflowRequestMultiError) AllErrors() []error { return m }
+
+// TestWorkflowRequestValidationError is the validation error returned by
+// TestWorkflowRequest.Validate if the designated constraints aren't met.
+type TestWorkflowRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e TestWorkflowRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e TestWorkflowRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e TestWorkflowRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e TestWorkflowRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e TestWorkflowRequestValidationError) ErrorName() string {
+	return "TestWorkflowRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e TestWorkflowRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sTestWorkflowRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = TestWorkflowRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = TestWorkflowRequestValidationError{}
+
+// Validate checks the field values on ListWorkflowActionsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListWorkflowActionsRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListWorkflowActionsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListWorkflowActionsRequestMultiError, or nil if none found.
+func (m *ListWorkflowActionsRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListWorkflowActionsRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return ListWorkflowActionsRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListWorkflowActionsRequestMultiError is an error wrapping multiple
+// validation errors returned by ListWorkflowActionsRequest.ValidateAll() if
+// the designated constraints aren't met.
+type ListWorkflowActionsRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListWorkflowActionsRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListWorkflowActionsRequestMultiError) AllErrors() []error { return m }
+
+// ListWorkflowActionsRequestValidationError is the validation error returned
+// by ListWorkflowActionsRequest.Validate if the designated constraints aren't met.
+type ListWorkflowActionsRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListWorkflowActionsRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListWorkflowActionsRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListWorkflowActionsRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListWorkflowActionsRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListWorkflowActionsRequestValidationError) ErrorName() string {
+	return "ListWorkflowActionsRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListWorkflowActionsRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListWorkflowActionsRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListWorkflowActionsRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListWorkflowActionsRequestValidationError{}
+
+// Validate checks the field values on WorkflowActionField with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *WorkflowActionField) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on WorkflowActionField with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// WorkflowActionFieldMultiError, or nil if none found.
+func (m *WorkflowActionField) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *WorkflowActionField) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Name
+
+	// no validation rules for Type
+
+	if len(errors) > 0 {
+		return WorkflowActionFieldMultiError(errors)
+	}
+
+	return nil
+}
+
+// WorkflowActionFieldMultiError is an error wrapping multiple validation
+// errors returned by WorkflowActionField.ValidateAll() if the designated
+// constraints aren't met.
+type WorkflowActionFieldMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m WorkflowActionFieldMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m WorkflowActionFieldMultiError) AllErrors() []error { return m }
+
+// WorkflowActionFieldValidationError is the validation error returned by
+// WorkflowActionField.Validate if the designated constraints aren't met.
+type WorkflowActionFieldValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e WorkflowActionFieldValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e WorkflowActionFieldValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e WorkflowActionFieldValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e WorkflowActionFieldValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e WorkflowActionFieldValidationError) ErrorName() string {
+	return "WorkflowActionFieldValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e WorkflowActionFieldValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sWorkflowActionField.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = WorkflowActionFieldValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = WorkflowActionFieldValidationError{}
+
+// Validate checks the field values on WorkflowAction with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *WorkflowAction) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on WorkflowAction with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in WorkflowActionMultiError,
+// or nil if none found.
+func (m *WorkflowAction) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *WorkflowAction) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	// no validation rules for Category
+
+	// no validation rules for Method
+
+	for idx, item := range m.GetInputs() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, WorkflowActionValidationError{
+						field:  fmt.Sprintf("Inputs[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, WorkflowActionValidationError{
+						field:  fmt.Sprintf("Inputs[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return WorkflowActionValidationError{
+					field:  fmt.Sprintf("Inputs[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	for idx, item := range m.GetOutputs() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, WorkflowActionValidationError{
+						field:  fmt.Sprintf("Outputs[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, WorkflowActionValidationError{
+						field:  fmt.Sprintf("Outputs[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return WorkflowActionValidationError{
+					field:  fmt.Sprintf("Outputs[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for Permission
+
+	if len(errors) > 0 {
+		return WorkflowActionMultiError(errors)
+	}
+
+	return nil
+}
+
+// WorkflowActionMultiError is an error wrapping multiple validation errors
+// returned by WorkflowAction.ValidateAll() if the designated constraints
+// aren't met.
+type WorkflowActionMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m WorkflowActionMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m WorkflowActionMultiError) AllErrors() []error { return m }
+
+// WorkflowActionValidationError is the validation error returned by
+// WorkflowAction.Validate if the designated constraints aren't met.
+type WorkflowActionValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e WorkflowActionValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e WorkflowActionValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e WorkflowActionValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e WorkflowActionValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e WorkflowActionValidationError) ErrorName() string { return "WorkflowActionValidationError" }
+
+// Error satisfies the builtin error interface
+func (e WorkflowActionValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sWorkflowAction.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = WorkflowActionValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = WorkflowActionValidationError{}
+
+// Validate checks the field values on ListWorkflowActionsResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListWorkflowActionsResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListWorkflowActionsResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListWorkflowActionsResponseMultiError, or nil if none found.
+func (m *ListWorkflowActionsResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListWorkflowActionsResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetActions() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListWorkflowActionsResponseValidationError{
+						field:  fmt.Sprintf("Actions[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListWorkflowActionsResponseValidationError{
+						field:  fmt.Sprintf("Actions[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListWorkflowActionsResponseValidationError{
+					field:  fmt.Sprintf("Actions[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return ListWorkflowActionsResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListWorkflowActionsResponseMultiError is an error wrapping multiple
+// validation errors returned by ListWorkflowActionsResponse.ValidateAll() if
+// the designated constraints aren't met.
+type ListWorkflowActionsResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListWorkflowActionsResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListWorkflowActionsResponseMultiError) AllErrors() []error { return m }
+
+// ListWorkflowActionsResponseValidationError is the validation error returned
+// by ListWorkflowActionsResponse.Validate if the designated constraints
+// aren't met.
+type ListWorkflowActionsResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListWorkflowActionsResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListWorkflowActionsResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListWorkflowActionsResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListWorkflowActionsResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListWorkflowActionsResponseValidationError) ErrorName() string {
+	return "ListWorkflowActionsResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListWorkflowActionsResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListWorkflowActionsResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListWorkflowActionsResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListWorkflowActionsResponseValidationError{}
+
 // Validate checks the field values on ExecuteWorkflowEvent with the rules
 // defined in the proto definition for this message. If any rules are
 // violated, the first error encountered is returned, or nil if there are no violations.
@@ -3437,6 +4276,8 @@ func (m *SaveWorkflowDraftRequest) validate(all bool) error {
 
 	}
 
+	// no validation rules for ReplaceGraph
+
 	if m.Name != nil {
 		// no validation rules for Name
 	}
@@ -4258,6 +5099,35 @@ func (m *WorkflowExecution) validate(all bool) error {
 	// no validation rules for EventsJson
 
 	// no validation rules for LedgerJson
+
+	if all {
+		switch v := interface{}(m.GetInference()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, WorkflowExecutionValidationError{
+					field:  "Inference",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, WorkflowExecutionValidationError{
+					field:  "Inference",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetInference()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return WorkflowExecutionValidationError{
+				field:  "Inference",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
 
 	if len(errors) > 0 {
 		return WorkflowExecutionMultiError(errors)

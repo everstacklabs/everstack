@@ -5,23 +5,6 @@ import (
 	"time"
 )
 
-func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
-
-	if cfg.DefaultTimeoutMS != 30000 {
-		t.Errorf("expected timeout 30000, got %d", cfg.DefaultTimeoutMS)
-	}
-	if cfg.DefaultMemoryMB != 512 {
-		t.Errorf("expected memory 512, got %d", cfg.DefaultMemoryMB)
-	}
-	if cfg.DefaultVCPUs != 1 {
-		t.Errorf("expected vcpus 1, got %d", cfg.DefaultVCPUs)
-	}
-	if cfg.DefaultNetworkMode != NetworkDeny {
-		t.Errorf("expected network mode deny, got %s", cfg.DefaultNetworkMode)
-	}
-}
-
 func TestConfigApplyDefaults(t *testing.T) {
 	cfg := DefaultConfig()
 

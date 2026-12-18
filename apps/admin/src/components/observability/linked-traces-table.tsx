@@ -1,9 +1,13 @@
+import { Route } from 'lucide-react'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { listRichTraces } from '@/server/traces'
+import { formatTracePrice } from '@/utils/trace-price'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Loader } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 
 type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
@@ -29,7 +33,7 @@ interface LinkedTracesTableProps {
 
 export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTracesTableProps) {
     const navigate = useNavigate()
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, error, refetch } = useQuery({
         queryKey: ['linked-rich-traces', { sessionId, userId, limit }],
         queryFn: () => listRichTraces({ sessionId, userId, limit }),
         enabled: !!sessionId || !!userId,
@@ -52,6 +56,7 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
         },
         {
             id: 'name',
+            mobilePrimary: true,
             header: 'Name',
             width: 200,
             minWidth: 120,
@@ -79,11 +84,11 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
         },
         {
             id: 'cost',
-            header: 'Cost',
-            width: 90,
-            minWidth: 70,
+            header: 'Est. cost',
+            width: 146,
+            minWidth: 126,
             render: (t: any) => (
-                <span className="text-xs text-brand-main-100">${(t.totalCost || 0).toFixed(4)}</span>
+                <span className="text-xs text-brand-main-100">{formatTracePrice(t)}</span>
             ),
         },
         {
@@ -98,19 +103,15 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
     ], [])
 
     if (isLoading) {
-        return (
-            <div className="flex items-center justify-center py-8 text-white/60 light:text-black/60">
-                <Loader loaderText="Loading traces..." />
-            </div>
-        )
+        return <SkelRows count={4} label="Loading traces" lead="none" lines={1} meta flush />
+    }
+
+    if (error && traces.length === 0) {
+        return <ListError title="Couldn't load traces" error={error} onRetry={refetch} />
     }
 
     if (traces.length === 0) {
-        return (
-            <div className="text-center py-6 text-white/30 text-sm light:text-black/30">
-                No traces found for this {sessionId ? 'session' : 'user'}.
-            </div>
-        )
+        return <ListEmpty icon={Route} title={`No traces for this ${sessionId ? 'session' : 'user'}`} />
     }
 
     return (
@@ -119,7 +120,6 @@ export function LinkedTracesTable({ sessionId, userId, limit = 100 }: LinkedTrac
             data={traces}
             enableResizing={true}
             minTableWidth="100%"
-            emptyMessage="No traces."
             onRowClick={(t: any) =>
                 navigate({
                     to: '/observability/traces',

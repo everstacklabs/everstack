@@ -1693,6 +1693,68 @@ export declare type PushConfigResponseJson = {
 export declare const PushConfigResponseSchema: GenMessage<PushConfigResponse, PushConfigResponseJson>;
 
 /**
+ * @generated from message everstack.controlplane.v1.RenameInstanceAddressRequest
+ */
+export declare type RenameInstanceAddressRequest = Message<"everstack.controlplane.v1.RenameInstanceAddressRequest"> & {
+  /**
+   * @generated from field: string instance_id = 1;
+   */
+  instanceId: string;
+
+  /**
+   * @generated from field: string slug = 2;
+   */
+  slug: string;
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.RenameInstanceAddressRequest
+ */
+export declare type RenameInstanceAddressRequestJson = {
+  /**
+   * @generated from field: string instance_id = 1;
+   */
+  instanceId?: string;
+
+  /**
+   * @generated from field: string slug = 2;
+   */
+  slug?: string;
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.RenameInstanceAddressRequest.
+ * Use `create(RenameInstanceAddressRequestSchema)` to create a new message.
+ */
+export declare const RenameInstanceAddressRequestSchema: GenMessage<RenameInstanceAddressRequest, RenameInstanceAddressRequestJson>;
+
+/**
+ * @generated from message everstack.controlplane.v1.RenameInstanceAddressResponse
+ */
+export declare type RenameInstanceAddressResponse = Message<"everstack.controlplane.v1.RenameInstanceAddressResponse"> & {
+  /**
+   * @generated from field: string gateway_url = 1;
+   */
+  gatewayUrl: string;
+};
+
+/**
+ * @generated from message everstack.controlplane.v1.RenameInstanceAddressResponse
+ */
+export declare type RenameInstanceAddressResponseJson = {
+  /**
+   * @generated from field: string gateway_url = 1;
+   */
+  gatewayUrl?: string;
+};
+
+/**
+ * Describes the message everstack.controlplane.v1.RenameInstanceAddressResponse.
+ * Use `create(RenameInstanceAddressResponseSchema)` to create a new message.
+ */
+export declare const RenameInstanceAddressResponseSchema: GenMessage<RenameInstanceAddressResponse, RenameInstanceAddressResponseJson>;
+
+/**
  * @generated from message everstack.controlplane.v1.SetCustomDomainRequest
  */
 export declare type SetCustomDomainRequest = Message<"everstack.controlplane.v1.SetCustomDomainRequest"> & {

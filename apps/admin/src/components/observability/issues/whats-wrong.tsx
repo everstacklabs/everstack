@@ -4,10 +4,11 @@
  * and the fix, with up to two actions. With no rule match it offers one AI
  * explanation on click, which runs on the workspace's own model provider.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { ArrowUpRight, Bot, Check, KeyRound, Loader2, Route as RouteIcon, Shield, Sparkles } from 'lucide-react'
+import { ArrowUpRight, Bot, Check, KeyRound, Loader2, Route as RouteIcon, Shield, Sparkles, ScanSearch } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { DiagnosisSource, type Diagnosis, type DiagnosisAction } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { useExplainIssue, writeErrorMessage } from '@/hooks/observability/use-issues'
@@ -98,7 +99,7 @@ function DiagnosisBody({ diagnosis }: { diagnosis: Diagnosis }) {
     .filter((a): a is { action: DiagnosisAction; target: DiagnosisActionTarget } => a.target !== null && a.action.label.trim() !== '')
   return (
     <>
-      <dl className="mt-3 grid max-w-[700px] grid-cols-[104px_minmax(0,1fr)] gap-y-2.5 @max-md:grid-cols-1 @max-md:gap-y-0.5 @max-md:[&>dd]:mb-2">
+      <dl className="mt-3 grid grid-cols-[104px_minmax(0,1fr)] gap-y-2.5 @max-md:grid-cols-1 @max-md:gap-y-0.5 @max-md:[&>dd]:mb-2">
         {diagnosis.whatHappened && (
           <Row label="What happened">
             <DiagnosisText text={diagnosis.whatHappened} />
@@ -135,7 +136,7 @@ function DiagnosisBody({ diagnosis }: { diagnosis: Diagnosis }) {
 function AskAssistant({ onAsk, asking }: { onAsk: () => void; asking: boolean }) {
   return (
     <button type="button" onClick={onAsk} disabled={asking} className={QUIET_LINK}>
-      {asking ? <Loader2 className="animate-spin" /> : <Sparkles className="!text-brand-secondary-500" />}
+      {asking ? <Loader2 className="animate-spin" /> : <Sparkles className="!text-brand-main-300" />}
       Ask Assistant
     </button>
   )
@@ -188,7 +189,9 @@ export function WhatsWrong({
         <DiagnosisBody diagnosis={diagnosis} />
       ) : (
         <>
-          <p className="mt-3 text-sm leading-[1.55] text-brand-main-300">No known pattern for this error.</p>
+          <ListEmpty compact icon={ScanSearch} title="No known pattern">
+            This error does not match a known issue.
+          </ListEmpty>
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button
               variant="outline"

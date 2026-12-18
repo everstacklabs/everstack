@@ -103,9 +103,13 @@ func TestMaxConnsPerHostBoundsInFlightHTTP1Requests(t *testing.T) {
 	}
 }
 
-func TestUnaryTransportHasNoResponseHeaderTimeout(t *testing.T) {
-	if tr := Transport(); tr.ResponseHeaderTimeout == 0 {
-		t.Fatalf("streaming transport lost its response header timeout")
+func TestProviderClientResponseHeaderTimeouts(t *testing.T) {
+	streaming, ok := Default().Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("default transport is %T, want *http.Transport", Default().Transport)
+	}
+	if got := streaming.ResponseHeaderTimeout; got <= 0 || got > 30*time.Second {
+		t.Fatalf("default response header timeout = %v, want a positive limit of at most 30s", got)
 	}
 	unary, ok := Unary().Transport.(*http.Transport)
 	if !ok {

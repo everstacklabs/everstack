@@ -29,8 +29,6 @@ apps/admin/src/lib/posthog.persistence.test.ts:generic-api-key:10
 # examples/quickstart/compose.yaml: documented development-only hash secret for the local quickstart
 examples/quickstart/compose.yaml:generic-api-key:34
 
-# internal/api/grpc/gateway/v1/upgrade_callback_secret_test.go: test fixture
-internal/api/grpc/gateway/v1/upgrade_callback_secret_test.go:generic-api-key:14
 
 # internal/api/v1_openai_bearer_test.go: test fixture
 internal/api/v1_openai_bearer_test.go:generic-api-key:29
@@ -39,8 +37,6 @@ internal/api/v1_openai_bearer_test.go:generic-api-key:247
 internal/api/v1_openai_bearer_test.go:generic-api-key:248
 
 
-# internal/services/config/config.go: environment variable name, not a value
-internal/services/config/config.go:generic-api-key:425
 
 
 

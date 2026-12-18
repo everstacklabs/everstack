@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { Everstack } from "./client.js";
 import { createOpenAIConfig } from "./compat.js";
-import { NO_BASE_URL_MESSAGE, gatewayRoot, resolveBaseUrl, restFetch } from "./env.js";
+import { NO_BASE_URL_MESSAGE, gatewayRoot, resolveBaseUrl, restFetch, restFetchLong } from "./env.js";
 import { TimeoutError } from "./errors.js";
 
 const ENV_KEYS = ["EVERSTACK_BASE_URL", "EVERSTACK_GATEWAY_URL", "EVERSTACK_API_KEY"] as const;
@@ -86,4 +86,53 @@ test("memory calls keep the typed TimeoutError", async () => {
     });
   const memory = new Memory({ baseUrl: "https://x.example", apiKey: "k", fetch: hang, timeout: 20 });
   await assert.rejects(memory.collections.list(), TimeoutError);
+});
+
+test("restFetchLong in Node outlasts a shorter client timeout and keeps the response intact", async () => {
+  const { createServer } = await import("node:http");
+  let seen: { method?: string; body: string; key?: string } = { body: "" };
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      seen = { method: req.method, body, key: req.headers["x-evs-api-key"] as string };
+      setTimeout(() => {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end('{"exit_code":0}');
+      }, 150);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as { port: number };
+  try {
+    const res = await restFetchLong(
+      { timeout: 20 },
+      `http://127.0.0.1:${port}/exec`,
+      { method: "POST", headers: { "x-evs-api-key": "k", "Content-Type": "application/json" }, body: '{"command":"make"}' },
+      5_000,
+    );
+    assert.equal(res.status, 201);
+    assert.deepEqual(await res.json(), { exit_code: 0 });
+    assert.deepEqual(seen, { method: "POST", body: '{"command":"make"}', key: "k" });
+
+    await assert.rejects(
+      restFetchLong(undefined, `http://127.0.0.1:${port}/exec`, { method: "POST", body: "{}" }, 30),
+      TimeoutError,
+    );
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});
+
+test("restFetchLong uses a custom fetch with the longer timeout", async () => {
+  let called = false;
+  const slow: typeof fetch = async () => {
+    called = true;
+    await new Promise((r) => setTimeout(r, 60));
+    return new Response("{}");
+  };
+  const res = await restFetchLong({ fetch: slow, timeout: 10 }, "https://x.example/exec", { method: "POST" }, 1_000);
+  assert.ok(called);
+  assert.equal(res.status, 200);
 });

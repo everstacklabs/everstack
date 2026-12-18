@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/google/uuid"
@@ -122,6 +125,11 @@ func (e *Evaluator) evaluateRule(ctx context.Context, rule *AlertRuleRecord) err
 	}
 
 	metricValue, err := e.query(ctx, rule)
+	if errors.Is(err, errNoData) {
+		// Nothing to judge in this window: leave the rule's state as it is
+		// rather than reading the empty aggregate (0) as a breach.
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("query metric %s: %w", rule.Metric, err)
 	}
@@ -163,7 +171,7 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 			if !claimed {
 				return nil // another replica fired it
 			}
-			delivered := e.notifier.NotifyFiring(ctx, rule, metricValue)
+			delivered := e.notifier.notifyFiring(ctx, rule, metricValue, event.ID)
 			if err := e.store.RecordDelivery(ctx, event.ID, delivered, metricValue); err != nil {
 				return fmt.Errorf("record delivery: %w", err)
 			}
@@ -184,7 +192,7 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 					// resolves, not every renotify interval.
 					nctx = WithoutEmail(ctx)
 				}
-				delivered := e.notifier.NotifyFiring(nctx, rule, metricValue)
+				delivered := e.notifier.notifyFiring(nctx, rule, metricValue, activeEvent.ID)
 				if err := e.store.RecordDelivery(ctx, activeEvent.ID, delivered, metricValue); err != nil {
 					return fmt.Errorf("update event: %w", err)
 				}
@@ -198,7 +206,7 @@ func (e *Evaluator) applyValue(ctx context.Context, rule *AlertRuleRecord, metri
 		// Condition OK but active event exists: auto-resolve. Only metric
 		// events (subject "") can be resolved here; issue events never
 		// auto-resolve.
-		resolved, err := e.store.ResolveActiveEvent(ctx, activeEvent.ID)
+		resolved, err := e.store.ResolveActiveEvent(ctx, activeEvent.ID, rule.TenantID)
 		if err != nil {
 			return fmt.Errorf("resolve event: %w", err)
 		}
@@ -248,6 +256,10 @@ func (e *Evaluator) queryMetric(ctx context.Context, rule *AlertRuleRecord) (flo
 	// Route score-based metrics to otel_trace_scores table
 	if strings.HasPrefix(rule.Metric, "score.") {
 		return e.queryScoreMetric(ctx, rule)
+	}
+
+	if isUsageMetric(rule.Metric) {
+		return e.queryUsageAt(ctx, rule, time.Now())
 	}
 
 	// Try pre-aggregated table first; fall back to raw traces for metrics
@@ -334,16 +346,6 @@ func metricsHourlySelectExpr(metric string) (string, error) {
 		return "toFloat64(sum(request_count))", nil
 	case "requests_per_minute":
 		return "toFloat64(sum(request_count))", nil // approximate: total count in window
-	case "total_cost", "hourly_cost":
-		return "sum(total_cost)", nil
-	case "avg_cost_per_request":
-		return "if(sum(request_count) > 0, sum(total_cost) / sum(request_count), 0)", nil
-	case "total_tokens", "token_count":
-		return "toFloat64(sum(total_input_tokens) + sum(total_output_tokens))", nil
-	case "input_tokens":
-		return "toFloat64(sum(total_input_tokens))", nil
-	case "output_tokens":
-		return "toFloat64(sum(total_output_tokens))", nil
 	default:
 		return "", fmt.Errorf("unsupported metric for hourly table: %s", metric)
 	}
@@ -374,10 +376,20 @@ func nanoTimestampRange(column string) []string {
 	}
 }
 
+// errNoData means a rule's window had no rows to aggregate.
+var errNoData = errors.New("no data in window")
+
 // queryScoreMetric queries outcome metrics from the otel_trace_scores table.
 // Score metrics use the format "score.<aggregation>.<score_name>" where:
-//   - aggregation: avg, rate_true, rate_false, count
+//   - aggregation: avg, rate_true, rate_false, count, min, max
 //   - score_name: the Name field in otel_trace_scores (e.g., "task_completion.finished")
+//
+// Built-in rules read the auto-scoring pipeline's scores only (Source EVAL).
+// Rules a tenant writes read every source, since scores sent through the API
+// or added by annotation are just as much the tenant's metric.
+//
+// A window with no scores is errNoData, except for count, where zero scores
+// is the answer.
 func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
 	selectExpr, scoreName, err := scoreMetricSelectExpr(rule.Metric)
 	if err != nil {
@@ -391,10 +403,11 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	// queryMetric guarantees non-empty tenant. See scores.TenantFilter for
 	// why this is not a plain Environment match.
 	tenantClause, tenantArgs := scores.TenantFilter("", rule.TenantID)
-	whereConditions := append(
-		nanoTimestampRange("Timestamp"),
-		"Name = ?", "Source = 'EVAL'", tenantClause,
-	)
+	whereConditions := append(nanoTimestampRange("Timestamp"), "Name = ?")
+	if rule.BuiltinKey.Valid {
+		whereConditions = append(whereConditions, "Source = 'EVAL'")
+	}
+	whereConditions = append(whereConditions, tenantClause)
 	args := append([]interface{}{start, now, scoreName}, tenantArgs...)
 
 	where := ""
@@ -405,7 +418,7 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 		where += cond
 	}
 
-	sqlQuery := fmt.Sprintf("SELECT %s FROM otel_trace_scores WHERE %s", selectExpr, where)
+	sqlQuery := fmt.Sprintf("SELECT ifNull(toFloat64(%s), nan), count() FROM otel_trace_scores WHERE %s", selectExpr, where)
 
 	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
 	if err != nil {
@@ -414,13 +427,80 @@ func (e *Evaluator) queryScoreMetric(ctx context.Context, rule *AlertRuleRecord)
 	defer rows.Close()
 
 	var value float64
+	var n uint64
 	if rows.Next() {
-		if err := rows.Scan(&value); err != nil {
+		if err := rows.Scan(&value, &n); err != nil {
 			return 0, fmt.Errorf("scan score metric: %w", err)
 		}
 	}
+	if n == 0 && !strings.HasPrefix(rule.Metric, "score.count.") {
+		return 0, errNoData
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		// avg/min/max over scores that carry no numeric value.
+		return 0, errNoData
+	}
 
 	return value, nil
+}
+
+// ScoreName is a score name a tenant has reported, for score alert rules.
+type ScoreName struct {
+	Name     string
+	DataType string
+	Count    uint64
+	LastSeen time.Time
+}
+
+// scoreNamesLookback is how far back ListScoreNames looks.
+const scoreNamesLookback = 30 * 24 * time.Hour
+
+// ScoreNames lists the score names a tenant reported in the last 30 days,
+// from any source, most recent first.
+func (e *Evaluator) ScoreNames(ctx context.Context, tenantID string) ([]ScoreName, error) {
+	if e == nil || e.chConn == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(tenantID) == "" {
+		return nil, fmt.Errorf("tenant is required")
+	}
+	tenantClause, tenantArgs := scores.TenantFilter("", tenantID)
+	now := time.Now()
+	sqlQuery := fmt.Sprintf(`
+		SELECT Name, toString(any(DataType)), count(), max(Timestamp)
+		FROM otel_trace_scores
+		WHERE %s AND %s
+		GROUP BY Name
+		ORDER BY max(Timestamp) DESC
+		LIMIT 500`,
+		strings.Join(nanoTimestampRange("Timestamp"), " AND "), tenantClause)
+	args := append([]interface{}{now.Add(-scoreNamesLookback), now}, tenantArgs...)
+
+	rows, err := e.chConn.Query(ctx, sqlQuery, args...)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse score names query: %w", err)
+	}
+	defer rows.Close()
+
+	var out []ScoreName
+	for rows.Next() {
+		var n ScoreName
+		if err := rows.Scan(&n.Name, &n.DataType, &n.Count, &n.LastSeen); err != nil {
+			return nil, fmt.Errorf("scan score name: %w", err)
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ValidateScoreMetric reports whether a "score." metric names an aggregation
+// the evaluator knows and a score. Other metrics pass through.
+func ValidateScoreMetric(metric string) error {
+	if !strings.HasPrefix(metric, "score.") {
+		return nil
+	}
+	_, _, err := scoreMetricSelectExpr(metric)
+	return err
 }
 
 // scoreMetricSelectExpr parses a score metric key and returns the ClickHouse
@@ -472,9 +552,71 @@ func scoreMetricSelectExpr(metric string) (selectExpr string, scoreName string, 
 	return selectExpr, scoreName, nil
 }
 
+func isUsageMetric(metric string) bool {
+	switch metric {
+	case "total_cost", "hourly_cost", "avg_cost_per_request", "cost_savings",
+		"total_tokens", "token_count", "input_tokens", "output_tokens", "avg_tokens_per_request":
+		return true
+	}
+	return false
+}
+
+// queryUsageAt evaluates the rule's configured duration, including when its
+// legacy metric name is hourly_cost. The hourly view has neither precise
+// boundaries nor individual call identities, so it cannot safely be mixed
+// with raw edge samples. The aggregate runs in ClickHouse.
+func (e *Evaluator) queryUsageAt(ctx context.Context, rule *AlertRuleRecord, end time.Time) (float64, error) {
+	if rule.DurationSeconds <= 0 {
+		return 0, fmt.Errorf("usage alert duration must be positive")
+	}
+	var filters struct{ Model, Provider, Environment string }
+	if len(rule.Filters) > 0 {
+		if err := json.Unmarshal(rule.Filters, &filters); err != nil {
+			return 0, fmt.Errorf("invalid usage alert filters: %w", err)
+		}
+	}
+	start := end.Add(-time.Duration(rule.DurationSeconds) * time.Second)
+	w := traceshandler.UsageWindow{Tenant: rule.TenantID, Start: start, End: end, Model: filters.Model, Provider: filters.Provider, Environment: filters.Environment}
+	var calls string
+	var args []any
+	incomplete := "incomplete"
+	switch rule.Metric {
+	case "total_cost", "hourly_cost", "avg_cost_per_request":
+		calls, args = w.GenerationCostsSQL()
+	case "cost_savings":
+		calls, args = w.SavingsSQL()
+	case "input_tokens", "output_tokens":
+		incomplete += " OR reported_tokens!=input_tokens+output_tokens"
+		fallthrough
+	case "total_tokens", "token_count", "avg_tokens_per_request":
+		calls, args = w.TokensSQL()
+	default:
+		return 0, fmt.Errorf("unsupported usage metric %q", rule.Metric)
+	}
+	expr, err := metricSelectExprRaw(rule.Metric)
+	if err != nil {
+		return 0, err
+	}
+	sqlQuery := "SELECT " + expr + ", countIf(" + incomplete + ") FROM (" + calls + ") SETTINGS max_execution_time = 30"
+	var value float64
+	var missing uint64
+	if err := e.chConn.QueryRow(ctx, sqlQuery, args...).Scan(&value, &missing); err != nil {
+		return 0, fmt.Errorf("query usage window: %w", err)
+	}
+	// A subtotal is sufficient evidence of an upper threshold breach. It cannot
+	// safely resolve one or establish a lower threshold breach.
+	if missing > 0 && !((rule.Operator == ">" || rule.Operator == ">=") && isBreached(rule.Operator, value, rule.Threshold)) {
+		return 0, errNoData
+	}
+	return value, nil
+}
+
 // queryTraceMetricRaw queries metrics directly from otel_traces for metrics not
 // available in the pre-aggregated hourly table (percentiles, cache, carbon, etc.).
 func (e *Evaluator) queryTraceMetricRaw(ctx context.Context, rule *AlertRuleRecord) (float64, error) {
+	if isUsageMetric(rule.Metric) {
+		return e.queryUsageAt(ctx, rule, time.Now())
+	}
 	window := time.Duration(rule.DurationSeconds) * time.Second
 	now := time.Now()
 	start := now.Add(-window)
@@ -577,22 +719,20 @@ func metricSelectExprRaw(metric string) (string, error) {
 		return "toFloat64(count()) / greatest(dateDiff('minute', min(Timestamp), max(Timestamp)), 1)", nil
 
 	// ─── Cost metrics ────────────────────────────────────────────────
-	case "total_cost":
-		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))", nil
+	case "total_cost", "hourly_cost", "cost_savings":
+		return "ifNull(sum(cost),toFloat64(0))", nil
 	case "avg_cost_per_request":
-		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total']))) / greatest(count(), 1)", nil
-	case "cost_savings":
-		return "sum(toFloat64OrZero(SpanAttributes['cost.savings_usd']))", nil
+		return "ifNull(sum(cost),toFloat64(0))/greatest(uniqExact(TraceId),1)", nil
 
 	// ─── Token metrics ───────────────────────────────────────────────
-	case "total_tokens":
-		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))", nil
+	case "total_tokens", "token_count":
+		return "toFloat64(sum(reported_tokens))", nil
 	case "input_tokens":
-		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.input']))", nil
+		return "toFloat64(sum(input_tokens))", nil
 	case "output_tokens":
-		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.output']))", nil
+		return "toFloat64(sum(output_tokens))", nil
 	case "avg_tokens_per_request":
-		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.total'])) / greatest(count(), 1)", nil
+		return "sum(reported_tokens) / greatest(uniqExact(TraceId),1)", nil
 
 	// ─── Cache metrics ───────────────────────────────────────────────
 	case "cache_hit_rate":
@@ -601,12 +741,6 @@ func metricSelectExprRaw(metric string) (string, error) {
 	// ─── Carbon metrics ──────────────────────────────────────────────
 	case "carbon_emissions":
 		return "sum(toFloat64OrZero(SpanAttributes['carbon.saved_grams']))", nil
-
-	// Legacy aliases
-	case "hourly_cost":
-		return "sum(greatest(toFloat64OrZero(SpanAttributes['cost.estimated_usd']), toFloat64OrZero(SpanAttributes['llm.cost.total'])))", nil
-	case "token_count":
-		return "sum(toInt64OrZero(SpanAttributes['llm.tokens.total']))", nil
 
 	default:
 		return "", fmt.Errorf("unsupported metric: %s", metric)

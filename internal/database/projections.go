@@ -6,17 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/lib/apikey"
-	"github.com/everstacklabs/everstack/internal/lib/logger"
-	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
-	"github.com/everstacklabs/everstack/internal/usage"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+
+	"github.com/everstacklabs/everstack/internal/billingmeter"
+	"github.com/everstacklabs/everstack/internal/lib/apikey"
+	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
+	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
+	"github.com/everstacklabs/everstack/internal/usage"
 )
 
 // ProjectionManager manages read model projections from events.
@@ -156,8 +157,9 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
-	// Workflows projections
-	if err := pm.bus.Subscribe(
+	// A successful draft create/update must be immediately readable by Studio.
+	// Surface constraint failures before returning the new workflow ID.
+	if err := pm.bus.SubscribeCritical(
 		"workflow-created-projection",
 		"workflow.created",
 		"workflows",
@@ -165,7 +167,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"workflow-updated-projection",
 		"workflow.updated",
 		"workflows",
@@ -265,7 +267,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	}
 
 	// Agent session projections
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"agent-session-created-projection",
 		"agent.session.created",
 		"agent-sessions",
@@ -289,7 +291,7 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 	); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe(
+	if err := pm.bus.SubscribeCritical(
 		"agent-turn-completed-projection",
 		"agent.turn.completed",
 		"agent-sessions",
@@ -355,80 +357,91 @@ func (pm *ProjectionManager) registerEventHandlers() error {
 		return err
 	}
 
+	// Eval create projections are critical (applied before Dispatch returns):
+	// the command handlers check that a target or parent row belongs to the
+	// caller's tenant, and SDKs, the CLI and the GitHub action use a returned
+	// id immediately, so the row must exist by the time the create responds.
+
 	// Dataset projections
-	if err := pm.bus.Subscribe("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-created-projection", "dataset.created", "datasets", pm.handleDatasetCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("dataset-updated-projection", "dataset.updated", "datasets", pm.handleDatasetUpdated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-updated-projection", "dataset.updated", "datasets", pm.handleDatasetUpdated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("dataset-deleted-projection", "dataset.deleted", "datasets", pm.handleDatasetDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-deleted-projection", "dataset.deleted", "datasets", pm.handleDatasetDeleted); err != nil {
 		return err
 	}
 
 	// Dataset item projections
-	if err := pm.bus.Subscribe("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-items-created-projection", "dataset_items.created", "datasets", pm.handleDatasetItemsCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("dataset-item-updated-projection", "dataset_item.updated", "datasets", pm.handleDatasetItemUpdated); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-item-created-projection", "dataset_item.created", "datasets", pm.handleDatasetItemCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("dataset-item-deleted-projection", "dataset_item.deleted", "datasets", pm.handleDatasetItemDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("dataset-item-updated-projection", "dataset_item.updated", "datasets", pm.handleDatasetItemUpdated); err != nil {
+		return err
+	}
+	if err := pm.bus.SubscribeCritical("dataset-item-deleted-projection", "dataset_item.deleted", "datasets", pm.handleDatasetItemDeleted); err != nil {
 		return err
 	}
 
 	// Score config projections
-	if err := pm.bus.Subscribe("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("score-config-created-projection", "score_config.created", "datasets", pm.handleScoreConfigCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("score-config-updated-projection", "score_config.updated", "datasets", pm.handleScoreConfigUpdated); err != nil {
+	if err := pm.bus.SubscribeCritical("score-config-updated-projection", "score_config.updated", "datasets", pm.handleScoreConfigUpdated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("score-config-deleted-projection", "score_config.deleted", "datasets", pm.handleScoreConfigDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("score-config-deleted-projection", "score_config.deleted", "datasets", pm.handleScoreConfigDeleted); err != nil {
 		return err
 	}
 
 	// Eval run projections
-	if err := pm.bus.Subscribe("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("eval-run-created-projection", "eval_run.created", "eval_runs", pm.handleEvalRunCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("eval-run-cancelled-projection", "eval_run.cancelled", "eval_runs", pm.handleEvalRunCancelled); err != nil {
+	if err := pm.bus.SubscribeCritical("eval-run-cancelled-projection", "eval_run.cancelled", "eval_runs", pm.handleEvalRunCancelled); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("eval-run-deleted-projection", "eval_run.deleted", "eval_runs", pm.handleEvalRunDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("eval-run-deleted-projection", "eval_run.deleted", "eval_runs", pm.handleEvalRunDeleted); err != nil {
 		return err
 	}
 
 	// Prompt library projections
-	if err := pm.bus.Subscribe("prompt-created-projection", "prompt.created", "prompts", pm.handlePromptCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("prompt-created-projection", "prompt.created", "prompts", pm.handlePromptCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("prompt-updated-projection", "prompt.updated", "prompts", pm.handlePromptUpdated); err != nil {
+	if err := pm.bus.SubscribeCritical("prompt-updated-projection", "prompt.updated", "prompts", pm.handlePromptUpdated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("prompt-deleted-projection", "prompt.deleted", "prompts", pm.handlePromptDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("prompt-deleted-projection", "prompt.deleted", "prompts", pm.handlePromptDeleted); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("prompt-version-created-projection", "prompt_version.created", "prompts", pm.handlePromptVersionCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("prompt-version-created-projection", "prompt_version.created", "prompts", pm.handlePromptVersionCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("prompt-version-labels-set-projection", "prompt_version.labels_set", "prompts", pm.handlePromptVersionLabelsSet); err != nil {
+	if err := pm.bus.SubscribeCritical("prompt-version-labels-set-projection", "prompt_version.labels_set", "prompts", pm.handlePromptVersionLabelsSet); err != nil {
 		return err
 	}
 
 	// Annotation queue projections
-	if err := pm.bus.Subscribe("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-queue-created-projection", "annotation_queue.created", "annotation_queues", pm.handleAnnotationQueueCreated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("annotation-queue-updated-projection", "annotation_queue.updated", "annotation_queues", pm.handleAnnotationQueueUpdated); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-queue-updated-projection", "annotation_queue.updated", "annotation_queues", pm.handleAnnotationQueueUpdated); err != nil {
 		return err
 	}
-	if err := pm.bus.Subscribe("annotation-queue-deleted-projection", "annotation_queue.deleted", "annotation_queues", pm.handleAnnotationQueueDeleted); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-queue-deleted-projection", "annotation_queue.deleted", "annotation_queues", pm.handleAnnotationQueueDeleted); err != nil {
 		return err
 	}
 
 	// Annotation queue item projections
-	if err := pm.bus.Subscribe("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
+	if err := pm.bus.SubscribeCritical("annotation-items-added-projection", "annotation_queue_items.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
+		return err
+	}
+	if err := pm.bus.SubscribeCritical("annotation-item-added-projection", "annotation_queue_item.added", "annotation_queue_items", pm.handleAnnotationItemAdded); err != nil {
 		return err
 	}
 	if err := pm.bus.Subscribe("annotation-item-completed-projection", "annotation_queue_item.completed", "annotation_queue_items", pm.handleAnnotationItemCompleted); err != nil {
@@ -1333,10 +1346,10 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 			sandbox_env_vars, sandbox_ssh_enabled, sandbox_git_repo_url, sandbox_git_branch,
 			db_sqlite_path, db_lancedb_path, db_redb_path,
 			max_concurrent_workers, worker_pool_config,
-			created_at, updated_at
+			created_at, updated_at, sandbox_git_installation_id
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
 		          $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34,
-		          $35, $36, $37, $38, $39, $40, $41, $42::timestamptz, $43::timestamptz)
+		          $35, $36, $37, $38, $39, $40, $41, $42::timestamptz, $43::timestamptz, $44::text::bigint)
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, model=EXCLUDED.model,
 			system_prompt=EXCLUDED.system_prompt, tools=EXCLUDED.tools, config=EXCLUDED.config,
@@ -1355,6 +1368,7 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 			sandbox_allowed_hosts=EXCLUDED.sandbox_allowed_hosts,
 			sandbox_env_vars=EXCLUDED.sandbox_env_vars, sandbox_ssh_enabled=EXCLUDED.sandbox_ssh_enabled,
 			sandbox_git_repo_url=EXCLUDED.sandbox_git_repo_url, sandbox_git_branch=EXCLUDED.sandbox_git_branch,
+			sandbox_git_installation_id=EXCLUDED.sandbox_git_installation_id,
 			db_sqlite_path=EXCLUDED.db_sqlite_path, db_lancedb_path=EXCLUDED.db_lancedb_path,
 			db_redb_path=EXCLUDED.db_redb_path, max_concurrent_workers=EXCLUDED.max_concurrent_workers,
 			worker_pool_config=EXCLUDED.worker_pool_config, updated_at=EXCLUDED.updated_at
@@ -1371,8 +1385,11 @@ func (pm *ProjectionManager) handleAgentCreated(ctx context.Context, event Event
 		envVarsJSON, payload["sandbox_ssh_enabled"], payload["sandbox_git_repo_url"], payload["sandbox_git_branch"],
 		payload["db_sqlite_path"], payload["db_lancedb_path"], payload["db_redb_path"],
 		payload["max_concurrent_workers"], workerPoolJSON,
-		payload["created_at"], payload["updated_at"],
+		payload["created_at"], payload["updated_at"], payload["sandbox_git_installation_id"],
 	)
+	if err == nil {
+		onboarding.Mark(ctx, getString(payload, "tenant_id"), onboarding.A1, nil)
+	}
 	return err
 }
 
@@ -1567,6 +1584,11 @@ func (pm *ProjectionManager) handleAgentUpdated(ctx context.Context, event Event
 	}
 	if v, ok := payload["sandbox_ssh_enabled"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("sandbox_ssh_enabled = $%d", argIndex))
+		args = append(args, v)
+		argIndex++
+	}
+	if v, ok := payload["sandbox_git_installation_id"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("sandbox_git_installation_id = $%d::text::bigint", argIndex))
 		args = append(args, v)
 		argIndex++
 	}
@@ -1777,7 +1799,7 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 		revisionID = rid
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
+	result, err := pm.db.ExecContext(ctx, `
 		INSERT INTO agent_sessions (
 			id, tenant_id, agent_id, trooper_id, revision_id,
 			status, turn_count, total_tokens, metadata, created_at, updated_at
@@ -1785,14 +1807,26 @@ func (pm *ProjectionManager) handleAgentSessionCreated(ctx context.Context, even
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9, $10::timestamptz, $11::timestamptz
 		)
-		ON CONFLICT (id) DO UPDATE SET
-			status=EXCLUDED.status, updated_at=EXCLUDED.updated_at
+		ON CONFLICT (id) DO UPDATE SET id=EXCLUDED.id
+		WHERE agent_sessions.tenant_id=EXCLUDED.tenant_id
+		  AND agent_sessions.agent_id IS NOT DISTINCT FROM EXCLUDED.agent_id
+		  AND agent_sessions.trooper_id IS NOT DISTINCT FROM EXCLUDED.trooper_id
 	`,
 		payload["id"], payload["tenant_id"], agentID, trooperID, revisionID, payload["status"],
 		payload["turn_count"], payload["total_tokens"], metadataJSON,
 		payload["created_at"], payload["updated_at"],
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("agent session identity conflict")
+	}
+	return nil
 }
 
 // handleAgentSessionCompleted updates session status to completed/failed.
@@ -1866,167 +1900,6 @@ func (pm *ProjectionManager) handleAgentApprovalRequested(ctx context.Context, e
 		payload["requested_at"], payload["expires_at"],
 	)
 	return err
-}
-
-// handleAgentTurnCompleted inserts a turn row and updates session metrics.
-func (pm *ProjectionManager) handleAgentTurnCompleted(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal agent.turn.completed: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	var toolCallsJSON []byte
-	if tc, ok := payload["tool_calls"]; ok {
-		toolCallsJSON, _ = json.Marshal(tc)
-	} else {
-		toolCallsJSON = []byte("[]")
-	}
-
-	// timeline is optional — a nil []byte persists as NULL, and the UI falls
-	// back to the flat fields for turns recorded before this column existed.
-	var timelineJSON []byte
-	if tl, ok := payload["timeline"]; ok && tl != nil {
-		timelineJSON, _ = json.Marshal(tl)
-	}
-
-	// Insert turn
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO agent_session_turns (
-			id, session_id, turn_number, status, user_input, assistant_output, tool_calls,
-			prompt_tokens, completion_tokens, total_tokens,
-			cache_read_input_tokens, cache_write_input_tokens,
-			latency_ms, error, created_at, completed_at, timeline
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::timestamptz, $16::timestamptz, $17)
-		ON CONFLICT (session_id, turn_number) DO UPDATE SET
-			status=EXCLUDED.status, user_input=EXCLUDED.user_input, assistant_output=EXCLUDED.assistant_output,
-			tool_calls=EXCLUDED.tool_calls,
-			prompt_tokens=EXCLUDED.prompt_tokens, completion_tokens=EXCLUDED.completion_tokens,
-			total_tokens=EXCLUDED.total_tokens,
-			cache_read_input_tokens=EXCLUDED.cache_read_input_tokens,
-			cache_write_input_tokens=EXCLUDED.cache_write_input_tokens,
-			latency_ms=EXCLUDED.latency_ms, error=EXCLUDED.error,
-			completed_at=EXCLUDED.completed_at,
-			timeline=COALESCE(EXCLUDED.timeline, agent_session_turns.timeline)
-	`,
-		payload["id"], payload["session_id"], payload["turn_number"], payload["status"],
-		payload["user_input"], payload["assistant_output"], toolCallsJSON,
-		payload["prompt_tokens"], payload["completion_tokens"], payload["total_tokens"],
-		payloadInt(payload["cache_read_input_tokens"]), payloadInt(payload["cache_write_input_tokens"]),
-		payload["latency_ms"], payload["error"],
-		payload["created_at"], payload["completed_at"], timelineJSON,
-	)
-	if err != nil {
-		return err
-	}
-
-	// Update session metrics with optimistic concurrency guard.
-	// Only increment turn_count if it matches the expected value to prevent
-	// double-increments on event replay and reject concurrent duplicate turns.
-	totalTokens := float64(0)
-	if tt, ok := payload["total_tokens"].(float64); ok {
-		totalTokens = tt
-	}
-	expectedTurnCount := float64(0)
-	if etc, ok := payload["expected_turn_count"].(float64); ok {
-		expectedTurnCount = etc
-	}
-	result, err := pm.db.ExecContext(ctx, `
-		UPDATE agent_sessions
-		SET turn_count = turn_count + 1,
-		    total_tokens = total_tokens + $2,
-		    updated_at = NOW()
-		WHERE id = $1 AND turn_count = $3
-	`, payload["session_id"], int32(totalTokens), int32(expectedTurnCount))
-	if err != nil {
-		return err
-	}
-	rowsAffected, _ := result.RowsAffected()
-	if rowsAffected == 0 {
-		logger.WithFields(
-			"session_id", payload["session_id"],
-			"expected_turn_count", int32(expectedTurnCount),
-		).Warn("agent turn completed: session metric update skipped (concurrent turn or replay)")
-	}
-
-	// Best-effort usage billing record for this turn.
-	tenantID, model := pm.lookupSessionTenantAndModel(ctx, payload["session_id"])
-	promptTokens := payloadInt(payload["prompt_tokens"])
-	completionTokens := payloadInt(payload["completion_tokens"])
-	totalTokensInt := payloadInt(payload["total_tokens"])
-	cacheReadTokens := payloadInt(payload["cache_read_input_tokens"])
-	cacheWriteTokens := payloadInt(payload["cache_write_input_tokens"])
-	cost := metrics.CalculateCostWithCacheTokens(
-		"",
-		model,
-		promptTokens,
-		completionTokens,
-		cacheReadTokens,
-		cacheWriteTokens,
-	)
-	createdAt := payloadTime(payload["created_at"])
-	completedAt := payloadTime(payload["completed_at"])
-
-	turnRef := fmt.Sprintf("%v:%v", payload["session_id"], payload["turn_number"])
-	if err := usage.InsertBillingUsageRecord(ctx, pm.db, usage.BillingUsageRecord{
-		IdempotencyKey: "agent-turn:" + turnRef,
-		TenantID:       tenantID,
-		ResourceType:   "agent_session",
-		ResourceID:     fmt.Sprintf("%v", payload["session_id"]),
-		SourceType:     "agent.turn.completed",
-		SourceRef:      turnRef,
-		MetricType:     "agent.tokens",
-		Quantity:       float64(totalTokensInt),
-		Unit:           "tokens",
-		CostUSD:        cost.EstimatedUSD,
-		Metadata: map[string]interface{}{
-			"turn_id":                  payload["id"],
-			"turn_number":              payload["turn_number"],
-			"status":                   payload["status"],
-			"model":                    model,
-			"prompt_tokens":            promptTokens,
-			"completion_tokens":        completionTokens,
-			"total_tokens":             totalTokensInt,
-			"cache_read_input_tokens":  cacheReadTokens,
-			"cache_write_input_tokens": cacheWriteTokens,
-			"latency_ms":               payload["latency_ms"],
-			"error":                    payload["error"],
-		},
-		PeriodStart: createdAt,
-		PeriodEnd:   completedAt,
-	}); err != nil {
-		logger.WithFields(
-			"session_id", payload["session_id"],
-			"turn_number", payload["turn_number"],
-			"error", err.Error(),
-		).Warn("agent turn completed: failed to persist billing usage record")
-	}
-
-	return nil
-}
-
-func (pm *ProjectionManager) lookupSessionTenantAndModel(ctx context.Context, sessionID interface{}) (string, string) {
-	if pm.db == nil || sessionID == nil {
-		return "", ""
-	}
-
-	var row struct {
-		TenantID string `db:"tenant_id"`
-		Model    string `db:"model"`
-	}
-	if err := pm.db.GetContext(ctx, &row, `
-		SELECT s.tenant_id::text AS tenant_id, COALESCE(a.model, w.model, '') AS model
-		FROM agent_sessions s
-		LEFT JOIN agent_definitions a ON a.id = s.agent_id
-		LEFT JOIN troopers w ON w.id = s.trooper_id
-		WHERE s.id = $1
-		LIMIT 1
-	`, sessionID); err != nil {
-		return "", ""
-	}
-	return row.TenantID, row.Model
 }
 
 func (pm *ProjectionManager) handleBillingUsageRecorded(ctx context.Context, event Event) error {
@@ -2220,6 +2093,7 @@ func (pm *ProjectionManager) handleDatasetCreated(ctx context.Context, event Eve
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description,
 			metadata=EXCLUDED.metadata, updated_at=EXCLUDED.updated_at
+		WHERE datasets.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"], payloadString(payload["description"]),
 		payloadJSON(payload["metadata"]),
@@ -2237,9 +2111,9 @@ func (pm *ProjectionManager) handleDatasetUpdated(ctx context.Context, event Eve
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	if name, ok := payload["name"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
@@ -2257,7 +2131,7 @@ func (pm *ProjectionManager) handleDatasetUpdated(ctx context.Context, event Eve
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE datasets SET %s WHERE id = $1", joinSetClauses(setClauses))
+	query := fmt.Sprintf("UPDATE datasets SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -2272,8 +2146,8 @@ func (pm *ProjectionManager) handleDatasetDeleted(ctx context.Context, event Eve
 	}
 
 	_, err := pm.db.ExecContext(ctx,
-		"UPDATE datasets SET archived_at = $2::timestamptz WHERE id = $1",
-		payload["id"], payload["deleted_at"],
+		"UPDATE datasets SET archived_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
+		payload["id"], payload["tenant_id"], payload["deleted_at"],
 	)
 	return err
 }
@@ -2291,11 +2165,16 @@ func (pm *ProjectionManager) handleDatasetItemCreated(ctx context.Context, event
 		return nil
 	}
 
+	// The parent dataset must belong to the same tenant: an item event
+	// naming another tenant's dataset id inserts nothing.
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO dataset_items (
 			id, dataset_id, tenant_id, input, expected_output, metadata,
 			source_trace_id, source_observation_id, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz)
+		)
+		SELECT $1::text, $2::text, $3::text, $4::jsonb, $5::jsonb, $6::jsonb, $7::text, $8::text, $9::text,
+			$10::timestamptz, $11::timestamptz
+		WHERE EXISTS (SELECT 1 FROM datasets WHERE id = $2::text AND tenant_id = $3::text)
 		ON CONFLICT (id) DO NOTHING
 	`,
 		payload["id"], payload["dataset_id"], payload["tenant_id"],
@@ -2309,6 +2188,47 @@ func (pm *ProjectionManager) handleDatasetItemCreated(ctx context.Context, event
 	return err
 }
 
+func (pm *ProjectionManager) handleDatasetItemsCreated(ctx context.Context, event Event) error {
+	if pm.db == nil {
+		return nil
+	}
+	var p struct {
+		DatasetID string          `json:"dataset_id"`
+		TenantID  string          `json:"tenant_id"`
+		Items     json.RawMessage `json:"items"`
+		CreatedAt time.Time       `json:"created_at"`
+	}
+	if err := json.Unmarshal(event.Payload, &p); err != nil {
+		return err
+	}
+	_, err := pm.db.ExecContext(ctx, `
+		INSERT INTO dataset_items(id,dataset_id,tenant_id,input,expected_output,metadata,source_trace_id,source_observation_id,status,created_at,updated_at)
+		SELECT i.id,d.id,d.tenant_id,i.input,COALESCE(i.expected_output,'{}'::jsonb),COALESCE(i.metadata,'{}'::jsonb),
+			COALESCE(i.source_trace_id,''),COALESCE(i.source_observation_id,''),'active',$4,$4
+		FROM datasets d CROSS JOIN jsonb_to_recordset($3::jsonb) AS i(
+			id text,input jsonb,expected_output jsonb,metadata jsonb,source_trace_id text,source_observation_id text)
+		WHERE d.id=$1 AND d.tenant_id=$2 AND d.archived_at IS NULL
+	`, p.DatasetID, p.TenantID, p.Items, p.CreatedAt)
+	return err
+}
+
+// Older runs did not have frozen samples. Preserve the effective reference
+// before the original is edited or deleted. A data-modifying CTE runs in the
+// same statement snapshot as the edit and only touches legacy rows.
+const freezeLegacyExamples = `WITH frozen AS (
+	UPDATE eval_run_items i SET sample = COALESCE(
+		(SELECT jsonb_build_object('input',v.input,'expected_output',v.expected_output,'metadata',v.metadata,
+			'source_trace_id',v.source_trace_id,'source_observation_id',v.source_observation_id)
+		 FROM dataset_version_items v WHERE v.dataset_version_id=r.dataset_version_id AND v.tenant_id=r.tenant_id
+		 AND v.source_dataset_item_id=d.id LIMIT 1),
+		jsonb_build_object('input',d.input,'expected_output',d.expected_output,'metadata',d.metadata,
+			'source_trace_id',d.source_trace_id,'source_observation_id',d.source_observation_id)
+	) FROM eval_runs r, dataset_items d
+	WHERE i.sample IS NULL AND i.tenant_id=$2 AND i.dataset_item_id=$1
+	AND r.id=i.eval_run_id AND r.tenant_id=i.tenant_id AND d.id=i.dataset_item_id
+	AND d.tenant_id=i.tenant_id AND d.dataset_id=r.dataset_id
+) `
+
 func (pm *ProjectionManager) handleDatasetItemUpdated(ctx context.Context, event Event) error {
 	var payload map[string]interface{}
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
@@ -2318,9 +2238,9 @@ func (pm *ProjectionManager) handleDatasetItemUpdated(ctx context.Context, event
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	if input, ok := payload["input"]; ok {
 		setClauses = append(setClauses, fmt.Sprintf("input = $%d", argIndex))
@@ -2343,7 +2263,7 @@ func (pm *ProjectionManager) handleDatasetItemUpdated(ctx context.Context, event
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE dataset_items SET %s WHERE id = $1", joinSetClauses(setClauses))
+	query := freezeLegacyExamples + fmt.Sprintf("UPDATE dataset_items SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
 	_, err := pm.db.ExecContext(ctx, query, args...)
 	return err
 }
@@ -2357,7 +2277,7 @@ func (pm *ProjectionManager) handleDatasetItemDeleted(ctx context.Context, event
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM dataset_items WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
+	_, err := pm.db.ExecContext(ctx, freezeLegacyExamples+"DELETE FROM dataset_items WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
 }
 
@@ -2365,102 +2285,68 @@ func (pm *ProjectionManager) handleDatasetItemDeleted(ctx context.Context, event
 // Score Config Projections
 // ============================================================================
 
+// Replaying a creation must never overwrite a later edit.
 func (pm *ProjectionManager) handleScoreConfigCreated(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+	var p map[string]any
+	if err := json.Unmarshal(event.Payload, &p); err != nil {
 		return fmt.Errorf("failed to unmarshal score_config.created: %w", err)
 	}
 	if pm.db == nil {
 		return nil
 	}
-
 	_, err := pm.db.ExecContext(ctx, `
 		INSERT INTO score_configs (
 			id, tenant_id, name, data_type, description, min_value, max_value,
 			categories, eval_prompt, eval_model, is_archived,
 			scorer_code, scorer_language, use_sandbox, dag_definition,
-			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::timestamptz, $17::timestamptz)
-		ON CONFLICT (id) DO UPDATE SET
-			name=EXCLUDED.name, data_type=EXCLUDED.data_type, description=EXCLUDED.description,
-			min_value=EXCLUDED.min_value, max_value=EXCLUDED.max_value,
-			categories=EXCLUDED.categories, eval_prompt=EXCLUDED.eval_prompt,
-			eval_model=EXCLUDED.eval_model,
-			scorer_code=EXCLUDED.scorer_code, scorer_language=EXCLUDED.scorer_language,
-			use_sandbox=EXCLUDED.use_sandbox, dag_definition=EXCLUDED.dag_definition,
-			updated_at=EXCLUDED.updated_at
-	`,
-		payload["id"], payload["tenant_id"], payload["name"], payload["data_type"],
-		payloadString(payload["description"]),
-		payload["min_value"], payload["max_value"],
-		payloadJSON(payload["categories"]),
-		payloadString(payload["eval_prompt"]),
-		payloadString(payload["eval_model"]),
-		payloadBool(payload["is_archived"]),
-		payloadString(payload["scorer_code"]),
-		payloadString(payload["scorer_language"]),
-		payloadBool(payload["use_sandbox"]),
-		payloadOptionalJSON(payload["dag_definition"]),
-		payload["created_at"], payload["updated_at"],
-	)
+			created_at, updated_at, slug, scorer_type, output_type, messages,
+			model_params, choice_scores, use_cot, pass_threshold
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15::jsonb,
+			$16::timestamptz,$17::timestamptz,$18,$19,$20,
+			COALESCE($21::jsonb,'[]'),COALESCE($22::jsonb,'{}'),COALESCE($23::jsonb,'[]'),$24,$25)
+		ON CONFLICT (id) DO NOTHING
+	`, p["id"], p["tenant_id"], p["name"], p["data_type"], payloadString(p["description"]),
+		p["min_value"], p["max_value"], payloadJSON(p["categories"]),
+		payloadString(p["eval_prompt"]), payloadString(p["eval_model"]), payloadBool(p["is_archived"]),
+		payloadString(p["scorer_code"]), payloadString(p["scorer_language"]), payloadBool(p["use_sandbox"]),
+		payloadOptionalJSON(p["dag_definition"]), p["created_at"], p["updated_at"],
+		payloadString(p["slug"]), payloadString(p["scorer_type"]), payloadString(p["output_type"]),
+		payloadOptionalJSON(p["messages"]), payloadOptionalJSON(p["model_params"]),
+		payloadOptionalJSON(p["choice_scores"]), payloadBool(p["use_cot"]), p["pass_threshold"])
 	return err
 }
 
 func (pm *ProjectionManager) handleScoreConfigUpdated(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
+	var payload map[string]any
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("failed to unmarshal score_config.updated: %w", err)
 	}
 	if pm.db == nil {
 		return nil
 	}
-
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
-
-	for _, field := range []string{"name", "description", "eval_prompt", "eval_model", "scorer_code", "scorer_language"} {
+	set := []string{"updated_at = $3::timestamptz"}
+	args := []any{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	// Keep keys on an explicit allowlist. Partial writes leave all absent
+	// values alone. A full editor save includes explicit resets.
+	for _, field := range []string{"name", "description", "data_type", "min_value", "max_value",
+		"eval_prompt", "eval_model", "scorer_code", "scorer_language", "is_archived", "use_sandbox",
+		"slug", "scorer_type", "output_type", "use_cot", "pass_threshold"} {
 		if v, ok := payload[field]; ok {
-			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", field, argIndex))
 			args = append(args, v)
-			argIndex++
+			set = append(set, fmt.Sprintf("%s = $%d", field, len(args)))
 		}
 	}
-	if minV, ok := payload["min_value"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("min_value = $%d", argIndex))
-		args = append(args, minV)
-		argIndex++
+	for _, field := range []string{"categories", "messages", "model_params", "choice_scores", "dag_definition"} {
+		if v, ok := payload[field]; ok {
+			args = append(args, payloadOptionalJSON(v))
+			set = append(set, fmt.Sprintf("%s = $%d::jsonb", field, len(args)))
+		}
 	}
-	if maxV, ok := payload["max_value"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("max_value = $%d", argIndex))
-		args = append(args, maxV)
-		argIndex++
-	}
-	if cats, ok := payload["categories"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("categories = $%d", argIndex))
-		args = append(args, payloadJSON(cats))
-		argIndex++
-	}
-	if ia, ok := payload["is_archived"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("is_archived = $%d", argIndex))
-		args = append(args, ia)
-		argIndex++
-	}
-	if us, ok := payload["use_sandbox"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("use_sandbox = $%d", argIndex))
-		args = append(args, us)
-		argIndex++
-	}
-	if dagDefinition, ok := payload["dag_definition"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("dag_definition = $%d::jsonb", argIndex))
-		args = append(args, payloadOptionalJSON(dagDefinition))
-		argIndex++
-	}
-
-	query := fmt.Sprintf("UPDATE score_configs SET %s WHERE id = $1", joinSetClauses(setClauses))
-	_, err := pm.db.ExecContext(ctx, query, args...)
+	_, err := pm.db.ExecContext(ctx, "UPDATE score_configs SET "+joinSetClauses(set)+" WHERE id = $1 AND tenant_id = $2", args...)
 	return err
 }
+
+var ErrScorerInUse = errors.New("remove the scorer from saved evaluations, live rules and review queues before deleting it")
 
 func (pm *ProjectionManager) handleScoreConfigDeleted(ctx context.Context, event Event) error {
 	var payload map[string]interface{}
@@ -2471,8 +2357,26 @@ func (pm *ProjectionManager) handleScoreConfigDeleted(ctx context.Context, event
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM score_configs WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
-	return err
+	// Only live definitions retain mutable references. Historical runs carry
+	// immutable snapshots and do not prevent a delete.
+	var used bool
+	err := pm.db.GetContext(ctx, &used, `
+		WITH in_use AS (
+			SELECT EXISTS(
+				SELECT 1 FROM eval_schedules WHERE tenant_id=$2 AND $1=ANY(scorer_config_ids)
+				UNION ALL SELECT 1 FROM sampling_eval_rules WHERE tenant_id=$2 AND $1=ANY(scorer_config_ids)
+				UNION ALL SELECT 1 FROM annotation_queues WHERE tenant_id=$2 AND status <> 'archived' AND $1=ANY(score_config_ids)
+			) AS used
+		), removed AS (
+			DELETE FROM score_configs WHERE id=$1 AND tenant_id=$2 AND NOT (SELECT used FROM in_use)
+		) SELECT used FROM in_use`, payload["id"], payload["tenant_id"])
+	if err != nil {
+		return err
+	}
+	if used {
+		return ErrScorerInUse
+	}
+	return nil
 }
 
 // ============================================================================
@@ -2488,13 +2392,58 @@ func (pm *ProjectionManager) handleEvalRunCreated(ctx context.Context, event Eve
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO eval_runs (
+	// The dataset must belong to the same tenant: a run event naming
+	// another tenant's dataset id inserts nothing.
+	gates := "[]"
+	if payload["pass_gates"] != nil {
+		raw, err := json.Marshal(payload["pass_gates"])
+		if err != nil {
+			return err
+		}
+		gates = string(raw)
+	}
+	var executor sqlx.ExtContext = pm.db
+	var tx *sqlx.Tx
+	if payloadString(payload["run_trigger"]) == "playground" {
+		var err error
+		tx, err = pm.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		executor = tx
+	}
+	inserted, err := executor.ExecContext(ctx, `
+		WITH numbered AS (
+            UPDATE eval_schedules SET last_run_number=last_run_number+1
+            WHERE id=NULLIF($18::text,'') AND tenant_id=$2 AND dataset_id=$3 AND revision=$19
+            AND NOT EXISTS (SELECT 1 FROM eval_runs WHERE id=$1 AND tenant_id=$2)
+            RETURNING last_run_number
+        )
+        INSERT INTO eval_runs (
 			id, tenant_id, dataset_id, name, description, status,
 			eval_target_type, eval_target_id, eval_config, scorer_config_ids,
 			dataset_version_id, total_items, completed_items, failed_items, score_summary,
-			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14, $15, $16::timestamptz, $17::timestamptz)
+			created_at, updated_at, schedule_id, evaluation_revision, run_trigger, pass_gates, scorer_snapshot, run_number, baseline_run_id
+		)
+		SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::jsonb, $10::text[],
+			NULLIF($11::text, ''), $12::int, $13::int, $14::int, $15::jsonb, $16::timestamptz, $17::timestamptz,
+            NULLIF($18::text, ''), $19::int, COALESCE(NULLIF($20::text, ''), 'manual'), $21::jsonb,
+            (SELECT COALESCE(jsonb_agg(to_jsonb(sc) ORDER BY sc.id), '[]'::jsonb)
+             FROM (SELECT id, name, data_type, eval_prompt, eval_model, min_value, max_value, scorer_code,
+                    scorer_language, use_sandbox, slug, scorer_type, output_type, messages, model_params,
+                    choice_scores, use_cot, pass_threshold, dag_definition
+                   FROM score_configs WHERE id=ANY($10::text[]) AND tenant_id=$2 AND NOT is_archived) sc),
+            COALESCE((SELECT last_run_number FROM numbered),0),
+            CASE WHEN $20='ci' AND $18<>'' THEN (
+                SELECT b.id FROM eval_runs b
+                WHERE b.tenant_id=$2 AND b.dataset_id=$3 AND b.schedule_id=$18
+                  AND b.is_baseline AND b.status='completed'
+                ORDER BY b.updated_at DESC, b.id LIMIT 1 FOR SHARE
+            ) END
+		WHERE EXISTS (SELECT 1 FROM datasets WHERE id = $3::text AND tenant_id = $2::text AND archived_at IS NULL)
+          AND ($11::text = '' OR EXISTS (SELECT 1 FROM dataset_versions WHERE id = $11 AND tenant_id = $2 AND dataset_id = $3))
+          AND ($18::text = '' OR EXISTS (SELECT 1 FROM numbered))
 		ON CONFLICT (id) DO NOTHING
 	`,
 		payload["id"], payload["tenant_id"], payload["dataset_id"],
@@ -2508,8 +2457,23 @@ func (pm *ProjectionManager) handleEvalRunCreated(ctx context.Context, event Eve
 		payloadInt(payload["failed_items"]),
 		payloadJSON(payload["score_summary"]),
 		payload["created_at"], payload["updated_at"],
+		payloadString(payload["evaluation_id"]), payloadInt(payload["evaluation_revision"]),
+		payloadString(payload["run_trigger"]), gates,
 	)
-	return err
+	if err != nil || tx == nil {
+		return err
+	}
+	n, err := inserted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := freezePlaygroundRows(ctx, tx, payloadString(payload["tenant_id"]), payloadString(payload["id"]),
+			payloadStringSlice(payload["playground_item_ids"])); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (pm *ProjectionManager) handleEvalRunCancelled(ctx context.Context, event Event) error {
@@ -2521,17 +2485,49 @@ func (pm *ProjectionManager) handleEvalRunCancelled(ctx context.Context, event E
 		return nil
 	}
 
-	_, err := pm.db.ExecContext(ctx,
-		`UPDATE eval_runs
-		SET status = $2,
-			lease_owner = NULL,
-			lease_expires_at = NULL,
-			lease_epoch = lease_epoch + 1,
-			updated_at = $3::timestamptz
-		WHERE id = $1`,
-		payload["id"], payload["status"], payload["updated_at"],
-	)
+	// A delayed cancel cannot turn a completed run or a baseline into
+	// a cancelled one. Keep finished answers, and release in-flight work
+	// for an explicit resume. The old worker's epoch can no longer write.
+	_, err := pm.db.ExecContext(ctx, `
+		WITH stopped AS (
+			UPDATE eval_runs SET status='cancelled', lease_owner=NULL, lease_expires_at=NULL,
+				lease_epoch=lease_epoch+1, completed_at=NOW(), updated_at=NOW()
+			WHERE id=$1 AND tenant_id=$2 AND status IN ('pending','running')
+			RETURNING id
+		)
+		UPDATE eval_run_items i SET status='pending',updated_at=NOW()
+		FROM stopped WHERE i.eval_run_id=stopped.id AND i.tenant_id=$2 AND i.status='running'`,
+		payload["id"], payload["tenant_id"])
 	return err
+}
+
+var ErrCheckBaseline = errors.New("a CI check uses this baseline. Start a new run to preserve that comparison")
+var ErrReviewedRun = errors.New("this run contains responses in review. Start a new run to keep those answers intact")
+var ErrProtectedRun = errors.New("an active run or a pinned baseline cannot be deleted")
+
+func CheckRunReviewLinks(ctx context.Context, tx *sqlx.Tx, tenant, runID string) error {
+	var linked bool
+	if err := tx.GetContext(ctx, &linked, `SELECT EXISTS(SELECT 1 FROM annotation_queue_items WHERE tenant_id=$1 AND eval_run_id=$2 AND eval_run_id<>'')`, tenant, runID); err != nil {
+		return err
+	}
+	if linked {
+		return ErrReviewedRun
+	}
+	if err := tx.GetContext(ctx, &linked, `SELECT EXISTS(SELECT 1 FROM eval_runs
+        WHERE tenant_id=$1 AND run_trigger='playground' AND eval_config->'playground'->>'run_id'=$2)`, tenant, runID); err != nil {
+		return err
+	}
+	if linked {
+		return ErrPlaygroundSource
+	}
+	if err := tx.GetContext(ctx, &linked, `SELECT EXISTS(SELECT 1 FROM eval_runs
+		WHERE tenant_id=$1 AND run_trigger='ci' AND baseline_run_id=$2)`, tenant, runID); err != nil {
+		return err
+	}
+	if linked {
+		return ErrCheckBaseline
+	}
+	return nil
 }
 
 func (pm *ProjectionManager) handleEvalRunDeleted(ctx context.Context, event Event) error {
@@ -2543,10 +2539,31 @@ func (pm *ProjectionManager) handleEvalRunDeleted(ctx context.Context, event Eve
 		return nil
 	}
 
-	// Delete eval run items first, then the run itself
-	_, _ = pm.db.ExecContext(ctx, "DELETE FROM eval_run_items WHERE eval_run_id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
-	_, err := pm.db.ExecContext(ctx, "DELETE FROM eval_runs WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
-	return err
+	id, tenant := payloadString(payload["id"]), payloadString(payload["tenant_id"])
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var protected bool
+	err = tx.GetContext(ctx, &protected, `SELECT is_baseline OR status IN ('running','pending') FROM eval_runs WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, id, tenant)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if protected {
+		return ErrProtectedRun
+	}
+	if err := CheckRunReviewLinks(ctx, tx, tenant, id); err != nil {
+		return err
+	}
+	// The run FK cascades items only after the guarded delete succeeds.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM eval_runs WHERE id=$1 AND tenant_id=$2`, id, tenant); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ============================================================================
@@ -2571,6 +2588,7 @@ func (pm *ProjectionManager) handleAnnotationQueueCreated(ctx context.Context, e
 		ON CONFLICT (id) DO UPDATE SET
 			name=EXCLUDED.name, description=EXCLUDED.description, status=EXCLUDED.status,
 			updated_at=EXCLUDED.updated_at
+		WHERE annotation_queues.tenant_id = EXCLUDED.tenant_id
 	`,
 		payload["id"], payload["tenant_id"], payload["name"],
 		payloadString(payload["description"]),
@@ -2578,7 +2596,7 @@ func (pm *ProjectionManager) handleAnnotationQueueCreated(ctx context.Context, e
 		payloadStringSlice(payload["score_config_ids"]),
 		payloadString(payload["assignment_mode"]),
 		payloadStringSlice(payload["annotators"]),
-		payloadJSON(payload["auto_populate_config"]),
+		payloadOptionalJSON(payload["auto_populate_config"]),
 		payloadInt(payload["items_pending"]),
 		payloadInt(payload["items_completed"]),
 		payload["created_at"], payload["updated_at"],
@@ -2595,9 +2613,9 @@ func (pm *ProjectionManager) handleAnnotationQueueUpdated(ctx context.Context, e
 		return nil
 	}
 
-	setClauses := []string{"updated_at = $2::timestamptz"}
-	args := []interface{}{payload["id"], payload["updated_at"]}
-	argIndex := 3
+	setClauses := []string{"updated_at = $3::timestamptz"}
+	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
+	argIndex := 4
 
 	for _, field := range []string{"name", "description", "status", "assignment_mode"} {
 		if v, ok := payload[field]; ok {
@@ -2617,9 +2635,30 @@ func (pm *ProjectionManager) handleAnnotationQueueUpdated(ctx context.Context, e
 		argIndex++
 	}
 
-	query := fmt.Sprintf("UPDATE annotation_queues SET %s WHERE id = $1", joinSetClauses(setClauses))
-	_, err := pm.db.ExecContext(ctx, query, args...)
-	return err
+	if config, ok := payload["auto_populate_config"]; ok {
+		setClauses = append(setClauses, fmt.Sprintf("auto_populate_config = $%d", argIndex))
+		args = append(args, payloadOptionalJSON(config))
+	}
+	query := fmt.Sprintf("UPDATE annotation_queues SET %s WHERE id=$1 AND tenant_id=$2", joinSetClauses(setClauses))
+	tx, err := pm.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	if _, changed := payload["annotators"]; changed {
+		// Release outstanding work when the assignee was removed.
+		if _, err = tx.ExecContext(ctx, `UPDATE annotation_queue_items i
+  SET assigned_to='',assigned_at=NULL,status='pending',updated_at=now()
+  FROM annotation_queues q WHERE i.queue_id=q.id AND i.tenant_id=q.tenant_id
+  AND q.id=$1 AND q.tenant_id=$2 AND i.status IN ('pending','in_progress')
+  AND i.assigned_to<>'' AND NOT (i.assigned_to=ANY(COALESCE(q.annotators,'{}')))`, payload["id"], payload["tenant_id"]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (pm *ProjectionManager) handleAnnotationQueueDeleted(ctx context.Context, event Event) error {
@@ -2633,137 +2672,6 @@ func (pm *ProjectionManager) handleAnnotationQueueDeleted(ctx context.Context, e
 
 	_, err := pm.db.ExecContext(ctx, "DELETE FROM annotation_queues WHERE id = $1 AND tenant_id = $2", payload["id"], payload["tenant_id"])
 	return err
-}
-
-func (pm *ProjectionManager) handleAnnotationItemAdded(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal annotation_queue_item.added: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO annotation_queue_items (
-			id, queue_id, tenant_id, trace_id, observation_id,
-			status, priority, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz)
-		ON CONFLICT (id) DO NOTHING
-	`,
-		payload["id"], payload["queue_id"], payload["tenant_id"],
-		payloadString(payload["trace_id"]),
-		payloadString(payload["observation_id"]),
-		payloadString(payload["status"]),
-		payloadInt(payload["priority"]),
-		payload["created_at"], payload["updated_at"],
-	)
-	if err != nil {
-		return err
-	}
-
-	// Increment pending count on the queue
-	_, err = pm.db.ExecContext(ctx,
-		"UPDATE annotation_queues SET items_pending = items_pending + 1 WHERE id = $1",
-		payload["queue_id"],
-	)
-	return err
-}
-
-func (pm *ProjectionManager) handleAnnotationItemCompleted(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal annotation_queue_item.completed: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	result, err := pm.db.ExecContext(ctx, `
-		UPDATE annotation_queue_items
-		SET
-			status = 'completed',
-			completed_by = $2,
-			completed_at = $3::timestamptz,
-			updated_at = $4::timestamptz,
-			assigned_to = CASE WHEN assigned_to = '' AND $5 <> '' THEN $5 ELSE assigned_to END,
-			assigned_at = CASE WHEN assigned_to = '' AND $5 <> '' THEN $3::timestamptz ELSE assigned_at END
-		WHERE id = $1
-			AND tenant_id = $6
-			AND (assigned_to = $5 OR assigned_to = '')
-			AND EXISTS (
-				SELECT 1
-				FROM annotation_queues
-				WHERE annotation_queues.id = annotation_queue_items.queue_id
-					AND annotation_queues.tenant_id = $6
-					AND (
-						COALESCE(cardinality(annotation_queues.annotators), 0) = 0
-						OR ($5 <> '' AND $5 = ANY(annotation_queues.annotators))
-					)
-			)
-	`,
-		payload["item_id"], payloadString(payload["completed_by"]),
-		payload["completed_at"], payload["updated_at"],
-		payloadString(payload["user_id"]), payload["tenant_id"],
-	)
-	if err != nil {
-		return err
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to verify annotation_queue_item.completed projection update: %w", err)
-	}
-	if rowsAffected == 0 {
-		return fmt.Errorf("annotation_queue_item.completed projection update affected no rows")
-	}
-	return nil
-}
-
-func (pm *ProjectionManager) handleAnnotationItemSkipped(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal annotation_queue_item.skipped: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	result, err := pm.db.ExecContext(ctx, `
-		UPDATE annotation_queue_items
-		SET
-			status = 'skipped',
-			completed_at = $2::timestamptz,
-			updated_at = $3::timestamptz,
-			assigned_to = CASE WHEN assigned_to = '' AND $4 <> '' THEN $4 ELSE assigned_to END,
-			assigned_at = CASE WHEN assigned_to = '' AND $4 <> '' THEN $2::timestamptz ELSE assigned_at END
-		WHERE id = $1
-			AND tenant_id = $5
-			AND (assigned_to = $4 OR assigned_to = '')
-			AND EXISTS (
-				SELECT 1
-				FROM annotation_queues
-				WHERE annotation_queues.id = annotation_queue_items.queue_id
-					AND annotation_queues.tenant_id = $5
-					AND (
-						COALESCE(cardinality(annotation_queues.annotators), 0) = 0
-						OR ($4 <> '' AND $4 = ANY(annotation_queues.annotators))
-					)
-			)
-	`,
-		payload["item_id"], payload["completed_at"], payload["updated_at"],
-		payloadString(payload["user_id"]), payload["tenant_id"],
-	)
-	if err != nil {
-		return err
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to verify annotation_queue_item.skipped projection update: %w", err)
-	}
-	if rowsAffected == 0 {
-		return fmt.Errorf("annotation_queue_item.skipped projection update affected no rows")
-	}
-	return nil
 }
 
 // ============================================================================
@@ -3475,157 +3383,6 @@ func pqStringArray(arr []string) interface{} {
 		return "{}"
 	}
 	return "{" + strings.Join(arr, ",") + "}"
-}
-
-// ============================================================================
-// Prompt Library Projections
-// ============================================================================
-
-func (pm *ProjectionManager) handlePromptCreated(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal prompt.created: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO prompts (id, tenant_id, name, description, tags, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)
-		ON CONFLICT (id) DO UPDATE SET
-			name=EXCLUDED.name, description=EXCLUDED.description,
-			tags=EXCLUDED.tags, updated_at=EXCLUDED.updated_at
-	`,
-		payload["id"], payload["tenant_id"], payload["name"], payloadString(payload["description"]),
-		payloadJSON(payload["tags"]),
-		payload["created_at"], payload["updated_at"],
-	)
-	return err
-}
-
-func (pm *ProjectionManager) handlePromptUpdated(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal prompt.updated: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	setClauses := []string{"updated_at = $3::timestamptz"}
-	args := []interface{}{payload["id"], payload["tenant_id"], payload["updated_at"]}
-	argIndex := 4
-
-	if name, ok := payload["name"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIndex))
-		args = append(args, name)
-		argIndex++
-	}
-	if desc, ok := payload["description"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("description = $%d", argIndex))
-		args = append(args, desc)
-		argIndex++
-	}
-	if tags, ok := payload["tags"]; ok {
-		setClauses = append(setClauses, fmt.Sprintf("tags = $%d", argIndex))
-		args = append(args, payloadJSON(tags))
-		argIndex++
-	}
-
-	query := fmt.Sprintf("UPDATE prompts SET %s WHERE id = $1 AND tenant_id = $2", joinSetClauses(setClauses))
-	_, err := pm.db.ExecContext(ctx, query, args...)
-	return err
-}
-
-func (pm *ProjectionManager) handlePromptDeleted(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal prompt.deleted: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	_, err := pm.db.ExecContext(ctx,
-		"UPDATE prompts SET archived_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
-		payload["id"], payload["tenant_id"], payload["deleted_at"],
-	)
-	return err
-}
-
-func (pm *ProjectionManager) handlePromptVersionCreated(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal prompt_version.created: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	_, err := pm.db.ExecContext(ctx, `
-		INSERT INTO prompt_versions (
-			id, prompt_id, tenant_id, version, messages, config, labels,
-			commit_message, created_by, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)
-		ON CONFLICT (id) DO NOTHING
-	`,
-		payload["id"], payload["prompt_id"], payload["tenant_id"], payload["version"],
-		payloadJSON(payload["messages"]), payloadJSON(payload["config"]),
-		payloadJSON(payload["labels"]),
-		payloadString(payload["commit_message"]), payloadString(payload["created_by"]),
-		payload["created_at"],
-	)
-	if err != nil {
-		return err
-	}
-
-	// A new version is a meaningful change to the prompt itself.
-	_, err = pm.db.ExecContext(ctx,
-		"UPDATE prompts SET updated_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
-		payload["prompt_id"], payload["tenant_id"], payload["created_at"],
-	)
-	return err
-}
-
-func (pm *ProjectionManager) handlePromptVersionLabelsSet(ctx context.Context, event Event) error {
-	var payload map[string]interface{}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal prompt_version.labels_set: %w", err)
-	}
-	if pm.db == nil {
-		return nil
-	}
-
-	labelsJSON := payloadJSON(payload["labels"])
-
-	// A label belongs to at most one version of a prompt: strip the labels
-	// being assigned from every version first, then set the target's labels.
-	_, err := pm.db.ExecContext(ctx, `
-		UPDATE prompt_versions
-		SET labels = COALESCE((
-			SELECT jsonb_agg(elem) FROM jsonb_array_elements_text(labels) AS elem
-			WHERE elem NOT IN (SELECT jsonb_array_elements_text($3::jsonb))
-		), '[]'::jsonb)
-		WHERE prompt_id = $1 AND tenant_id = $2
-	`, payload["prompt_id"], payload["tenant_id"], labelsJSON)
-	if err != nil {
-		return err
-	}
-
-	_, err = pm.db.ExecContext(ctx, `
-		UPDATE prompt_versions SET labels = $4::jsonb
-		WHERE prompt_id = $1 AND tenant_id = $2 AND version = $3
-	`, payload["prompt_id"], payload["tenant_id"], payload["version"], labelsJSON)
-	if err != nil {
-		return err
-	}
-
-	_, err = pm.db.ExecContext(ctx,
-		"UPDATE prompts SET updated_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2",
-		payload["prompt_id"], payload["tenant_id"], payload["updated_at"],
-	)
-	return err
 }
 
 // handleApiKeyUpdated commits policy and stored hash form together. Changing

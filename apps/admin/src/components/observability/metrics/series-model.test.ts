@@ -11,6 +11,22 @@ const b = (iso: string, value: number) => ({
 describe('seriesModel', () => {
   const window = { start: '2026-11-28T10:30:00.000Z', end: '2026-11-28T14:30:00.000Z' }
 
+  it('keeps unpriced gaps and measured zeroes even in zero-filled cost series', () => {
+    const prices = (hour: number, value: number, priced: bigint, missing: bigint) => ({
+      ...b(`2026-11-28T${hour}:00:00Z`, value),
+      costCoverage: { pricedSpanCount: priced, unpricedSpanCount: missing },
+    })
+    const buckets = [prices(10, 0.2, 1n, 1n), prices(11, 0, 0n, 1n), prices(12, 0, 1n, 0n),
+      prices(13, 0, 0n, 0n), prices(14, 0, 0n, 0n)]
+    const m = seriesModel({
+      series: [{ metricName: 'total_cost', buckets }], previousSeries: [], granularity: 'hour', zeroFilled: true,
+    }, window)
+    const points = m.lines[0]!.points
+    expect(points.map((p) => p.value)).toEqual([0.2, null, 0, null, null])
+    expect(points[0]!.priceStatus).toBe('partial')
+    expect(isEmptyModel([{ key: 'cost', points: [points[2]!] }], true)).toBe(false)
+  })
+
   it('builds the axis from the granularity the server used', () => {
     const resp: SeriesResponseLike = { series: [], previousSeries: [], granularity: 'hour', zeroFilled: true }
     const m = seriesModel(resp, window)

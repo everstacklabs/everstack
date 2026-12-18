@@ -8,6 +8,8 @@
 //
 // Usage:
 //
+//	everstack-eval run --evaluation <id>
+//
 //	everstack-eval run \
 //	  --dataset <dataset_id> \
 //	  [--dataset-version <version_id>] \
@@ -43,18 +45,20 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/everstacklabs/everstack/internal/evaluations"
 	datasetspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1"
 	datasetsconnect "github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const (
@@ -94,10 +98,11 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `everstack-eval — CI/CD eval CLI
+	fmt.Fprintln(os.Stderr, `everstack-eval, CI/CD eval CLI
 
 Subcommands:
   run         Trigger an eval run and gate on the result
+              Use --evaluation ID or --dataset ID --target-id MODEL --scorer ID
   simulate    Run a multi-turn agent simulation against a target model
 
 Run "everstack-eval <subcommand> --help" for flags.
@@ -110,19 +115,20 @@ Environment:
 func runCmd(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 
-	datasetID := fs.String("dataset", "", "Dataset id to evaluate against (required)")
+	evaluationID := fs.String("evaluation", "", "Use a saved evaluation, its pass criteria and pinned baseline")
+	datasetID := fs.String("dataset", "", "Dataset id for an ad hoc run")
 	datasetVersionID := fs.String("dataset-version", "", "Dataset version id to pin for this eval run (optional)")
-	targetType := fs.String("target-type", "chat", "Eval target type: chat, agent, completion")
-	targetID := fs.String("target-id", "", "Eval target id (model name, agent id, etc.)")
+	targetType := fs.String("target-type", "chat", "Eval target type: model (chat and completion are accepted aliases)")
+	targetID := fs.String("target-id", "", "Model name for an ad hoc run")
 	scorerIDs := stringSliceFlag{}
 	fs.Var(&scorerIDs, "scorer", "Score config id (repeat for multiple)")
 	thresholds := stringSliceFlag{}
 	fs.Var(&thresholds, "threshold", `Threshold predicate "name=value" or "name>=value" (repeat)`)
 	verdictThresholds := stringSliceFlag{}
 	fs.Var(&verdictThresholds, "threshold-verdict", `fix_attempt_verdict gate "bucket:rate" (win|fail|draw|no_change); repeatable`)
-	baseline := fs.String("baseline", "", "Baseline eval-run id to diff against (optional)")
+	baseline := fs.String("baseline", "", "Baseline eval-run id for an ad hoc check (optional)")
 	name := fs.String("name", "", "Eval run name (defaults to timestamped)")
-	apiKey := fs.String("api-key", os.Getenv("EVERSTACK_API_KEY"), "API key")
+	apiKey := fs.String("api-key", "", "API key (defaults to EVERSTACK_API_KEY)")
 	baseURL := fs.String("base-url", envOr("EVERSTACK_BASE_URL", "https://api.everstack.ai"), "Base URL")
 	timeoutFlag := fs.Duration("timeout", 30*time.Minute, "Max time to wait for run to finish")
 	pollInterval := fs.Duration("poll-interval", 5*time.Second, "Poll interval while waiting")
@@ -133,9 +139,20 @@ func runCmd(args []string) int {
 		return exitUsageOrServer
 	}
 
-	if *datasetID == "" || *apiKey == "" || len(scorerIDs) == 0 {
-		fs.Usage()
-		fmt.Fprintln(os.Stderr, "\n--dataset, --api-key (or EVERSTACK_API_KEY), and at least one --scorer are required.")
+	if *apiKey == "" {
+		*apiKey = os.Getenv("EVERSTACK_API_KEY")
+	}
+	if *apiKey == "" || *pollInterval <= 0 || *timeoutFlag <= 0 || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "Provide EVERSTACK_API_KEY or --api-key, positive durations and no positional arguments.")
+		return exitUsageOrServer
+	}
+	if *evaluationID == "" {
+		if *datasetID == "" || *targetID == "" || len(scorerIDs) == 0 {
+			fmt.Fprintln(os.Stderr, "Provide --evaluation or --dataset, --target-id and at least one --scorer.")
+			return exitUsageOrServer
+		}
+	} else if *datasetID != "" || *datasetVersionID != "" || *targetID != "" || len(scorerIDs) > 0 || *targetType != "chat" || *baseline != "" {
+		fmt.Fprintln(os.Stderr, "A saved evaluation already specifies its dataset, target, scorers and baseline.")
 		return exitUsageOrServer
 	}
 
@@ -150,14 +167,7 @@ func runCmd(args []string) int {
 		return exitUsageOrServer
 	}
 
-	httpClient := &http.Client{
-		Timeout: 0, // streaming-friendly; per-call deadlines via ctx.
-		Transport: &headerRoundTripper{
-			base:    http.DefaultTransport,
-			headers: map[string]string{"x-api-key": *apiKey, "Authorization": "Bearer " + *apiKey},
-		},
-	}
-
+	httpClient := evaluationHTTPClient(*apiKey)
 	evalClient := datasetsconnect.NewEvalServiceClient(httpClient, *baseURL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeoutFlag)
@@ -175,6 +185,7 @@ func runCmd(args []string) int {
 	}
 
 	createReq := &datasetspb.CreateEvalRunRequest{
+		Ci:               true,
 		DatasetId:        *datasetID,
 		DatasetVersionId: *datasetVersionID,
 		Name:             runName,
@@ -182,13 +193,12 @@ func runCmd(args []string) int {
 		EvalTargetId:     targetID,
 		ScorerConfigIds:  scorerIDs,
 	}
-	createResp, err := evalClient.CreateEvalRun(ctx, connect.NewRequest(createReq))
+	job, err := launch(ctx, evalClient, createReq, *evaluationID, *baseline, *name)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "CreateEvalRun: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Start evaluation: %v\n", err)
 		return exitUsageOrServer
 	}
-	runID := createResp.Msg.GetEvalRun().GetId()
-	logf("eval run created: %s", runID)
+	logf("eval run created: %s", job.id)
 	logf("polling for completion (timeout %s)…", *timeoutFlag)
 
 	// Poll
@@ -200,19 +210,23 @@ func runCmd(args []string) int {
 		default:
 		}
 
-		getResp, err := evalClient.GetEvalRun(ctx, connect.NewRequest(&datasetspb.GetEvalRunRequest{Id: runID}))
+		run, compare, err := job.poll(ctx)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "GetEvalRun: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Get evaluation status: %v\n", err)
 			return exitUsageOrServer
 		}
-		run := getResp.Msg.GetEvalRun()
 		status := strings.ToLower(run.GetStatus())
 		logf("  status=%s completed=%d failed=%d total=%d",
 			status, run.GetCompletedItems(), run.GetFailedItems(), run.GetTotalItems())
 		if status == "completed" || status == "failed" || status == "cancelled" {
-			return gateOnResult(ctx, evalClient, run, parsedThresholds, parsedVerdictThresholds, *baseline, *markdownSummaryPath, logf)
+			return gateOnResult(ctx, compare, run, parsedThresholds, parsedVerdictThresholds, job.baseline, *markdownSummaryPath, logf)
 		}
-		time.Sleep(*pollInterval)
+		select {
+		case <-ctx.Done():
+			fmt.Fprintln(os.Stderr, "timeout waiting for eval run to finish")
+			return exitUsageOrServer
+		case <-time.After(*pollInterval):
+		}
 	}
 }
 
@@ -253,7 +267,7 @@ func parseVerdictThresholds(specs []string) ([]verdictPredicate, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid rate in %q: %w", spec, err)
 		}
-		if rate < 0 || rate > 1 {
+		if math.IsNaN(rate) || rate < 0 || rate > 1 {
 			return nil, fmt.Errorf("rate must be in [0,1], got %v", rate)
 		}
 		out = append(out, verdictPredicate{bucket: bucket, rate: rate})
@@ -280,25 +294,18 @@ func parseThresholds(specs []string) ([]thresholdPredicate, error) {
 			op = "<="
 		}
 		var name, rhs string
-		switch op {
-		case ">=", "<=":
-			parts := strings.SplitN(s, op, 2)
-			if len(parts) != 2 {
-				return nil, fmt.Errorf("invalid threshold %q", s)
-			}
-			name = strings.TrimSpace(parts[0])
-			rhs = strings.TrimSpace(parts[1])
-		default:
-			parts := strings.SplitN(s, "=", 2)
-			if len(parts) != 2 {
-				return nil, fmt.Errorf("invalid threshold %q", s)
-			}
-			name = strings.TrimSpace(parts[0])
-			rhs = strings.TrimSpace(parts[1])
+		separator := op
+		if op == "==" && !strings.Contains(s, op) {
+			separator = "="
+		}
+		left, right, ok := strings.Cut(s, separator)
+		name, rhs = strings.TrimSpace(left), strings.TrimSpace(right)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("invalid threshold %q", s)
 		}
 		v, err := strconv.ParseFloat(rhs, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid threshold value in %q: %w", s, err)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("invalid threshold value in %q", s)
 		}
 		out = append(out, thresholdPredicate{scorer: name, op: op, value: v})
 	}
@@ -307,7 +314,7 @@ func parseThresholds(specs []string) ([]thresholdPredicate, error) {
 
 func gateOnResult(
 	ctx context.Context,
-	client datasetsconnect.EvalServiceClient,
+	compare comparisonReader,
 	run *datasetspb.EvalRun,
 	thresholds []thresholdPredicate,
 	verdictThresholds []verdictPredicate,
@@ -320,6 +327,19 @@ func gateOnResult(
 
 	// 1. Threshold gate
 	thresholdResults := evaluateThresholds(scores, thresholds)
+	for _, g := range run.GetGateResults() {
+		thresholdResults = append(thresholdResults, thresholdResult{
+			scorer: g.GetScorerName(), op: ">=", want: g.GetGate().GetMinimum(), got: g.GetActual(),
+			present: g != nil && g.Actual != nil, passed: g.GetPassed() && g.GetActual() >= g.GetGate().GetMinimum(),
+		})
+	}
+	if run.GetStatus() != "completed" || run.GetTotalItems() <= 0 || run.GetCompletedItems() != run.GetTotalItems() || run.GetFailedItems() != 0 {
+		fmt.Fprintf(os.Stderr, "Evaluation incomplete (%s, %d/%d examples completed).\n", run.GetStatus(), run.GetCompletedItems(), run.GetTotalItems())
+		if err := writeMarkdownSummary(markdownSummaryPath, buildThresholdMarkdownSummary(run, scores, thresholdResults, false)); err != nil {
+			fmt.Fprintf(os.Stderr, "write markdown summary: %v\n", err)
+		}
+		return exitUsageOrServer
+	}
 	fail := false
 	for _, r := range thresholdResults {
 		if !r.present {
@@ -342,7 +362,12 @@ func gateOnResult(
 			fail = true
 		} else {
 			for _, predicate := range verdictThresholds {
-				actual := rates[predicate.bucket]
+				actual, present := rates[predicate.bucket]
+				if !present {
+					fmt.Fprintf(os.Stderr, "verdict.%s missing from score summary\n", predicate.bucket)
+					fail = true
+					continue
+				}
 				op := "<="
 				if predicate.bucket == "win" {
 					op = ">="
@@ -365,26 +390,31 @@ func gateOnResult(
 
 	// 2. Regression vs baseline
 	if baseline != "" {
-		cmpResp, err := client.CompareEvalRuns(ctx, connect.NewRequest(&datasetspb.CompareEvalRunsRequest{
-			EvalRunIds: []string{baseline, run.GetId()},
-			Persist:    true,
-		}))
+		cmp, err := compare(ctx)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "CompareEvalRuns: %v\n", err)
 			return exitUsageOrServer
 		}
 
 		hasRegression := false
-		overall := cmpResp.Msg.GetOverall()
+		overall := cmp.GetOverall()
 		if overall != nil {
 			logf("comparison overall grade=%s rationale=%s", comparisonGradeLabel(overall.GetGrade()), overall.GetRationale())
 			hasRegression = overall.GetGrade() == datasetspb.ComparisonGrade_COMPARISON_GRADE_REGRESSION
 		} else {
-			hasRegression = readRegressionFlag(cmpResp.Msg.GetComparison())
+			hasRegression = readRegressionFlag(cmp.GetComparison())
 			logf("comparison overall grade=unavailable rationale=legacy has_regression=%t", hasRegression)
 		}
 
-		summaryErr := writeMarkdownSummary(markdownSummaryPath, buildComparisonMarkdownSummary(baseline, run, cmpResp.Msg))
+		markdown := buildComparisonMarkdownSummary(baseline, run, cmp)
+		if len(thresholdResults) > 0 {
+			markdown += "\n" + buildThresholdMarkdownSummary(run, scores, thresholdResults, true)
+		}
+		summaryErr := writeMarkdownSummary(markdownSummaryPath, markdown)
+		if !comparable(cmp) {
+			fmt.Fprintln(os.Stderr, "Insufficient data for the required baseline comparison.")
+			return exitUsageOrServer
+		}
 		if hasRegression {
 			if overall != nil {
 				fmt.Fprintf(os.Stderr, "REGRESSION detected vs baseline; blocking. grade=%s rationale=%s\n", comparisonGradeLabel(overall.GetGrade()), overall.GetRationale())
@@ -448,14 +478,36 @@ func extractVerdictRates(run *datasetspb.EvalRun) (map[string]float64, bool) {
 	if summary == nil {
 		return nil, false
 	}
+	for _, entry := range summary.GetFields()["scores"].GetListValue().GetValues() {
+		fields := entry.GetStructValue().GetFields()
+		if fields["name"].GetStringValue() != verdictScoreName {
+			continue
+		}
+		count := fields["count"].GetNumberValue()
+		if count <= 0 || count != float64(run.TotalItems) {
+			return nil, false
+		}
+		rates := map[string]float64{"win": 0, "fail": 0, "draw": 0, "no_change": 0}
+		var total float64
+		for _, raw := range fields["labels"].GetListValue().GetValues() {
+			bucket := raw.GetStructValue().GetFields()
+			name, n := bucket["label"].GetStringValue(), bucket["count"].GetNumberValue()
+			if _, ok := rates[name]; !ok || n < 0 || n != math.Trunc(n) {
+				return nil, false
+			}
+			total += n
+			rates[name] += n / count
+		}
+		return rates, total == count
+	}
 	field, ok := summary.GetFields()[verdictScoreName]
 	if !ok || field == nil || field.GetStructValue() == nil {
 		return nil, false
 	}
 	rates := map[string]float64{}
 	for _, bucket := range []string{"win", "fail", "draw", "no_change"} {
-		if value := field.GetStructValue().GetFields()[bucket]; value != nil {
-			rates[bucket] = value.GetNumberValue()
+		if value, ok := field.GetStructValue().GetFields()[bucket].GetKind().(*structpb.Value_NumberValue); ok && value.NumberValue >= 0 && value.NumberValue <= 1 {
+			rates[bucket] = value.NumberValue
 		}
 	}
 	return rates, len(rates) > 0
@@ -469,24 +521,26 @@ func extractScoreSummary(run *datasetspb.EvalRun) map[string]float64 {
 	if summary == nil {
 		return out
 	}
+	record := func(name string, value *structpb.Value) {
+		if n, ok := value.GetKind().(*structpb.Value_NumberValue); ok && name != "" {
+			out[name] = n.NumberValue
+		}
+	}
 	for name, val := range summary.GetFields() {
-		// Each scorer summary is itself a struct with a "mean" field.
-		if val == nil {
+		record(name, val)
+		fields := val.GetStructValue().GetFields()
+		if v, ok := fields["mean"]; ok {
+			record(name, v)
+		} else {
+			record(name, fields["avg"])
+		}
+	}
+	for _, entry := range summary.GetFields()["scores"].GetListValue().GetValues() {
+		fields := entry.GetStructValue().GetFields()
+		if count, ok := fields["count"]; ok && run.TotalItems > 0 && count.GetNumberValue() != float64(run.TotalItems) {
 			continue
 		}
-		nested := val.GetStructValue()
-		if nested == nil {
-			// Sometimes the summary is flat numeric values
-			if n := val.GetNumberValue(); n != 0 || val.GetKind() != nil {
-				out[name] = n
-			}
-			continue
-		}
-		if meanVal, ok := nested.GetFields()["mean"]; ok && meanVal != nil {
-			out[name] = meanVal.GetNumberValue()
-		} else if avgVal, ok := nested.GetFields()["avg"]; ok && avgVal != nil {
-			out[name] = avgVal.GetNumberValue()
-		}
+		record(fields["name"].GetStringValue(), fields["avgScore"])
 	}
 	return out
 }
@@ -526,7 +580,7 @@ func buildComparisonMarkdownSummary(baseline string, run *datasetspb.EvalRun, cm
 		grade := comparisonGradeLabel(overall.GetGrade())
 		rationale := strings.TrimSpace(overall.GetRationale())
 		if rationale != "" {
-			fmt.Fprintf(&b, "# Everstack Eval: %s — %s\n\n", grade, rationale)
+			fmt.Fprintf(&b, "# Everstack Eval: %s\n\n%s\n\n", grade, mdCell(rationale))
 		} else {
 			fmt.Fprintf(&b, "# Everstack Eval: %s\n\n", grade)
 		}
@@ -535,7 +589,7 @@ func buildComparisonMarkdownSummary(baseline string, run *datasetspb.EvalRun, cm
 		if readRegressionFlag(cmp.GetComparison()) {
 			legacy = "regression"
 		}
-		fmt.Fprintf(&b, "# Everstack Eval: legacy comparison — %s\n\n", legacy)
+		fmt.Fprintf(&b, "# Everstack Eval: legacy comparison (%s)\n\n", legacy)
 	}
 
 	fmt.Fprintf(&b, "- Candidate run: `%s`\n", run.GetId())
@@ -567,8 +621,15 @@ func buildComparisonMarkdownSummary(baseline string, run *datasetspb.EvalRun, cm
 	b.WriteString("| Metric | Value |\n")
 	b.WriteString("|---|---:|\n")
 	if overall != nil {
-		fmt.Fprintf(&b, "| Latency Δ (ms) | %s |\n", formatSignedFloat(overall.GetLatencyDelta()))
-		fmt.Fprintf(&b, "| Cost Δ | %s |\n", formatSignedFloat(overall.GetCostDelta()))
+		latency, cost := "n/a", "n/a"
+		if overall.LatencyPairs > 0 {
+			latency = formatSignedFloat(overall.LatencyDelta)
+		}
+		if overall.CostPairs > 0 {
+			cost = formatSignedFloat(overall.CostDelta)
+		}
+		fmt.Fprintf(&b, "| Latency Δ (ms) | %s |\n", latency)
+		fmt.Fprintf(&b, "| Cost Δ | %s |\n", cost)
 		fmt.Fprintf(&b, "| Error-rate Δ | %s |\n", formatSignedPercent(overall.GetErrorRateDelta()))
 		fmt.Fprintf(&b, "| Coverage | %s |\n", formatPercent(overall.GetCoverage()))
 	} else {
@@ -683,7 +744,7 @@ func valueOrNA(v string) string {
 func mdCell(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "\r", " ")
-	return strings.ReplaceAll(s, "|", `\|`)
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "@", "&#64;", "[", "&#91;", "]", "&#93;", "`", "&#96;", "|", "&#124;").Replace(s)
 }
 
 func envOr(key, def string) string {
@@ -697,7 +758,7 @@ func envOr(key, def string) string {
 //
 // Persona model + target model both talk through the configured base URL
 // (default: production gateway). Auth comes from --api-key. Each turn lands
-// in /observability/traces with the scenario id stamped as metadata.
+// in /observability/traces under the same scenario session id.
 func simulateCmd(args []string) int {
 	fs := flag.NewFlagSet("simulate", flag.ContinueOnError)
 	persona := fs.String("persona", "", "Persona prompt for the simulated user (required)")
@@ -706,16 +767,19 @@ func simulateCmd(args []string) int {
 	personaModel := fs.String("persona-model", "", "Model used to act as the persona (defaults to --target)")
 	maxTurns := fs.Int("max-turns", 5, "Maximum back-and-forth turns")
 	scenarioID := fs.String("id", "", "Scenario id (auto-generated if empty)")
-	apiKey := fs.String("api-key", os.Getenv("EVERSTACK_API_KEY"), "API key")
+	apiKey := fs.String("api-key", "", "API key (defaults to EVERSTACK_API_KEY)")
 	baseURL := fs.String("base-url", envOr("EVERSTACK_BASE_URL", "https://api.everstack.ai"), "Base URL of the gateway")
 	timeout := fs.Duration("timeout", 5*time.Minute, "Max wall-clock for the whole simulation")
 	quiet := fs.Bool("quiet", false, "Suppress per-turn streaming output")
 	if err := fs.Parse(args); err != nil {
 		return exitUsageOrServer
 	}
-	if *persona == "" || *target == "" || *apiKey == "" {
+	if *apiKey == "" {
+		*apiKey = os.Getenv("EVERSTACK_API_KEY")
+	}
+	if strings.TrimSpace(*persona) == "" || strings.TrimSpace(*target) == "" || *apiKey == "" || *maxTurns <= 0 || *timeout <= 0 || fs.NArg() != 0 {
 		fs.Usage()
-		fmt.Fprintln(os.Stderr, "\n--persona, --target, --api-key (or EVERSTACK_API_KEY) are required.")
+		fmt.Fprintln(os.Stderr, "\nProvide --persona, --target, EVERSTACK_API_KEY, positive limits and no positional arguments.")
 		return exitUsageOrServer
 	}
 	if *personaModel == "" {
@@ -747,8 +811,9 @@ func simulateCmd(args []string) int {
 		if nextPersonaText != "" {
 			personaText = nextPersonaText
 			nextPersonaText = ""
+			personaHistory = append(personaHistory, chatMsg{Role: "assistant", Content: personaText})
 		} else {
-			seed := "(start of conversation — initiate your role)"
+			seed := "(start of conversation, initiate your role)"
 			for k := len(targetHistory) - 1; k >= 0; k-- {
 				if targetHistory[k].Role == "assistant" {
 					seed = targetHistory[k].Content
@@ -785,8 +850,8 @@ func simulateCmd(args []string) int {
 		}
 	}
 
-	logf("\nDone. Traces grouped under metadata.everstack.scenario_id=%s — view at %s/observability/traces?metadata=everstack.scenario_id=%s",
-		*scenarioID, *baseURL, *scenarioID)
+	logf("\nDone. Open the conversation at %s/observability/traces?sessionId=%s",
+		strings.TrimRight(*baseURL, "/"), url.QueryEscape(*scenarioID))
 	return exitOK
 }
 
@@ -805,37 +870,29 @@ func cliChatCompletion(ctx context.Context, baseURL, apiKey, model string, messa
 			"everstack.source":      "simulation",
 		},
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", apiKey)
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	resp, err := http.DefaultClient.Do(req)
+	req.Header.Set("x-session-id", scenarioID)
+	resp, err := evaluationHTTPClient(apiKey).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	rb, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("upstream %d: %s", resp.StatusCode, string(rb))
+		return "", fmt.Errorf("gateway request failed (HTTP %d)", resp.StatusCode)
 	}
-	var m map[string]interface{}
-	if err := json.Unmarshal(rb, &m); err != nil {
+	result, err := evaluations.ReadGatewayResult(resp.Body)
+	if err != nil {
 		return "", err
 	}
-	choices, _ := m["choices"].([]interface{})
-	if len(choices) == 0 {
-		return "", fmt.Errorf("empty choices")
+	answer := evaluations.CompletionText(result)
+	if strings.TrimSpace(answer) == "" {
+		return "", fmt.Errorf("gateway returned no text for the simulation")
 	}
-	first, _ := choices[0].(map[string]interface{})
-	msg, _ := first["message"].(map[string]interface{})
-	if msg == nil {
-		return "", fmt.Errorf("no message in choices")
-	}
-	s, _ := msg["content"].(string)
-	return s, nil
+	return answer, nil
 }
 
 func truncate(s string, n int) string {
@@ -845,18 +902,18 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// headerRoundTripper injects auth headers on every outgoing request.
-type headerRoundTripper struct {
-	base    http.RoundTripper
-	headers map[string]string
+// Keep gateway credentials on the requested origin, even for temporary redirects.
+func evaluationHTTPClient(key string) *http.Client {
+	return &http.Client{
+		Transport:     keyTransport{key: key},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
-func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+type keyTransport struct{ key string }
+
+func (t keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
-	for k, v := range h.headers {
-		if clone.Header.Get(k) == "" {
-			clone.Header.Set(k, v)
-		}
-	}
-	return h.base.RoundTrip(clone)
+	clone.Header.Set("x-evs-api-key", t.key)
+	return http.DefaultTransport.RoundTrip(clone)
 }

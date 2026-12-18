@@ -1,13 +1,19 @@
 /**
- * The admin sidebar: Assistant, Your stack, Products, then Settings. Every row is one
+ * The admin sidebar: Products, Pinned and Recent, Your stack, then the
+ * Assistant and Settings. Products never move: nothing above them or inside
+ * them changes height as data arrives. Every row is one
  * line; the detail opens in a panel beside it on hover or focus, and the open
  * product's pages are the tabs at the top of the frame. Collapsed, the same
  * items become a 56px rail with the same panels. On a phone it is a drawer,
  * where a tap opens the detail in place.
  */
-import { useState, type ReactNode } from 'react'
+import { Fragment, useContext, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
+import {
+  ArrowLeft, Bell, Bot, Box, Bug, ChevronDown, ChevronRight, CircleDashed, Clock, Gauge,
+  KeyRound, Lock, Plug, Plus, Search, Send, Sparkles, TriangleAlert, type LucideIcon,
+} from 'lucide-react'
 import { Button } from '@everstack/ui/components'
 import { cn } from '@/lib/utils'
 import { replayMask } from '@/lib/replay-privacy'
@@ -28,19 +34,36 @@ import {
   type StackItem,
   type Tone,
 } from './signals'
+import { NavigationAction } from './bar-menu'
+import { HostingPicker } from './hosting-picker'
+import { useHostingInfo } from './hosting-scope'
+import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
+import { useDeploymentsNavCounts } from '@/components/deployments-live/use-deployments'
+import { usePlaces, type ShownPlace } from '@/components/deployments-live/places'
+import { PlaceMark } from '@/components/deployments-live/place-mark'
+import { useDeploymentsNav } from '@/lib/hosting-redesign'
+import { deploymentsPageCount, NavCount } from './deployments-counts'
 
 /* ── Pieces ─────────────────────────────────────────────────────────────── */
 
 export const ROW =
-  'group flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base'
+  'group flex h-[30px] w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base'
 export const ROW_IDLE =
   'text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 active:bg-[var(--es-press)]'
-export const ROW_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50'
+export const ROW_ON = 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
 export const LABEL =
-  'flex h-[26px] items-center gap-2 px-2 pt-1.5 text-xs text-brand-main-400'
+  'flex h-6 items-center gap-2 px-2 pt-1 text-xs text-brand-main-400'
 export const RAIL_BTN =
-  'relative grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors duration-150 hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
+  'relative grid size-9 shrink-0 place-items-center rounded-md text-brand-main-400 outline-none transition-colors duration-150 hover:bg-[var(--es-hover)] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
+
+function rowClass(on?: boolean, disabled = false) {
+  return cn(ROW, disabled ? 'cursor-default text-brand-main-400' : on ? ROW_ON : ROW_IDLE)
+}
+
+function RowIcon({ Icon, on }: { Icon: LucideIcon; on?: boolean }) {
+  return <Icon aria-hidden className={cn('size-4 shrink-0', on ? 'text-brand-main-50' : 'text-brand-main-400')} />
+}
 
 export function Chip({ children }: { children: ReactNode }) {
   return (
@@ -71,6 +94,7 @@ export function RowLink({
   search,
   href,
   onSelect,
+  expanded,
   on,
   className,
   children,
@@ -80,12 +104,13 @@ export function RowLink({
   search?: Record<string, unknown>
   href?: string
   onSelect?: () => void
+  expanded?: boolean
   on?: boolean
   className?: string
   children: ReactNode
   onNavigate?: () => void
 }) {
-  const cls = cn(ROW, on ? ROW_ON : ROW_IDLE, className)
+  const cls = cn(rowClass(on), className)
   if (to) {
     return (
       <Link
@@ -113,7 +138,7 @@ export function RowLink({
     )
   }
   return (
-    <button type="button" className={cls} onClick={onSelect}>
+    <button type="button" aria-expanded={expanded} className={cls} onClick={onSelect}>
       {children}
     </button>
   )
@@ -125,6 +150,19 @@ const TONE_CLASS: Record<Tone, string> = {
   bad: 'es-tone-bad',
   warn: 'es-tone-warn',
   info: 'es-tone-info',
+}
+
+// Keep navigation usable before any external provider artwork loads.
+const SIGNAL_ICONS: Record<string, LucideIcon> = {
+  'lucide:bot': Bot, 'lucide:box': Box, 'lucide:bug': Bug, 'lucide:clock': Clock,
+  'lucide:gauge': Gauge, 'lucide:key-round': KeyRound, 'lucide:lock': Lock,
+  'lucide:plug': Plug, 'lucide:send': Send, 'lucide:sparkles': Sparkles,
+  'lucide:triangle-alert': TriangleAlert, 'solar:bell-linear': Bell,
+}
+
+function SignalIcon({ icon, className }: { icon: string; className: string }) {
+  const Icon = SIGNAL_ICONS[icon] ?? CircleDashed
+  return <Icon aria-hidden className={className} />
 }
 
 function ToneTile({
@@ -147,7 +185,7 @@ function ToneTile({
         size === 'sm' ? '-mx-0.5 size-5' : 'size-6',
       )}
     >
-      <Iconify.Icon
+      <SignalIcon
         icon={icon}
         className={size === 'sm' ? 'size-3' : 'size-3.5'}
       />
@@ -254,7 +292,7 @@ function AssistantPanel({ item }: { item: AssistantItem }) {
             <button
               type="button"
               onClick={item.dismiss}
-              className="ml-auto rounded px-1.5 py-1 text-xs text-brand-main-400 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50"
+              className="ml-auto rounded px-1.5 py-1 text-xs text-brand-main-400 outline-none hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
             >
               Dismiss
             </button>
@@ -285,8 +323,7 @@ function AssistantRow({
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
       {item.critical && <RowDot state={item.tone === 'bad' ? 'bad' : 'warn'} />}
       {touch && (
-        <Iconify.Icon
-          icon="lucide:chevron-down"
+        <ChevronDown aria-hidden
           className={cn(
             'size-4 shrink-0 text-brand-main-400 transition-transform',
             open && 'rotate-180',
@@ -384,7 +421,7 @@ function StackPanel({ item }: { item: StackItem }) {
       <>
         <PanelHeader
           lead={
-            <Iconify.Icon
+            <SignalIcon
               icon={AGENT_ICON}
               className="size-4 text-brand-main-400"
             />
@@ -417,7 +454,7 @@ function StackPanel({ item }: { item: StackItem }) {
     <>
       <PanelHeader
         lead={
-          <Iconify.Icon
+          <SignalIcon
             icon={PROVIDER_ICON}
             className="size-4 text-brand-main-400"
           />
@@ -465,12 +502,12 @@ function StackSection({
           ) : (
             <Link
               to="/deployments/agents"
-              search={{ createTab: 'basics' } as never}
+              search={{ tab: 'agents', createTab: 'basics' } as never}
               className="-my-1 grid size-5 place-items-center rounded text-brand-main-400 hover:bg-[var(--es-hover)] hover:text-brand-main-50"
               onClick={onNavigate}
             >
               <span className="sr-only">Create an agent</span>
-              <Iconify.Icon icon="lucide:plus" className="size-3.5" />
+              <Plus aria-hidden className="size-3.5" />
             </Link>
           )
         }
@@ -482,7 +519,7 @@ function StackSection({
           const on = item.kind === 'agent' && nav.agentId === item.id
           const row = (
             <RowLink to={stackHome(item)} on={on} onNavigate={onNavigate}>
-              <Iconify.Icon
+              <SignalIcon
                 icon={item.kind === 'agent' ? AGENT_ICON : PROVIDER_ICON}
                 className={cn(
                   'size-4 shrink-0',
@@ -521,7 +558,7 @@ function StackSection({
             onNavigate={onNavigate}
             className="text-brand-main-400 shadow-[inset_0_0_0_1px_var(--es-edge)] hover:shadow-none"
           >
-            <Iconify.Icon
+            <SignalIcon
               icon={step.icon || 'lucide:circle-dashed'}
               className="size-4 shrink-0 text-brand-main-400"
             />
@@ -530,6 +567,97 @@ function StackSection({
         ))}
       </div>
     </section>
+  )
+}
+
+/* ── Pinned and Recent ──────────────────────────────────────────────────── */
+
+const PLACE_ROW = 'h-7 gap-[9px] text-[13px] max-md:h-10 max-md:text-base'
+
+function PlaceRow({ place, onNavigate }: { place: ShownPlace; onNavigate?: () => void }) {
+  return (
+    <RowLink to={place.to} onNavigate={onNavigate} className={PLACE_ROW}>
+      <PlaceMark mark={place.mark} project={place.kind === 'project'} />
+      <span className="min-w-0 flex-1 truncate">
+        {place.name}
+        {place.suffix && <span className="font-normal text-brand-main-400"> {place.suffix}</span>}
+      </span>
+      {place.tone && (
+        <>
+          <RowDot state={place.tone} />
+          <span className="sr-only">{place.tone === 'bad' ? ', needs you' : ', changed'}</span>
+        </>
+      )}
+    </RowLink>
+  )
+}
+
+const PLACE_EMPTY = 'mx-2 mt-0.5 text-xs text-brand-main-450'
+
+/**
+ * Pinned and Recent, under Products (plan 9.1). They read this browser's
+ * storage, so they draw with the first paint and never push Products.
+ */
+function PlacesSection({ onNavigate }: { onNavigate?: () => void }) {
+  return useDeploymentsNav() ? <Places onNavigate={onNavigate} /> : null
+}
+
+function Places({ onNavigate }: { onNavigate?: () => void }) {
+  const { ready, pins, recents } = usePlaces()
+  if (!ready) return null
+  // Names are customer content.
+  return (
+    <>
+      <section aria-label="Pinned" className="mt-1.5" {...replayMask}>
+        <Label>Pinned</Label>
+        {pins.length ? (
+          <div className="flex flex-col">
+            {pins.map((p) => <PlaceRow key={p.kind + '/' + p.id} place={p} onNavigate={onNavigate} />)}
+          </div>
+        ) : <p className={PLACE_EMPTY}>Star a project to keep it here</p>}
+      </section>
+      <section aria-label="Recent" className="mt-1.5" {...replayMask}>
+        <Label>Recent</Label>
+        {recents.length ? (
+          <div className="flex flex-col">
+            {recents.map((p) => <PlaceRow key={p.kind + '/' + p.id} place={p} onNavigate={onNavigate} />)}
+          </div>
+        ) : <p className={PLACE_EMPTY}>Nothing opened yet</p>}
+      </section>
+    </>
+  )
+}
+
+/** Pinned and Recent on the rail, in the same place: after Products. */
+function RailPlaces() {
+  return useDeploymentsNav() ? <RailPlaceLinks /> : null
+}
+
+function RailPlaceLinks() {
+  const { ready, pins, recents } = usePlaces()
+  if (!ready) return null
+  const places = [...pins, ...recents.filter((r) => !pins.some((p) => p.kind === r.kind && p.id === r.id))]
+  if (!places.length) return null
+  return (
+    <>
+      <hr className="my-1 w-6 shrink-0 border-0 border-t border-[var(--es-edge)]" />
+      {places.map((place) => (
+        <HoverPanel key={place.kind + '/' + place.id} sideOffset={8}
+          panel={<span className="font-head text-base font-semibold text-brand-main-50" {...replayMask}>{place.name}
+            {place.suffix && <span className="font-normal text-brand-main-400"> {place.suffix}</span>}</span>}>
+          <Link to={place.to as never} className={RAIL_BTN} {...replayMask}>
+            <span className="sr-only">{place.name}{place.suffix ? ' ' + place.suffix : ''}{place.tone === 'bad' ? ', needs you' : ''}</span>
+            <span aria-hidden className="relative grid place-items-center">
+              <PlaceMark mark={place.mark} project={place.kind === 'project'} size={18} />
+              {place.tone && (
+                <span className={cn('absolute -right-1 -top-1 size-[7px] rounded-full shadow-[0_0_0_2px_var(--color-brand-main-950)] light:shadow-[0_0_0_2px_var(--color-brand-main-900)]',
+                  place.tone === 'bad' ? 'bg-[var(--es-bad)]' : 'bg-[var(--es-warn)]')} />
+              )}
+            </span>
+          </Link>
+        </HoverPanel>
+      ))}
+    </>
   )
 }
 
@@ -551,7 +679,7 @@ function ProductPanel({
         {product.pages.map((page) => {
           const on = pageIsOn(page, pathname)
           return (
-            <RowLink key={page.href} to={page.href} on={on}>
+            <RowLink key={page.href} to={page.externalHref ? undefined : page.href} href={page.externalHref} on={on}>
               <Iconify.Icon
                 icon={page.icon}
                 className={cn(
@@ -561,10 +689,34 @@ function ProductPanel({
               />
               <span className="min-w-0 flex-1 truncate">{page.label}</span>
               {page.badge && <Chip>{page.badge}</Chip>}
+              {product.id === 'deployments' && <DeploymentsCount href={page.href} />}
             </RowLink>
           )
         })}
       </div>
+    </div>
+  )
+}
+
+/**
+ * The open Deployments product lists its pages under its row, each with
+ * its count, so the frame needs no tabs on a wide screen.
+ */
+function DeploymentsPages({ product, nav, onNavigate }: { product: Product; nav: ConsoleNav; onNavigate?: () => void }) {
+  const counts = useDeploymentsNavCounts()
+  return (
+    <div className="flex flex-col gap-1 pt-1">
+      {product.pages.map((page) => {
+        const on = nav.tab?.href === page.href
+        return (
+          <RowLink key={page.href} to={page.href} on={on} onNavigate={onNavigate} className="h-7 pl-[30px] text-[13px] max-md:h-10 max-md:text-base">
+            <Iconify.Icon icon={page.icon} aria-hidden
+              className={cn('size-[15px] shrink-0', on ? 'text-brand-main-50' : 'text-brand-main-400')} />
+            <span className="min-w-0 flex-1 truncate">{page.label}</span>
+            <NavCount count={deploymentsPageCount(page.href, counts.data)} />
+          </RowLink>
+        )
+      })}
     </div>
   )
 }
@@ -585,23 +737,25 @@ function ProductRow({
 }) {
   const on = nav.current?.id === product.id && !dim
   const [open, setOpen] = useState(on)
-  const icon = (
-    <Iconify.Icon
-      icon={product.icon}
-      className={cn(
-        'size-4 shrink-0',
-        on ? 'text-brand-main-50' : 'text-brand-main-400',
-      )}
-    />
-  )
+  const icon = <RowIcon Icon={product.Icon} on={on} />
+  if (product.id === 'deployments' && on && !touch) {
+    return (
+      <div className="flex flex-col">
+        <RowLink to={product.pages[0].href} on={nav.tab?.href === product.pages[0].href} onNavigate={onNavigate}>
+          {icon}
+          <span className="min-w-0 flex-1 truncate">{product.label}</span>
+        </RowLink>
+        <DeploymentsPages product={{ ...product, pages: product.pages.slice(1) }} nav={nav} onNavigate={onNavigate} />
+      </div>
+    )
+  }
   if (touch && product.pages.length > 1) {
     return (
       <div>
-        <RowLink on={on} onSelect={() => setOpen((o) => !o)}>
+        <RowLink on={on} expanded={open} onSelect={() => setOpen((o) => !o)}>
           {icon}
           <span className="min-w-0 flex-1 truncate">{product.label}</span>
-          <Iconify.Icon
-            icon="lucide:chevron-down"
+          <ChevronDown aria-hidden
             className={cn(
               'size-4 shrink-0 text-brand-main-400 transition-transform',
               open && 'rotate-180',
@@ -613,12 +767,14 @@ function ProductRow({
             {product.pages.map((page) => (
               <RowLink
                 key={page.href}
-                to={page.href}
+                to={page.externalHref ? undefined : page.href}
+                href={page.externalHref}
                 on={pageIsOn(page, nav.pathname)}
                 onNavigate={onNavigate}
               >
                 <span className="min-w-0 flex-1 truncate">{page.label}</span>
                 {page.badge && <Chip>{page.badge}</Chip>}
+                {product.id === 'deployments' && <DeploymentsCount href={page.href} />}
               </RowLink>
             ))}
           </div>
@@ -630,6 +786,7 @@ function ProductRow({
     <RowLink to={product.pages[0].href} on={on} onNavigate={onNavigate}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{product.label}</span>
+      {product.id === 'deployments' && <DeploymentsCount href="/deployments" />}
     </RowLink>
   )
   if (touch || product.pages.length < 2) return row
@@ -642,28 +799,36 @@ function ProductRow({
   )
 }
 
+function DeploymentsCount({ href }: { href: string }) {
+  const counts = useDeploymentsNavCounts()
+  return <NavCount count={deploymentsPageCount(href, counts.data)} />
+}
+
 /* ── Expanded sidebar ───────────────────────────────────────────────────── */
 
 /** One box for asking the assistant and jumping to a page (⌘K). */
-function AskBox({ onAsk }: { onAsk: () => void }) {
+function AskBox({ onAsk, project, disabled }: { onAsk: () => void; project?: string; disabled?: boolean }) {
+  const Icon = project ? Search : Sparkles
   return (
     <button
       type="button"
       onClick={onAsk}
-      aria-keyshortcuts="Meta+K"
-      className="es-control mb-1.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 max-md:h-10 max-md:text-base"
+      disabled={disabled}
+      aria-keyshortcuts={project ? '/ Meta+K Control+K' : 'Meta+K'}
+      className="es-control mb-3.5 flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-sm text-brand-main-400 outline-none transition-colors hover:text-brand-main-200 focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] max-md:h-10 max-md:text-base"
     >
-      <Iconify.Icon
-        icon="lucide:sparkles"
-        className="size-4 shrink-0 text-brand-secondary-500"
-      />
-      <span className="min-w-0 flex-1 truncate text-left">Ask or go to…</span>
+      <Icon aria-hidden className="size-4 shrink-0 text-brand-main-300" />
+      <span className="min-w-0 flex-1 truncate text-left" {...(project && replayMask)}>
+        {project ? 'Find in ' + project : 'Ask or go to…'}
+      </span>
       <kbd className="hidden font-mono text-[11px] text-brand-main-400 md:inline">
-        ⌘K
+        {project ? '/' : '⌘K'}
       </kbd>
     </button>
   )
 }
+
+const LINK_LIST = '-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]'
 
 export function ExpandedSidebar({
   nav,
@@ -676,6 +841,37 @@ export function ExpandedSidebar({
   touch?: boolean
   onNavigate?: () => void
 }) {
+  const info = useHostingInfo()
+  const run = useContext(NavigationAction)
+  const find = info?.start ?? onAsk
+  return (
+    <nav aria-label="Main"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,var(--es-sidebar-w,15rem))] flex-col px-2.5 pb-2.5 pt-1.5 max-md:w-full"
+    >
+      {info?.project || info?.pendingProject ? (
+        <>
+          <RowLink to="/hosting" className="shrink-0" onNavigate={onNavigate}>
+            <RowIcon Icon={ArrowLeft} />
+            <span className="min-w-0 flex-1 truncate">All projects</span>
+          </RowLink>
+          <AskBox project={info.name} disabled={info.pendingProject} onAsk={() => run(find)} />
+          <ProjectLinks nav={nav} onNavigate={onNavigate} />
+        </>
+      ) : (
+        <>
+          <AskBox onAsk={onAsk} />
+          <MainLinks nav={nav} touch={touch} onNavigate={onNavigate} />
+        </>
+      )}
+    </nav>
+  )
+}
+
+function MainLinks({ nav, touch, onNavigate }: {
+  nav: ConsoleNav
+  touch: boolean
+  onNavigate?: () => void
+}) {
   // An agent in Your stack carries the selection itself, like an instance
   // in cloud; the Agents product only lights up when the agent isn't listed.
   const { items } = useStack()
@@ -683,23 +879,14 @@ export function ExpandedSidebar({
     !!nav.agentId &&
     items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
-    <nav
-      aria-label="Main"
-      className="flex h-full min-h-0 w-[var(--es-sidebar-w,15rem)] flex-col px-2.5 pb-2.5 pt-0.5 max-md:w-full"
-    >
-      <AskBox onAsk={onAsk} />
-      <div className="-mx-2.5 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 pb-4 scrollbar-hide [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
-        <AssistantSection touch={touch} onNavigate={onNavigate} />
-        {nav.inChat ? (
-          <section aria-label="Chats" {...replayMask}>
-            <ChatSessionsList />
-          </section>
-        ) : (
-          <StackSection nav={nav} touch={touch} onNavigate={onNavigate} />
-        )}
+    <>
+      {/* Products come first so they never move: everything that grows,
+          shrinks or comes and goes (your stack, chats, the assistant) sits
+          below them. */}
+      <div className={LINK_LIST}>
         <section aria-label="Products">
           <Label>Products</Label>
-          <div className="flex flex-col gap-px">
+          <div className="flex flex-col">
             {nav.products.map((p) => (
               <ProductRow
                 key={p.id}
@@ -712,14 +899,98 @@ export function ExpandedSidebar({
             ))}
           </div>
         </section>
+        <PlacesSection onNavigate={onNavigate} />
+        {nav.inChat ? (
+          <section aria-label="Chats" {...replayMask}>
+            <ChatSessionsList />
+          </section>
+        ) : (
+          <StackSection nav={nav} touch={touch} onNavigate={onNavigate} />
+        )}
       </div>
+      <AssistantSection touch={touch} onNavigate={onNavigate} />
       <ProductRow
         product={nav.settings}
         nav={nav}
         touch={touch}
         onNavigate={onNavigate}
       />
-    </nav>
+    </>
+  )
+}
+
+function ProjectLinks({ nav, rail = false, onNavigate }: {
+  nav: ConsoleNav
+  rail?: boolean
+  onNavigate?: () => void
+}) {
+  const info = useHostingInfo()
+  const run = useContext(NavigationAction)
+  const [closed, setClosed] = useState<Record<string, boolean>>({})
+  if (!info?.project && !info?.pendingProject) return null
+  const groups = hostingGroups([...nav.products, nav.settings], info)
+  const project = info.project
+  const section = info.active ?? 'overview'
+  return (
+    <div aria-busy={info.pendingProject} className={rail ? 'flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide' : LINK_LIST}>
+      {groups.map(({ name, links }) => (
+        <section key={name} aria-label={name || undefined}>
+          {name && (rail
+            ? <hr className="mx-auto mb-1 w-6 border-0 border-t border-[var(--es-edge)]" />
+            : <Label>
+                <button type="button" className="flex w-full items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]" aria-expanded={!closed[name]}
+                  onClick={() => setClosed({ ...closed, [name]: !closed[name] })}>
+                  {name}{closed[name] && <ChevronRight aria-hidden className="size-3.5" />}
+                </button>
+              </Label>)}
+          <div className={rail ? 'flex flex-col gap-1' : 'flex flex-col gap-px'}>
+            {links.map(({ Icon, label, href, picker, page, count, disabled, instance, action }) => {
+              const on = section === 'overview' ? href === '/hosting' : (picker ?? page) === section
+              if (!rail && closed[name] && !on) return null
+              const content = (
+                <>
+                  {rail ? <Icon aria-hidden className="size-4.5" /> : <RowIcon Icon={Icon} on={on} />}
+                  <span className={rail ? 'sr-only' : 'min-w-0 flex-1 truncate'}>{label}</span>
+                  {!rail && !!count && <span className="text-xs tabular-nums text-brand-main-400">{count}</span>}
+                  {disabled && <span className={rail ? 'sr-only' : 'shrink-0 text-xs text-brand-main-400'}>{disabled}</span>}
+                  {instance && <span className="sr-only"> (instance)</span>}
+                </>
+              )
+              const inactive = !project || !!disabled
+              const className = rail
+                ? cn(RAIL_BTN, inactive ? 'cursor-default hover:bg-transparent hover:text-brand-main-400' : on && ROW_ON)
+                : rowClass(on, inactive)
+              const item = inactive || action ? (
+                <button type="button" disabled={inactive} className={className} onClick={() => run(action)}>
+                  {content}
+                </button>
+              ) : picker ? (
+                <HostingPicker picker={picker} choices={info[picker] ?? []} className={className} active={on} onNavigate={onNavigate}>
+                  {content}
+                </HostingPicker>
+              ) : instance ? (
+                <Link to={href as never} className={className} onClick={onNavigate} title={label + ' for this instance'}>
+                  {content}
+                </Link>
+              ) : page === 'usage' ? (
+                <Link to="/hosting/$project/usage" params={{ project: project.slug }}
+                  aria-current={on ? 'page' : undefined} className={className} onClick={onNavigate}>
+                  {content}
+                </Link>
+              ) : (
+                <Link to="/hosting/$project/production" params={{ project: project.slug }} activeOptions={{ exact: true }}
+                  aria-current={on ? 'page' : undefined} className={className} onClick={onNavigate}>
+                  {content}
+                </Link>
+              )
+              return rail
+                ? <HoverPanel key={label} panel={disabled ? label + ' · ' + disabled : label} sideOffset={8}>{item}</HoverPanel>
+                : <Fragment key={label}>{item}</Fragment>
+            })}
+          </div>
+        </section>
+      ))}
+    </div>
   )
 }
 
@@ -742,8 +1013,10 @@ function RailStack({ nav }: { nav: ConsoleNav }) {
   const { items } = useStack()
   const agents = items.filter((i) => i.kind === 'agent')
   if (agents.length === 0) return null
+  // Below Products, as in the expanded sidebar: a rule above, not below.
   return (
     <>
+      <hr className="my-1 w-6 shrink-0 border-0 border-t border-[var(--es-edge)]" />
       {agents.map((item) => {
         const on = nav.agentId === item.id
         return (
@@ -757,7 +1030,7 @@ function RailStack({ nav }: { nav: ConsoleNav }) {
               aria-current={on ? 'page' : undefined}
               className={cn(
                 RAIL_BTN,
-                on && 'bg-[var(--es-press)] text-brand-main-50',
+                on && ROW_ON,
               )}
               {...replayMask}
             >
@@ -775,7 +1048,6 @@ function RailStack({ nav }: { nav: ConsoleNav }) {
           </HoverPanel>
         )
       })}
-      <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
     </>
   )
 }
@@ -806,14 +1078,14 @@ function RailAssistant() {
     >
       <button type="button" className={RAIL_BTN}>
         <span className="sr-only">Assistant</span>
-        <Iconify.Icon icon="lucide:bell" className="size-4.5" />
+        <Bell aria-hidden className="size-4.5" />
         <span
           aria-hidden
           className={cn(
             'absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-xs leading-none font-semibold',
             urgent
               ? 'bg-[var(--es-bad)] text-brand-main-950'
-              : 'bg-brand-secondary-500 text-white',
+              : 'bg-brand-main-50 text-brand-main-950',
           )}
         >
           {shown.length}
@@ -848,11 +1120,11 @@ function RailProduct({
         aria-current={on ? 'page' : undefined}
         className={cn(
           RAIL_BTN,
-          on && 'bg-[var(--es-press)] text-brand-main-50',
+          on && ROW_ON,
         )}
       >
         <span className="sr-only">{product.label}</span>
-        <Iconify.Icon icon={product.icon} className="size-4.5" />
+        <product.Icon aria-hidden className="size-4.5" />
       </Link>
     </HoverPanel>
   )
@@ -865,19 +1137,26 @@ export function RailSidebar({
   nav: ConsoleNav
   onAsk: () => void
 }) {
-  const { items } = useStack()
-  const agentListed =
-    !!nav.agentId &&
-    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
+  const info = useHostingInfo()
+  const project = info?.project || info?.pendingProject
+  const find = project ? 'Find in ' + info.name : 'Ask or go to'
   return (
     <nav
       aria-label="Main"
-      className="flex h-full min-h-0 w-14 flex-col items-center gap-1 pb-2.5 pt-0.5"
+      className="flex h-full min-h-0 w-[var(--es-sidebar-drag-w,3.5rem)] flex-col items-center gap-1 pb-2.5 pt-0.5"
     >
+      {project && (
+        <HoverPanel panel="All projects" sideOffset={8}>
+          <Link to="/hosting" className={RAIL_BTN}>
+            <span className="sr-only">All projects</span>
+            <ArrowLeft aria-hidden className="size-4.5" />
+          </Link>
+        </HoverPanel>
+      )}
       <HoverPanel
         panel={
           <span className="font-head text-base font-semibold text-brand-main-50">
-            Ask or go to{' '}
+            <span {...(project && replayMask)}>{find}</span>{' '}
             <kbd className="font-mono text-xs text-brand-main-400">⌘K</kbd>
           </span>
         }
@@ -885,18 +1164,28 @@ export function RailSidebar({
       >
         <button
           type="button"
-          onClick={onAsk}
-          aria-keyshortcuts="Meta+K"
-          className={cn(RAIL_BTN, 'es-control text-brand-secondary-500')}
+          disabled={info?.pendingProject}
+          onClick={project ? info.start ?? onAsk : onAsk}
+          aria-keyshortcuts={project ? '/ Meta+K Control+K' : 'Meta+K'}
+          className={cn(RAIL_BTN, 'es-control')}
         >
-          <span className="sr-only">Ask or go to</span>
-          <Iconify.Icon icon="lucide:sparkles" className="size-4.5" />
+          <span className="sr-only" {...(project && replayMask)}>{find}</span>
+          {project ? <Search aria-hidden className="size-4.5" /> : <Sparkles aria-hidden className="size-4.5" />}
         </button>
       </HoverPanel>
-      <RailAssistant />
-      <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
+      {project ? <ProjectLinks nav={nav} rail /> : <MainRailLinks nav={nav} />}
+    </nav>
+  )
+}
+
+function MainRailLinks({ nav }: { nav: ConsoleNav }) {
+  const { items } = useStack()
+  const agentListed =
+    !!nav.agentId &&
+    items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
+  return (
+    <>
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
-        <RailStack nav={nav} />
         {nav.products.map((p) => (
           <RailProduct
             key={p.id}
@@ -905,8 +1194,11 @@ export function RailSidebar({
             dim={agentListed && p.id === 'agents'}
           />
         ))}
+        <RailPlaces />
+        <RailStack nav={nav} />
       </div>
+      <RailAssistant />
       <RailProduct product={nav.settings} nav={nav} />
-    </nav>
+    </>
   )
 }

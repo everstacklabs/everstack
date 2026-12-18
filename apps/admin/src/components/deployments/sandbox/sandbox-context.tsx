@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
-import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
+import { useSandboxInstance, useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { SandboxInstance } from '@/server/sandbox'
 import { useNavigate } from '@tanstack/react-router'
@@ -32,6 +32,16 @@ export function useSandboxContext(): SandboxContextValue {
     return ctx
 }
 
+// useActiveInstance: the sandbox this provider is scoped to, plus whether it
+// is still loading. The list can land first without this sandbox while its
+// own read is on the way, so "not found" waits for both.
+export function useActiveInstance(): { instance: SandboxInstance | undefined; loading: boolean } {
+    const { instances, activeSandboxId, isLoading } = useSandboxContext()
+    const instance = instances.find((i) => i.id === activeSandboxId)
+    const detail = useSandboxInstance(activeSandboxId)
+    return { instance, loading: !instance && (isLoading || detail.isLoading) }
+}
+
 // ─── Provider ────────────────────────────────────────────────────────
 
 interface SandboxProviderProps {
@@ -44,11 +54,37 @@ interface SandboxProviderProps {
     // setters become no-ops so embedded tab components cannot navigate
     // the user away.
     pinned?: boolean
+    liveInventory?: boolean
 }
 
-export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false }: SandboxProviderProps) {
-    const { data, isLoading } = useSandboxInstances()
-    const instances = data?.instances ?? []
+export function SandboxProvider({ children, initialSessionId, initialSandboxId, pinned = false, liveInventory = true }: SandboxProviderProps) {
+    const list = useSandboxInstances(undefined, { live: liveInventory })
+    const detail = useSandboxInstance(pinned ? initialSandboxId : undefined)
+    const instances = useMemo(() => {
+        const rows = list.data?.instances ?? []
+        const item = detail.data
+        if (!pinned || !item) return rows
+        const listed = rows.find(row => row.id === item.id)
+        if (!listed) return [...rows, item]
+        // The single-instance read contains live fields. A newer list poll can
+        // also observe a lifecycle change on a gateway without the event stream.
+        const current = list.dataUpdatedAt > detail.dataUpdatedAt ? listed : item
+        // A live detail read may know about activity the inventory has yet
+        // to persist. Keep the latest observed use across either response.
+        const lastUsedAt = !listed.lastUsedAt || (item.lastUsedAt && Date.parse(item.lastUsedAt) > Date.parse(listed.lastUsedAt))
+            ? item.lastUsedAt : listed.lastUsedAt
+        return rows.map(row => row.id === item.id ? { ...listed, ...item,
+            status: current.status, lifecycleState: current.lifecycleState, state: current.state,
+            runtimeState: current.runtimeState, desiredState: current.desiredState, errorReason: current.errorReason,
+            billingStartedAt: current.billingStartedAt, billingEndedAt: current.billingEndedAt,
+            currentComputeCostUsd: current.currentComputeCostUsd, currentComputeSeconds: current.currentComputeSeconds,
+            currentComputeUnavailable: current.currentComputeUnavailable,
+            lastComputeCostUsd: current.lastComputeCostUsd, continuity: current.continuity,
+            stoppedAt: current.stoppedAt, archivedAt: current.archivedAt, lastUsedAt,
+            autoStopInterval: current.autoStopInterval, autoStopConfigured: current.autoStopConfigured,
+        } : row)
+    }, [pinned, list.data, list.dataUpdatedAt, detail.data, detail.dataUpdatedAt])
+    const isLoading = pinned ? detail.isLoading && list.isLoading : list.isLoading
     const navigate = useNavigate({ from: '/deployments/sandboxes/' })
 
     const selectedSessionId = initialSessionId ?? ''
@@ -146,12 +182,11 @@ export function SandboxProvider({ children, initialSessionId, initialSandboxId, 
 // ─── Session Picker ──────────────────────────────────────────────────
 
 function formatInstanceLabel(inst: SandboxInstance): string {
-    const name = inst.name?.trim()
-    if (name) {
-        return `${name} (${inst.image})`
-    }
-    const prefix = inst.sessionId.length > 12 ? inst.sessionId.slice(0, 12) + '...' : inst.sessionId
-    return `${prefix} (${inst.image})`
+    const name = inst.name?.trim() ||
+        (inst.sessionId.length > 12 ? inst.sessionId.slice(0, 12) + '...' : inst.sessionId)
+    // Firecracker sandboxes have no image; don't print "(undefined)".
+    const image = inst.image?.trim()
+    return image ? `${name} (${image})` : name
 }
 
 export function SandboxSessionPicker() {

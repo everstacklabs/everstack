@@ -24,6 +24,117 @@ func newEvaluationsResource(t *Transport) *EvaluationsResource {
 	}
 }
 
+// Save saves a versioned evaluation with its dataset, target, scorers and gates.
+func (r *EvaluationsResource) Save(ctx context.Context, evaluation map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluations", map[string]any{"evaluation": evaluation}, nil, &out)
+	return out, err
+}
+
+// Get fetches an evaluation and its recent runs.
+func (r *EvaluationsResource) Get(ctx context.Context, evaluationID string) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "GET", "/v1/evaluations/"+url.PathEscape(evaluationID), nil, nil, &out)
+	return out, err
+}
+
+// List lists saved evaluations.
+func (r *EvaluationsResource) List(ctx context.Context, params ...url.Values) (map[string]any, error) {
+	var q url.Values
+	if len(params) > 0 {
+		q = params[0]
+	}
+	var out map[string]any
+	err := r.t.Request(ctx, "GET", "/v1/evaluations", nil, q, &out)
+	return out, err
+}
+
+// Delete removes a saved definition while keeping run history.
+func (r *EvaluationsResource) Delete(ctx context.Context, evaluationID string) error {
+	return r.t.Request(ctx, "DELETE", "/v1/evaluations/"+url.PathEscape(evaluationID), nil, nil, nil)
+}
+
+// StartCheck launches a saved CI check with its pinned baseline and pass criteria.
+func (r *EvaluationsResource) StartCheck(ctx context.Context, evaluationID string, name string) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluations/"+url.PathEscape(evaluationID)+"/checks", map[string]any{"name": name}, nil, &out)
+	return out, err
+}
+
+// GetCheck reads an aggregate CI result without prompts, individual answers or traces.
+func (r *EvaluationsResource) GetCheck(ctx context.Context, evaluationID string, runID string) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "GET", "/v1/evaluations/"+url.PathEscape(evaluationID)+"/checks/"+url.PathEscape(runID), nil, nil, &out)
+	return out, err
+}
+
+// ComparisonRows pages through matched answers for a persisted comparison.
+func (r *EvaluationsResource) ComparisonRows(ctx context.Context, comparisonID string, params ...url.Values) (map[string]any, error) {
+	var q url.Values
+	if len(params) > 0 {
+		q = params[0]
+	}
+	var out map[string]any
+	err := r.t.Request(ctx, "GET", "/v1/comparisons/"+url.PathEscape(comparisonID)+"/rows", nil, q, &out)
+	return out, err
+}
+
+// PlaygroundPage previews an example selection or inspect a draft run.
+func (r *EvaluationsResource) PlaygroundPage(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluations/playground/rows", body, nil, &out)
+	return out, err
+}
+
+// DatasetQuality reads dataset evidence for the quality view.
+func (r *EvaluationsResource) DatasetQuality(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluations/quality/datasets", body, nil, &out)
+	return out, err
+}
+
+// TrafficQuality reads traffic evidence for the quality view.
+func (r *EvaluationsResource) TrafficQuality(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluations/quality/traffic", body, nil, &out)
+	return out, err
+}
+
+// ReviewQuality reads review evidence for the quality view.
+func (r *EvaluationsResource) ReviewQuality(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluations/quality/reviews", body, nil, &out)
+	return out, err
+}
+
+// RunScores lists run scores for a measure.
+func (r *EvaluationsResource) RunScores(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluation-scores/runs", body, nil, &out)
+	return out, err
+}
+
+// TrafficScores lists traffic scores for a measure.
+func (r *EvaluationsResource) TrafficScores(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluation-scores/traffic", body, nil, &out)
+	return out, err
+}
+
+// ReviewScores lists review scores for a measure.
+func (r *EvaluationsResource) ReviewScores(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/evaluation-scores/reviews", body, nil, &out)
+	return out, err
+}
+
+// Score scores an answer against saved scorers or test a draft scorer.
+func (r *EvaluationsResource) Score(ctx context.Context, body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	err := r.t.Request(ctx, "POST", "/v1/score-output", body, nil, &out)
+	return out, err
+}
+
 // GenerateScorer generates a scorer definition from a natural-language intent.
 func (r *EvaluationsResource) GenerateScorer(ctx context.Context, body map[string]any) (map[string]any, error) {
 	var resp map[string]any

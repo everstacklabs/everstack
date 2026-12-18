@@ -74,7 +74,7 @@ func (m *managerSandbox) Create(ctx context.Context, tenantID string) (string, e
 			cfg.AllowedHosts = sandbox.DefaultAllowedHosts()
 		}
 	}
-	if _, err := m.mgr.GetOrCreate(ctx, handle, tenantID, cfg); err != nil {
+	if _, err := m.mgr.GetOrCreate(sandbox.WithAgentSandbox(ctx), handle, tenantID, cfg); err != nil {
 		return "", err
 	}
 	return handle, nil
@@ -85,7 +85,7 @@ func (m *managerSandbox) WriteFile(ctx context.Context, handle, path, content st
 	// is shell-safe, so single-quoting it is sufficient.
 	b64 := base64.StdEncoding.EncodeToString([]byte(content))
 	script := fmt.Sprintf("mkdir -p \"$(dirname '%s')\" && printf '%%s' '%s' | base64 -d > '%s'", path, b64, path)
-	res, err := m.mgr.Exec(ctx, handle, sandbox.ExecRequest{
+	res, err := m.mgr.Exec(sandbox.WithAgentSandbox(ctx), handle, sandbox.ExecRequest{
 		Command: []string{"sh", "-c", script},
 		Timeout: 30 * time.Second,
 	})
@@ -99,7 +99,7 @@ func (m *managerSandbox) WriteFile(ctx context.Context, handle, path, content st
 }
 
 func (m *managerSandbox) Exec(ctx context.Context, handle string, cmd []string) (string, string, int, error) {
-	res, err := m.mgr.Exec(ctx, handle, sandbox.ExecRequest{
+	res, err := m.mgr.Exec(sandbox.WithAgentSandbox(ctx), handle, sandbox.ExecRequest{
 		Command: cmd,
 		WorkDir: workDir,
 		Timeout: 5 * time.Minute,
@@ -111,5 +111,5 @@ func (m *managerSandbox) Exec(ctx context.Context, handle string, cmd []string) 
 }
 
 func (m *managerSandbox) Destroy(ctx context.Context, handle string) error {
-	return m.mgr.Destroy(ctx, handle)
+	return m.mgr.Destroy(sandbox.WithAgentSandbox(ctx), handle)
 }

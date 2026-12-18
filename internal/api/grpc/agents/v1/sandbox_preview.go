@@ -3,6 +3,9 @@ package v1
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 
 	"connectrpc.com/connect"
 
@@ -10,6 +13,22 @@ import (
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
+
+type previewFrameOriginKey struct{}
+
+var consoleOriginPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+
+// Only the authenticated console's own authority can be named in frame-ancestors.
+func validPreviewConsoleOrigin(origin, host string) bool {
+	if !consoleOriginPattern.MatchString(origin) {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || !strings.EqualFold(u.Host, host) {
+		return false
+	}
+	return u.Scheme == "https" || u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+}
 
 // SetPreviewSigner configures the HMAC signer used to generate signed preview
 // URLs. Must be called before the server starts serving.
@@ -61,13 +80,16 @@ func (s *Server) GetSandboxPreviewUrl(
 	if !resolved.found {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("sandbox not found: %s", sandboxID))
 	}
+	frameOrigin, _ := ctx.Value(previewFrameOriginKey{}).(string)
 	issued, err := sandboxcp.NewPreviewService(signer, sandboxcp.PreviewURLConfig{
 		BaseDomain: s.portExposureBaseDomain,
 		TLSEnabled: s.portExposureTLSEnabled,
 		ListenPort: s.portExposureListenPort,
 	}).IssuePreviewURL(sandboxcp.IssuePreviewURLRequest{
 		Scope:            scope.WithSandbox(resolved.sandboxID),
-		ShortCode:        resolved.user,
+		ShortCode:        resolved.shortCode,
+		Subdomain:        s.sandboxMgr.ActivePortSubdomain(ctx, resolved.sandboxID, port),
+		FrameOrigin:      frameOrigin,
 		Port:             port,
 		ExpiresInSeconds: req.Msg.GetExpiresInSeconds(),
 	})

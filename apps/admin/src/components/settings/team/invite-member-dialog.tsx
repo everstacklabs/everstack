@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useInviteTeamMember, getRoleValue } from '@/hooks/auth'
 import { ui } from '@everstack/ui'
+import { DialogError, DialogField, ORG_ROLES, RolePicker, type RoleKey } from './member-dialog-parts'
 
 const {
   Button,
@@ -11,12 +12,7 @@ const {
   DialogHeader,
   DialogTitle,
   Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  toast,
 } = ui
 
 interface InviteMemberDialogProps {
@@ -24,108 +20,84 @@ interface InviteMemberDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-export function InviteMemberDialog({
-  open,
-  onOpenChange,
-}: InviteMemberDialogProps) {
+export function InviteMemberDialog({ open, onOpenChange }: InviteMemberDialogProps) {
   const inviteMutation = useInviteTeamMember()
-  const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteRole, setInviteRole] = useState('member')
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<RoleKey>('member')
   const [upgradeMessage, setUpgradeMessage] = useState<string | null>(null)
 
-  const handleInvite = async (e: React.FormEvent) => {
+  // Each opening starts clean.
+  useEffect(() => {
+    if (!open) return
+    setEmail('')
+    setRole('member')
+    setUpgradeMessage(null)
+    inviteMutation.reset()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setUpgradeMessage(null)
-
     try {
-      const result = await inviteMutation.mutateAsync({
-        email: inviteEmail,
-        role: getRoleValue(inviteRole),
-      })
-
-      if ((result as { upgradeMessage?: string }).upgradeMessage) {
-        setUpgradeMessage(
-          (result as { upgradeMessage?: string }).upgradeMessage ?? null,
-        )
-      } else {
-        onOpenChange(false)
-        setInviteEmail('')
-        setInviteRole('member')
+      const result = (await inviteMutation.mutateAsync({ email: email.trim(), role: getRoleValue(role) })) as {
+        upgradeMessage?: string
       }
-    } catch (error) {
-      // Error handled by mutation
+      // A full plan answers with a message instead of sending.
+      if (result.upgradeMessage) {
+        setUpgradeMessage(result.upgradeMessage)
+        return
+      }
+      toast.success('Invitation sent')
+      onOpenChange(false)
+    } catch {
+      // Shown above the form.
     }
   }
 
+  const busy = inviteMutation.isPending
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-brand-main-600 bg-brand-main-900">
+    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <DialogContent>
         <DialogHeader>
-          <DialogTitle className="text-white light:text-brand-main-50">
-            Invite Team Member
-          </DialogTitle>
-          <DialogDescription className="text-white/55 light:text-black/55">
-            Send an invitation to join this Everstack instance.
+          <DialogTitle>Invite member</DialogTitle>
+          <DialogDescription>
+            They get an email to join your organization. The invitation shows under Pending invitations until they accept.
           </DialogDescription>
         </DialogHeader>
 
-        {upgradeMessage && (
-          <div className="rounded-md border border-warning-border bg-warning-surface p-3 text-sm text-warning">
-            {upgradeMessage}
-          </div>
-        )}
+        <form onSubmit={submit} className="space-y-5">
+          {upgradeMessage && (
+            <p role="status" className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-sm text-warning">
+              {upgradeMessage}
+            </p>
+          )}
+          {inviteMutation.error && <DialogError>{(inviteMutation.error as Error).message}</DialogError>}
 
-        {inviteMutation.error && (
-          <div className="rounded-md border border-danger-border bg-danger-surface p-3 text-sm text-danger">
-            {(inviteMutation.error as Error).message}
-          </div>
-        )}
-
-        <form onSubmit={handleInvite} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="invite-email" className="text-brand-main-200">
-              Email
-            </Label>
+          <DialogField label="Email" htmlFor="invite-email">
             <Input
               id="invite-email"
               type="email"
+              autoComplete="off"
               placeholder="colleague@company.com"
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={busy}
               required
-              className="border-brand-main-600 bg-brand-main-800 text-white light:text-brand-main-50 placeholder:text-white/30 light:placeholder:text-black/30"
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="invite-role" className="text-brand-main-200">
-              Role
-            </Label>
-            <Select value={inviteRole} onValueChange={setInviteRole}>
-              <SelectTrigger className="border-brand-main-600 bg-brand-main-800 text-white light:text-brand-main-50">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="border-brand-main-600 bg-brand-main-900">
-                <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="member">Member</SelectItem>
-                <SelectItem value="viewer">Viewer</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          </DialogField>
 
-          <DialogFooter className="pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
+          <DialogField label="Role in the organization">
+            <RolePicker options={ORG_ROLES} value={role} onChange={setRole} disabled={busy} />
+          </DialogField>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={inviteMutation.isPending}
-              variant="default"
-            >
-              {inviteMutation.isPending ? 'Sending...' : 'Send Invitation'}
+            <Button type="submit" disabled={busy || !email.trim()}>
+              {busy ? 'Sending...' : 'Send invitation'}
             </Button>
           </DialogFooter>
         </form>

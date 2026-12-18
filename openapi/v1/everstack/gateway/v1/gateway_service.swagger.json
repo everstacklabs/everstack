@@ -3219,6 +3219,11 @@
           "type": "integer",
           "format": "int32",
           "title": "Tokens written to the provider prompt cache"
+        },
+        "cacheWrite1hTokens": {
+          "type": "integer",
+          "format": "int32",
+          "description": "One-hour subset of cache_write_tokens."
         }
       }
     },
@@ -3869,6 +3874,15 @@
           "type": "string",
           "format": "int64",
           "title": "Number of cache misses"
+        },
+        "unpricedModelCalls": {
+          "type": "string",
+          "format": "int64",
+          "description": "A nonzero count makes the corresponding dollar value a known subtotal.\nAbsence means the gateway did not report pricing coverage."
+        },
+        "unpricedCachedCalls": {
+          "type": "string",
+          "format": "int64"
         }
       }
     },
@@ -3927,10 +3941,11 @@
         "USAGE_LIMITS_TYPE_CONCURRENT_BROWSERS",
         "USAGE_LIMITS_TYPE_BROWSER_SESSION_MAX_SECONDS",
         "USAGE_LIMITS_TYPE_CHANNELS",
-        "USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS"
+        "USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS",
+        "USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS"
       ],
       "default": "USAGE_LIMITS_TYPE_UNSPECIFIED",
-      "description": " - USAGE_LIMITS_TYPE_STORAGE: Object storage allowance in bytes. Keep wire value 3 for older clients.\n - USAGE_LIMITS_TYPE_AGENTS: Agent-related limits (added for unified agent/trooper model)\n - USAGE_LIMITS_TYPE_HOSTING_STORAGE_BYTES: Catalog limits. Hosting storage is distinct from object storage."
+      "description": " - USAGE_LIMITS_TYPE_STORAGE: Object storage allowance in bytes. Keep wire value 3 for older clients.\n - USAGE_LIMITS_TYPE_AGENTS: Agent-related limits (added for unified agent/trooper model)\n - USAGE_LIMITS_TYPE_HOSTING_STORAGE_BYTES: Catalog limits. Hosting storage is distinct from object storage.\n - USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS: Days captured sandbox command output stays queryable in the Logs tab."
     },
     "v1UsageTokenDetails": {
       "type": "object",
@@ -3946,6 +3961,16 @@
         "audioTokens": {
           "type": "integer",
           "format": "int32"
+        },
+        "cacheWriteTokens": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Writes belong to prompt_tokens and are disjoint from cached_tokens (reads)."
+        },
+        "cacheWrite1hTokens": {
+          "type": "integer",
+          "format": "int32",
+          "description": "One-hour subset of cache_write_tokens."
         }
       },
       "description": "OpenAI-compatible token breakdown for Usage. Each count is a subset of the\nparent prompt_tokens or completion_tokens, never additional to it."

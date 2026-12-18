@@ -1,9 +1,14 @@
+import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
-import { useLocation } from '@tanstack/react-router'
+import { useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
+import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
+import { featureBlocked, isEvaluationFeature } from '@/hooks/ee/feature-access'
 import { FeatureKey } from '@/config/features'
 import { usePermissions } from '@/hooks/auth'
+import { canViewPath, useMyAccess, type MyAccess } from '@/hooks/auth/use-my-access'
 import {
   licenseKeys,
   useIsCommunityEdition,
@@ -11,10 +16,13 @@ import {
 } from '@/hooks/license/use-license-status'
 import {
   activePage,
+  activeTab,
   agentInPath,
+  sandboxInPath,
   buildProducts,
   isStudioEditor,
   productForPath,
+  type Product,
 } from './products'
 
 /**
@@ -35,7 +43,8 @@ function useTierBadge() {
         requiredTier: string,
       ) => {
         if (isDev) return undefined
-        if (isCE || !featureSet?.has(featureKey)) return requiredTier
+        if (featureBlocked(featureKey, !!featureSet?.has(featureKey), isCE, isDev)) return requiredTier
+        if (isEvaluationFeature(featureKey)) return undefined
         if (tier !== 'enterprise') return 'EE'
         return undefined
       },
@@ -64,34 +73,91 @@ function useLicenseRefresh() {
   }, [queryClient])
 }
 
+/**
+ * Drops the pages a role cannot view, and products left with none, once the
+ * instance enforces role permissions. Until then everything shows.
+ */
+function hideUnviewable<T extends { products: Product[]; settings: Product }>(
+  access: MyAccess | undefined,
+  nav: T,
+  deployments = false,
+): T {
+  if (!access?.enforced) return nav
+  const keep = (p: Product): Product => ({
+    ...p,
+    pages: p.pages.filter((page) => canViewPath(access, page.href, deployments)),
+  })
+  return {
+    ...nav,
+    products: nav.products.map(keep).filter((p) => p.pages.length > 0),
+    settings: keep(nav.settings),
+  }
+}
+
+/**
+ * The Deployments nav for drawing the product list. Until this mount's
+ * first capability read finishes, the answer this browser last confirmed
+ * for the same person stands in, so the list does not swap its rows (and
+ * move every row under them) on each load. Only the drawing uses it: the
+ * routes still wait for the confirmed answer.
+ */
+function useSteadyDeploymentsNav() {
+  const on = useDeploymentsNav()
+  const settled = useDeploymentsSettled()
+  const identity = useHostingIdentity()
+  const key = identity?.[2] ? 'deployments-nav-seen:' + JSON.stringify(identity) : ''
+  const remembered = useMemo(() => {
+    try {
+      return key ? localStorage.getItem(key) === '1' : false
+    } catch {
+      return false
+    }
+  }, [key])
+  useEffect(() => {
+    if (!settled || !key) return
+    try {
+      localStorage.setItem(key, on ? '1' : '0')
+    } catch {
+      /* Browsers can disable site storage. */
+    }
+  }, [settled, on, key])
+  return settled ? on : remembered
+}
+
 /** Products, the one open, its tab, and the page kinds the shell treats differently. */
 export function useConsoleNav() {
   useLicenseRefresh()
-  const { pathname } = useLocation()
+  const pathname = useDisplayedPathname()
   const featureSet = useFeatureSet()
   const { can } = usePermissions()
   const badge = useTierBadge()
   const canManageBilling = can('org:manage_billing')
 
+  const { data: access } = useMyAccess()
+  const hostingRedesign = useHostingRedesign()
+  const deploymentsNav = useSteadyDeploymentsNav()
   const { products, settings } = useMemo(
     () =>
-      buildProducts({
+      hideUnviewable(access, buildProducts({
+        hostingRedesign,
+        deploymentsNav,
         guardrails: !!featureSet?.has(FeatureKey.GUARDRAILS),
-        promptsLibrary: !!featureSet?.has(FeatureKey.PROMPT_PLAYGROUND),
         customDomain: !!featureSet?.has(FeatureKey.CUSTOM_DOMAIN),
         catalog: !!featureSet?.has(FeatureKey.AI_GATEWAY_SETTINGS),
         canManageBilling,
+        cloudBillingUrl: isCloudManaged() ? getCloudBillingUrl() : undefined,
         badges: {
           metrics: badge(FeatureKey.ADVANCED_ANALYTICS, 'Pro'),
           alerts: undefined,
           evaluations: badge(FeatureKey.EVALUATIONS, 'Pro'),
+          prompts: badge(FeatureKey.PROMPT_MANAGEMENT, 'Pro'),
           voice: badge(FeatureKey.VOICE, 'Pro'),
           sshKeys: badge(FeatureKey.SANDBOX_SSH, 'Pro'),
           team: badge(FeatureKey.TEAM_MANAGEMENT, 'Basic'),
           auditLogs: badge(FeatureKey.AUDIT_LOGS, 'Pro'),
         },
-      }),
-    [featureSet, canManageBilling, badge],
+      }), deploymentsNav),
+    [featureSet, canManageBilling, badge, access, hostingRedesign, deploymentsNav],
   )
 
   const all = useMemo(() => [...products, settings], [products, settings])
@@ -104,7 +170,9 @@ export function useConsoleNav() {
     settings,
     current,
     page,
+    tab: activeTab(current, pathname),
     agentId: agentInPath(pathname),
+    sandboxId: sandboxInPath(pathname),
     studioEditor: isStudioEditor(pathname),
     inChat: pathname === '/chat' || pathname.startsWith('/chat/'),
     isHome: pathname === '/',

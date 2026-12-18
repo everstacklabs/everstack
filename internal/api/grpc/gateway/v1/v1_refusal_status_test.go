@@ -17,8 +17,6 @@ import (
 
 	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
-	"github.com/everstacklabs/everstack/internal/billingtrial"
-	"github.com/everstacklabs/everstack/internal/providers/billing"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 )
 
@@ -71,38 +69,6 @@ func postV1(t *testing.T, api *httptest.Server, model string, stream bool) (*htt
 		t.Fatalf("status %d, not an OpenAI error body: %s", resp.StatusCode, raw)
 	}
 	return resp, e
-}
-
-// A model trial refusal from the real chat handler reaches /v1 as 402
-// insufficient_quota (exhausted) or 429 with Retry-After (the interval),
-// unary and streaming.
-func TestModelTrialRefusalOverClassicGRPCToV1(t *testing.T) {
-	cases := []struct {
-		takeErr    error
-		status     int
-		errType    string
-		code       string
-		retryAfter string
-	}{
-		{&billingtrial.RefusedError{Reason: billingtrial.ReasonExhausted}, http.StatusPaymentRequired, "insufficient_quota", billingmeter.ReasonModelTrialExhausted, ""},
-		{&billingtrial.RefusedError{Reason: billingtrial.ReasonRateLimited, RetryAfter: 4 * time.Second}, http.StatusTooManyRequests, "rate_limit_exceeded", billingmeter.ReasonModelTrialRateLimited, "4"},
-	}
-	for _, tc := range cases {
-		sink := &trialAttemptSink{attemptSink: newAttemptSink(), takeErr: tc.takeErr}
-		s := attemptServer(t, sink.attemptSink, nil)
-		s.defaultBundle.Load().reg.Register(billing.Wrap(&scriptedModel{name: "pp", model: "m-primary"},
-			billing.Config{Meter: sink, Provenance: billingmeter.ProvenanceTrial}))
-		api := v1OverClassicGRPC(t, &GrpcServer{base: s})
-		for _, stream := range []bool{false, true} {
-			resp, e := postV1(t, api, "m-primary", stream)
-			if resp.StatusCode != tc.status || e.Error.Type != tc.errType || e.Error.Code != tc.code {
-				t.Fatalf("%s stream=%v: status %d, error %+v", tc.code, stream, resp.StatusCode, e.Error)
-			}
-			if got := resp.Header.Get("Retry-After"); got != tc.retryAfter {
-				t.Fatalf("%s stream=%v: Retry-After = %q, want %q", tc.code, stream, got, tc.retryAfter)
-			}
-		}
-	}
 }
 
 // spendRefusingServer answers like the chat handler does when the Cloud

@@ -74,7 +74,7 @@ func New() *cobra.Command {
   evs workflows push support -f workflow.yaml
   evs workflows run support -d '{"messages":[{"role":"user","content":"Help me"}]}'`),
 	}
-	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newRunCmd(), newDeleteCmd(), newVersionsCmd(), newPublishCmd(), newUnpublishCmd(), newRunsCmd(), newReplayCmd())
+	cmd.AddCommand(newListCmd(), newGetCmd(), newPushCmd(), newRunCmd(), newTestCmd(), newActionsCmd(), newDeleteCmd(), newVersionsCmd(), newPublishCmd(), newUnpublishCmd(), newRunsCmd(), newReplayCmd())
 	quiet(cmd)
 	return cmd
 }
@@ -234,6 +234,7 @@ func newPushCmd() *cobra.Command {
 				action = "Created"
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s workflow %q (%s).\n", action, item.GetName(), item.GetId())
+			cmdutil.Next(cmd, "workflows", "get", item.GetId())
 			return nil
 		},
 	}
@@ -268,6 +269,8 @@ func newRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			progress := cmdutil.StartProgress(cmd, "Starting workflow")
+			defer progress.Stop()
 			stream, err := factory.WorkflowsStreaming().ExecuteWorkflow(cmd.Context(), connect.NewRequest(&workflowsv1.ExecuteWorkflowRequest{WorkflowId: workflow.GetId(), Messages: input.Messages, Metadata: input.Metadata}))
 			if err != nil {
 				return cmdutil.MapError(err)
@@ -277,6 +280,7 @@ func newRunCmd() *cobra.Command {
 			for stream.Receive() {
 				event := stream.Msg()
 				result.Events++
+				progress.Update(fmt.Sprintf("Running workflow (%d events)", result.Events))
 				if result.ExecutionID == "" {
 					result.ExecutionID = event.GetData()["execution_id"]
 				}
@@ -303,7 +307,9 @@ func newRunCmd() *cobra.Command {
 					return fmt.Errorf("workflow execution did not return an execution ID")
 				}
 				waitContext, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+				progress.Update("Waiting for workflow completion")
 				execution, waitErr := waitForExecution(waitContext, factory, result.ExecutionID, waitTimeout)
+				progress.Stop()
 				stop()
 				if waitErr != nil {
 					if errors.Is(waitErr, errWorkflowInterrupted) {
@@ -314,6 +320,7 @@ func newRunCmd() *cobra.Command {
 				}
 				result.Status, result.Output, result.Error = execution.GetStatus(), execution.GetOutputContent(), execution.GetErrorMessage()
 			}
+			progress.Stop()
 			handled, printErr := cmdutil.PrintStructured(cmd, result)
 			if printErr != nil {
 				return printErr

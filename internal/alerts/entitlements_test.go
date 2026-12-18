@@ -16,6 +16,7 @@ type alertOrgs struct {
 	mu    sync.Mutex
 	calls map[string]int
 	fail  bool
+	tier  string
 }
 
 func (r *alertOrgs) PlanTier(context.Context, string) (string, bool) { return "free", true }
@@ -25,6 +26,9 @@ func (r *alertOrgs) ResolveOrgScope(_ context.Context, tenant string) (enterpris
 	r.mu.Unlock()
 	if r.fail {
 		return enterprise.OrgScope{}, errors.New("offline")
+	}
+	if r.tier != "" {
+		return enterprise.OrgScope{Tier: r.tier}, nil
 	}
 	return enterprise.OrgScope{Tier: tenant, Exempt: tenant == "exempt"}, nil
 }
@@ -70,7 +74,7 @@ func (s *policyStore) ListAlertRules(_ context.Context, tenant string, _ *string
 func (s *policyStore) ListAllEnabledRules(context.Context) ([]*AlertRuleRecord, error) {
 	return s.rules, nil
 }
-func (s *policyStore) GetTargetsForRule(context.Context, string) ([]*NotificationTargetRecord, error) {
+func (s *policyStore) GetTargetsForRule(context.Context, string, string) ([]*NotificationTargetRecord, error) {
 	return s.targets, nil
 }
 func (s *policyStore) GetAlertRuleByBuiltinKey(_ context.Context, tenant, key string) (*AlertRuleRecord, error) {

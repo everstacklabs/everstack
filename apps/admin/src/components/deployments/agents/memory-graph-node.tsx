@@ -50,7 +50,7 @@ function MemoryGraphNodeComponent({ id, data }: NodeProps<MemoryGraphNode>) {
       <div
         className={`rounded-lg border bg-brand-main-800 px-4 py-3 shadow-lg transition-all ${
           isSelected
-            ? 'border-transparent ring-3 ring-brand-secondary-500'
+            ? 'border-transparent ring-3 ring-brand-main-300'
             : 'border-brand-main-600 hover:border-brand-main-500'
         }`}
         style={{ minHeight: nodeHeight }}

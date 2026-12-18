@@ -507,6 +507,14 @@ export declare type ListApiKeysResponse = Message<"everstack.api_key.v1.ListApiK
    * @generated from field: repeated everstack.api_key.v1.ApiKey api_keys = 1;
    */
   apiKeys: ApiKey[];
+
+  /**
+   * Present on a managed gateway with a configured Cloud meter. The
+   * organization rollout switch does not disable per-key enforcement.
+   *
+   * @generated from field: optional bool organization_spend_limits_enforced = 2;
+   */
+  organizationSpendLimitsEnforced?: boolean;
 };
 
 /**
@@ -517,6 +525,14 @@ export declare type ListApiKeysResponseJson = {
    * @generated from field: repeated everstack.api_key.v1.ApiKey api_keys = 1;
    */
   apiKeys?: ApiKeyJson[];
+
+  /**
+   * Present on a managed gateway with a configured Cloud meter. The
+   * organization rollout switch does not disable per-key enforcement.
+   *
+   * @generated from field: optional bool organization_spend_limits_enforced = 2;
+   */
+  organizationSpendLimitsEnforced?: boolean;
 };
 
 /**

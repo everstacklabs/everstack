@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, Loader2, ShieldCheck, X } from 'lucide-react'
+import { AlertTriangle, Check, ShieldCheck, X } from 'lucide-react'
 import { ApprovalAction } from '@/server/agents'
 import { useSubmitReview } from '@/hooks/deployments/use-agents'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
 import { Button } from '@everstack/ui/components'
-import { cn } from '@/lib/utils'
+import { Spinner } from '@/components/deployments/sandbox/status-line'
 import {
   summarizeApprovalToolCall,
   type InlineApprovalToolCall,
@@ -23,31 +23,16 @@ type InlineApprovalCardProps = {
   status: InlineApprovalStatus
 }
 
+// A settled approval is history, not a call to act: every outcome is a
+// neutral card, only its icon and word differ.
 const statusPresentation: Record<
   Exclude<InlineApprovalStatus, 'pending'>,
-  { label: string; icon: typeof Check; className: string }
+  { label: string; icon: typeof Check }
 > = {
-  approved: {
-    label: 'Approved',
-    icon: Check,
-    className: 'border-success-border bg-success-surface/70 text-success',
-  },
-  denied: {
-    label: 'Denied',
-    icon: X,
-    className: 'border-danger-border bg-danger-surface/70 text-danger',
-  },
-  expired: {
-    label: 'Expired',
-    icon: AlertTriangle,
-    className: 'border-warning-border bg-warning-surface/70 text-warning',
-  },
-  cancelled: {
-    label: 'Cancelled',
-    icon: X,
-    className:
-      'border-brand-main-600/50 bg-brand-main-800/50 text-white/55 light:text-black/55',
-  },
+  approved: { label: 'Approved', icon: Check },
+  denied: { label: 'Denied', icon: X },
+  expired: { label: 'Expired', icon: AlertTriangle },
+  cancelled: { label: 'Cancelled', icon: X },
 }
 
 type ApprovalToolCallDetailsProps = {
@@ -60,18 +45,18 @@ export function ApprovalToolCallDetails({
   workflowNames,
 }: ApprovalToolCallDetailsProps) {
   return (
-    <div className="rounded border border-warning-border/70 bg-brand-main-950/35 px-3 py-2">
-      <div className="font-mono text-xs font-medium text-warning">
+    <div className="es-raised rounded-md px-3 py-2">
+      <div className="font-mono text-xs font-medium text-brand-main-100">
         {toolCall.toolName}
       </div>
-      <div className="mt-1 whitespace-pre-line break-words text-xs leading-5 text-white/60 light:text-black/60">
+      <div className="mt-1 whitespace-pre-line break-words text-xs leading-5 text-brand-main-300">
         {summarizeApprovalToolCall(toolCall, workflowNames)}
       </div>
-      <details className="mt-2 text-xs text-white/55 light:text-black/55">
-        <summary className="cursor-pointer select-none">
+      <details className="mt-2 text-xs text-brand-main-300">
+        <summary className="cursor-pointer select-none transition-colors hover:text-brand-main-100">
           Show full arguments
         </summary>
-        <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-brand-main-950/55 p-2 font-mono text-[11px] leading-4">
+        <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[var(--es-control-bg)] p-2 font-mono text-[11px] leading-4 text-brand-main-200 shadow-[inset_0_0_0_0.5px_var(--es-edge)]">
           {toolCall.toolArgs}
         </pre>
       </details>
@@ -125,11 +110,9 @@ export function InlineApprovalCard({
     const presentation = statusPresentation[status]
     const StatusIcon = presentation.icon
     return (
-      <div
-        className={cn('rounded-lg border px-3 py-2.5', presentation.className)}
-      >
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <StatusIcon className="h-4 w-4" aria-hidden="true" />
+      <div className="es-raised rounded-lg px-3 py-2.5">
+        <div className="flex items-center gap-2 text-sm font-medium text-brand-main-100">
+          <StatusIcon className="size-4 text-brand-main-400" aria-hidden="true" />
           Approval {presentation.label.toLowerCase()}
         </div>
         <div className="mt-2 space-y-2">
@@ -156,13 +139,13 @@ export function InlineApprovalCard({
       aria-labelledby={`approval-${reviewId}`}
     >
       <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warning-surface-strong text-warning">
-          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+        <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-warning-surface-strong text-warning">
+          <ShieldCheck className="size-4" aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
           <h3
             id={`approval-${reviewId}`}
-            className="text-sm font-semibold text-white/90 light:text-black/90"
+            className="text-sm font-semibold text-brand-main-50"
           >
             Approval needed
           </h3>
@@ -187,7 +170,8 @@ export function InlineApprovalCard({
             </p>
           )}
           {submittedAction !== null && (
-            <p className="mt-2 text-xs text-white/50 light:text-black/50">
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-brand-main-300">
+              <Spinner className="size-3" />
               Decision sent. Waiting for confirmation from the session stream.
             </p>
           )}
@@ -200,9 +184,9 @@ export function InlineApprovalCard({
               aria-label="Approve requested agent actions"
             >
               {submitReview.isPending ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Spinner className="size-3.5" />
               ) : (
-                <Check className="mr-1.5 h-3.5 w-3.5" />
+                <Check className="size-3.5" />
               )}
               Approve
             </Button>
@@ -214,7 +198,7 @@ export function InlineApprovalCard({
               disabled={controlsDisabled}
               aria-label="Deny requested agent actions"
             >
-              <X className="mr-1.5 h-3.5 w-3.5" />
+              <X className="size-3.5" />
               Deny
             </Button>
           </div>

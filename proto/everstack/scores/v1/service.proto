@@ -7,8 +7,10 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/scores/v1;scores";
 
-// ScoreService provides APIs for submitting and querying evaluation scores
+// Deprecated: compatibility types for older SDKs. Use TracesService for trace scores.
 service ScoreService {
+  option deprecated = true;
+
   // SubmitScore adds a new evaluation score to a trace or observation
   rpc SubmitScore(SubmitScoreRequest) returns (SubmitScoreResponse);
   

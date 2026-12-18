@@ -568,6 +568,10 @@ func TestDeviceBearerRejectsForeignHostInstanceAndRevocation(t *testing.T) {
 	}
 	defer db.Close()
 	if _, err = db.Exec(`CREATE SCHEMA everstack;
+ CREATE TABLE everstack.organizations(id uuid PRIMARY KEY,slug text,access_enforcement text);
+ INSERT INTO everstack.organizations(id,slug) VALUES
+ ('11111111-1111-1111-1111-111111111111','a'),
+ ('22222222-2222-2222-2222-222222222222','b');
  CREATE TABLE everstack.organization_members(user_id text,organization_id uuid,role text);
  CREATE TABLE everstack.tenant_config(instance_id text,organization_id uuid,status text);
  INSERT INTO everstack.organization_members VALUES

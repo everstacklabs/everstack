@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
+	"maps"
 	"net"
 	"path/filepath"
 	"sort"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 	"github.com/google/uuid"
 )
@@ -53,15 +55,15 @@ type firecrackerPortMapping struct {
 }
 
 type guestStats struct {
-	CPUTotal       uint64 `json:"cpu_total"`
-	CPUIdle        uint64 `json:"cpu_idle"`
-	MemTotalKB     uint64 `json:"mem_total_kb"`
-	MemAvailableKB uint64 `json:"mem_available_kb"`
-	PIDs           int    `json:"pids"`
-	NetRX          uint64 `json:"net_rx"`
-	NetTX          uint64 `json:"net_tx"`
-	BlockRead      uint64 `json:"blk_read"`
-	BlockWrite     uint64 `json:"blk_write"`
+	CPUTotal       uint64  `json:"cpu_total"`
+	CPUIdle        uint64  `json:"cpu_idle"`
+	MemTotalKB     uint64  `json:"mem_total_kb"`
+	MemAvailableKB uint64  `json:"mem_available_kb"`
+	PIDs           int     `json:"pids"`
+	NetRX          *uint64 `json:"net_rx"`
+	NetTX          *uint64 `json:"net_tx"`
+	BlockRead      uint64  `json:"blk_read"`
+	BlockWrite     uint64  `json:"blk_write"`
 }
 
 // FirecrackerConfig holds configuration for the Firecracker backend.
@@ -169,6 +171,7 @@ func (b *FirecrackerBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Health:    sandbox.RunnerHealthInGuestAgent,
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
+			GitImport:         true,
 			VMSnapshot:        true,
 			VMRestore:         true,
 			PortExposure:      true,
@@ -305,6 +308,12 @@ func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandb
 	if err := validateVMID(id); err != nil {
 		return nil, err
 	}
+	tailnetKey := ""
+	if cloudEgressMode(config.NetworkMode) && config.EnvVars[sandbox.TailscaleKeyEnv] != "" {
+		tailnetKey = config.EnvVars[sandbox.TailscaleKeyEnv]
+		config.EnvVars = maps.Clone(config.EnvVars)
+		delete(config.EnvVars, sandbox.TailscaleKeyEnv)
+	}
 	b.mu.Lock()
 
 	// A gateway may have lost the original create response. The allocation ID
@@ -345,6 +354,18 @@ func (b *FirecrackerBackend) create(ctx context.Context, id string, config sandb
 	if err != nil {
 		b.mu.Unlock()
 		return nil, fmt.Errorf("failed to create VM: %w", err)
+	}
+
+	if tailnetKey != "" {
+		// The allocation lock serializes this ID. Other sandboxes should
+		// continue to make progress while the customer's tailnet responds.
+		b.mu.Unlock()
+		err := joinGuestTailnet(ctx, vm, id, tailnetKey)
+		if err != nil {
+			b.pool.Release(context.Background(), vm)
+			return nil, err
+		}
+		b.mu.Lock()
 	}
 
 	b.vms[id] = vm
@@ -434,16 +455,7 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		return nil, fmt.Errorf("command is required")
 	}
 
-	sl := b.getOrCreateLogs(id)
-	now := time.Now()
-	if !req.SilentLog {
-		sl.Append(logbuffer.Entry{
-			Timestamp: now,
-			Stream:    "system",
-			Line:      fmt.Sprintf("$ %s", strings.Join(cmd, " ")),
-		})
-	}
-
+	start := time.Now()
 	result, err := vm.ToolboxExec(ctx, ExecCommand{
 		ID:        fmt.Sprintf("exec_%d", time.Now().UnixNano()),
 		Command:   cmd,
@@ -451,34 +463,23 @@ func (b *FirecrackerBackend) Exec(ctx context.Context, id string, req sandbox.Ex
 		Env:       req.Env,
 		TimeoutMS: int(timeout.Milliseconds()),
 	})
+	// The exec is logged as one block once it finishes (command, output,
+	// exit) so concurrent execs don't interleave in the Logs tab.
+	if !req.SilentLog {
+		rec := logbuffer.ExecResult{Start: start, Command: cmd, ExitCode: -1, DurationMs: time.Since(start).Milliseconds()}
+		if err != nil {
+			rec.Stderr = "exec failed: " + err.Error()
+		} else {
+			rec.Stdout, rec.Stderr = result.Stdout, result.Stderr
+			rec.ExitCode, rec.TimedOut = result.ExitCode, result.TimedOut
+			if result.DurationMs > 0 {
+				rec.DurationMs = result.DurationMs
+			}
+		}
+		b.getOrCreateLogs(id).AppendAll(logbuffer.ExecEntries(rec))
+	}
 	if err != nil {
-		if !req.SilentLog {
-			sl.Append(logbuffer.Entry{
-				Timestamp: time.Now(),
-				Stream:    "stderr",
-				Line:      "exec failed: " + err.Error(),
-			})
-		}
 		return nil, err
-	}
-
-	if out := strings.TrimRight(result.Stdout, "\n"); out != "" && !req.SilentLog {
-		for _, line := range strings.Split(out, "\n") {
-			sl.Append(logbuffer.Entry{
-				Timestamp: time.Now(),
-				Stream:    "stdout",
-				Line:      line,
-			})
-		}
-	}
-	if out := strings.TrimRight(result.Stderr, "\n"); out != "" && !req.SilentLog {
-		for _, line := range strings.Split(out, "\n") {
-			sl.Append(logbuffer.Entry{
-				Timestamp: time.Now(),
-				Stream:    "stderr",
-				Line:      line,
-			})
-		}
 	}
 
 	result.Stdout = truncateOutput(result.Stdout)
@@ -614,7 +615,7 @@ func (b *FirecrackerBackend) Status(ctx context.Context, id string) (*sandbox.In
 	b.mu.RUnlock()
 
 	if !ok {
-		return nil, fmt.Errorf("VM not found for sandbox %s", id)
+		return nil, &sandbox.SandboxAbsentError{Err: fmt.Errorf("VM not found for sandbox %s", id)}
 	}
 
 	return &sandbox.Instance{
@@ -767,17 +768,30 @@ func (b *FirecrackerBackend) Stats(ctx context.Context, id string) (*sandbox.Con
 	}
 	b.statsMu.Unlock()
 
+	var source string
+	var counts []egress.LookupCount
+	if sandbox.DNSHistoryRequested(ctx) && vm.Network != nil {
+		source, counts = vm.Network.DNSProxy.LookupSnapshot()
+	}
+	available := gs.NetRX != nil && gs.NetTX != nil
+	var rx, tx int64
+	if available {
+		rx, tx = int64(*gs.NetRX), int64(*gs.NetTX)
+	}
 	return &sandbox.ContainerStats{
-		CPUPercent:     cpuPercent,
-		MemoryUsage:    memUsage,
-		MemoryLimit:    memLimit,
-		MemoryPercent:  memPercent,
-		NetworkRxBytes: int64(gs.NetRX),
-		NetworkTxBytes: int64(gs.NetTX),
-		BlockRead:      int64(gs.BlockRead),
-		BlockWrite:     int64(gs.BlockWrite),
-		PIDs:           gs.PIDs,
-		Timestamp:      time.Now(),
+		DNSSource:                source,
+		DNSCounts:                counts,
+		NetworkCountersAvailable: available,
+		CPUPercent:               cpuPercent,
+		MemoryUsage:              memUsage,
+		MemoryLimit:              memLimit,
+		MemoryPercent:            memPercent,
+		NetworkRxBytes:           rx,
+		NetworkTxBytes:           tx,
+		BlockRead:                int64(gs.BlockRead),
+		BlockWrite:               int64(gs.BlockWrite),
+		PIDs:                     gs.PIDs,
+		Timestamp:                time.Now(),
 	}, nil
 }
 
@@ -813,8 +827,8 @@ func (b *FirecrackerBackend) UpdateInstanceWorkDir(id, newWorkDir string) {
 // protocol. The returned ShellSession exposes the bytes pipe and a
 // working Resize callback that forwards TIOCSWINSZ to the guest.
 //
-// cmd is currently ignored — the guest always runs `bash -l` inside
-// the tmux session as the sandbox user. Per-command exec lives on
+// cmd is currently ignored — the guest agent runs the sandbox user's
+// login shell (passwd shell, else zsh, bash, sh) inside the tmux session. Per-command exec lives on
 // backend.Exec(); this path is exclusively for interactive sessions.
 func (b *FirecrackerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	return b.ShellWithSession(ctx, id, "", cmd)
@@ -880,7 +894,18 @@ func (b *FirecrackerBackend) ShellWithSession(ctx context.Context, id, shellSess
 	logger.WithFields("sandbox_id", id, "transport", transport, "session_id", result.SessionID, "reattached", result.Reattached).
 		Debug("firecracker: shell opened")
 
-	sc := newFirecrackerShellConn(ctx, b, id, conn)
+	// A reattach may land on a program that already owns the screen (codex
+	// left running in a reopened tab); ask the guest's tmux so the Logs tab
+	// does not log that program's frames as new output. The answer arrives
+	// on its own: the shell is not held up for it.
+	var altScreen chan altScreenResult
+	if result.Reattached {
+		altScreen = make(chan altScreenResult, 1)
+		go func(sessionID string) {
+			altScreen <- probeAltScreen(ctx, vm, sessionID)
+		}(result.SessionID)
+	}
+	sc := newFirecrackerShellConn(ctx, b, id, conn, altScreen)
 	return &sandbox.ShellSession{
 		Conn:           sc,
 		Resize:         sc.Resize,
@@ -1087,8 +1112,8 @@ cpu_idle=${5:-0};
 mem_total_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0);
 mem_available_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null || echo 0);
 pids=$(awk '{split($4,a,"/"); print a[2]}' /proc/loadavg 2>/dev/null || echo 0);
-net_rx=$(awk -F'[: ]+' 'NR>2{rx+=$3} END{print rx+0}' /proc/net/dev 2>/dev/null || echo 0);
-net_tx=$(awk -F'[: ]+' 'NR>2{tx+=$11} END{print tx+0}' /proc/net/dev 2>/dev/null || echo 0);
+net_rx=$(awk 'NR>2 {sub(/^[[:space:]]*/, ""); split($0,a,":"); if (a[1]=="lo") next; sub(/^[^:]*:/,""); total+=$1; found=1} END{if(found) printf "%.0f",total; else print "null"}' /proc/net/dev 2>/dev/null || echo null);
+net_tx=$(awk 'NR>2 {sub(/^[[:space:]]*/, ""); split($0,a,":"); if (a[1]=="lo") next; sub(/^[^:]*:/,""); total+=$9; found=1} END{if(found) printf "%.0f",total; else print "null"}' /proc/net/dev 2>/dev/null || echo null);
 blk_read=$(awk '$3 ~ /^(vd|sd|xvd|nvme)/ {r+=$6} END{print (r+0)*512}' /proc/diskstats 2>/dev/null || echo 0);
 blk_write=$(awk '$3 ~ /^(vd|sd|xvd|nvme)/ {w+=$10} END{print (w+0)*512}' /proc/diskstats 2>/dev/null || echo 0);
 printf '{"cpu_total":%s,"cpu_idle":%s,"mem_total_kb":%s,"mem_available_kb":%s,"pids":%s,"net_rx":%s,"net_tx":%s,"blk_read":%s,"blk_write":%s}' \

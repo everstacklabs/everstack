@@ -1,4 +1,5 @@
 import { ReactFlowProvider } from '@xyflow/react'
+import { StarterChooser } from './starter-chooser'
 import { NodePalette } from '../palette/node-palette'
 import { StudioCanvas, ReactFlowInstanceContext } from '../canvas/studio-canvas'
 import { NodeConfigPanel } from '../config-panel/node-config-panel'
@@ -12,10 +13,11 @@ export function StudioContent() {
     return (
         <ReactFlowProvider>
             <ReactFlowInstanceContext.Provider value={reactFlowInstance}>
-                <div className="flex flex-1 overflow-hidden">
+                <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <NodePalette />
-                    <div className="relative flex-1">
+                    <div className="relative min-w-0 flex-1">
                         <StudioCanvas />
+                        <StarterChooser />
                         <NodeConfigPanel />
                     </div>
                 </div>

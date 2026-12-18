@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
-	"github.com/google/uuid"
 )
 
 // errMissingTenant mirrors the datasets handler: fail closed when a command
@@ -81,21 +82,12 @@ func (h *PromptsCommandHandler) handleCreatePrompt(ctx context.Context, cmd *Cre
 		"name":           cmd.Name,
 		"description":    cmd.Description,
 		"tags":           tags,
-		"created_at":     now.Format(time.RFC3339),
-		"updated_at":     now.Format(time.RFC3339),
+		"created_at":     now.Format(time.RFC3339Nano),
+		"updated_at":     now.Format(time.RFC3339Nano),
 		"correlation_id": correlationID,
 	}
-	data, _ := json.Marshal(payload)
-	events := []database.Event{{
-		ID:        uuid.New().String(),
-		Type:      "prompt.created",
-		Stream:    "prompts",
-		Payload:   data,
-		CreatedAt: now.Unix(),
-	}}
-
 	if len(cmd.Messages) > 0 {
-		versionPayload := map[string]interface{}{
+		payload["initial_version"] = map[string]interface{}{
 			"id":             cmd.VersionID,
 			"prompt_id":      cmd.ID,
 			"tenant_id":      tenantID,
@@ -105,18 +97,21 @@ func (h *PromptsCommandHandler) handleCreatePrompt(ctx context.Context, cmd *Cre
 			"labels":         []string{},
 			"commit_message": cmd.CommitMessage,
 			"created_by":     cmd.UserID,
-			"created_at":     now.Format(time.RFC3339),
+			"created_at":     now.Format(time.RFC3339Nano),
 			"correlation_id": correlationID,
 		}
-		versionData, _ := json.Marshal(versionPayload)
-		events = append(events, database.Event{
-			ID:        uuid.New().String(),
-			Type:      "prompt_version.created",
-			Stream:    "prompts",
-			Payload:   versionData,
-			CreatedAt: now.Unix(),
-		})
 	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	events := []database.Event{{
+		ID:        uuid.New().String(),
+		Type:      "prompt.created",
+		Stream:    "prompts",
+		Payload:   data,
+		CreatedAt: now.Unix(),
+	}}
 
 	return events, nil
 }
@@ -142,7 +137,7 @@ func (h *PromptsCommandHandler) handleUpdatePrompt(ctx context.Context, cmd *Upd
 	payload := map[string]interface{}{
 		"id":             cmd.PromptID,
 		"tenant_id":      tenantID,
-		"updated_at":     now.Format(time.RFC3339),
+		"updated_at":     now.Format(time.RFC3339Nano),
 		"correlation_id": correlationID,
 	}
 	if cmd.Name != nil {
@@ -155,7 +150,10 @@ func (h *PromptsCommandHandler) handleUpdatePrompt(ctx context.Context, cmd *Upd
 		payload["tags"] = *cmd.Tags
 	}
 
-	data, _ := json.Marshal(payload)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
 	return []database.Event{{
 		ID:        uuid.New().String(),
 		Type:      "prompt.updated",
@@ -186,11 +184,14 @@ func (h *PromptsCommandHandler) handleDeletePrompt(ctx context.Context, cmd *Del
 	payload := map[string]interface{}{
 		"id":             cmd.PromptID,
 		"tenant_id":      tenantID,
-		"deleted_at":     now.Format(time.RFC3339),
+		"deleted_at":     now.Format(time.RFC3339Nano),
 		"correlation_id": correlationID,
 	}
 
-	data, _ := json.Marshal(payload)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
 	return []database.Event{{
 		ID:        uuid.New().String(),
 		Type:      "prompt.deleted",
@@ -234,11 +235,14 @@ func (h *PromptsCommandHandler) handleCreatePromptVersion(ctx context.Context, c
 		"labels":         labels,
 		"commit_message": cmd.CommitMessage,
 		"created_by":     cmd.UserID,
-		"created_at":     now.Format(time.RFC3339),
+		"created_at":     now.Format(time.RFC3339Nano),
 		"correlation_id": correlationID,
 	}
 
-	data, _ := json.Marshal(payload)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
 	events := []database.Event{{
 		ID:        uuid.New().String(),
 		Type:      "prompt_version.created",
@@ -246,27 +250,6 @@ func (h *PromptsCommandHandler) handleCreatePromptVersion(ctx context.Context, c
 		Payload:   data,
 		CreatedAt: now.Unix(),
 	}}
-
-	// Moving labels onto a brand-new version means stripping them from
-	// siblings; reuse the labels_set projection for that.
-	if len(labels) > 0 {
-		labelPayload := map[string]interface{}{
-			"prompt_id":      cmd.PromptID,
-			"tenant_id":      tenantID,
-			"version":        cmd.Version,
-			"labels":         labels,
-			"updated_at":     now.Format(time.RFC3339),
-			"correlation_id": correlationID,
-		}
-		labelData, _ := json.Marshal(labelPayload)
-		events = append(events, database.Event{
-			ID:        uuid.New().String(),
-			Type:      "prompt_version.labels_set",
-			Stream:    "prompts",
-			Payload:   labelData,
-			CreatedAt: now.Unix(),
-		})
-	}
 
 	return events, nil
 }
@@ -300,11 +283,14 @@ func (h *PromptsCommandHandler) handleSetPromptLabels(ctx context.Context, cmd *
 		"tenant_id":      tenantID,
 		"version":        cmd.Version,
 		"labels":         labels,
-		"updated_at":     now.Format(time.RFC3339),
+		"updated_at":     now.Format(time.RFC3339Nano),
 		"correlation_id": correlationID,
 	}
 
-	data, _ := json.Marshal(payload)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
 	return []database.Event{{
 		ID:        uuid.New().String(),
 		Type:      "prompt_version.labels_set",

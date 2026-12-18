@@ -28,7 +28,9 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// ScoreService provides APIs for submitting and querying evaluation scores
+// Deprecated: compatibility types for older SDKs. Use TracesService for trace scores.
+//
+// Deprecated: Do not use.
 type ScoreServiceClient interface {
 	// SubmitScore adds a new evaluation score to a trace or observation
 	SubmitScore(ctx context.Context, in *SubmitScoreRequest, opts ...grpc.CallOption) (*SubmitScoreResponse, error)
@@ -42,6 +44,7 @@ type scoreServiceClient struct {
 	cc grpc.ClientConnInterface
 }
 
+// Deprecated: Do not use.
 func NewScoreServiceClient(cc grpc.ClientConnInterface) ScoreServiceClient {
 	return &scoreServiceClient{cc}
 }
@@ -80,7 +83,9 @@ func (c *scoreServiceClient) GetScoresByTrace(ctx context.Context, in *GetScores
 // All implementations must embed UnimplementedScoreServiceServer
 // for forward compatibility.
 //
-// ScoreService provides APIs for submitting and querying evaluation scores
+// Deprecated: compatibility types for older SDKs. Use TracesService for trace scores.
+//
+// Deprecated: Do not use.
 type ScoreServiceServer interface {
 	// SubmitScore adds a new evaluation score to a trace or observation
 	SubmitScore(context.Context, *SubmitScoreRequest) (*SubmitScoreResponse, error)
@@ -117,6 +122,7 @@ type UnsafeScoreServiceServer interface {
 	mustEmbedUnimplementedScoreServiceServer()
 }
 
+// Deprecated: Do not use.
 func RegisterScoreServiceServer(s grpc.ServiceRegistrar, srv ScoreServiceServer) {
 	// If the following call panics, it indicates UnimplementedScoreServiceServer was
 	// embedded by pointer and is nil.  This will cause panics if an

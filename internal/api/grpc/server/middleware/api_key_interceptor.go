@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/enterprise"
-	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,17 +23,21 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/database"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/correlation"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/fastpath"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/lib/mferrors"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/everstacklabs/everstack/internal/query"
 	apikeyq "github.com/everstacklabs/everstack/internal/query/handlers/api_key"
+	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/hosting/v1/hostingconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/memory/v1/memorypbconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/openai_agents/v1/openaiagentsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/org/v1/orgconnect"
@@ -276,11 +278,22 @@ func (i *APIKeyConnectInterceptor) validateCached(ctx context.Context, apiKey st
 // key and bypass paths we return ctx unchanged.
 func (i *APIKeyConnectInterceptor) validateAPIKey(ctx context.Context, hdr http.Header, proc string, correlationID string) (context.Context, error) {
 	// A forwarded identity is signed by this process, never copied from a client.
+	if identity, ok := internalauth.EvaluationIdentity(hdr); ok {
+		tenant := identity.TenantID
+		if proc != identity.EvaluationProcedure || (proc != gatewayconnect.GatewayServiceChatCompletionProcedure && proc != gatewayconnect.GatewayServiceListModelsProcedure) ||
+			!contextkeys.HostScopeAdmitsTenant(ctx, tenant) || tenantlive.Deleted(tenant) || tenantlive.Moderated(tenant, "", "") {
+			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid evaluation identity"))
+		}
+		ctx = withGatewayTrace(ctx, identity)
+		ctx = contextkeys.WithTenantAuthenticated(contextkeys.WithTenantID(ctx, tenant))
+		return database.WithTenantSchema(ctx, tenant), nil
+	}
 	if identity, ok := internalauth.GatewayKeyIdentity(hdr); ok {
 		if !contextkeys.HostScopeAdmitsTenant(ctx, identity.TenantID) || tenantlive.Deleted(identity.TenantID) ||
 			tenantlive.Moderated(identity.TenantID, identity.KeyID, "") {
 			return ctx, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 		}
+		ctx = withGatewayTrace(ctx, identity)
 		ctx = contextkeys.WithAuthenticatedAPIKeyID(ctx, identity.TenantID, identity.Hash, identity.KeyID)
 		ctx = contextkeys.WithAPIKeySurfaces(ctx, identity.Surfaces)
 		ctx = database.WithTenantSchema(ctx, identity.TenantID)
@@ -492,6 +505,19 @@ var cliBearerProcedures = map[string]bool{
 	api_keyconnect.ApiKeyServiceListApiKeysProcedure: true,
 	api_keyconnect.ApiKeyServiceGetApiKeyProcedure:   true,
 
+	// `evs sites` uses the dashboard's tenant-scoped RPCs and member
+	// permissions. Claim, sign-in, abuse and operator RPCs stay out.
+	hostingconnect.SitesServiceGetHostingCapabilitiesProcedure: true,
+	hostingconnect.SitesServiceListSitesProcedure:              true,
+	hostingconnect.SitesServiceGetSiteProcedure:                true,
+	hostingconnect.SitesServiceListSiteVersionsProcedure:       true,
+	hostingconnect.SitesServicePublishSiteProcedure:            true,
+	hostingconnect.SitesServiceFinalizeSiteProcedure:           true,
+	hostingconnect.SitesServiceUpdateSiteProcedure:             true,
+	hostingconnect.SitesServiceRollbackSiteProcedure:           true,
+	hostingconnect.SitesServiceDeleteSiteVersionProcedure:      true,
+	hostingconnect.SitesServiceDeleteSiteProcedure:             true,
+
 	// `evs memory collections ...` and `evs memory analytics`. Left out on
 	// purpose: AddDocuments and QueryCollection run embedding models, which
 	// is inference with no per-key metering, and SetupPgVector runs shared
@@ -624,6 +650,9 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 		}
 	}
 	if tenantID == "" {
+		if enterprise.ManagedGateway() {
+			return reject()
+		}
 		// Standalone self-hosted deployments have no tenant_config hostname
 		// mapping. Preserve their single-org scope while managed instances use
 		// the verified request instance above.
@@ -726,15 +755,23 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	if entryDB == nil && !i.entryDBSet {
 		entryDB = authDB
 	}
-	if !entryaccess.Allowed(queryCtx, entryDB, membership.UserID, target, "connect_cli") {
+	decision := entryaccess.Decide(queryCtx, entryDB, membership.UserID, target, "connect_cli")
+	if !decision.Allowed {
+		if decision.Unavailable {
+			// The policy could not be read: an outage, not a bad token.
+			return ctx, i.errorWithCorrelation(
+				connect.CodeUnavailable,
+				mferrors.CreateEverstackError(nil, "access verification unavailable, retry shortly", ""),
+				correlationID,
+			)
+		}
 		return reject()
 	}
 	// The token is valid and the user is a member. Credential and routing
 	// writes additionally need an owner or admin.
 	// Two cases where a role must not be trusted for those writes: the
 	// member was matched by email rather than by the token's user id, and a
-	// managed gateway where the request did not resolve to an instance, so
-	// the write would land on the bare organization id.
+	// managed gateway where the resolved ID equals the bare organization ID.
 	adminWriteUnsafe := cliBearerOrgAdminProcedures[procedure] &&
 		(viaIdentityLink || (enterprise.ManagedGateway() && tenantID == identity.OrganizationID))
 	if adminWriteUnsafe || !cliBearerRoleAllows(procedure, membership.Role) {
@@ -746,6 +783,7 @@ func (i *APIKeyConnectInterceptor) applyCLIBearerContext(
 	}
 
 	ctx = contextkeys.WithUserID(ctx, membership.UserID)
+	ctx = entryaccess.WithDecision(ctx, decision)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
 	ctx = database.WithTenantSchema(ctx, tenantID)
 	if role := strings.TrimSpace(membership.Role); role != "" {
@@ -769,6 +807,9 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 	if auth.userID != "" {
 		ctx = contextkeys.WithUserID(ctx, auth.userID)
 	}
+	// This request's own entry decision, made for auth.userID on the target
+	// lookupSession resolved. It is not part of the cached session.
+	ctx = entryaccess.WithDecision(ctx, auth.decision)
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
 		ctx = database.WithTenantSchema(ctx, auth.tenantID)
@@ -779,7 +820,7 @@ func (i *APIKeyConnectInterceptor) applySessionContext(ctx context.Context, toke
 		// at most one cache TTL. Explicit per-resource grants are unaffected.
 		ctx = contextkeys.WithUserRole(ctx, auth.role)
 	}
-	return contextkeys.WithTenantAuthenticated(ctx), true, false
+	return contextkeys.WithTenantAuthenticated(contextkeys.WithOnboardingSession(ctx)), true, false
 }
 
 // sessionAuth is the cached result of a session-cookie lookup.
@@ -790,9 +831,16 @@ type sessionAuth struct {
 	tenantID  string
 	role      string // caller's role in the active org (owner/admin/member/viewer)
 	expiresAt time.Time
-	// unavailable marks a lookup that could not reach the session store.
-	// Such a result is a deny and is never cached.
+	// unavailable marks a lookup that could not reach the session store, or
+	// an entry decision that could not be read. Such a result is a deny and
+	// is never cached.
 	unavailable bool
+	// decision is the entry decision for the request this value was returned
+	// to. lookupSession sets it on the returned copy only, after the cache
+	// read or write, from the entry check it runs on every request. It is
+	// never stored in sessionCache: a cached session is shared by every
+	// request that presents the cookie, a decision belongs to one.
+	decision entryaccess.Decision
 }
 
 // errorWithCorrelation creates a connect error with correlation ID
@@ -800,6 +848,35 @@ func (i *APIKeyConnectInterceptor) errorWithCorrelation(code connect.Code, err e
 	connErr := connect.NewError(code, err)
 	connErr.Meta().Set(correlation.CorrelationIDHeader, correlationID)
 	return connErr
+}
+
+func (i *APIKeyConnectInterceptor) authorizeProcedure(ctx context.Context, procedure string) error {
+	if err := orgAdminWriteAllowed(ctx, procedure); err != nil {
+		return err
+	}
+	permission, ok := surfaceauth.AccessFor(procedure)
+	if !ok {
+		procedure, permission = "unclassified procedure", "unclassified"
+	}
+	err := entryaccess.CheckPermission(ctx, i.entryDB, procedure, permission)
+	if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		return connect.NewError(connect.CodeUnavailable, err)
+	}
+	if err != nil {
+		return connect.NewError(connect.CodePermissionDenied, err)
+	}
+	return nil
+}
+
+func withGatewayTrace(ctx context.Context, identity internalauth.GatewayIdentity) context.Context {
+	if identity.CorrelationID != "" {
+		ctx = correlation.WithCorrelationID(ctx, identity.CorrelationID)
+	}
+	if identity.SessionID != "" {
+		ctx = contextkeys.WithSessionID(ctx, identity.SessionID)
+		ctx = telemetry.WithSession(ctx, identity.SessionID, "")
+	}
+	return ctx
 }
 
 // WrapUnary implements connect.Interceptor for unary RPCs.
@@ -810,14 +887,15 @@ func (i *APIKeyConnectInterceptor) WrapUnary(next connect.UnaryFunc) connect.Una
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		// Validate API key — also installs session-derived tenant context.
-		newCtx, err := i.validateAPIKey(ctx, req.Header(), proc, correlationID)
+		newCtx, err := i.validateAPIKey(contextkeys.WithConsoleClient(ctx, req.Header().Get("x-everstack-client")), req.Header(), proc, correlationID)
 		if err != nil {
 			return nil, err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return nil, err
 		}
 		ctx = newCtx
+		correlationID = correlation.GetCorrelationID(ctx)
 		// Call next handler
 		resp, err := next(ctx, req)
 
@@ -853,11 +931,11 @@ func (i *APIKeyConnectInterceptor) WrapStreaming(next connect.StreamingHandlerFu
 		endpoint := correlation.DetectEndpointFromProcedure(proc)
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 		// Validate API key — also installs session-derived tenant context.
-		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
+		newCtx, err := i.validateAPIKey(contextkeys.WithConsoleClient(ctx, conn.RequestHeader().Get("x-everstack-client")), conn.RequestHeader(), proc, correlationID)
 		if err != nil {
 			return err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return err
 		}
 		return next(newCtx, conn)
@@ -883,11 +961,11 @@ func (i *APIKeyConnectInterceptor) WrapStreamingHandler(next connect.StreamingHa
 		ctx, correlationID := correlation.EnsureEndpointCorrelationID(ctx, endpoint)
 
 		// Validate API key — also installs session-derived tenant context.
-		newCtx, err := i.validateAPIKey(ctx, conn.RequestHeader(), proc, correlationID)
+		newCtx, err := i.validateAPIKey(contextkeys.WithConsoleClient(ctx, conn.RequestHeader().Get("x-everstack-client")), conn.RequestHeader(), proc, correlationID)
 		if err != nil {
 			return err
 		}
-		if err := orgAdminWriteAllowed(newCtx, proc); err != nil {
+		if err := i.authorizeProcedure(newCtx, proc); err != nil {
 			return err
 		}
 
@@ -909,9 +987,15 @@ func (i *APIKeyConnectInterceptor) lookupSession(ctx context.Context, token stri
 		} else if authResult.instance {
 			target.InstanceID = authResult.tenantID
 		}
-		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "connect_cookie") {
-			authResult = sessionAuth{}
+		decision := entryaccess.DecideLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "connect_cookie")
+		if !decision.Allowed {
+			// An unreadable policy is an outage, like an unreachable
+			// session store; a refusal is "no session here".
+			authResult = sessionAuth{unavailable: decision.Unavailable}
+			return
 		}
+		// authResult is this call's copy; the cache entry is untouched.
+		authResult.decision = decision
 	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.

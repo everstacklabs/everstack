@@ -1,174 +1,152 @@
+/**
+ * The workflow list: one row per workflow with whether it is published, its
+ * name, size, version and when it last changed. The page's tab row owns
+ * search and New workflow; this draws the rows and their menu.
+ */
 import { useNavigate } from '@tanstack/react-router'
 import { useDeleteWorkflow } from '@/hooks/deployments/use-workflows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Trash2, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import { formatTimestamp } from '@everstack/utils/functions/index'
+import { formatRelativeTime, formatTimestamp } from '@everstack/utils/functions/datetime'
 import { useMemo, useState } from 'react'
 import type { Workflow } from '@/server/workflows'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { replayMask } from '@/lib/replay-privacy'
 
 const { Dialog, DialogContent, DialogTitle, DialogDescription, Button } = ui
 
-interface WorkflowsTableProps {
-    workflows: Workflow[]
+function changedSeconds(w: Workflow): number {
+    const at = w.updatedAt ?? w.createdAt
+    return at?.seconds ? Number(at.seconds) : 0
 }
 
-export function WorkflowsTable({ workflows }: WorkflowsTableProps) {
+export function WorkflowsTable({ workflows }: { workflows: Workflow[] }) {
     const navigate = useNavigate()
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
+    const [deleteTarget, setDeleteTarget] = useState<Workflow | null>(null)
     const deleteWorkflowMutation = useDeleteWorkflow()
 
-    const sortedWorkflows = useMemo(() => {
-        return [...workflows].sort((a, b) => {
-            const aTime = a.createdAt?.seconds ? Number(a.createdAt.seconds) : 0
-            const bTime = b.createdAt?.seconds ? Number(b.createdAt.seconds) : 0
-            return bTime - aTime
-        })
-    }, [workflows])
+    // Most recently changed first: the workflow being worked on is on top.
+    const rows = useMemo(() => [...workflows].sort((a, b) => changedSeconds(b) - changedSeconds(a)), [workflows])
+
+    const open = (w: Workflow) => navigate({ to: '/deployments/studio/$workflowId', params: { workflowId: w.id } })
 
     const handleDelete = async (id: string) => {
         try {
             await deleteWorkflowMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
-            toast.success('Workflow deleted successfully')
+            setDeleteTarget(null)
+            toast.success('Workflow deleted')
         } catch (error) {
             console.error('Failed to delete workflow:', error)
-            toast.error('Failed to delete workflow')
+            toast.error('Could not delete the workflow')
         }
-    }
-
-    const handleRowClick = (workflow: Workflow) => {
-        navigate({ to: '/deployments/studio/$workflowId', params: { workflowId: workflow.id } })
     }
 
     const columns: ColumnConfig<Workflow>[] = [
         {
+            id: 'state',
+            header: 'State',
+            width: 128,
+            minWidth: 112,
+            render: (w) => (
+                <StateWord tone={w.enabled ? 'ok' : 'idle'} className="text-sm">
+                    {w.enabled ? 'Published' : 'Draft'}
+                </StateWord>
+            ),
+        },
+        {
             id: 'name',
             header: 'Name',
-            width: 280,
+            sizing: 'fluid',
             minWidth: 200,
-            render: (w: Workflow) => (
-                <div className='flex flex-col'>
-                    <span className='truncate text-xs font-medium text-brand-secondary-100'>{w.name}</span>
+            render: (w) => (
+                <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="max-w-[24rem] shrink-0 truncate text-sm font-medium text-brand-main-50 max-xl:max-w-full max-xl:shrink" {...replayMask}>
+                        {w.name || 'Untitled workflow'}
+                    </span>
                     {w.description && (
-                        <span className='truncate text-xs text-brand-main-100'>{w.description}</span>
+                        <span className="hidden min-w-0 truncate text-sm text-brand-main-400 xl:inline" {...replayMask}>
+                            {w.description}
+                        </span>
                     )}
                 </div>
             ),
         },
         {
-            id: 'enabled',
-            header: 'Status',
-            width: 100,
-            minWidth: 80,
-            render: (w: Workflow) => (
-                <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${
-                    w.enabled
-                        ? 'bg-success-surface-strong text-success border-success-border'
-                        : 'bg-warning-surface-strong text-warning border-warning-border'
-                }`}>
-                    {w.enabled ? 'Published' : 'Draft'}
-                </span>
-            ),
+            id: 'steps',
+            header: 'Steps',
+            width: 88,
+            minWidth: 72,
+            render: (w) => <span className="tabular-nums text-brand-main-200">{(w.nodes?.length ?? 0).toLocaleString()}</span>,
         },
         {
             id: 'version',
             header: 'Version',
-            width: 80,
-            minWidth: 60,
-            render: (w: Workflow) => (
-                <span className='text-xs text-brand-main-100'>v{w.version ?? 1}</span>
-            ),
-        },
-        {
-            id: 'createdAt',
-            header: 'Created',
-            width: 160,
-            minWidth: 140,
-            render: (w: Workflow) => (
-                <span className='truncate text-xs text-brand-main-100'>{formatTimestamp(w.createdAt)}</span>
-            ),
+            width: 96,
+            minWidth: 80,
+            render: (w) => <span className="tabular-nums text-brand-main-200">v{w.version || 1}</span>,
         },
         {
             id: 'updatedAt',
-            header: 'Updated',
-            width: 160,
-            minWidth: 140,
-            render: (w: Workflow) => (
-                <span className='truncate text-xs text-brand-main-100'>{formatTimestamp(w.updatedAt)}</span>
-            ),
+            header: 'Changed',
+            width: 128,
+            minWidth: 112,
+            render: (w) => {
+                const at = w.updatedAt ?? w.createdAt
+                return at ? (
+                    <span className="truncate text-brand-main-400" title={formatTimestamp(at)}>
+                        {formatRelativeTime(at)}
+                    </span>
+                ) : null
+            },
         },
         {
             id: 'actions',
             header: '',
-            width: 50,
-            minWidth: 50,
-            maxWidth: 50,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
-            render: (w: Workflow) => (
-                <div className='flex items-center justify-center'>
-                    <button
-                        type='button'
-                        className='p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors'
-                        onClick={(e) => {
-                            e.stopPropagation()
-                            setDeleteConfirmId(w.id)
-                            setDeleteConfirmName(w.name)
-                        }}
-                        title='Delete workflow'
-                    >
-                        <Trash2 size={14} />
-                    </button>
+            render: (w) => (
+                // The menu renders in a portal; its clicks still bubble here
+                // through React, so stop them before the row opens.
+                <div data-row-actions className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+                    <RowMenu label="Workflow actions">
+                        <RowMenuItem icon="lucide:square-pen" label="Open in Studio" onSelect={() => open(w)} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setDeleteTarget(w)} />
+                    </RowMenu>
                 </div>
             ),
         },
     ]
 
     return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+        <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
             <ResponsiveTable
+                tableId="deployments.studio"
                 columns={columns}
-                data={sortedWorkflows}
-                enableResizing={true}
+                data={rows}
+                rowKey={(w) => w.id}
+                onRowClick={open}
+                rowClassName="group min-h-11 cursor-pointer transition-colors hover:bg-[var(--es-hover)]"
                 minTableWidth="100%"
-                emptyMessage={
-                    <div className="flex flex-col items-center justify-center py-12">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:rectangle-group" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No workflows found</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a workflow to get started.
-                        </p>
-                    </div>
-                }
-                onRowClick={handleRowClick}
+                forceLeftAlign
             />
 
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-                <DialogContent className='w-[500px]'>
-                    <DialogTitle>Delete Workflow</DialogTitle>
-                    <DialogDescription className='text-brand-main-100'>
-                        Are you sure you want to delete <strong className='text-brand-main-100'>{deleteConfirmName}</strong>? This action cannot be undone.
+            <Dialog open={deleteTarget !== null} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+                <DialogContent className="w-[500px]">
+                    <DialogTitle>Delete workflow</DialogTitle>
+                    <DialogDescription className="text-brand-main-200">
+                        Delete <strong className="font-medium text-brand-main-50" {...replayMask}>{deleteTarget?.name || 'Untitled workflow'}</strong>? This cannot be undone.
                     </DialogDescription>
-                    <div className='flex justify-end gap-3 mt-4'>
-                        <Button
-                            variant='outline'
-                            onClick={() => setDeleteConfirmId(null)}
-                            disabled={deleteWorkflowMutation.isPending}
-                        >
+                    <div className="mt-4 flex justify-end gap-3">
+                        <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteWorkflowMutation.isPending}>
                             Cancel
                         </Button>
                         <Button
-                            variant='destructive'
-                            className='bg-destructive/60 text-brand-main-100 hover:bg-destructive/90'
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
+                            variant="destructive"
+                            onClick={() => deleteTarget && handleDelete(deleteTarget.id)}
                             disabled={deleteWorkflowMutation.isPending}
                         >
                             {deleteWorkflowMutation.isPending ? 'Deleting...' : 'Delete'}

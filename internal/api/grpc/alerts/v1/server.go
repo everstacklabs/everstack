@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/onboarding"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"net/http"
 	"strings"
 
@@ -39,6 +41,8 @@ func requireTenantID(ctx context.Context) (string, error) {
 
 // Server implements the AlertsService gRPC server.
 type Server struct {
+	slackApp            *slackDestinationApp
+	destinationCipher   *encryption.CredentialCipher
 	ctx                 context.Context
 	store               alerts.AlertStore
 	evaluator           *alerts.Evaluator
@@ -55,6 +59,39 @@ type Server struct {
 // implements it.
 type ChannelConfigLookup interface {
 	GetChannelConfig(ctx context.Context, id, tenantID string) (*channels.ChannelConfigRecord, error)
+}
+
+func (s *Server) SetDestinationCipher(cipher *encryption.CredentialCipher) {
+	s.destinationCipher = cipher
+}
+
+func (s *Server) prepareDestination(record *alerts.NotificationTargetRecord, credential *string, creating bool) error {
+	if !alerts.IsNativeDestination(record.TargetType) {
+		if credential != nil {
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("unexpected destination credential"))
+		}
+		return nil
+	}
+	if record.ChannelConfigID.Valid || record.PlatformChannelRef.Valid || record.WebhookURL.Valid || len(record.EmailAddresses) != 0 || string(record.WebhookHeaders) != "{}" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("use only the credential for the selected destination"))
+	}
+	// An omitted edit must preserve a concurrent credential rotation.
+	record.DestinationCiphertext = sql.NullString{}
+	if credential == nil && !creating {
+		return nil
+	}
+	if credential == nil {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("a destination credential is required"))
+	}
+	if err := alerts.ValidateDestinationCredential(record.TargetType, *credential); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	sealed, err := s.destinationCipher.EncryptNewFor(record.TenantID, record.DestinationReference(), *credential)
+	if err != nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("destination credential storage unavailable"))
+	}
+	record.DestinationCiphertext = sql.NullString{String: sealed, Valid: true}
+	return nil
 }
 
 // SetChannelConfigs sets the tenant-scoped channel config lookup used to
@@ -125,7 +162,7 @@ func (s *Server) checkGate(ctx context.Context, procedure string) error {
 
 // CreateServer creates a new alerts Server.
 func CreateServer(ctx context.Context, store alerts.AlertStore, evaluator *alerts.Evaluator) *Server {
-	return &Server{ctx: ctx, store: store, evaluator: evaluator}
+	return &Server{slackApp: configuredSlackDestinationApp(), ctx: ctx, store: store, evaluator: evaluator}
 }
 
 // WithInterceptors adds service-specific interceptors that run before the
@@ -171,6 +208,9 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 	if strings.HasPrefix(strings.TrimSpace(msg.Metric), alerts.IssueMetricPrefix) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("issue alerts are built in; turn them on in the issue alerts section instead of creating a rule"))
 	}
+	if err := alerts.ValidateScoreMetric(strings.TrimSpace(msg.Metric)); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	filtersJSON := []byte("{}")
 	if msg.Filters != nil {
@@ -206,6 +246,7 @@ func (s *Server) CreateAlertRule(ctx context.Context, req *connect.Request[alert
 		return nil, ruleWriteError(err)
 	}
 
+	onboarding.Mark(ctx, tenantID, onboarding.T3, nil)
 	logger.WithFields("rule", record.Name).Info("alerts: created alert rule")
 	return connect.NewResponse(&alertspb.CreateAlertRuleResponse{Rule: ruleRecordToProto(record, msg.TargetIds)}), nil
 }
@@ -225,7 +266,12 @@ func (s *Server) GetAlertRule(ctx context.Context, req *connect.Request[alertspb
 	if record == nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("alert rule not found"))
 	}
-	targetIDs, _ := s.store.GetRuleTargetIDs(ctx, record.ID)
+	// A failed target read must not look like a rule with no destinations:
+	// clients read this set before writing the full replacement back.
+	targetIDs, err := s.store.GetRuleTargetIDs(ctx, record.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
 	return connect.NewResponse(&alertspb.GetAlertRuleResponse{Rule: ruleRecordToProto(record, targetIDs)}), nil
 }
 
@@ -268,6 +314,9 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		existing.Severity = severityToString(*msg.Severity)
 	}
 	if msg.Metric != nil {
+		if err := alerts.ValidateScoreMetric(strings.TrimSpace(*msg.Metric)); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		existing.Metric = *msg.Metric
 	}
 	if msg.Operator != nil {
@@ -294,7 +343,10 @@ func (s *Server) UpdateAlertRule(ctx context.Context, req *connect.Request[alert
 		return nil, ruleWriteError(err)
 	}
 
-	targetIDs, _ := s.store.GetRuleTargetIDs(ctx, existing.ID)
+	targetIDs, err := s.store.GetRuleTargetIDs(ctx, existing.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
 	return connect.NewResponse(&alertspb.UpdateAlertRuleResponse{Rule: ruleRecordToProto(existing, targetIDs)}), nil
 }
 
@@ -346,7 +398,10 @@ func (s *Server) ListAlertRules(ctx context.Context, req *connect.Request[alerts
 
 	rules := make([]*alertspb.AlertRule, 0, len(records))
 	for _, r := range records {
-		targetIDs, _ := s.store.GetRuleTargetIDs(ctx, r.ID)
+		targetIDs, err := s.store.GetRuleTargetIDs(ctx, r.ID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
 		rules = append(rules, ruleRecordToProto(r, targetIDs))
 	}
 	return connect.NewResponse(&alertspb.ListAlertRulesResponse{Rules: rules, Total: total}), nil
@@ -401,6 +456,20 @@ func (s *Server) CreateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 
+	credential := msg.DestinationCredential
+	if msg.SlackGrant != nil {
+		if record.TargetType != "slack" || credential != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("choose one Slack connection method"))
+		}
+		webhook, err := s.slackWebhook(ctx, tenantID, msg.SlackGrant)
+		if err != nil {
+			return nil, err
+		}
+		credential = &webhook
+	}
+	if err := s.prepareDestination(record, credential, true); err != nil {
+		return nil, err
+	}
 	if err := s.store.CreateNotificationTarget(ctx, record); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("create notification target: %w", err))
 	}
@@ -451,6 +520,9 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 	if err := alerts.CheckTargetType(ctx, tenantID, targetType); err != nil {
 		return nil, targetPolicyError(err)
 	}
+	if existing.TargetType != targetType && (alerts.IsNativeDestination(existing.TargetType) || alerts.IsNativeDestination(targetType)) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("create a new destination to change its provider"))
+	}
 	existing.TargetType = targetType
 	if msg.Name != nil {
 		existing.Name = *msg.Name
@@ -489,7 +561,13 @@ func (s *Server) UpdateNotificationTarget(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 
+	if err := s.prepareDestination(existing, msg.DestinationCredential, false); err != nil {
+		return nil, err
+	}
 	if err := s.store.UpdateNotificationTarget(ctx, existing); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("notification target not found"))
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
@@ -545,26 +623,36 @@ func (s *Server) TestNotificationTarget(ctx context.Context, req *connect.Reques
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceTestNotificationTargetProcedure); err != nil {
 		return nil, err
 	}
-	target, err := s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if target == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("notification target not found"))
-	}
-	if target.TargetType == "email" {
-		if err := alerts.AllowTestEmail(tenantID); err != nil {
-			return connect.NewResponse(&alertspb.TestNotificationTargetResponse{Success: false, Message: err.Error()}), nil
+	var target *alerts.NotificationTargetRecord
+	if req.Msg.DraftType != nil || req.Msg.DestinationCredential != nil {
+		kind := targetTypeToString(req.Msg.GetDraftType())
+		if req.Msg.Id != "" || !alerts.IsNativeDestination(kind) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("choose a native destination to test"))
+		}
+		if err := alerts.CheckTargetType(ctx, tenantID, kind); err != nil {
+			return nil, targetPolicyError(err)
+		}
+		target = &alerts.NotificationTargetRecord{ID: uuid.NewString(), TenantID: tenantID, TargetType: kind, WebhookHeaders: []byte("{}")}
+		if err := s.prepareDestination(target, req.Msg.DestinationCredential, true); err != nil {
+			return nil, err
+		}
+	} else {
+		target, err = s.store.GetNotificationTarget(ctx, req.Msg.Id, tenantID)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if target == nil {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("notification target not found"))
 		}
 	}
-
-	if s.evaluator != nil {
-		if err := s.evaluator.TestNotificationTarget(ctx, target); err != nil {
-			return connect.NewResponse(&alertspb.TestNotificationTargetResponse{
-				Success: false,
-				Message: err.Error(),
-			}), nil
-		}
+	if s.evaluator == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("alert delivery unavailable"))
+	}
+	if err := s.evaluator.TestNotificationTarget(ctx, target); err != nil {
+		return connect.NewResponse(&alertspb.TestNotificationTargetResponse{
+			Success: false,
+			Message: err.Error(),
+		}), nil
 	}
 
 	return connect.NewResponse(&alertspb.TestNotificationTargetResponse{
@@ -731,12 +819,65 @@ func (s *Server) SeedBuiltinRules(ctx context.Context, req *connect.Request[aler
 	if err := s.checkGate(ctx, alertsconnect.AlertsServiceSeedBuiltinRulesProcedure); err != nil {
 		return nil, err
 	}
-	count, err := alerts.SeedBuiltinRules(ctx, s.store, tenantID)
+	count, err := alerts.SeedSelectedBuiltinRules(ctx, s.store, tenantID, req.Msg.GetBuiltinKeys())
 	if err != nil {
+		var unknown *alerts.UnknownBuiltinKeyError
+		if errors.As(err, &unknown) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("seed builtin rules: %w", err))
 	}
 	logger.WithFields("count", count, "tenant", tenantID).Info("alerts: seeded builtin rules")
 	return connect.NewResponse(&alertspb.SeedBuiltinRulesResponse{SeededCount: count}), nil
+}
+
+func (s *Server) ListBuiltinRules(ctx context.Context, req *connect.Request[alertspb.ListBuiltinRulesRequest]) (*connect.Response[alertspb.ListBuiltinRulesResponse], error) {
+	if _, err := requireTenantID(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListBuiltinRulesProcedure); err != nil {
+		return nil, err
+	}
+	builtins := alerts.PickableBuiltinRules()
+	out := make([]*alertspb.BuiltinRuleTemplate, 0, len(builtins))
+	for _, b := range builtins {
+		out = append(out, &alertspb.BuiltinRuleTemplate{
+			Key:             b.Key,
+			Name:            b.Name,
+			Description:     b.Description,
+			Category:        stringToCategory(b.Category),
+			Severity:        stringToSeverity(b.Severity),
+			Metric:          b.Metric,
+			Operator:        stringToOperator(b.Operator),
+			Threshold:       b.Threshold,
+			DurationSeconds: b.DurationSeconds,
+		})
+	}
+	return connect.NewResponse(&alertspb.ListBuiltinRulesResponse{Rules: out}), nil
+}
+
+func (s *Server) ListAlertScoreNames(ctx context.Context, req *connect.Request[alertspb.ListAlertScoreNamesRequest]) (*connect.Response[alertspb.ListAlertScoreNamesResponse], error) {
+	tenantID, err := requireTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGate(ctx, alertsconnect.AlertsServiceListAlertScoreNamesProcedure); err != nil {
+		return nil, err
+	}
+	names, err := s.evaluator.ScoreNames(ctx, tenantID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("list score names: %w", err))
+	}
+	out := make([]*alertspb.AlertScoreName, 0, len(names))
+	for _, n := range names {
+		out = append(out, &alertspb.AlertScoreName{
+			Name:       n.Name,
+			DataType:   n.DataType,
+			Count:      int64(n.Count),
+			LastSeenAt: timestamppb.New(n.LastSeen),
+		})
+	}
+	return connect.NewResponse(&alertspb.ListAlertScoreNamesResponse{Names: out}), nil
 }
 
 func (s *Server) GetAlertsSummary(ctx context.Context, req *connect.Request[alertspb.GetAlertsSummaryRequest]) (*connect.Response[alertspb.GetAlertsSummaryResponse], error) {
@@ -955,6 +1096,16 @@ func targetTypeToString(t alertspb.NotificationTargetType) string {
 		return "channel"
 	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_WEBHOOK:
 		return "webhook"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_SLACK:
+		return "slack"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_DISCORD:
+		return "discord"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_TEAMS:
+		return "teams"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_PAGERDUTY:
+		return "pagerduty"
+	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT:
+		return "google_chat"
 	case alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_EMAIL:
 		return "email"
 	default:
@@ -968,6 +1119,16 @@ func stringToTargetType(s string) alertspb.NotificationTargetType {
 		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_CHANNEL
 	case "webhook":
 		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_WEBHOOK
+	case "slack":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_SLACK
+	case "discord":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_DISCORD
+	case "teams":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_TEAMS
+	case "pagerduty":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_PAGERDUTY
+	case "google_chat":
+		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT
 	case "email":
 		return alertspb.NotificationTargetType_NOTIFICATION_TARGET_TYPE_EMAIL
 	default:

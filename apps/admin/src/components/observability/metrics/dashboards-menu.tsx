@@ -88,13 +88,13 @@ export function DashboardsMenu({
           >
             <LayoutDashboard />
             {activeName ? (
-              <span className="max-w-48 truncate" {...replayMask}>
+              <span data-tab-label className="max-w-48 truncate max-xl:sr-only" {...replayMask}>
                 {activeName}
               </span>
             ) : (
-              'Dashboards'
+              <span data-tab-label className="max-xl:sr-only">Dashboards</span>
             )}
-            <ChevronDown />
+            <ChevronDown data-tab-label className="max-xl:hidden" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={6} className="w-72">
@@ -115,7 +115,7 @@ export function DashboardsMenu({
             <>
               {own.length > 0 && (
                 <>
-                  <DropdownMenuLabel className="text-xs text-white/50 light:text-black/50">
+                  <DropdownMenuLabel className="text-xs text-brand-main-300">
                     Your dashboards
                   </DropdownMenuLabel>
                   {own.map((d) => (
@@ -126,7 +126,7 @@ export function DashboardsMenu({
               {others.length > 0 && (
                 <>
                   {own.length > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuLabel className="text-xs text-white/50 light:text-black/50">
+                  <DropdownMenuLabel className="text-xs text-brand-main-300">
                     Shared by others
                   </DropdownMenuLabel>
                   {others.map((d) => (
@@ -140,7 +140,7 @@ export function DashboardsMenu({
           {canCreate !== undefined && <DropdownMenuSeparator />}
           {canCreate === false && (
             <>
-              <div className="px-2 py-1.5 text-xs text-white/50 light:text-black/50">{ENTERPRISE_NOTE}</div>
+              <div className="px-2 py-1.5 text-xs text-brand-main-300">{ENTERPRISE_NOTE}</div>
               <DropdownMenuItem onSelect={() => openUpgrade(upgradeUrl)} className="text-xs">
                 See plans
               </DropdownMenuItem>
@@ -162,7 +162,7 @@ export function DashboardsMenu({
                 </DropdownMenuItem>
               )}
               {atCap && (
-                <div className="px-2 py-1.5 text-xs text-white/50 light:text-black/50">
+                <div className="px-2 py-1.5 text-xs text-brand-main-300">
                   You have {MAX_DASHBOARDS_PER_USER} dashboards, the most allowed. Delete one to add another.
                 </div>
               )}
@@ -201,7 +201,7 @@ function DashboardItem({
   return (
     <DropdownMenuItem
       onSelect={() => onOpen(dashboard.id)}
-      className={cn('justify-between gap-2', active && 'bg-brand-secondary-600/20 text-brand-secondary-300')}
+      className={cn('justify-between gap-2', active && 'bg-[var(--es-press)] text-brand-main-50')}
     >
       <span className="min-w-0 truncate">{dashboard.name}</span>
       {dashboard.canEdit && dashboard.shared && (

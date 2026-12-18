@@ -13,7 +13,7 @@ import (
 // GatewayIdentityHeader is emitted only by the in-process REST transcoder.
 const GatewayIdentityHeader = "x-evs-gateway-key-identity"
 
-// GatewayIdentity is the API-key identity already verified by HTTP middleware.
+// GatewayIdentity carries a verified API key or a scoped internal request.
 // The signed envelope preserves NULL versus empty surfaces across the RPC hop.
 type GatewayIdentity struct {
 	TenantID     string
@@ -23,6 +23,11 @@ type GatewayIdentity struct {
 	RateLimitRPM *int
 	Processed    bool
 	IssuedAt     int64
+	// An evaluation identity authorizes only the named inference procedure.
+	// It never represents a user or an API key.
+	EvaluationProcedure string `json:",omitempty"`
+	CorrelationID       string `json:",omitempty"`
+	SessionID           string `json:",omitempty"`
 }
 
 func SignGatewayIdentity(identity GatewayIdentity) string {
@@ -37,6 +42,21 @@ func SignGatewayIdentity(identity GatewayIdentity) string {
 // GatewayKeyIdentity never trusts an unsigned client header. The signing key
 // is the process-local internal-call credential, not a configured client secret.
 func GatewayKeyIdentity(h http.Header) (GatewayIdentity, bool) {
+	identity, ok := verifiedGatewayIdentity(h)
+	return identity, ok && identity.Hash != "" && identity.EvaluationProcedure == ""
+}
+
+// EvaluationIdentity is accepted only on the owned transport. The receiving
+// interceptor also checks its method allowlist, host scope and tenant status.
+func EvaluationIdentity(h http.Header) (GatewayIdentity, bool) {
+	if !IsGatewayTransport(h) {
+		return GatewayIdentity{}, false
+	}
+	identity, ok := verifiedGatewayIdentity(h)
+	return identity, ok && identity.Hash == "" && identity.KeyID == "" && identity.EvaluationProcedure != ""
+}
+
+func verifiedGatewayIdentity(h http.Header) (GatewayIdentity, bool) {
 	var identity GatewayIdentity
 	parts := strings.Split(h.Get(GatewayIdentityHeader), ".")
 	if len(parts) != 2 {
@@ -59,7 +79,7 @@ func GatewayKeyIdentity(h http.Header) (GatewayIdentity, bool) {
 		return GatewayIdentity{}, false
 	}
 	age := time.Now().Unix() - identity.IssuedAt
-	return identity, age >= 0 && age <= 30 && identity.Hash != "" && identity.TenantID != ""
+	return identity, age >= 0 && age <= 30 && identity.TenantID != ""
 }
 
 // GatewayTransportHeader identifies the gateway's own loopback RPC hop. This

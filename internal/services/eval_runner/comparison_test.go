@@ -393,7 +393,7 @@ func TestBuildComparisonRows(t *testing.T) {
 		rowItem("c2", "d2", `{"accuracy":0.6}`, `{"q":"two-cand"}`, `{"a":20}`),
 	}
 
-	rows := buildComparisonRows(MatchModeDatasetItem, base, cand)
+	rows := (measureAlignment{}).rows(MatchModeDatasetItem, base, cand)
 	if len(rows) != 2 {
 		t.Fatalf("got %d rows, want 2", len(rows))
 	}
@@ -436,41 +436,33 @@ func TestPaginateComparisonRows(t *testing.T) {
 	rows := make([]ComparisonRowData, 7)
 	for i := range rows {
 		rows[i].InputHash = string(rune('a' + i))
-		rows[i].Regression = i%2 == 0 // a c e g regress (4 rows)
+		if i%2 == 0 { // a c e g regress
+			rows[i].ScorerDeltas = []ScorerCellDelta{{Name: "accuracy", Delta: -1}}
+		}
 	}
 
-	// Default limit, no filter.
-	page, total := paginateComparisonRows(rows, 0, 0, false)
-	if total != 7 || len(page) != 7 {
-		t.Fatalf("default: got total=%d len=%d, want 7/7", total, len(page))
+	for _, tc := range []struct {
+		filter ComparisonFilter
+		total  int
+		want   string
+	}{
+		{ComparisonFilter{}, 7, "abcdefg"},
+		{ComparisonFilter{Limit: 2, Offset: 3}, 7, "de"},
+		{ComparisonFilter{Change: "worse", Limit: 2, Offset: 2}, 4, "eg"},
+		{ComparisonFilter{Limit: 10, Offset: 100}, 7, ""},
+	} {
+		p := filterComparisonRows(rows, tc.filter, nil)
+		var got string
+		for _, r := range p.Rows {
+			got += r.InputHash
+		}
+		if p.Total != tc.total || got != tc.want {
+			t.Errorf("%+v: total=%d, rows=%q", tc.filter, p.Total, got)
+		}
 	}
-
-	// Offset + limit window.
-	page, total = paginateComparisonRows(rows, 2, 3, false)
-	if total != 7 || len(page) != 2 || page[0].InputHash != "d" || page[1].InputHash != "e" {
-		t.Fatalf("window: got total=%d page=%v", total, page)
-	}
-
-	// onlyRegressions filters BEFORE pagination; total is post-filter.
-	page, total = paginateComparisonRows(rows, 2, 2, true)
-	if total != 4 {
-		t.Fatalf("regressions total = %d, want 4", total)
-	}
-	if len(page) != 2 || page[0].InputHash != "e" || page[1].InputHash != "g" {
-		t.Fatalf("regressions page = %v, want [e g]", page)
-	}
-
-	// Offset past the end returns an empty page but the true total.
-	page, total = paginateComparisonRows(rows, 10, 100, false)
-	if total != 7 || len(page) != 0 {
-		t.Fatalf("past-end: got total=%d len=%d", total, len(page))
-	}
-
-	// Limit is capped at 500.
 	big := make([]ComparisonRowData, 600)
-	page, total = paginateComparisonRows(big, 10000, 0, false)
-	if total != 600 || len(page) != 500 {
-		t.Fatalf("cap: got total=%d len=%d, want 600/500", total, len(page))
+	if page := filterComparisonRows(big, ComparisonFilter{Limit: 10000}, nil); page.Total != 600 || len(page.Rows) != 500 {
+		t.Fatalf("cap: got total=%d len=%d, want 600/500", page.Total, len(page.Rows))
 	}
 }
 
@@ -488,5 +480,35 @@ func TestPreviewString(t *testing.T) {
 	// Exact-boundary cut keeps the full rune intact.
 	if got := previewString([]byte("aé"), 3); got != "aé" {
 		t.Errorf("boundary preview = %q, want aé", got)
+	}
+}
+
+func TestComparisonExcludesChangedInputAtSameID(t *testing.T) {
+	before := []comparisonItemRow{{DatasetItemID: "same", InputHash: sql.NullString{Valid: true, String: "before"}}}
+	after := []comparisonItemRow{{DatasetItemID: "same", InputHash: sql.NullString{Valid: true, String: "after"}}}
+	if got := pairComparisonItems(MatchModeDatasetItem, before, after); len(got) != 0 {
+		t.Fatal("different questions at one ID were paired")
+	}
+	if got := pairComparisonItems(MatchModeDatasetItem, before, before); len(got) != 1 {
+		t.Fatal("same input did not pair")
+	}
+	after[0].InputHash = sql.NullString{}
+	if got := pairComparisonItems(MatchModeDatasetItem, before, after); len(got) != 1 {
+		t.Fatal("lost legacy match")
+	}
+}
+
+func TestComparisonExplanationIncludesBothSidesAndErrors(t *testing.T) {
+	grade, why := compositeVerdict(compositeInputs{
+		Coverage: 1,
+		Scorers: []ScorerResult{
+			{Name: "Faithfulness", Verdict: verdictRegression},
+			{Name: "Policy correctness", Verdict: verdictRegression},
+			{Name: "Tone", Verdict: verdictImprovement},
+		},
+		ErrorRateDelta: 0.075,
+	})
+	if grade != GradeTradeoff || why != "Faithfulness and Policy correctness fell. Tone improved. The error rate rose 7.5 percentage points." {
+		t.Fatalf("unexpected tradeoff explanation: %v %q", grade, why)
 	}
 }

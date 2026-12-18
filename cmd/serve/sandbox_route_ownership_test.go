@@ -8,6 +8,7 @@ import (
 )
 
 func TestDirectSandboxHandlersRequireOwnership(t *testing.T) {
+	// TestHostingRouteBindings checks each sandbox app route in the Hosting table.
 	expected := map[string]bool{
 		"sandboxLogsHandler":                false,
 		"sandboxStatsHandler":               false,

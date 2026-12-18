@@ -41,31 +41,35 @@ type WriteGuardOptions struct {
 // webhooks or Connect.
 func (p *Policy) GuardCookieWrite(next http.Handler, opts WriteGuardOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isSafeMethod(r.Method) || r.Header.Get("Cookie") == "" {
-			next.ServeHTTP(w, r)
+		if status, message := p.CookieWriteRejection(r, opts); status != 0 {
+			http.Error(w, message, status)
 			return
 		}
-
-		if origin := r.Header.Get("Origin"); origin != "" {
-			if !p.Allows(origin) && !sameOriginAsHost(origin, r.Host) && !localDevelopment(origin, r.Host) {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
-				return
-			}
-		} else {
-			switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
-			case "cross-site", "same-site":
-				http.Error(w, "cross-site request refused", http.StatusForbidden)
-				return
-			}
-		}
-
-		if opts.RequireJSON && !isJSONContentType(r.Header.Get("Content-Type")) {
-			http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
-			return
-		}
-
 		next.ServeHTTP(w, r)
 	})
+}
+
+// CookieWriteRejection returns zero for an allowed request. A handler that
+// learns whether a resource is protected only inside a transaction can carry
+// the restriction to that check without holding a request or response writer.
+func (p *Policy) CookieWriteRejection(r *http.Request, opts WriteGuardOptions) (int, string) {
+	if isSafeMethod(r.Method) || r.Header.Get("Cookie") == "" {
+		return 0, ""
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		if !p.Allows(origin) && !sameOriginAsHost(origin, r.Host) && !localDevelopment(origin, r.Host) {
+			return http.StatusForbidden, "cross-origin request refused"
+		}
+	} else {
+		switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
+		case "cross-site", "same-site":
+			return http.StatusForbidden, "cross-site request refused"
+		}
+	}
+	if opts.RequireJSON && !isJSONContentType(r.Header.Get("Content-Type")) {
+		return http.StatusUnsupportedMediaType, "content type must be application/json"
+	}
+	return 0, ""
 }
 
 func isSafeMethod(method string) bool {

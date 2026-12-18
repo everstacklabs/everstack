@@ -8163,6 +8163,10 @@ func (m *RichTrace) validate(all bool) error {
 
 	}
 
+	// no validation rules for PricedSpanCount
+
+	// no validation rules for UnpricedSpanCount
+
 	if m.Name != nil {
 		// no validation rules for Name
 	}

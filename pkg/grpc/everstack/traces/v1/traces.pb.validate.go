@@ -483,6 +483,10 @@ func (m *Trace) validate(all bool) error {
 
 	// no validation rules for IsOperational
 
+	// no validation rules for PricedSpanCount
+
+	// no validation rules for UnpricedSpanCount
+
 	if m.TokenBreakdown != nil {
 
 		if all {

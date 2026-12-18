@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Bot } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Iconify } from '@everstack/ui/icons'
@@ -5,7 +7,6 @@ import { useAgents } from '@/hooks/deployments/use-agents'
 import { useActiveDeploymentAgentIds } from '@/hooks/deployments/use-agent-deployments'
 import {
   HOME_ROW,
-  HomeEmpty,
   HomeRowsLoading,
   HomeSection,
 } from './home-layout'
@@ -39,7 +40,9 @@ export function PinnedAgents() {
       {isLoading ? (
         <HomeRowsLoading rows={SHOWN} />
       ) : recent.length === 0 ? (
-        <HomeEmpty>No agents yet. Ask the assistant to make one.</HomeEmpty>
+        <ListEmpty compact icon={Bot} title="No agents">
+          Ask the assistant to create an agent.
+        </ListEmpty>
       ) : (
         recent.map((agent) => {
           const state = !agent.enabled

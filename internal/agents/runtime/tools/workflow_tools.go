@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	workflowscmd "github.com/everstacklabs/everstack/internal/commands/handlers/workflows"
@@ -12,6 +15,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	workflowsquery "github.com/everstacklabs/everstack/internal/query/handlers/workflows"
+	"github.com/everstacklabs/everstack/internal/workflows/contract"
 )
 
 var validNodeTypes = map[string]bool{
@@ -23,6 +27,9 @@ var validNodeTypes = map[string]bool{
 	"router": true, "loadBalancer": true, "function": true,
 	"httpRequest": true, "webhook": true, "ifElse": true,
 	"state": true, "notify": true,
+	"setFields": true, "items": true, "merge": true, "switch": true, "wait": true, "stop": true,
+	"subWorkflow": true, "workspace": true, "mcpTool": true,
+	"agentModel": true, "agentTool": true, "agentMemory": true, "agentSkill": true, "agentOutput": true,
 }
 
 type workflowPosition struct {
@@ -68,16 +75,16 @@ func workflowDefinitionSchema() (map[string]interface{}, map[string]interface{})
 			"type": "object",
 			"properties": map[string]interface{}{
 				"id":       map[string]interface{}{"type": "string"},
-				"type":     map[string]interface{}{"type": "string", "description": "Node type."},
+				"type":     map[string]interface{}{"type": "string", "enum": slices.Sorted(maps.Keys(validNodeTypes))},
 				"label":    map[string]interface{}{"type": "string"},
 				"position": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"x": map[string]interface{}{"type": "number"}, "y": map[string]interface{}{"type": "number"}}},
-				"config":   map[string]interface{}{"type": "object", "description": "Node-specific configuration."},
+				"config":   map[string]interface{}{"type": "object", "description": "Start supports variables and skills [{name,description,content}]. Agent uses agentId or useInline and inlineAgent {model,systemPrompt}. Connect agentModel {model}, agentMemory {mode: history,turns}, agentSkill {name}, agentOutput {schema}, or agentTool {kind,name,description,settings,inputs:[{name,type,description,required}]}. Tool kind is function, mcpTool, workspace, httpRequest, agent or subWorkflow. Put fixed fields in settings. Only inputs come from the model. Reference data with {{$input}}, {{$var.name}}, {{$prev.field}} and {{$node.id.structured.key}}."},
 			},
 			"required": []string{"id", "type"},
 		},
 	}
 	edges := map[string]interface{}{
-		"type": "array", "description": "Edges connecting nodes.",
+		"type": "array", "description": "Main flow uses out to in. For agent attachments, source is the agent, target is the attachment, target_handle is binding and source_handle is ai:model, ai:fallback, ai:memory, ai:tool, ai:skill or ai:output. Only tool and skill accept multiple attachments.",
 		"items": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -91,6 +98,71 @@ func workflowDefinitionSchema() (map[string]interface{}, map[string]interface{})
 		},
 	}
 	return nodes, edges
+}
+
+var requiredWorkflowFields = map[string][]string{
+	"agentSkill": {"name"}, "agentModel": {"model"}, "agentMemory": {"mode"}, "agentOutput": {"schema"},
+	"agentTool": {"kind", "name", "description", "settings"}, "wait": {"seconds"},
+	"workspace": {"action"}, "mcpTool": {"serverId", "toolName"}, "subWorkflow": {"workflowId"},
+	"setFields": {"fields"}, "items": {"operation", "source"}, "merge": {"operation", "left", "right"}, "switch": {"cases"},
+	"provider": {"model"}, "function": {"functionId"}, "httpRequest": {"url"}, "webhook": {"url"}, "notify": {"target", "message"},
+}
+
+func hasWorkflowFields(config map[string]any, fields ...string) bool {
+	for _, key := range fields {
+		if config[key] == nil || config[key] == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// Report incomplete drafts to the author. Saved-agent ownership is checked
+// even if the model omitted a different required field.
+func workflowNodeReadiness(ctx context.Context, bus query.QueryBus, tenant, kind string, cfg map[string]any) (string, error) {
+	var agentID string
+	ready := hasWorkflowFields(cfg, requiredWorkflowFields[kind]...)
+	switch kind {
+	case "agentMemory":
+		switch cfg["mode"] {
+		case "history":
+			ready = hasWorkflowFields(cfg, "turns")
+		case "vector":
+			ready = hasWorkflowFields(cfg, "collection", "topK")
+		default:
+			ready = false
+		}
+	case "agentTool":
+		settings, _ := cfg["settings"].(map[string]any)
+		source, _ := cfg["kind"].(string)
+		switch source {
+		case "agent":
+			agentID, _ = settings["agentId"].(string)
+			ready = ready && agentID != ""
+		case "function", "workspace", "mcpTool", "httpRequest", "subWorkflow":
+			ready = ready && hasWorkflowFields(settings, requiredWorkflowFields[source]...)
+		default:
+			ready = false
+		}
+	case "agent":
+		agentID, _ = cfg["agentId"].(string)
+		if inline, _ := cfg["useInline"].(bool); inline || agentID == "" {
+			agentID = ""
+			settings, _ := cfg["inlineAgent"].(map[string]any)
+			ready = hasWorkflowFields(settings, "model")
+		}
+	case "tts", "stt", "voiceClone":
+		ready = false
+	}
+	if agentID != "" {
+		if err := requireOwnedAgent(ctx, bus, tenant, agentID); err != nil {
+			return "", err
+		}
+	}
+	if !ready {
+		return "needs_config", nil
+	}
+	return "ready", nil
 }
 
 func parseWorkflowDefinition(ctx context.Context, queryBus query.QueryBus, tenantID string, args map[string]interface{}, requireNodes bool) (*parsedWorkflowDefinition, error) {
@@ -107,6 +179,8 @@ func parseWorkflowDefinition(ctx context.Context, queryBus query.QueryBus, tenan
 	}
 
 	parsed := &parsedWorkflowDefinition{}
+	indices := make(map[string]int, len(rawNodes))
+	manual := make(map[string]bool)
 	yOffset := 0.0
 	for _, raw := range rawNodes {
 		m, ok := raw.(map[string]interface{})
@@ -125,8 +199,13 @@ func parseWorkflowDefinition(ctx context.Context, queryBus query.QueryBus, tenan
 		if label == "" {
 			label = nodeType
 		}
+		if _, exists := indices[nodeID]; exists {
+			return nil, fmt.Errorf("duplicate node ID %q", nodeID)
+		}
+		indices[nodeID] = len(parsed.Nodes)
 		position := workflowPosition{X: 250, Y: yOffset}
 		if pos, ok := m["position"].(map[string]interface{}); ok {
+			manual[nodeID] = true
 			if x, ok := pos["x"].(float64); ok {
 				position.X = x
 			}
@@ -134,48 +213,30 @@ func parseWorkflowDefinition(ctx context.Context, queryBus query.QueryBus, tenan
 				position.Y = y
 			}
 		}
-		yOffset += 150
+		if nodeType == "agent" {
+			yOffset += 235
+		} else if !contract.IsAgentResource(nodeType) {
+			yOffset += 150
+		}
 		config := m["config"]
 		if config == nil {
 			config = map[string]interface{}{}
 		}
-		cfg, _ := config.(map[string]interface{})
-		status := "ready"
-		switch nodeType {
-		case "provider":
-			if cfg == nil || cfg["model"] == nil || cfg["model"] == "" {
-				status = "needs_config"
-			}
-		case "agent":
-			agentID, _ := cfg["agentId"].(string)
-			if agentID == "" {
-				status = "needs_config"
-			} else if err := requireOwnedAgent(ctx, queryBus, tenantID, agentID); err != nil {
-				return nil, err
-			}
-		case "function":
-			if cfg == nil || cfg["functionId"] == nil || cfg["functionId"] == "" {
-				status = "needs_config"
-			}
-		case "httpRequest":
-			if cfg == nil || cfg["url"] == nil || cfg["url"] == "" {
-				status = "needs_config"
-			}
-		case "webhook":
-			if cfg == nil || cfg["url"] == nil || cfg["url"] == "" {
-				status = "needs_config"
-			}
-		case "notify":
-			if cfg == nil || cfg["target"] == nil || cfg["message"] == nil {
-				status = "needs_config"
-			}
-		case "tts", "stt", "voiceClone":
-			status = "needs_config"
+		cfg, ok := config.(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("node %q needs an object config", nodeID)
+		}
+		status, err := workflowNodeReadiness(ctx, queryBus, tenantID, nodeType, cfg)
+		if err != nil {
+			return nil, err
 		}
 		parsed.Nodes = append(parsed.Nodes, workflowNode{ID: nodeID, Type: nodeType, Label: label, Position: position, Config: config})
 		parsed.NodeStatuses = append(parsed.NodeStatuses, workflowNodeStatus{ID: nodeID, Type: nodeType, Label: label, Status: status})
 	}
 
+	owners := map[string]string{}
+	counts := map[[2]string]int{}
+	edgeIDs := map[string]bool{}
 	for _, raw := range rawEdges {
 		m, ok := raw.(map[string]interface{})
 		if !ok {
@@ -187,15 +248,56 @@ func parseWorkflowDefinition(ctx context.Context, queryBus query.QueryBus, tenan
 		if id == "" || source == "" || target == "" {
 			return nil, fmt.Errorf("each edge requires id, source, and target")
 		}
+		if edgeIDs[id] {
+			return nil, fmt.Errorf("duplicate edge ID %q", id)
+		}
+		edgeIDs[id] = true
 		sourceHandle, _ := m["source_handle"].(string)
 		targetHandle, _ := m["target_handle"].(string)
+		if sourceHandle == "" {
+			sourceHandle, _ = m["sourceHandle"].(string)
+		}
+		if targetHandle == "" {
+			targetHandle, _ = m["targetHandle"].(string)
+		}
+		if targetHandle == "" && strings.HasPrefix(sourceHandle, "ai:") {
+			targetHandle = "binding"
+		}
 		if sourceHandle == "" {
 			sourceHandle = "out"
 		}
 		if targetHandle == "" {
 			targetHandle = "in"
 		}
+		if nodesPresent {
+			i, srcOK := indices[source]
+			j, dstOK := indices[target]
+			if !srcOK || !dstOK {
+				return nil, fmt.Errorf("edge %q references an unknown node", id)
+			}
+			src, dst := parsed.Nodes[i], &parsed.Nodes[j]
+			if strings.HasPrefix(sourceHandle, "ai:") || targetHandle == "binding" || contract.IsAgentResource(src.Type) || contract.IsAgentResource(dst.Type) {
+				want, limit := contract.AgentPort(sourceHandle)
+				port := [2]string{source, sourceHandle}
+				if src.Type != "agent" || dst.Type != want || targetHandle != "binding" || owners[target] != "" || counts[port] >= limit {
+					return nil, fmt.Errorf("invalid or occupied agent binding on edge %q", id)
+				}
+				owners[target] = source
+				if !manual[target] {
+					dst.Position = attachmentPosition(src.Position, sourceHandle, counts[port])
+				}
+				counts[port]++
+				if sourceHandle == "ai:model" && parsed.NodeStatuses[j].Status == "ready" {
+					parsed.NodeStatuses[i].Status = "ready"
+				}
+			}
+		}
 		parsed.Edges = append(parsed.Edges, workflowEdge{ID: id, Source: source, Target: target, SourceHandle: sourceHandle, TargetHandle: targetHandle})
+	}
+	for i, n := range parsed.Nodes {
+		if contract.IsAgentResource(n.Type) && owners[n.ID] == "" {
+			parsed.NodeStatuses[i].Status = "needs_config"
+		}
 	}
 	var err error
 	if nodesPresent {
@@ -213,6 +315,28 @@ func parseWorkflowDefinition(ctx context.Context, queryBus query.QueryBus, tenan
 	return parsed, nil
 }
 
+// Omitted positions still produce an editable group in Studio. Keep the
+// three fixed ports aligned and stack extra tools above and skills below.
+func attachmentPosition(agent workflowPosition, handle string, count int) workflowPosition {
+	x, y := -248., -36.
+	switch handle {
+	case "ai:fallback":
+		y = 54
+	case "ai:memory":
+		y = 144
+	case "ai:tool":
+		x, y = 360, -36-90*float64(count)
+	case "ai:skill":
+		x, y = 360, 54+90*float64(count)
+		if count > 0 {
+			y += 90
+		} // Reserve the parser row.
+	case "ai:output":
+		x, y = 360, 144
+	}
+	return workflowPosition{X: agent.X + x, Y: agent.Y + y}
+}
+
 func requireOwnedAgent(ctx context.Context, queryBus query.QueryBus, tenantID, agentID string) error {
 	if queryBus == nil {
 		return fmt.Errorf("cannot validate agent %q", agentID)
@@ -225,7 +349,7 @@ func requireOwnedAgent(ctx context.Context, queryBus query.QueryBus, tenantID, a
 		result = response.Data
 	}
 	agent, ok := result.(*agentsquery.AgentDefinitionReadModel)
-	if !ok || agent == nil || agent.TenantID != tenantID {
+	if !ok || agent == nil || agent.TenantID != tenantID || agent.ID != agentID {
 		return fmt.Errorf("agent %q not found", agentID)
 	}
 	return nil

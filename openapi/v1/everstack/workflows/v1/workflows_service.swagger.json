@@ -16,6 +16,29 @@
     "application/json"
   ],
   "paths": {
+    "/v1/workflow-actions": {
+      "get": {
+        "summary": "List available Everstack workflow actions",
+        "operationId": "WorkflowsService_ListWorkflowActions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListWorkflowActionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "WorkflowsService"
+        ]
+      }
+    },
     "/v1/workflows": {
       "get": {
         "operationId": "WorkflowsService_ListWorkflows",
@@ -593,6 +616,54 @@
           "WorkflowsService"
         ]
       }
+    },
+    "/v1/workflows/{workflowId}/test": {
+      "post": {
+        "summary": "Test a workflow with isolated state and optional pinned outputs",
+        "operationId": "WorkflowsService_TestWorkflow",
+        "responses": {
+          "200": {
+            "description": "A successful response.(streaming responses)",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "result": {
+                  "$ref": "#/definitions/v1ExecuteWorkflowEvent"
+                },
+                "error": {
+                  "$ref": "#/definitions/rpcStatus"
+                }
+              },
+              "title": "Stream result of v1ExecuteWorkflowEvent"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workflowId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/WorkflowsServiceTestWorkflowBody"
+            }
+          }
+        ],
+        "tags": [
+          "WorkflowsService"
+        ]
+      }
     }
   },
   "definitions": {
@@ -663,9 +734,70 @@
         },
         "viewport": {
           "$ref": "#/definitions/v1WorkflowViewport"
+        },
+        "replaceGraph": {
+          "type": "boolean",
+          "description": "When true the caller supplies the entire canvas, including empty lists.\nOlder clients retain the partial-update behavior for omitted fields."
         }
       },
       "description": "SaveWorkflowDraftRequest saves a workflow draft without creating a version event.\nOnly provided fields are updated (partial update)."
+    },
+    "WorkflowsServiceTestWorkflowBody": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ChatMessage"
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "variables": {
+          "type": "object",
+          "description": "Run-only overrides for Start defaults."
+        },
+        "pinnedOutputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          },
+          "description": "By node ID."
+        },
+        "stopAfterNodeId": {
+          "type": "string",
+          "description": "Empty executes the entire path."
+        },
+        "allowExternalCalls": {
+          "type": "boolean",
+          "description": "False blocks unpinned integrations."
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1WorkflowNode"
+          },
+          "description": "Optional snapshot of the open editor. Otherwise use the saved draft."
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1WorkflowEdge"
+          }
+        },
+        "toolInputs": {
+          "type": "object",
+          "description": "For a stop target of type agentTool only. Run its upstream path and\nvalidate these model inputs without invoking the owning agent or model."
+        }
+      },
+      "description": "Interactive tests have their own RPC. An older gateway must reject a test\ninstead of silently ignoring simulation options and running live actions."
     },
     "WorkflowsServiceUnpublishWorkflowBody": {
       "type": "object",
@@ -902,6 +1034,69 @@
         }
       }
     },
+    "v1InferenceReceipt": {
+      "type": "object",
+      "properties": {
+        "estimatedUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "knownSubtotalUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "unpricedCalls": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheReadTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWriteTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWrite1hTokens": {
+          "type": "integer",
+          "format": "int32",
+          "description": "A subset of cache_write_tokens."
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ModelCallUsage"
+          }
+        },
+        "callCount": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Totals remain available when transport limits omit the call details."
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "An immutable provider estimate before any wallet markup, allowances or\nrefunds. A missing estimate means the full cost is unknown. A gateway\ncache hit has an explicit zero estimate."
+    },
+    "v1ListWorkflowActionsResponse": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1WorkflowAction"
+          }
+        }
+      }
+    },
     "v1ListWorkflowExecutionsResponse": {
       "type": "object",
       "properties": {
@@ -933,6 +1128,63 @@
           "format": "int32"
         }
       }
+    },
+    "v1ModelCallUsage": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "pricedModel": {
+          "type": "string"
+        },
+        "rateVersion": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "internal": {
+          "type": "boolean"
+        },
+        "usageEstimated": {
+          "type": "boolean"
+        },
+        "inputTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "outputTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheReadTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWriteTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWrite1hTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "estimatedUsd": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "description": "One dispatch or gateway cache hit. No prompt, response, key or user data."
     },
     "v1PublishWorkflowResponse": {
       "type": "object",
@@ -1019,6 +1271,54 @@
         }
       },
       "title": "Workflow represents a complete workflow pipeline"
+    },
+    "v1WorkflowAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1WorkflowActionField"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1WorkflowActionField"
+          }
+        },
+        "permission": {
+          "type": "string"
+        }
+      }
+    },
+    "v1WorkflowActionField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "v1WorkflowChangeDetail": {
       "type": "object",
@@ -1150,6 +1450,10 @@
         "ledgerJson": {
           "type": "string",
           "title": "Serialized execution ledger (JSON array of node outputs)"
+        },
+        "inference": {
+          "$ref": "#/definitions/v1InferenceReceipt",
+          "description": "Captured at execution. Absent on older rows without provider evidence."
         }
       },
       "title": "WorkflowExecution represents a single execution of a workflow"
@@ -1162,7 +1466,7 @@
         },
         "type": {
           "type": "string",
-          "title": "start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response, agent"
+          "title": "Studio node registry key"
         },
         "label": {
           "type": "string"
@@ -1238,6 +1542,10 @@
         "zoom": {
           "type": "number",
           "format": "double"
+        },
+        "nodeDesign": {
+          "type": "string",
+          "description": "Rendering and port orientation for these saved positions. Empty uses the\noriginal vertical orientation. Does not change execution or bindings."
         }
       },
       "title": "WorkflowViewport represents the canvas viewport state"

@@ -255,6 +255,15 @@ message PushConfigResponse {
   bool success = 1;
 }
 
+message RenameInstanceAddressRequest {
+  string instance_id = 1;
+  string slug = 2;
+}
+
+message RenameInstanceAddressResponse {
+  string gateway_url = 1;
+}
+
 // ========== Custom Domain ==========
 
 message SetCustomDomainRequest {

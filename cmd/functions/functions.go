@@ -364,6 +364,7 @@ Functions have no network access unless you pass --network allow, or
 			} else {
 				fmt.Fprintf(cmd.OutOrStdout(), "Updated function %s (%s)\n", view.Name, view.ID)
 			}
+			cmdutil.Next(cmd, "functions", "get", view.ID)
 			return nil
 		},
 	}

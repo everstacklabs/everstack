@@ -1,7 +1,10 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { replayBlock } from '@/lib/replay-privacy'
 import { useMemo } from 'react'
 import { ui } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getAttr } from '@/utils/traces-common'
+import { formatTraceCost, traceCostJson } from '@/utils/trace-cost'
 import { cn } from '@everstack/utils/functions/cn'
 import { DollarSign } from 'lucide-react'
 import { costBar, costBarTop, vizTrack } from './trace-viz'
@@ -22,19 +25,6 @@ interface Props {
     onSelectSpan?: (spanId: string) => void
 }
 
-type CostRow = {
-    spanId: string
-    name: string
-    group: string
-    cost: number
-}
-
-function spanCost(span: Span): number {
-    const total = Number(getAttr(span, 'llm.cost.total') || 0)
-    if (total > 0) return total
-    return Number(getAttr(span, 'cost.estimated_usd') || 0)
-}
-
 function groupKey(span: Span): string {
     return (
         getAttr(span, 'workflow.node') ||
@@ -51,20 +41,13 @@ function shorten(name: string): string {
 }
 
 export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
-    const { rows, total } = useMemo(() => {
-        const list: CostRow[] = spans
-            .map((s) => ({
-                spanId: s.spanId,
-                name: s.spanName,
-                group: groupKey(s),
-                cost: spanCost(s),
-            }))
-            .filter((r) => r.cost > 0)
-            .sort((a, b) => b.cost - a.cost)
-        return { rows: list, total: list.reduce((sum, r) => sum + r.cost, 0) }
+    const { rows, totalCost: total, unpricedSpanIds } = useMemo(() => {
+        const attribution = traceCostJson(spans)
+        const groups = new Map(spans.map((s) => [s.spanId, groupKey(s)]))
+        return { ...attribution, rows: attribution.rows.map(row => ({...row, group: groups.get(row.spanId)})) }
     }, [spans])
 
-    if (total === 0) {
+    if (rows.length === 0) {
         return (
             <Card className="border-brand-main-500 bg-brand-main-900/50">
                 <CardHeader className="!pb-2">
@@ -73,8 +56,10 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                         Cost attribution
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="!pt-0 flex items-center justify-center h-24 text-brand-main-50 text-xs light:text-black">
-                    No cost recorded on this trace.
+                <CardContent className="!pt-0">
+                    <ListEmpty compact icon={DollarSign} title="No cost data">
+                        {unpricedSpanIds.length ? `${unpricedSpanIds.length} unpriced model call${unpricedSpanIds.length === 1 ? '' : 's'}` : 'This trace has no recorded cost.'}
+                    </ListEmpty>
                 </CardContent>
             </Card>
         )
@@ -88,9 +73,10 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                     Cost attribution
                 </CardTitle>
                 <div className="text-xs text-brand-main-50 light:text-black">
-                    Total <span className="text-brand-main-50 light:text-black">${total.toFixed(4)}</span>
+                    {unpricedSpanIds.length ? 'Subtotal' : 'Total'} <span className="text-brand-main-50 light:text-black">{formatTraceCost(total)}</span>
                     <span className="ml-2 text-brand-main-50 light:text-black">
                         {rows.length} span{rows.length === 1 ? '' : 's'}
+                        {unpricedSpanIds.length > 0 && ` · ${unpricedSpanIds.length} unpriced`}
                     </span>
                 </div>
             </CardHeader>
@@ -100,8 +86,10 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                     const interactive = Boolean(onSelectSpan)
                     return (
                         <button
-                            key={row.spanId}
+                            key={row.spanId || i}
+                            {...replayBlock}
                             type="button"
+                            title={[row.source, row.provider, row.model, row.rateVersion].filter(Boolean).join(' · ')}
                             disabled={!interactive}
                             onClick={() => onSelectSpan?.(row.spanId)}
                             className={cn(
@@ -113,16 +101,18 @@ export function TraceCostBreakdown({ spans, onSelectSpan }: Props) {
                         >
                             <div className="flex items-baseline justify-between gap-3">
                                 <div className="min-w-0 flex items-baseline gap-2">
-                                    <span className="text-xs text-zinc-200 truncate">
+                                    <span className="text-xs text-brand-main-50 truncate">
                                         {shorten(row.name)}
                                     </span>
                                     <span className="text-[10px] text-brand-main-50 shrink-0 light:text-black">
                                         {row.group}
+                                        {row.source === 'catalog.read' ? ' · Current rate' :
+                                            row.source.startsWith('catalog.') || row.source === 'cost.estimated_usd' ? ' · Estimate' : ''}
                                     </span>
                                 </div>
                                 <div className="shrink-0 flex items-baseline gap-2 ">
                                     <span className="text-xs text-zinc-300">
-                                        ${row.cost.toFixed(4)}
+                                        {formatTraceCost(row.cost)}
                                     </span>
                                     <span className="text-[10px] text-brand-main-50 w-10 text-right light:text-black">
                                         {pct.toFixed(1)}%

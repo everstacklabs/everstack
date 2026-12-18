@@ -1,624 +1,485 @@
-import { useCallback, useMemo, useState } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { optionalPage } from '@/components/evaluations/route-values'
+import { useEffect, useRef, useState } from 'react'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { useDebounce } from '@/hooks/use-debounce'
+import { z } from 'zod'
+import { cn } from '@everstack/utils/functions/cn'
+import { RelativeTime } from '@everstack/admin-core'
+import { ui } from '@everstack/ui'
+import { Button } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
+import {
+  CircleAlert,
+  FlaskConical,
+  ListChecks,
+  ChevronRight,
+  Flag,
+} from 'lucide-react'
+import { Code, ConnectError } from '@everstack/client'
 import { FeatureKey } from '@/config/features'
-import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
-import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import {
+  DetailHeading,
+  QUIET_BUTTON,
+  ToolbarSearch,
+} from '@/components/layout/shell/toolbar-controls'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import {
   useEvalRun,
   useEvalRunItems,
-  useEvalRunSummary,
-  useSetBaseline,
+  useEvaluation,
 } from '@/hooks/evaluations/use-evals'
-import { ui } from '@everstack/ui'
-import { Button, Loader, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
-import {
-  Activity,
-  CheckCircle,
-  XCircle,
-  Clock,
-  BarChart3,
-  Target,
-  Check,
-  X,
-  Download,
-  Flag,
-  TrendingDown,
-  ArrowDown,
-} from 'lucide-react'
-import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
+import { useDataset } from '@/hooks/evaluations/use-datasets'
 import { EvalItemSheet } from '@/components/evaluations/eval-item-sheet'
-import { useFileUpload } from '@/hooks/storage/use-file-upload'
-import { ObjectPurpose } from '@/server/storage'
+import {
+  EvaluationsGate,
+  OutcomeLabel,
+} from '@/components/evaluations/overview-controls'
+import {
+  countLabel,
+  runOutcome,
+  runScores,
+  summaryValue,
+  scoreText,
+  targetName,
+  triggerText,
+} from '@/components/evaluations/outcomes'
+import { RunActions } from '@/components/evaluations/run-actions'
+import {
+  inputPreview,
+  readable,
+  scoresFor,
+} from '@/components/evaluations/results'
+import type { EvalRun } from '@/server/evals'
 
-const {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  Progress,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} = ui
-
+const searchSchema = z.object({
+  item: z.string().optional(),
+  page: optionalPage,
+  filter: z.enum(['failed', 'zero']).optional().catch(undefined),
+})
 export const Route = createFileRoute('/evaluations/runs_/$runId')({
-  component: EvalRunDetailPage,
+  validateSearch: searchSchema,
+  component: () => (
+    <EvaluationsGate>
+      <RunPage />
+    </EvaluationsGate>
+  ),
 })
 
-function StatusIcon({ status }: { status?: string }) {
-  const s = status?.toLowerCase()
-  if (s === 'completed')
-    return <Check className="h-4 w-4 text-success" />
-  if (s === 'running')
-    return (
-      <Activity className="h-4 w-4 text-info animate-pulse" />
-    )
-  if (s === 'failed')
-    return <X className="h-4 w-4 text-danger" />
-  if (s === 'cancelled')
-    return <X className="h-4 w-4 text-white/40 light:text-black/40" />
-  return <Clock className="h-4 w-4 text-warning" />
-}
+const muted = 'text-xs leading-5 text-brand-main-300'
+const columns =
+  'grid grid-cols-[minmax(0,1fr)_1rem] gap-x-4 gap-y-1 px-4 py-3 text-left @[720px]:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_5rem_1rem] @[1000px]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_5rem_1rem]'
 
-function MetricCard({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode
-  label: string
-  value: React.ReactNode
-}) {
-  return (
-    <Card className="border-brand-main-600 bg-brand-main-900/50 rounded">
-      <CardContent>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded bg-brand-secondary-600/20 border border-brand-secondary-500/30">
-              <div className="text-brand-secondary-300">{icon}</div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs text-white light:text-brand-main-50 uppercase tracking-wide truncate">
-                {label}
-              </div>
-            </div>
-          </div>
-          <div className="text-sm font-semibold text-white light:text-brand-main-50">
-            {value}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-function EvalRunDetailPage() {
-  const gate = useFeatureGate(FeatureKey.EVALUATIONS)
-
-  if (gate.isBlocked) {
-    return (
-      <FeatureGateBanner
-        featureName="Evaluation Runs"
-        description="Run evaluations with scheduled runs, regression detection, and scoring."
-        requiredTier="Pro"
-        upgradeUrl={gate.upgradeUrl}
-        isCE={gate.isCE}
-      />
-    )
-  }
-
-  return <EvalRunDetailPageContent />
-}
-
-function EvalRunDetailPageContent() {
+function RunPage() {
   const { runId } = Route.useParams()
-  const { data: run, isLoading: runLoading } = useEvalRun(runId)
-  const runStatus = (run as any)?.status?.toLowerCase()
-  const isActive = runStatus === 'pending' || runStatus === 'running'
-  const { data: items } = useEvalRunItems(runId, isActive)
-  const { data: summary } = useEvalRunSummary(runId, isActive)
-
-  const { upload: uploadToStorage, isUploading: isExportingToStorage } =
-    useFileUpload()
-  const setBaselineMutation = useSetBaseline()
-
-  const exportResults = useCallback(
-    (mode: 'csv' | 'json' | 'storage') => {
-      if (!items || items.length === 0) return
-
-      const rows = items.map((item: any) => ({
-        input: item.input,
-        output: item.output,
-        status: item.status,
-        error: item.error,
-        scores: item.scores,
-        latencyMs: item.latencyMs,
-      }))
-
-      if (mode === 'storage') {
-        const content = JSON.stringify(rows, null, 2)
-        const blob = new Blob([content], { type: 'application/json' })
-        const file = new File([blob], `eval-run-${runId}.json`, {
-          type: 'application/json',
-        })
-        uploadToStorage(file, ObjectPurpose.EVAL_RESULT, 'eval_run', runId)
-          .then(() => toast.success('Results exported to storage'))
-          .catch(() => toast.error('Failed to export to storage'))
-        return
-      }
-
-      let content: string
-      let mime: string
-      let ext: string
-
-      if (mode === 'json') {
-        content = JSON.stringify(rows, null, 2)
-        mime = 'application/json'
-        ext = 'json'
-      } else {
-        const header = 'input,output,status,error,scores,latencyMs'
-        const csvRows = rows.map(
-          (r: any) =>
-            `${JSON.stringify(JSON.stringify(r.input))},${JSON.stringify(JSON.stringify(r.output))},${r.status ?? ''},${r.error ?? ''},${JSON.stringify(JSON.stringify(r.scores ?? {}))},${r.latencyMs ?? ''}`,
-        )
-        content = `${header}\n${csvRows.join('\n')}`
-        mime = 'text/csv'
-        ext = 'csv'
-      }
-
-      const blob = new Blob([content], { type: mime })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `eval-run-${runId}.${ext}`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
-    },
-    [items, runId, uploadToStorage],
-  )
-
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
-  const itemsList = items ?? []
-  const selectedItem = useMemo(
-    () =>
-      itemsList.find(
-        (i: any) => (i.id ?? i.datasetItemId) === selectedItemId,
-      ) ?? null,
-    [itemsList, selectedItemId],
-  )
-  const selectedIndex = useMemo(
-    () =>
-      itemsList.findIndex(
-        (i: any) => (i.id ?? i.datasetItemId) === selectedItemId,
-      ),
-    [itemsList, selectedItemId],
-  )
-
-  const handleRowClick = useCallback((item: any) => {
-    setSelectedItemId(item.id ?? item.datasetItemId)
-  }, [])
-
-  const handlePrevious = useCallback(() => {
-    if (selectedIndex > 0) {
-      const prev = itemsList[selectedIndex - 1]
-      setSelectedItemId(prev.id ?? prev.datasetItemId)
-    }
-  }, [itemsList, selectedIndex])
-
-  const handleNext = useCallback(() => {
-    if (selectedIndex < itemsList.length - 1) {
-      const next = itemsList[selectedIndex + 1]
-      setSelectedItemId(next.id ?? next.datasetItemId)
-    }
-  }, [itemsList, selectedIndex])
-
-  const columns: ColumnConfig<any>[] = useMemo(
-    () => [
-      {
-        id: 'input',
-        header: 'Input',
-        width: 280,
-        minWidth: 150,
-        render: (item: any) => {
-          const val =
-            item.input && Object.keys(item.input).length > 0
-              ? JSON.stringify(item.input)
-              : null
-          return (
-            <span className="truncate font-mono text-xs text-white light:text-brand-main-50">
-              {val ?? '-'}
-            </span>
-          )
-        },
-      },
-      {
-        id: 'output',
-        header: 'Output',
-        width: 280,
-        minWidth: 150,
-        render: (item: any) => {
-          const val =
-            item.output && Object.keys(item.output).length > 0
-              ? JSON.stringify(item.output)
-              : null
-          return (
-            <span className="truncate font-mono text-xs text-white/60 light:text-black/60">
-              {val ?? '-'}
-            </span>
-          )
-        },
-      },
-      {
-        id: 'status',
-        header: 'Status',
-        width: 60,
-        minWidth: 50,
-        render: (item: any) => <StatusIcon status={item.status} />,
-      },
-      {
-        id: 'error',
-        header: 'Error',
-        width: 200,
-        minWidth: 120,
-        render: (item: any) => (
-          <span className="truncate text-xs text-danger">
-            {item.error || '-'}
-          </span>
-        ),
-      },
-      {
-        id: 'scores',
-        header: 'Scores',
-        width: 240,
-        minWidth: 140,
-        render: (item: any) => {
-          if (!item.scores || Object.keys(item.scores).length === 0) {
-            return (
-              <span className="text-xs text-white/60 light:text-black/60">
-                -
-              </span>
-            )
-          }
-          const entries = Object.entries(item.scores).filter(
-            ([k]) => !k.endsWith('_reason') && !k.endsWith('_error'),
-          )
-          if (entries.length === 0) {
-            return (
-              <span className="text-xs text-white/60 light:text-black/60">
-                -
-              </span>
-            )
-          }
-          return (
-            <span className="text-xs text-white/60 light:text-black/60">
-              {entries
-                .map(([k, v]) => {
-                  const display =
-                    v === true
-                      ? 'Pass'
-                      : v === false
-                        ? 'Fail'
-                        : typeof v === 'number'
-                          ? (v as number).toFixed(2)
-                          : String(v)
-                  return `${k}: ${display}`
-                })
-                .join(', ')}
-            </span>
-          )
-        },
-      },
-      {
-        id: 'latency',
-        header: 'Latency',
-        width: 100,
-        minWidth: 80,
-        render: (item: any) => (
-          <span className="p-0.5 text-xs text-white/60 light:text-black/60">
-            {item.latencyMs ? `${item.latencyMs}ms` : '-'}
-          </span>
-        ),
-      },
-      {
-        id: 'trace',
-        header: 'Trace',
-        width: 110,
-        minWidth: 80,
-        render: (item: any) => {
-          const tid: string | undefined = item.traceId || item.trace_id
-          if (!tid)
-            return (
-              <span className="text-xs text-white/30 light:text-black/30">
-                -
-              </span>
-            )
-          return (
-            <a
-              href={`/observability/traces?trace=${encodeURIComponent(tid)}`}
-              onClick={(e) => e.stopPropagation()}
-              className="text-[11px] font-mono text-brand-secondary-300 hover:text-brand-secondary-200 hover:underline"
-              title={`Open trace ${tid}`}
-            >
-              {tid.slice(0, 8)}…
-            </a>
-          )
-        },
-      },
-    ],
-    [],
-  )
-
-  if (runLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center">
-        <Loader loaderText="Loading eval run..." />
-      </div>
-    )
-  }
-
-  if (!run) {
-    return (
-      <div className="flex flex-col flex-1 items-center justify-center text-white/70 light:text-black/70 gap-4">
-        <div className="text-center flex flex-col justify-center items-center space-y-2">
-          <span className="bg-brand-secondary-200 rounded-md p-2 inline-block mb-4">
-            <Iconify.Icon
-              icon="heroicons:beaker"
-              className="size-10 text-brand-secondary-700"
-            />
-          </span>
-          <h3 className="text-lg font-medium text-white light:text-brand-main-50">
-            Eval run not found
-          </h3>
-          <p className="text-sm w-2/3 mb-4 text-center text-white/60 light:text-black/60">
-            The evaluation run you're looking for doesn't exist or has been
-            deleted.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  const totalItems = (run as any).totalItems ?? 0
-  const completedItems = (run as any).completedItems ?? 0
-  const failedItems = (run as any).failedItems ?? 0
-  const processedItems = completedItems + failedItems
-  const progressPercent =
-    totalItems > 0 ? (processedItems / totalItems) * 100 : 0
-  const isRunning = (run as any).status?.toLowerCase() === 'running'
-  const isPending = (run as any).status?.toLowerCase() === 'pending'
-  const isCompleted = (run as any).status?.toLowerCase() === 'completed'
-  const isBaseline = (run as any)?.isBaseline === true
-  const regressionResult = (run as any)?.regressionResult
-  const hasRegression = regressionResult?.hasRegression === true
-  const regressedScores =
-    (regressionResult?.scores as any[])?.filter((s: any) => s.regressed) ?? []
-
+  const query = useEvalRun(runId)
+  if (query.data) return <Results key={runId} run={query.data} />
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden">
-      {/* Fixed header section */}
-      <div className="flex-shrink-0 p-3 space-y-3">
-        {/* Actions */}
-        <div className="flex items-center justify-end gap-2">
-          {isBaseline && (
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-warning-surface-strong text-warning border border-warning-border">
-              <Flag className="h-3 w-3" /> Baseline
-            </span>
-          )}
-          {isCompleted && !isBaseline && (
-            <Button
-              variant="outline"
-              disabled={setBaselineMutation.isPending}
-              onClick={() => {
-                setBaselineMutation.mutate(runId, {
-                  onSuccess: () => toast.success('Run set as baseline'),
-                  onError: () => toast.error('Failed to set baseline'),
-                })
-              }}
-            >
-              <Flag className="w-3.5 h-3.5 mr-1.5" />
-              {setBaselineMutation.isPending ? 'Setting...' : 'Set as Baseline'}
+    <>
+      <PageToolbar>
+        <DetailHeading
+          backTo="/evaluations/runs"
+          backLabel="All runs"
+          title="Run results"
+        />
+      </PageToolbar>
+      {query.isPending ? (
+        <SkelRows label="Loading run" count={6} />
+      ) : query.error instanceof ConnectError &&
+        query.error.code !== Code.NotFound ? (
+        <FeatureGatedError
+          featureKey={FeatureKey.EVALUATIONS}
+          featureName="Run results"
+          error={query.error}
+          onRetry={query.refetch}
+        />
+      ) : query.error && !(query.error instanceof ConnectError) ? (
+        <ListEmpty
+          icon={CircleAlert}
+          title="Could not load this run"
+          action={
+            <Button variant="outline" onClick={() => void query.refetch()}>
+              Retry
             </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                disabled={!items?.length || isExportingToStorage}
+          }
+        >
+          {query.error.message}
+        </ListEmpty>
+      ) : (
+        <ListEmpty icon={FlaskConical} title="Run unavailable">
+          This run was deleted or is outside this workspace.
+        </ListEmpty>
+      )}
+    </>
+  )
+}
+
+function Results({ run }: { run: EvalRun }) {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const update = (fields: Partial<z.infer<typeof searchSchema>>) =>
+    void navigate({ search: (prev) => ({ ...prev, ...fields }), replace: true })
+  const { data: dataset } = useDataset(run.datasetId)
+  const evaluation = useEvaluation(run.evaluationId)
+  const active = run.status === 'running' || run.status === 'pending'
+  const limit = 50
+  const page = search.page ?? 1
+  const offset = (page - 1) * limit
+  // Search may contain customer content. Only opaque identifiers and
+  // predefined filters belong in links or browser history.
+  const [term, setTerm] = useState('')
+  const keyword = useDebounce(term.trim(), 250)
+  const filter = search.filter
+  const params = {
+    runId: run.id,
+    offset,
+    limit,
+    status: filter === 'failed' ? 'failed' : undefined,
+    zeroScores: filter === 'zero',
+    search: keyword || undefined,
+  }
+  const examples = useEvalRunItems(params, active)
+  const refetch = examples.refetch
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (wasActive.current && !active) void refetch()
+    wasActive.current = active
+  }, [active, refetch])
+  const rows = examples.data?.items ?? []
+  const total = examples.data?.total ?? 0
+  const selected = rows.findIndex((row) => row.id === search.item)
+  const exact = useEvalRunItems(
+    { runId: run.id, itemId: search.item, limit: 1 },
+    active,
+    !!search.item && selected < 0,
+  )
+  const item =
+    selected >= 0
+      ? rows[selected]
+      : search.item
+        ? exact.data?.items.find((row) => row.id === search.item)
+        : undefined
+  const processed = run.completedItems + run.failedItems
+  const scores = runScores(run)
+  const pinned = evaluation.data?.baselineRunId || run.baselineRunId
+  const head = evaluation.data
+  return (
+    <div className="@container flex h-full min-w-0 flex-col text-[13px] text-brand-main-100">
+      <PageToolbar>
+        <div className="min-w-0 flex-1 basis-0">
+          <DetailHeading
+            backTo={head ? `/evaluations/${head.id}` : '/evaluations/runs'}
+            backLabel={head ? 'Eval' : 'All runs'}
+            title={run.name || 'Run results'}
+            meta={run.runNumber ? `Run ${run.runNumber}` : undefined}
+          />
+        </div>
+        <RunActions run={run} baseline={pinned} />
+      </PageToolbar>
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-macos">
+        <div className="space-y-2 border-b border-[var(--es-edge)] px-4 py-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <OutcomeLabel result={runOutcome(run)} />
+            <span className="break-words font-medium text-brand-main-50">
+              {targetName(run)}
+            </span>
+            {dataset && (
+              <Link
+                className="max-w-full truncate underline decoration-[var(--es-edge-strong)] underline-offset-4"
+                to="/evaluations/datasets/$datasetId"
+                params={{ datasetId: run.datasetId }}
               >
-                <Download className="w-3.5 h-3.5 mr-1.5" />
-                {isExportingToStorage ? 'Exporting...' : 'Export Results'}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem onClick={() => exportResults('csv')}>
-                Download as CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => exportResults('json')}>
-                Download as JSON
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => exportResults('storage')}>
-                Export to Storage
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-
-        {/* Metric cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-          <MetricCard
-            icon={<Activity className="h-4 w-4" />}
-            label="Status"
-            value={<StatusIcon status={(run as any).status} />}
-          />
-          <MetricCard
-            icon={<Target className="h-4 w-4" />}
-            label="Total Items"
-            value={totalItems}
-          />
-          <MetricCard
-            icon={<CheckCircle className="h-4 w-4" />}
-            label="Completed"
-            value={completedItems}
-          />
-          <MetricCard
-            icon={<XCircle className="h-4 w-4" />}
-            label="Failed"
-            value={failedItems}
-          />
-          <MetricCard
-            icon={<Clock className="h-4 w-4" />}
-            label="Progress"
-            value={`${Math.round(progressPercent)}%`}
-          />
-          <MetricCard
-            icon={<BarChart3 className="h-4 w-4" />}
-            label="Evaluated"
-            value={items?.length ?? 0}
-          />
-        </div>
-
-        {/* Progress bar */}
-        {(isRunning || isPending) && (
-          <Card className="border-brand-main-600 bg-brand-main-900/50">
-            <CardContent className="!py-3">
-              <div className="space-y-2">
-                <div className="flex justify-between text-xs">
-                  <span className="text-white/40 light:text-black/40">
-                    {processedItems} of {totalItems} items processed (
-                    {completedItems} passed, {failedItems} failed)
-                  </span>
-                  <span className="text-white/40 light:text-black/40">
-                    {Math.round(progressPercent)}%
-                  </span>
-                </div>
-                <Progress value={progressPercent} className="h-1.5" />
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Score Summary */}
-        {summary && (summary as any).scores?.length > 0 && (
-          <Card className="border-brand-main-600 bg-brand-main-900/50">
-            <CardHeader className="!pb-2">
-              <CardTitle className="text-white light:text-brand-main-50 text-sm font-medium">
-                Score Summary
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="!pt-0">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                {(summary as any).scores.map((score: any) => (
-                  <div
-                    key={score.name}
-                    className="bg-brand-main-800/50 rounded-md p-3 border border-brand-main-600"
-                  >
-                    <div className="text-white/40 light:text-black/40 text-xs uppercase tracking-wide">
-                      {score.name}
-                    </div>
-                    <div className="text-xl font-bold text-white light:text-brand-main-50 mt-1">
-                      {typeof score.avgScore === 'number'
-                        ? score.avgScore.toFixed(2)
-                        : (score.avgScore ?? '-')}
-                    </div>
-                    {score.minScore !== undefined && (
-                      <div className="text-[10px] text-white/30 light:text-black/30 mt-1">
-                        min: {score.minScore?.toFixed?.(2) ?? score.minScore} /
-                        max: {score.maxScore?.toFixed?.(2) ?? score.maxScore}
-                      </div>
+                {dataset.name}
+                {run.datasetVersionId ? ' · pinned' : ''}
+              </Link>
+            )}
+            {run.isBaseline && (
+              <span className="inline-flex items-center gap-1 text-xs">
+                <Flag className="size-3" />
+                Pinned baseline
+              </span>
+            )}
+            <span className={cn(muted, 'ml-auto')}>
+              {triggerText(run)} · <RelativeTime value={run.createdAt} />
+            </span>
+          </div>
+          {run.description && <p className={muted}>{run.description}</p>}
+          {run.failureReason && (
+            <p role="alert" className="break-words text-danger">
+              {run.failureReason}
+            </p>
+          )}
+          {typeof run.regressionResult?.rationale === 'string' && (
+            <p className="leading-5 text-brand-main-200">
+              {run.regressionResult.rationale}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-brand-main-300">
+            <span>
+              {run.totalItems
+                ? `${processed} of ${countLabel(run.totalItems, 'example')} processed`
+                : active
+                  ? 'Preparing examples…'
+                  : 'No examples processed'}
+            </span>
+            {run.failedItems > 0 && (
+              <button
+                className="text-danger underline underline-offset-4"
+                onClick={() => update({ filter: 'failed', page: undefined })}
+              >
+                {run.failedItems} failed
+              </button>
+            )}
+            {run.evaluationRevision > 0 && (
+              <span>Revision {run.evaluationRevision}</span>
+            )}
+            {head && head.name !== run.name && (
+              <Link
+                to="/evaluations/$evaluationId"
+                params={{ evaluationId: head.id }}
+                className="underline"
+              >
+                {head.name}
+              </Link>
+            )}
+            {active && (
+              <ui.Progress
+                value={
+                  run.totalItems
+                    ? Math.round((processed / run.totalItems) * 100)
+                    : 0
+                }
+                className="h-1 w-32"
+              />
+            )}
+          </div>
+          {!!(scores.length || run.gateResults.length) && (
+            <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
+              {Array.from(
+                new Set([
+                  ...run.gateResults.map((g) => g.scorerName),
+                  ...scores.map((s) => s.name),
+                ]),
+              ).map((name) => {
+                const gate = run.gateResults.find((g) => g.scorerName === name)
+                const score = scores.find((s) => s.name === name)
+                const failed = gate && !gate.passed && !active
+                return (
+                  <div key={name} className="max-w-full">
+                    <span className={cn(muted, 'block truncate')}>{name}</span>
+                    <span
+                      className={cn(
+                        'break-words font-medium tabular-nums text-brand-main-50',
+                        failed && 'text-danger',
+                      )}
+                    >
+                      {score
+                        ? summaryValue(score)
+                        : active
+                          ? 'Pending'
+                          : 'Missing'}
+                    </span>
+                    {gate && (
+                      <span
+                        className={cn(
+                          'ml-2 text-xs text-brand-main-300',
+                          failed && 'text-danger',
+                        )}
+                      >
+                        Minimum {scoreText(gate.gate?.minimum)}
+                        {!active &&
+                          (gate.passed
+                            ? ' · Passed'
+                            : gate.actual === undefined
+                              ? ' · Incomplete'
+                              : ' · Failed')}
+                      </span>
                     )}
                   </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                )
+              })}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--es-edge)] px-3 py-2">
+          <PageViews<'all' | 'failed' | 'zero'>
+            label="Example filters"
+            value={filter ?? 'all'}
+            tabs={[
+              { key: 'all', label: 'All examples', count: run.totalItems },
+              {
+                key: 'failed',
+                label: 'Failed',
+                count: run.failedItems,
+                countTone: run.failedItems ? 'alert' : 'muted',
+              },
+              { key: 'zero', label: 'Zero or false' },
+            ]}
+            onChange={(v) => {
+              update({ filter: v === 'all' ? undefined : v, page: undefined })
+            }}
+          />
+          <ToolbarSearch
+            label="Search examples"
+            placeholder="Find input or response"
+            compact
+            value={term}
+            onChange={(q) => {
+              setTerm(q)
+              if (page !== 1) update({ page: undefined })
+            }}
+          />
+        </div>
+        {search.item && !item && !exact.isPending && (
+          <div role="alert" className="flex gap-3 px-4 py-2 text-danger">
+            Could not open that example.{' '}
+            <button onClick={() => update({ item: undefined })}>Dismiss</button>
+          </div>
         )}
-
-        {/* Regression Result */}
-        {hasRegression && regressedScores.length > 0 && (
-          <Card className="border-danger-border bg-danger-surface">
-            <CardHeader className="!pb-2">
-              <CardTitle className="text-danger text-sm font-medium flex items-center gap-2">
-                <TrendingDown className="h-4 w-4" /> Regression Detected
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="!pt-0">
-              <p className="text-xs text-white/50 light:text-black/50 mb-3">
-                {regressedScores.length} score
-                {regressedScores.length > 1 ? 's' : ''} regressed compared to
-                baseline run
-              </p>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                {regressedScores.map((score: any) => (
-                  <div
-                    key={score.scoreName}
-                    className="bg-danger-surface rounded-md p-3 border border-danger-border"
+        {examples.isPending ? (
+          <SkelRows label="Loading examples" count={5} bare />
+        ) : examples.isError ? (
+          <FeatureGatedError
+            featureKey={FeatureKey.EVALUATIONS}
+            featureName="Examples"
+            error={examples.error}
+            onRetry={examples.refetch}
+          />
+        ) : !rows.length ? (
+          <ListEmpty
+            icon={ListChecks}
+            title={
+              filter || keyword
+                ? 'No matching examples'
+                : active
+                  ? 'Preparing examples'
+                  : 'No results recorded'
+            }
+            action={
+              (filter || keyword || offset > 0) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setTerm('')
+                    update({ filter: undefined, page: undefined })
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )
+            }
+          >
+            {active && !filter
+              ? 'Results will appear as the run progresses.'
+              : undefined}
+          </ListEmpty>
+        ) : (
+          <>
+            <div
+              className={cn(
+                columns,
+                muted,
+                'hidden border-b border-[var(--es-edge)] py-2 @[720px]:grid',
+              )}
+            >
+              <span>Input</span>
+              <span>Response</span>
+              <span className="hidden @[1000px]:block">Expected</span>
+              <span>Scores</span>
+              <span className="text-right">Latency</span>
+            </div>
+            <ul className="divide-y divide-[var(--es-edge)]">
+              {rows.map((row) => (
+                <li key={row.id}>
+                  <button
+                    className={cn(
+                      columns,
+                      'w-full items-start hover:bg-[var(--es-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--es-focus)]',
+                    )}
+                    onClick={() => update({ item: row.id })}
                   >
-                    <div className="text-white/40 light:text-black/40 text-xs uppercase tracking-wide">
-                      {score.scoreName}
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="text-white/50 light:text-black/50 text-sm">
-                        {score.baselineAvg?.toFixed(2)}
-                      </span>
-                      <ArrowDown className="h-3 w-3 text-danger" />
-                      <span className="text-danger text-sm font-bold">
-                        {score.currentAvg?.toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-danger/60 mt-1">
-                      {(score.deltaPercent * -100)?.toFixed(1)}% drop
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                    <span className="line-clamp-2 whitespace-pre-wrap break-words text-brand-main-50">
+                      {inputPreview(row.input) || 'Empty input'}
+                    </span>
+                    <span
+                      className={cn(
+                        'line-clamp-2 whitespace-pre-wrap break-words text-brand-main-200',
+                        row.error && 'text-danger',
+                      )}
+                    >
+                      {row.error || readable(row.output) || row.status}
+                    </span>
+                    <span className="hidden whitespace-pre-wrap break-words text-brand-main-300 @[1000px]:line-clamp-2">
+                      {readable(row.expectedOutput) || 'None'}
+                    </span>
+                    <span className="flex flex-wrap gap-x-2 gap-y-1 text-xs leading-5 text-brand-main-300">
+                      {scoresFor(row).map((s) => (
+                        <span
+                          key={s.name}
+                          className={cn(
+                            'max-w-full truncate',
+                            s.low && 'text-danger',
+                          )}
+                        >
+                          {s.name}{' '}
+                          <b className="font-medium tabular-nums">{s.label}</b>
+                        </span>
+                      ))}
+                    </span>
+                    <span className="hidden text-right text-xs tabular-nums text-brand-main-300 @[720px]:block">
+                      {row.latencyMs > 0n
+                        ? `${row.latencyMs.toLocaleString()} ms`
+                        : 'N/A'}
+                    </span>
+                    <ChevronRight className="size-4 text-brand-main-400 @max-[720px]:col-start-2 @max-[720px]:row-start-1" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </div>
-
-      {/* Table */}
-      <ResponsiveTable
-        columns={columns}
-        data={itemsList}
-        enableResizing={true}
-        minTableWidth="100%"
-        rowKey={(item: any) => item.id ?? item.datasetItemId}
-        onRowClick={handleRowClick}
-        rowClassName={(item: any) =>
-          (item.id ?? item.datasetItemId) === selectedItemId
-            ? 'bg-brand-secondary-500/20'
-            : ''
-        }
-        emptyMessage={
-          <div className="flex flex-col items-center justify-center gap-3">
-            <span className="bg-brand-secondary-200 rounded-md p-2 inline-block">
-              <Iconify.Icon
-                icon="heroicons:beaker"
-                className="size-8 text-brand-secondary-700"
-              />
-            </span>
-            <p className="text-sm text-white/40 light:text-black/40">
-              {isRunning || isPending
-                ? 'Evaluation in progress...'
-                : 'No items evaluated.'}
-            </p>
-          </div>
-        }
-      />
-
-      <EvalItemSheet
-        item={selectedItem}
-        open={!!selectedItem}
-        onClose={() => setSelectedItemId(null)}
-        onPrevious={handlePrevious}
-        onNext={handleNext}
-        canGoPrevious={selectedIndex > 0}
-        canGoNext={selectedIndex < itemsList.length - 1}
-      />
+      {(total > limit || page > 1) && (
+        <div className="flex items-center justify-end gap-3 border-t border-[var(--es-edge)] px-4 py-2">
+          <span className={cn(muted, 'mr-auto')}>
+            {offset + 1} to {offset + rows.length} of {total}
+          </span>
+          <button
+            className={QUIET_BUTTON}
+            disabled={page === 1}
+            onClick={() => update({ page: page - 1 })}
+          >
+            Previous
+          </button>
+          <button
+            className={QUIET_BUTTON}
+            disabled={offset + limit >= total}
+            onClick={() => update({ page: page + 1 })}
+          >
+            Next
+          </button>
+        </div>
+      )}
+      {item && (
+        <EvalItemSheet
+          item={item}
+          run={run}
+          onClose={() => update({ item: undefined })}
+          onPrevious={
+            selected > 0
+              ? () => update({ item: rows[selected - 1].id })
+              : undefined
+          }
+          onNext={
+            selected >= 0 && selected + 1 < rows.length
+              ? () => update({ item: rows[selected + 1].id })
+              : undefined
+          }
+        />
+      )}
     </div>
   )
 }

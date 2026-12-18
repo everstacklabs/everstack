@@ -2,9 +2,12 @@ package billing
 
 import (
 	"context"
+	"math"
+
 	"github.com/everstacklabs/everstack/internal/billingmeter"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 )
 
 // BYOK optional modalities do not have reliable per-attempt pricing yet. Keep
@@ -53,19 +56,72 @@ func (m *Middleware) resolveOptionalCapability(target any) (any, bool) {
 	}
 }
 
-func (m *Middleware) checkUnmeteredCapability(ctx context.Context) error {
-	key := contextkeys.GetAPIKeyID(ctx)
-	budget, ok := m.cfg.Meter.(enforcingSpendBudget)
-	if key == "" || !ok {
-		return nil
+// runOptional preserves the spend gate for customer keys and links admission,
+// completion and the usage observer with the same id. Even when a model also
+// handles text, its text price cannot value an image, audio or search unit.
+func runOptional[T any](ctx context.Context, m *Middleware, modality, model string, invoke func() (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
 	}
-	org, _, err := m.cfg.Meter.ResolveOrg(ctx)
-	if err != nil {
-		return err
+	a := &attempt{id: m.newID(), modality: modality, model: model, internal: contextkeys.IsInternalCall(ctx), apiKeyID: contextkeys.GetAPIKeyID(ctx)}
+	if budget, ok := m.cfg.Meter.(enforcingSpendBudget); ok && a.apiKeyID != "" {
+		org, _, err := m.cfg.Meter.ResolveOrg(ctx)
+		if err != nil {
+			return zero, err
+		}
+		a.org = org
+		a.pending, err = budget.AcquireSpend(ctx, billingmeter.SpendAttempt{
+			AttemptID: a.id, OrgID: a.org, APIKeyID: a.apiKeyID, Internal: a.internal, Unpriced: true,
+		})
+		if err != nil {
+			return zero, err
+		}
+		a.held = true
+		defer m.done(a)
 	}
-	hold, err := budget.AcquireSpend(ctx, billingmeter.SpendAttempt{OrgID: org, APIKeyID: key, Internal: contextkeys.IsInternalCall(ctx), Unpriced: true})
-	budget.ReleaseSpend(hold)
-	return err
+	resp, err := invoke()
+	served, usage := optionalUsage(resp)
+	// An empty failure closes a durable hold at zero. A successful call with
+	// no tokens still needs to appear in missing-price coverage.
+	a.unpriced = err == nil || usage.Input > 0 || usage.Output > 0
+	m.finishUnary(ctx, a, err, served, usage)
+	return resp, err
+}
+
+// Only copy measured token counts. Other units are neither tokens nor USD.
+// Rerank APIs may return the same usage under both tokens and billed_units.
+func optionalUsage(resp any) (string, metrics.TokenUsage) {
+	var model string
+	var image *gw.ImageUsage
+	var usage metrics.TokenUsage
+	switch r := resp.(type) {
+	case gw.ImageGenerationResponse:
+		model, image = r.Model, r.Usage
+	case gw.ImageEditResponse:
+		model, image = r.Model, r.Usage
+	case gw.ImageVariationResponse:
+		model = r.Model
+	case gw.ModerationResponse:
+		model = r.Model
+	case gw.RerankResponse:
+		model = r.Model
+		if meta := r.Meta; meta != nil {
+			if t := meta.Tokens; t != nil {
+				usage.Input, usage.Output = t.InputTokens, t.OutputTokens
+			} else if b := meta.BilledUnits; b != nil {
+				usage.Input, usage.Output = b.InputTokens, b.OutputTokens
+			}
+		}
+	}
+	if image != nil {
+		usage.Input, usage.Output = image.InputTokens, image.OutputTokens
+	}
+	if !usage.Valid() || usage.Input > math.MaxInt-usage.Output ||
+		(image != nil && image.TotalTokens != 0 && image.TotalTokens != usage.Input+usage.Output) {
+		return model, metrics.TokenUsage{}
+	}
+	return model, usage
 }
 
 type audioSpendGuard struct {
@@ -74,22 +130,19 @@ type audioSpendGuard struct {
 }
 
 func (g *audioSpendGuard) Speech(ctx context.Context, req gw.SpeechRequest) (gw.SpeechResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.SpeechResponse{}, err
-	}
-	return g.inner.Speech(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricAudioOutput, req.Model, func() (gw.SpeechResponse, error) {
+		return g.inner.Speech(ctx, req)
+	})
 }
 func (g *audioSpendGuard) Transcribe(ctx context.Context, req gw.TranscriptionRequest) (gw.TranscriptionResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.TranscriptionResponse{}, err
-	}
-	return g.inner.Transcribe(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricAudioInput, req.Model, func() (gw.TranscriptionResponse, error) {
+		return g.inner.Transcribe(ctx, req)
+	})
 }
 func (g *audioSpendGuard) Translate(ctx context.Context, req gw.TranslationRequest) (gw.TranslationResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.TranslationResponse{}, err
-	}
-	return g.inner.Translate(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricAudioInput, req.Model, func() (gw.TranslationResponse, error) {
+		return g.inner.Translate(ctx, req)
+	})
 }
 
 type imageSpendGuard struct {
@@ -98,22 +151,19 @@ type imageSpendGuard struct {
 }
 
 func (g *imageSpendGuard) GenerateImage(ctx context.Context, req gw.ImageGenerationRequest) (gw.ImageGenerationResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.ImageGenerationResponse{}, err
-	}
-	return g.inner.GenerateImage(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricImage, req.Model, func() (gw.ImageGenerationResponse, error) {
+		return g.inner.GenerateImage(ctx, req)
+	})
 }
 func (g *imageSpendGuard) EditImage(ctx context.Context, req gw.ImageEditRequest) (gw.ImageEditResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.ImageEditResponse{}, err
-	}
-	return g.inner.EditImage(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricImage, req.Model, func() (gw.ImageEditResponse, error) {
+		return g.inner.EditImage(ctx, req)
+	})
 }
 func (g *imageSpendGuard) CreateImageVariation(ctx context.Context, req gw.ImageVariationRequest) (gw.ImageVariationResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.ImageVariationResponse{}, err
-	}
-	return g.inner.CreateImageVariation(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricImage, req.Model, func() (gw.ImageVariationResponse, error) {
+		return g.inner.CreateImageVariation(ctx, req)
+	})
 }
 
 type moderationSpendGuard struct {
@@ -122,10 +172,9 @@ type moderationSpendGuard struct {
 }
 
 func (g *moderationSpendGuard) Moderate(ctx context.Context, req gw.ModerationRequest) (gw.ModerationResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.ModerationResponse{}, err
-	}
-	return g.inner.Moderate(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricModeration, req.Model, func() (gw.ModerationResponse, error) {
+		return g.inner.Moderate(ctx, req)
+	})
 }
 
 type rerankSpendGuard struct {
@@ -134,10 +183,9 @@ type rerankSpendGuard struct {
 }
 
 func (g *rerankSpendGuard) Rerank(ctx context.Context, req gw.RerankRequest) (gw.RerankResponse, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return gw.RerankResponse{}, err
-	}
-	return g.inner.Rerank(ctx, req)
+	return runOptional(ctx, g.m, billingmeter.MetricRerank, req.Model, func() (gw.RerankResponse, error) {
+		return g.inner.Rerank(ctx, req)
+	})
 }
 
 type voiceSpendGuard struct {
@@ -146,8 +194,7 @@ type voiceSpendGuard struct {
 }
 
 func (g *voiceSpendGuard) EnrollVoice(ctx context.Context, audio []byte, text, model, name string) (string, error) {
-	if err := g.m.checkUnmeteredCapability(ctx); err != nil {
-		return "", err
-	}
-	return g.inner.EnrollVoice(ctx, audio, text, model, name)
+	return runOptional(ctx, g.m, billingmeter.MetricAudioInput, model, func() (string, error) {
+		return g.inner.EnrollVoice(ctx, audio, text, model, name)
+	})
 }

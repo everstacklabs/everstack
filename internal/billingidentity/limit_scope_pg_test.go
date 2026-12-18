@@ -3,8 +3,6 @@ package billingidentity
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -137,12 +135,7 @@ func TestPGResolveLimitScopeReadsTheExemptFlag(t *testing.T) {
 		t.Fatalf("before the column exists: scope = %+v, %v; want not exempt, no error", scope, err)
 	}
 
-	migration, err := os.ReadFile(filepath.Join("..", "..", "services", "cloud", "internal", "database",
-		"migrations", "postgres", "organizations_plan_limit_exempt_20261006085237", "up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pgscratch.MustExec(t, db, string(migration),
+	pgscratch.MustExec(t, db, limitScopeMigration(t),
 		`UPDATE everstack.organizations SET plan_limit_exempt = TRUE WHERE id = '`+scopeOrgA+`'`)
 
 	for _, tenant := range []string{scopeOrgA, scopeInstA} {

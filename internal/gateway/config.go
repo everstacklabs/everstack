@@ -14,6 +14,10 @@ import (
 // Config holds the unified gateway configuration.
 // It backward-compatibly absorbs the old PortExposureConfig fields.
 type Config struct {
+	// AppLookup is set only for explicitly enabled public deployments.
+	AppLookup AppLookup `json:"-" mapstructure:"-"`
+	// PublicPreviewOnly serves signed sandbox subdomains on a public ingress.
+	PublicPreviewOnly bool
 	// ListenAddr is the address the gateway listens on (e.g., ":8443").
 	ListenAddr string `json:"listen_addr" mapstructure:"listen_addr"`
 
@@ -30,7 +34,8 @@ type Config struct {
 	CORS CORSConfig `json:"cors" mapstructure:"cors"`
 
 	// RequestTimeoutSecs is the per-request timeout in seconds (default: 120).
-	// WebSocket upgrades are exempt.
+	// Preview subdomains use this as an upstream header timeout. WebSocket
+	// upgrades are exempt from the per-request timeout.
 	RequestTimeoutSecs int `json:"request_timeout_seconds" mapstructure:"request_timeout_seconds"`
 
 	// MaxRequestBodyMB is the maximum request body size in MB (default: 50).

@@ -574,6 +574,14 @@ export declare type ExecRequest = Message<"everstack.firecracker.v1.ExecRequest"
    * @generated from field: int32 timeout_ms = 5;
    */
   timeoutMs: number;
+
+  /**
+   * Keep this exec out of the sandbox's Logs tab: gateway plumbing such as
+   * process-session bookkeeping, the file browser and code search.
+   *
+   * @generated from field: bool silent_log = 6;
+   */
+  silentLog: boolean;
 };
 
 /**
@@ -604,6 +612,14 @@ export declare type ExecRequestJson = {
    * @generated from field: int32 timeout_ms = 5;
    */
   timeoutMs?: number;
+
+  /**
+   * Keep this exec out of the sandbox's Logs tab: gateway plumbing such as
+   * process-session bookkeeping, the file browser and code search.
+   *
+   * @generated from field: bool silent_log = 6;
+   */
+  silentLog?: boolean;
 };
 
 /**
@@ -922,6 +938,11 @@ export declare type StatsRequest = Message<"everstack.firecracker.v1.StatsReques
    * @generated from field: string sandbox_id = 1;
    */
   sandboxId: string;
+
+  /**
+   * @generated from field: bool include_dns_history = 2;
+   */
+  includeDnsHistory: boolean;
 };
 
 /**
@@ -932,6 +953,11 @@ export declare type StatsRequestJson = {
    * @generated from field: string sandbox_id = 1;
    */
   sandboxId?: string;
+
+  /**
+   * @generated from field: bool include_dns_history = 2;
+   */
+  includeDnsHistory?: boolean;
 };
 
 /**
@@ -993,6 +1019,21 @@ export declare type SandboxStats = Message<"everstack.firecracker.v1.SandboxStat
    * @generated from field: int64 timestamp_unix = 10;
    */
   timestampUnix: bigint;
+
+  /**
+   * @generated from field: optional bool network_counters_available = 11;
+   */
+  networkCountersAvailable?: boolean;
+
+  /**
+   * @generated from field: string dns_source = 12;
+   */
+  dnsSource: string;
+
+  /**
+   * @generated from field: repeated everstack.firecracker.v1.DNSLookupCount dns_counts = 13;
+   */
+  dnsCounts: DNSLookupCount[];
 };
 
 /**
@@ -1048,6 +1089,21 @@ export declare type SandboxStatsJson = {
    * @generated from field: int64 timestamp_unix = 10;
    */
   timestampUnix?: string;
+
+  /**
+   * @generated from field: optional bool network_counters_available = 11;
+   */
+  networkCountersAvailable?: boolean;
+
+  /**
+   * @generated from field: string dns_source = 12;
+   */
+  dnsSource?: string;
+
+  /**
+   * @generated from field: repeated everstack.firecracker.v1.DNSLookupCount dns_counts = 13;
+   */
+  dnsCounts?: DNSLookupCountJson[];
 };
 
 /**
@@ -1055,6 +1111,72 @@ export declare type SandboxStatsJson = {
  * Use `create(SandboxStatsSchema)` to create a new message.
  */
 export declare const SandboxStatsSchema: GenMessage<SandboxStats, SandboxStatsJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.DNSLookupCount
+ */
+export declare type DNSLookupCount = Message<"everstack.firecracker.v1.DNSLookupCount"> & {
+  /**
+   * @generated from field: string domain = 1;
+   */
+  domain: string;
+
+  /**
+   * @generated from field: string action = 2;
+   */
+  action: string;
+
+  /**
+   * @generated from field: int64 count = 3;
+   */
+  count: bigint;
+
+  /**
+   * @generated from field: int64 first_unix = 4;
+   */
+  firstUnix: bigint;
+
+  /**
+   * @generated from field: int64 last_unix = 5;
+   */
+  lastUnix: bigint;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.DNSLookupCount
+ */
+export declare type DNSLookupCountJson = {
+  /**
+   * @generated from field: string domain = 1;
+   */
+  domain?: string;
+
+  /**
+   * @generated from field: string action = 2;
+   */
+  action?: string;
+
+  /**
+   * @generated from field: int64 count = 3;
+   */
+  count?: string;
+
+  /**
+   * @generated from field: int64 first_unix = 4;
+   */
+  firstUnix?: string;
+
+  /**
+   * @generated from field: int64 last_unix = 5;
+   */
+  lastUnix?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.DNSLookupCount.
+ * Use `create(DNSLookupCountSchema)` to create a new message.
+ */
+export declare const DNSLookupCountSchema: GenMessage<DNSLookupCount, DNSLookupCountJson>;
 
 /**
  * @generated from message everstack.firecracker.v1.ExposePortRequest
@@ -3012,6 +3134,353 @@ export declare type ImportFilesystemChunkJson = {
 export declare const ImportFilesystemChunkSchema: GenMessage<ImportFilesystemChunk, ImportFilesystemChunkJson>;
 
 /**
+ * @generated from message everstack.firecracker.v1.PortForwardInit
+ */
+export declare type PortForwardInit = Message<"everstack.firecracker.v1.PortForwardInit"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: uint32 port = 2;
+   */
+  port: number;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardInit
+ */
+export declare type PortForwardInitJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: uint32 port = 2;
+   */
+  port?: number;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.PortForwardInit.
+ * Use `create(PortForwardInitSchema)` to create a new message.
+ */
+export declare const PortForwardInitSchema: GenMessage<PortForwardInit, PortForwardInitJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardData
+ */
+export declare type PortForwardData = Message<"everstack.firecracker.v1.PortForwardData"> & {
+  /**
+   * Each frame carries at most 32 KiB.
+   *
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardData
+ */
+export declare type PortForwardDataJson = {
+  /**
+   * Each frame carries at most 32 KiB.
+   *
+   * @generated from field: bytes data = 1;
+   */
+  data?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.PortForwardData.
+ * Use `create(PortForwardDataSchema)` to create a new message.
+ */
+export declare const PortForwardDataSchema: GenMessage<PortForwardData, PortForwardDataJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardClose
+ */
+export declare type PortForwardClose = Message<"everstack.firecracker.v1.PortForwardClose"> & {
+  /**
+   * @generated from field: string error = 1;
+   */
+  error: string;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardClose
+ */
+export declare type PortForwardCloseJson = {
+  /**
+   * @generated from field: string error = 1;
+   */
+  error?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.PortForwardClose.
+ * Use `create(PortForwardCloseSchema)` to create a new message.
+ */
+export declare const PortForwardCloseSchema: GenMessage<PortForwardClose, PortForwardCloseJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardClientMessage
+ */
+export declare type PortForwardClientMessage = Message<"everstack.firecracker.v1.PortForwardClientMessage"> & {
+  /**
+   * @generated from oneof everstack.firecracker.v1.PortForwardClientMessage.msg
+   */
+  msg: {
+    /**
+     * @generated from field: everstack.firecracker.v1.PortForwardInit init = 1;
+     */
+    value: PortForwardInit;
+    case: "init";
+  } | {
+    /**
+     * @generated from field: everstack.firecracker.v1.PortForwardData data = 2;
+     */
+    value: PortForwardData;
+    case: "data";
+  } | {
+    /**
+     * @generated from field: everstack.firecracker.v1.Empty close = 3;
+     */
+    value: Empty;
+    case: "close";
+  } | {
+    /**
+     * @generated from field: everstack.firecracker.v1.ReleaseLinkInit release = 4;
+     */
+    value: ReleaseLinkInit;
+    case: "release";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardClientMessage
+ */
+export declare type PortForwardClientMessageJson = {
+  /**
+   * @generated from field: everstack.firecracker.v1.PortForwardInit init = 1;
+   */
+  init?: PortForwardInitJson;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.PortForwardData data = 2;
+   */
+  data?: PortForwardDataJson;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.Empty close = 3;
+   */
+  close?: EmptyJson;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.ReleaseLinkInit release = 4;
+   */
+  release?: ReleaseLinkInitJson;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.PortForwardClientMessage.
+ * Use `create(PortForwardClientMessageSchema)` to create a new message.
+ */
+export declare const PortForwardClientMessageSchema: GenMessage<PortForwardClientMessage, PortForwardClientMessageJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardServerMessage
+ */
+export declare type PortForwardServerMessage = Message<"everstack.firecracker.v1.PortForwardServerMessage"> & {
+  /**
+   * @generated from oneof everstack.firecracker.v1.PortForwardServerMessage.msg
+   */
+  msg: {
+    /**
+     * @generated from field: everstack.firecracker.v1.Empty ready = 1;
+     */
+    value: Empty;
+    case: "ready";
+  } | {
+    /**
+     * @generated from field: everstack.firecracker.v1.PortForwardData data = 2;
+     */
+    value: PortForwardData;
+    case: "data";
+  } | {
+    /**
+     * @generated from field: everstack.firecracker.v1.PortForwardClose close = 3;
+     */
+    value: PortForwardClose;
+    case: "close";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.PortForwardServerMessage
+ */
+export declare type PortForwardServerMessageJson = {
+  /**
+   * @generated from field: everstack.firecracker.v1.Empty ready = 1;
+   */
+  ready?: EmptyJson;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.PortForwardData data = 2;
+   */
+  data?: PortForwardDataJson;
+
+  /**
+   * @generated from field: everstack.firecracker.v1.PortForwardClose close = 3;
+   */
+  close?: PortForwardCloseJson;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.PortForwardServerMessage.
+ * Use `create(PortForwardServerMessageSchema)` to create a new message.
+ */
+export declare const PortForwardServerMessageSchema: GenMessage<PortForwardServerMessage, PortForwardServerMessageJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.ReleaseTarget
+ */
+export declare type ReleaseTarget = Message<"everstack.firecracker.v1.ReleaseTarget"> & {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId: string;
+
+  /**
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string owner_run_id = 3;
+   */
+  ownerRunId: string;
+
+  /**
+   * @generated from field: string release_id = 4;
+   */
+  releaseId: string;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ReleaseTarget
+ */
+export declare type ReleaseTargetJson = {
+  /**
+   * @generated from field: string sandbox_id = 1;
+   */
+  sandboxId?: string;
+
+  /**
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId?: string;
+
+  /**
+   * @generated from field: string owner_run_id = 3;
+   */
+  ownerRunId?: string;
+
+  /**
+   * @generated from field: string release_id = 4;
+   */
+  releaseId?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ReleaseTarget.
+ * Use `create(ReleaseTargetSchema)` to create a new message.
+ */
+export declare const ReleaseTargetSchema: GenMessage<ReleaseTarget, ReleaseTargetJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.InstallReleaseEnvironmentRequest
+ */
+export declare type InstallReleaseEnvironmentRequest = Message<"everstack.firecracker.v1.InstallReleaseEnvironmentRequest"> & {
+  /**
+   * @generated from field: everstack.firecracker.v1.ReleaseTarget target = 1;
+   */
+  target?: ReleaseTarget;
+
+  /**
+   * Confidential. Empty removes the environment on release retirement.
+   *
+   * @generated from field: bytes environment = 2;
+   */
+  environment: Uint8Array;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.InstallReleaseEnvironmentRequest
+ */
+export declare type InstallReleaseEnvironmentRequestJson = {
+  /**
+   * @generated from field: everstack.firecracker.v1.ReleaseTarget target = 1;
+   */
+  target?: ReleaseTargetJson;
+
+  /**
+   * Confidential. Empty removes the environment on release retirement.
+   *
+   * @generated from field: bytes environment = 2;
+   */
+  environment?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.InstallReleaseEnvironmentRequest.
+ * Use `create(InstallReleaseEnvironmentRequestSchema)` to create a new message.
+ */
+export declare const InstallReleaseEnvironmentRequestSchema: GenMessage<InstallReleaseEnvironmentRequest, InstallReleaseEnvironmentRequestJson>;
+
+/**
+ * @generated from message everstack.firecracker.v1.ReleaseLinkInit
+ */
+export declare type ReleaseLinkInit = Message<"everstack.firecracker.v1.ReleaseLinkInit"> & {
+  /**
+   * @generated from field: everstack.firecracker.v1.ReleaseTarget target = 1;
+   */
+  target?: ReleaseTarget;
+
+  /**
+   * Ephemeral guest-side authentication material, never a destination.
+   *
+   * @generated from field: bytes guest_config = 2;
+   */
+  guestConfig: Uint8Array;
+};
+
+/**
+ * @generated from message everstack.firecracker.v1.ReleaseLinkInit
+ */
+export declare type ReleaseLinkInitJson = {
+  /**
+   * @generated from field: everstack.firecracker.v1.ReleaseTarget target = 1;
+   */
+  target?: ReleaseTargetJson;
+
+  /**
+   * Ephemeral guest-side authentication material, never a destination.
+   *
+   * @generated from field: bytes guest_config = 2;
+   */
+  guestConfig?: string;
+};
+
+/**
+ * Describes the message everstack.firecracker.v1.ReleaseLinkInit.
+ * Use `create(ReleaseLinkInitSchema)` to create a new message.
+ */
+export declare const ReleaseLinkInitSchema: GenMessage<ReleaseLinkInit, ReleaseLinkInitJson>;
+
+/**
  * FirecrackerAgent manages Firecracker microVMs on a single host.
  * One agent runs per KVM-enabled worker node.
  *
@@ -3209,6 +3678,17 @@ export declare const FirecrackerAgent: GenService<{
     output: typeof ShellServerMessageSchema;
   },
   /**
+   * PortForward connects to a TCP listener inside a running sandbox.
+   * The client sends init first and waits for ready before sending data.
+   *
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.PortForward
+   */
+  portForward: {
+    methodKind: "bidi_streaming";
+    input: typeof PortForwardClientMessageSchema;
+    output: typeof PortForwardServerMessageSchema;
+  },
+  /**
    * Snapshot streams a tar.gz of a directory inside the microVM. The agent
    * pipes `tar -czf - <path>` directly into the gRPC stream — the full
    * archive never lives in memory on either side. The non-streaming
@@ -3311,6 +3791,25 @@ export declare const FirecrackerAgent: GenService<{
     methodKind: "unary";
     input: typeof ReportRootfsReferencesRequestSchema;
     output: typeof EmptySchema;
+  },
+  /**
+   * Host-only operations for managed releases. Require verified mTLS and
+   * compare the complete VM identity before opening a guest vsock.
+   *
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.InstallReleaseEnvironment
+   */
+  installReleaseEnvironment: {
+    methodKind: "unary";
+    input: typeof InstallReleaseEnvironmentRequestSchema;
+    output: typeof EmptySchema;
+  },
+  /**
+   * @generated from rpc everstack.firecracker.v1.FirecrackerAgent.ReleaseLink
+   */
+  releaseLink: {
+    methodKind: "bidi_streaming";
+    input: typeof PortForwardClientMessageSchema;
+    output: typeof PortForwardServerMessageSchema;
   },
 }>;
 

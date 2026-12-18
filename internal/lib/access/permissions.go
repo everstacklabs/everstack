@@ -25,7 +25,7 @@ var Resources = []string{
 	"models", "inference", "agents", "sandboxes", "memory", "functions",
 	"workflows", "storage", "observability", "providers", "api_keys", "mcp",
 	"telemetry", "a2a", "evals", "datasets", "prompts", "alerts", "issues",
-	"annotations", "sites", "channels", "settings", "members",
+	"annotations", "sites", "channels", "settings", "members", "bots",
 }
 
 // Valid reports whether permission names one resource and one independent action.

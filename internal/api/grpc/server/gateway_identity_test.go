@@ -10,6 +10,7 @@ import (
 
 	"github.com/everstacklabs/everstack/internal/api/internalauth"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/correlation"
 )
 
 func TestGatewayMetadataCarriesOnlySignedVerifiedSurfaces(t *testing.T) {
@@ -95,4 +96,69 @@ func TestGatewayEdgePreservesOnlyOwnedLoopbackEnvelope(t *testing.T) {
 		}
 	})))
 	handler.ServeHTTP(httptest.NewRecorder(), request)
+}
+
+func TestEvaluationGatewayMetadata(t *testing.T) {
+	for _, tc := range []struct{ method, path, procedure string }{
+		{"POST", "/v1/chat/completions", "/everstack.gateway.v1.GatewayService/ChatCompletion"},
+		{"GET", "/v1/gateway/models", "/everstack.gateway.v1.GatewayService/ListModels"},
+		{"GET", "/v1/chat/completions", ""},
+		{"POST", "/v1/gateway/models", ""},
+		{"POST", "/v1/embeddings", ""},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			forward := func(r *http.Request) http.Header {
+				h := http.Header{}
+				for k, v := range gatewayRequestMetadata(r.Context(), r) {
+					for _, val := range v {
+						h.Add(k, val)
+					}
+				}
+				if h.Get(internalauth.Header) != "" {
+					t.Fatal("forwarded raw process credential")
+				}
+				return h
+			}
+			ctx := contextkeys.WithTenantID(req.Context(), "tenant-a")
+			verified := correlation.WithCorrelationID(contextkeys.WithTenantAuthenticated(ctx), "edge-id")
+			req.Header.Set("x-session-id", "dataset-session")
+			req.Header.Set("x-correlation-id", "untrusted-id")
+			req.Header.Set("x-tenant-id", "tenant-b")
+			req.Header.Set(internalauth.Header, "untrusted")
+			if forward(req.WithContext(verified)).Get(internalauth.GatewayIdentityHeader) != "" {
+				t.Fatal("signed untrusted header")
+			}
+			internalauth.SetHeader(req.Header)
+			if forward(req.WithContext(ctx)).Get(internalauth.GatewayIdentityHeader) != "" || forward(req.WithContext(contextkeys.WithTenantAuthenticated(req.Context()))).Get(internalauth.GatewayIdentityHeader) != "" {
+				t.Fatal("signed unverified or empty tenant")
+			}
+			h := forward(req.WithContext(verified))
+			identity, ok := internalauth.EvaluationIdentity(h)
+			if tc.procedure == "" {
+				if ok || h.Get(internalauth.GatewayIdentityHeader) != "" {
+					t.Fatal("signed unrelated procedure")
+				}
+				return
+			}
+			if !ok || identity.TenantID != "tenant-a" || identity.EvaluationProcedure != tc.procedure {
+				t.Fatalf("evaluations handoff: verified=%v tenant=%q procedure=%q", ok, identity.TenantID, identity.EvaluationProcedure)
+			}
+			if tc.method == "POST" && (identity.CorrelationID != "edge-id" || identity.SessionID != "dataset-session") {
+				t.Error("lost gateway trace identity")
+			}
+			if _, ok := internalauth.GatewayKeyIdentity(h); ok {
+				t.Fatal("worker treated as API key")
+			}
+			unowned := h.Clone()
+			unowned.Del(internalauth.GatewayTransportHeader)
+			if _, ok := internalauth.EvaluationIdentity(unowned); ok {
+				t.Fatal("accepted external transport")
+			}
+			h.Set(internalauth.GatewayIdentityHeader, "altered"+h.Get(internalauth.GatewayIdentityHeader))
+			if _, ok := internalauth.EvaluationIdentity(h); ok {
+				t.Fatal("accepted altered identity")
+			}
+		})
+	}
 }

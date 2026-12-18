@@ -1,19 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createAuthClient } from '@everstack/admin-core'
 import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
-import { AuthLayout } from '@/components/layout/auth-layout'
-import { EverstackLogo } from '@/components/brand/everstack-logo'
+import {
+  AuthActions,
+  AuthBadgeIcon,
+  AuthField,
+  AuthHeading,
+  AuthNotice,
+  AuthSpinner,
+  AuthStrong,
+} from '@/components/auth/auth-form-ui'
+import { AuthLayout, AuthLoadingScreen } from '@/components/layout/auth-layout'
 import { useSession } from '@/hooks/auth'
 
-const { Button, Input, Label } = ui
+const { Button } = ui
 
 export const Route = createFileRoute('/device/')({
   component: DeviceAuthorizationPage,
@@ -126,119 +128,118 @@ function DeviceAuthorizationPage() {
     }
   }, [authClient, selectedOrgId, userCode])
 
-  if (
-    sessionLoading ||
-    (!authenticated && !sessionLoading) ||
-    (deviceLoading && !deviceState)
-  ) {
+  if (sessionLoading || (!authenticated && !sessionLoading)) {
+    return <AuthLoadingScreen label="Checking authorization" />
+  }
+
+  // Checking a code keeps the shell, so the page does not jump to a
+  // full-screen loader and back between Continue and the answer.
+  if (deviceLoading && !deviceState) {
     return (
-      <DeviceShell>
-        <div className="flex items-center justify-center py-16 text-zinc-400">
-          <Icon icon="lucide:loader-circle" className="h-5 w-5 animate-spin" />
-          <span className="ml-2 text-sm">Checking authorization…</span>
+      <AuthLayout>
+        <AuthHeading
+          badge={<AuthBadgeIcon icon="lucide:terminal" />}
+          title="Connect the Everstack CLI"
+        />
+        <div
+          role="status"
+          className="flex items-center gap-2 text-sm text-brand-main-200"
+        >
+          <AuthSpinner />
+          Checking authorization
         </div>
-      </DeviceShell>
+      </AuthLayout>
     )
   }
 
   if (approved || deviceState?.status === 'authorized') {
     return (
-      <DeviceShell>
-        <ResultState
-          icon="lucide:circle-check"
+      <AuthLayout>
+        <AuthHeading
+          badge={<AuthBadgeIcon icon="lucide:circle-check" />}
           title="CLI connected"
           description="Authorization is complete. Return to your terminal; this window can be closed."
-          tone="success"
         />
-      </DeviceShell>
+      </AuthLayout>
     )
   }
 
   if (deviceState?.status === 'denied') {
     return (
-      <DeviceShell>
-        <ResultState
-          icon="lucide:circle-x"
+      <AuthLayout>
+        <AuthHeading
+          badge={<AuthBadgeIcon icon="lucide:circle-x" tone="danger" />}
           title="Request denied"
           description="This request can no longer be approved. Run evs login again to start a new one."
-          tone="danger"
         />
-      </DeviceShell>
+      </AuthLayout>
     )
   }
 
   if (!deviceState?.valid) {
     const expired = deviceState?.expired === true
     return (
-      <DeviceShell>
-        <div className="space-y-6">
-          <div className="space-y-2 text-center">
-            <p className="text-xs font-medium uppercase tracking-[0.18em] text-brand-secondary-400">
-              Device authorization
-            </p>
-            <h1 className="text-xl font-semibold text-white light:text-zinc-950">
-              {expired
-                ? 'Authorization code expired'
-                : hasValidated
-                  ? 'Code not recognized'
-                  : 'Connect the Everstack CLI'}
-            </h1>
-            <p className="text-sm leading-6 text-zinc-400 light:text-zinc-600">
-              {expired
-                ? 'Run evs login again in your terminal to generate a fresh code.'
-                : 'Enter the code shown by evs login. Codes expire after 15 minutes.'}
-            </p>
-          </div>
+      <AuthLayout>
+        <AuthHeading
+          badge={
+            <AuthBadgeIcon icon={expired ? 'lucide:clock' : 'lucide:terminal'} />
+          }
+          title={
+            expired
+              ? 'Authorization code expired'
+              : hasValidated
+                ? 'Code not recognized'
+                : 'Connect the Everstack CLI'
+          }
+          description={
+            expired
+              ? 'Run evs login again in your terminal to generate a fresh code.'
+              : 'Enter the code shown by evs login. Codes expire after 15 minutes.'
+          }
+        />
 
-          {!expired && (
-            <form
-              className="space-y-4"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void validateCode(userCode)
-              }}
+        {!expired && (
+          <form
+            className="grid gap-5"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void validateCode(userCode)
+            }}
+          >
+            <AuthField
+              id="device-code"
+              label="Authorization code"
+              value={userCode}
+              onChange={(event) =>
+                setUserCode(formatUserCode(event.target.value))
+              }
+              autoComplete="one-time-code"
+              autoCapitalize="characters"
+              spellCheck={false}
+              autoFocus
+              placeholder="XXXX-XXXX"
+              className="text-center font-mono uppercase tracking-widest"
+            />
+
+            {error && (
+              <AuthNotice tone="error" focusOnShow>
+                {error}
+              </AuthNotice>
+            )}
+
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={deviceLoading || userCode.length !== 9}
+              aria-busy={deviceLoading || undefined}
             >
-              <div className="space-y-2">
-                <Label
-                  htmlFor="device-code"
-                  className="text-xs text-zinc-300 light:text-zinc-700"
-                >
-                  Authorization code
-                </Label>
-                <Input
-                  id="device-code"
-                  value={userCode}
-                  onChange={(event) =>
-                    setUserCode(formatUserCode(event.target.value))
-                  }
-                  autoComplete="one-time-code"
-                  autoCapitalize="characters"
-                  spellCheck={false}
-                  autoFocus
-                  placeholder="XXXX-XXXX"
-                  className="h-12 border-zinc-700 bg-zinc-900 text-center font-mono text-lg tracking-[0.22em] text-white placeholder:text-zinc-600 light:border-zinc-300 light:bg-white light:text-zinc-950"
-                />
-              </div>
-
-              {error && <ErrorMessage>{error}</ErrorMessage>}
-
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={deviceLoading || userCode.length !== 9}
-              >
-                {deviceLoading && (
-                  <Icon
-                    icon="lucide:loader-circle"
-                    className="mr-2 h-4 w-4 animate-spin"
-                  />
-                )}
-                Continue
-              </Button>
-            </form>
-          )}
-        </div>
-      </DeviceShell>
+              {deviceLoading ? <AuthSpinner /> : null}
+              Continue
+            </Button>
+          </form>
+        )}
+      </AuthLayout>
     )
   }
 
@@ -252,183 +253,111 @@ function DeviceAuthorizationPage() {
   )
 
   return (
-    <DeviceShell>
-      <div className="space-y-6">
-        <div className="space-y-2 text-center">
-          <p className="text-xs font-medium uppercase tracking-[0.18em] text-brand-secondary-400">
-            Confirm access
-          </p>
-          <h1 className="text-xl font-semibold text-white light:text-zinc-950">
-            Connect {clientLabel}
-          </h1>
-          <p className="text-sm leading-6 text-zinc-400 light:text-zinc-600">
-            Only continue if you started this request from your own terminal.
-          </p>
-        </div>
+    <AuthLayout>
+      <AuthHeading
+        badge={<AuthBadgeIcon icon="lucide:terminal" />}
+        title={`Connect ${clientLabel}`}
+        description="Only continue if you started this request from your own terminal."
+      />
 
-        <div className="rounded-lg bg-zinc-900/70 px-4 py-3 light:bg-zinc-100">
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-xs text-zinc-500">Code</span>
-            <span className="font-mono text-sm tracking-[0.16em] text-zinc-100 light:text-zinc-900">
-              {userCode}
-            </span>
-          </div>
-        </div>
+      <div className="flex items-center justify-between gap-4 rounded-lg border border-brand-main-600 bg-brand-main-800 px-4 py-3.5">
+        <span className="text-sm text-brand-main-200">Code</span>
+        <span className="font-mono text-lg font-semibold tracking-widest text-brand-main-50">
+          {userCode}
+        </span>
+      </div>
 
-        <div className="space-y-3">
-          <p className="text-xs font-medium text-zinc-300 light:text-zinc-700">
-            This grants
-          </p>
+      <div className="grid gap-2.5">
+        <h2 className="text-sm font-medium text-brand-main-50">This grants</h2>
+        <ul className="grid gap-2">
           <PermissionRow label="Full CLI access to the selected organization" />
           <PermissionRow label="Access to sandboxes, deployments, and operational data" />
           <PermissionRow label="A 90-day credential stored by the CLI on this device" />
-        </div>
-
-        {organizations.length > 1 ? (
-          <div className="space-y-2">
-            <Label className="text-xs text-zinc-300 light:text-zinc-700">
-              Organization
-            </Label>
-            <div className="space-y-2">
-              {organizations.map((organization) => {
-                const selected = organization.id === selectedOrgId
-                return (
-                  <button
-                    key={organization.id}
-                    type="button"
-                    onClick={() => setSelectedOrgId(organization.id)}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors ${
-                      selected
-                        ? 'bg-brand-secondary-500/15 text-white ring-1 ring-brand-secondary-500/60 light:text-zinc-950'
-                        : 'bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800 light:bg-zinc-100 light:text-zinc-700 light:hover:bg-zinc-200'
-                    }`}
-                  >
-                    <span className="text-sm font-medium">
-                      {organization.name}
-                    </span>
-                    <span className="text-xs text-zinc-500">
-                      {organization.slug}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-start gap-3 text-sm">
-            <Icon
-              icon="lucide:user-round"
-              className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500"
-            />
-            <div className="min-w-0">
-              <p className="truncate text-zinc-200 light:text-zinc-800">
-                {user?.email}
-              </p>
-              {selectedOrganization && (
-                <p className="truncate text-xs text-zinc-500">
-                  {selectedOrganization.name}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {error && <ErrorMessage>{error}</ErrorMessage>}
-
-        <div className="space-y-2">
-          <Button
-            onClick={() => void approve()}
-            disabled={!selectedOrgId || isApproving}
-            className="w-full"
-          >
-            {isApproving && (
-              <Icon
-                icon="lucide:loader-circle"
-                className="mr-2 h-4 w-4 animate-spin"
-              />
-            )}
-            Authorize {clientLabel}
-          </Button>
-          <button
-            type="button"
-            onClick={() => window.close()}
-            className="w-full py-2 text-sm text-zinc-500 transition-colors hover:text-zinc-300 light:hover:text-zinc-700"
-          >
-            Cancel
-          </button>
-        </div>
+        </ul>
       </div>
-    </DeviceShell>
-  )
-}
 
-function DeviceShell({ children }: { children: ReactNode }) {
-  return (
-    <AuthLayout>
-      <main className="w-full max-w-md">
-        <div className="mb-6 flex justify-center">
-          <EverstackLogo variant="wordmark" size="sm" />
-        </div>
-        <section className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-6 shadow-2xl shadow-black/20 light:border-zinc-200 light:bg-white sm:p-7">
-          {children}
-        </section>
-      </main>
+      {organizations.length > 1 ? (
+        <fieldset className="grid gap-2">
+          <legend className="mb-2 text-sm font-medium text-brand-main-50">
+            Organization
+          </legend>
+          {organizations.map((organization) => (
+            <label
+              key={organization.id}
+              className="flex cursor-pointer items-center gap-3 rounded-lg border border-brand-main-600 px-3.5 py-3 text-sm transition-colors hover:border-brand-main-500 has-[:checked]:border-[var(--es-selected-border)] has-[:checked]:bg-[var(--es-press)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--es-focus)]"
+            >
+              <input
+                type="radio"
+                name="device-organization"
+                value={organization.id}
+                checked={organization.id === selectedOrgId}
+                onChange={() => setSelectedOrgId(organization.id)}
+                className="size-4 accent-brand-main-50 outline-none"
+              />
+              <span className="min-w-0 truncate font-medium text-brand-main-50">
+                {organization.name}
+              </span>
+              <span className="ml-auto truncate font-mono text-xs text-brand-main-200">
+                {organization.slug}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ) : user ? (
+        <p className="text-sm text-brand-main-200">
+          Signed in as <AuthStrong>{user.email}</AuthStrong>
+          {selectedOrganization ? (
+            <>
+              {' '}
+              in <AuthStrong>{selectedOrganization.name}</AuthStrong>
+            </>
+          ) : null}
+          .
+        </p>
+      ) : null}
+
+      {error && (
+        <AuthNotice tone="error" focusOnShow>
+          {error}
+        </AuthNotice>
+      )}
+
+      <AuthActions>
+        <Button
+          type="button"
+          size="lg"
+          className="w-full"
+          onClick={() => void approve()}
+          disabled={!selectedOrgId || isApproving}
+          aria-busy={isApproving || undefined}
+        >
+          {isApproving ? <AuthSpinner /> : null}
+          Authorize {clientLabel}
+        </Button>
+        <Button
+          type="button"
+          variant="transparent"
+          size="lg"
+          className="w-full"
+          onClick={() => window.close()}
+        >
+          Cancel
+        </Button>
+      </AuthActions>
     </AuthLayout>
   )
 }
 
 function PermissionRow({ label }: { label: string }) {
   return (
-    <div className="flex items-start gap-2.5 text-sm leading-5 text-zinc-300 light:text-zinc-700">
+    <li className="flex items-start gap-2.5 text-sm leading-5 text-brand-main-100">
       <Icon
         icon="lucide:check"
-        className="mt-0.5 h-4 w-4 shrink-0 text-brand-secondary-400"
+        className="mt-0.5 size-4 shrink-0 text-brand-main-200"
+        aria-hidden="true"
       />
       <span>{label}</span>
-    </div>
-  )
-}
-
-function ResultState({
-  icon,
-  title,
-  description,
-  tone,
-}: {
-  icon: string
-  title: string
-  description: string
-  tone: 'success' | 'danger'
-}) {
-  return (
-    <div className="space-y-4 py-5 text-center">
-      <div
-        className={`mx-auto flex h-11 w-11 items-center justify-center rounded-full ${
-          tone === 'success'
-            ? 'bg-success-surface text-success'
-            : 'bg-danger-surface text-danger'
-        }`}
-      >
-        <Icon icon={icon} className="h-6 w-6" />
-      </div>
-      <div className="space-y-2">
-        <h1 className="text-xl font-semibold text-white light:text-zinc-950">
-          {title}
-        </h1>
-        <p className="text-sm leading-6 text-zinc-400 light:text-zinc-600">
-          {description}
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function ErrorMessage({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex items-start gap-2 rounded-lg bg-danger-surface px-3 py-2.5 text-sm text-danger">
-      <Icon icon="lucide:triangle-alert" className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{children}</span>
-    </div>
+    </li>
   )
 }
 

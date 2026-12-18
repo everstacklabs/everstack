@@ -27,7 +27,6 @@ func TestSelfHostedYAMLProvidersReceiveLocalBudgetMeter(t *testing.T) {
 	require.True(t, captured.BillingMeter.Active())
 	require.Equal(t, billingmeter.ProvenanceBYOK, captured.BillingProvenance)
 	require.False(t, captured.BillingConfig("").Metered(), "self-hosted usage must never debit the Cloud wallet")
-	require.Nil(t, s.billingMeter)
 	// DB bundle construction uses the same selection, reusing the local meter.
 	sink, provenance := s.providerSpendConfig(nil)
 	require.Same(t, captured.BillingMeter, sink)
@@ -36,17 +35,11 @@ func TestSelfHostedYAMLProvidersReceiveLocalBudgetMeter(t *testing.T) {
 
 func TestLocalSpendNeverReplacesCloudMeter(t *testing.T) {
 	ctx := context.WithValue(context.Background(), contextkeys.PrimaryDB, &sqlx.DB{})
-	cloud := &Server{ctx: context.WithValue(ctx, contextkeys.SharedGatewayMode, true)}
-	cloud.billingOnce.Do(func() { cloud.billingMeter = billingmeter.New(nil, nil) })
-	sink, provenance := cloud.providerSpendConfig(nil)
-	require.Same(t, cloud.billingMeter, sink)
-	require.Equal(t, billingmeter.ProvenancePlatform, provenance)
-	require.Nil(t, cloud.localKeyMeter)
 	enterprise.SetManagedGateway(true)
 	t.Cleanup(func() { enterprise.SetManagedGateway(false) })
 	managed := &Server{ctx: ctx}
-	sink, provenance = managed.providerSpendConfig(nil)
-	require.Nil(t, sink)
-	require.Empty(t, provenance)
+	managedSink, managedProvenance := managed.providerSpendConfig(nil)
+	require.Nil(t, managedSink)
+	require.Empty(t, managedProvenance)
 	require.Nil(t, managed.localKeyMeter)
 }

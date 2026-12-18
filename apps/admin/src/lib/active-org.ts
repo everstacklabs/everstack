@@ -15,9 +15,22 @@
 // RPC will return PermissionDenied unless we send `x-org-id`.
 
 let activeOrgId: string | null = null
+const listeners = new Set<() => void>()
+
+export function subscribeActiveOrg(listener: () => void) {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+}
+
+export function activeOrgHeaders(): Record<string, string> {
+    return activeOrgId ? { 'x-org-id': activeOrgId } : {}
+}
 
 export function setActiveOrgId(id: string | null | undefined): void {
-    activeOrgId = id && id !== '' ? id : null
+    const next = id || null
+    if (next === activeOrgId) return
+    activeOrgId = next
+    listeners.forEach((notify) => notify())
 }
 
 export function getActiveOrgId(): string | null {

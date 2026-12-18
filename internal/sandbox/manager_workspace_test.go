@@ -31,6 +31,8 @@ type workspaceFakeBackend struct {
 
 	tarball     []byte
 	snapshotErr error
+	statusErr   error
+	destroyErr  error
 	guestGone   bool
 	restored    []byte
 	created     int
@@ -88,12 +90,15 @@ func (b *workspaceFakeBackend) Create(_ context.Context, id string, _ InstanceCo
 func (b *workspaceFakeBackend) Destroy(context.Context, string) error {
 	b.log.add("destroy")
 	b.destroyed++
-	return nil
+	return b.destroyErr
 }
 
 func (b *workspaceFakeBackend) Status(_ context.Context, id string) (*Instance, error) {
+	if b.statusErr != nil {
+		return nil, b.statusErr
+	}
 	if b.guestGone {
-		return nil, errors.New("sandbox not found")
+		return nil, &SandboxAbsentError{Err: errors.New("sandbox not found")}
 	}
 	return &Instance{ID: id}, nil
 }
@@ -268,7 +273,11 @@ func newWorkspaceTestManager(t *testing.T, backend Backend) *SandboxManager {
 // treats as best-effort.
 func withSQL(t *testing.T, m *SandboxManager, snapshotRef, archiveRef string) sqlmock.Sqlmock {
 	t.Helper()
-	return withSQLN(t, m, snapshotRef, archiveRef, 4)
+	mock := withSQLN(t, m, snapshotRef, archiveRef, 4)
+	mock.ExpectQuery("SELECT id, tenant_id, session_id, instance_id").WithArgs("sbx-1", LifecycleStopping).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "session_id", "config", "lifecycle_state"}).
+			AddRow("sbx-1", "tenant-a", "sess-1", []byte("{}"), LifecycleStopping))
+	return mock
 }
 
 // withSQLN is withSQL with exactly n owner lookups expected, so
@@ -307,6 +316,46 @@ func setTestWorkspaceStore(m *SandboxManager, store snapshot.Store) {
 	m.r2SnapshotMu.Lock()
 	m.r2Snapshots = store
 	m.r2SnapshotMu.Unlock()
+}
+
+func TestExecuteStopRetainsWorkspaceOnInconclusiveFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		capture, probe error
+	}{
+		{"live after unexpected EOF", errors.New("transfer: unexpected EOF"), nil},
+		{"temporary guest disconnect", errors.New("dial vsock.sock: connection refused"), nil},
+		{"unreachable daemon", errors.New("transfer interrupted"), context.DeadlineExceeded},
+		{"route missing", errors.New("transfer interrupted"), ErrSandboxRouteMissing},
+		{"not found wording alone", errors.New("transfer interrupted"), errors.New("host not found")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &callLog{}
+			backend := &workspaceFakeBackend{log: log, snapshotErr: tc.capture, statusErr: tc.probe}
+			m := newWorkspaceTestManager(t, backend)
+			withSQL(t, m, "", "")
+			setTestWorkspaceStore(m, newFakeWorkspaceStore(log))
+			runningInstance(m)
+			ref, err := m.ExecuteStop(t.Context(), "sbx-1")
+			if !errors.Is(err, tc.capture) || ref != "" || backend.destroyed != 0 {
+				t.Fatalf("unsafe stop: ref=%q err=%v destroys=%d", ref, err, backend.destroyed)
+			}
+		})
+	}
+}
+
+func TestDestroyRequiresConfirmedAbsence(t *testing.T) {
+	failed := errors.New("remove failed")
+	backend := &workspaceFakeBackend{log: &callLog{}, destroyErr: failed, statusErr: context.DeadlineExceeded}
+	m := newWorkspaceTestManager(t, backend)
+	if err := m.destroyBackendAndConfirmGone(t.Context(), "sbx-1"); !errors.Is(err, failed) {
+		t.Fatalf("ambiguous destroy accepted: %v", err)
+	}
+	backend.statusErr = nil
+	backend.guestGone = true
+	if err := m.destroyBackendAndConfirmGone(t.Context(), "sbx-1"); err != nil {
+		t.Fatalf("confirmed absence failed: %v", err)
+	}
 }
 
 func TestExecuteStopUploadsBeforeDestroy(t *testing.T) {
@@ -493,9 +542,9 @@ func newReviveManager(t *testing.T, backend Backend) *SandboxManager {
 	m := newWorkspaceTestManager(t, backend)
 	mock := withSQL(t, m, "", "")
 	cfg, _ := json.Marshal(InstanceConfig{TenantID: "tenant-a", SessionID: "sess-1"})
-	mock.ExpectQuery(`SELECT config, image FROM sandbox_instances`).
+	mock.ExpectQuery(`SELECT config, image, tenant_id, session_id FROM sandbox_instances`).
 		WithArgs("sbx-1").
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow(cfg, "img"))
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow(cfg, "img", "tenant-a", "sess-1"))
 	m.SetTenantTierResolver(func(string) string { return "enterprise" })
 	return m
 }
@@ -507,6 +556,31 @@ func writeSrc(t *testing.T, data string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestReviveTimingMeasuresOnlyLocalArchiveFiles(t *testing.T) {
+	archive := writeSrc(t, "saved workspace")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(archive, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		want int64
+	}{
+		{"", 0},
+		{archive, int64(len("saved workspace"))},
+		{link, -1},
+		{t.TempDir(), -1},
+		{filepath.Join(t.TempDir(), "gone"), -1},
+	} {
+		start := time.Now().Add(-time.Second)
+		obs := reviveTiming{started: start}
+		obs.workspace(start, tc.path)
+		if obs.archiveBytes != tc.want || obs.fetch < time.Second {
+			t.Errorf("workspace(%q) measured %d bytes in %s, want %d bytes after at least a second", tc.path, obs.archiveBytes, obs.fetch, tc.want)
+		}
+	}
 }
 
 func TestExecuteReviveRestoresVerifiedWorkspace(t *testing.T) {

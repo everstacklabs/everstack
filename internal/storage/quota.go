@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/storageauth"
 	"github.com/jmoiron/sqlx"
 )
@@ -33,12 +35,25 @@ func (q *QuotaEnforcer) GetUsage(ctx context.Context, tenantID string) (*Usage, 
 	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageRead, tenantID); err != nil {
 		return nil, err
 	}
+	shared := quotaFor(q.db, tenantID) != nil
+	if shared {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
 	var usage Usage
 	err := q.db.GetContext(ctx, &usage,
 		`SELECT tenant_id, total_bytes, object_count, reserved_bytes, reserved_object_count FROM object_storage_usage WHERE tenant_id = $1`,
 		tenantID,
 	)
 	if err == sql.ErrNoRows {
+		if shared {
+			if err := database.RunWithTenant(ctx, q.db, tenantID, func(tx *sqlx.Tx) error {
+				return verifyEmptyUsage(ctx, tx, tenantID, "")
+			}); err != nil {
+				return nil, ErrQuotaUnavailable
+			}
+		}
 		return &Usage{TenantID: tenantID}, nil
 	}
 	if err != nil {
@@ -51,6 +66,21 @@ func (q *QuotaEnforcer) GetUsage(ctx context.Context, tenantID string) (*Usage, 
 func (q *QuotaEnforcer) CheckQuota(ctx context.Context, tenantID string, additionalBytes int64, quotaBytes int64) error {
 	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUploadInitiate, tenantID); err != nil {
 		return err
+	}
+	shared, err := admissionQuota(ctx, q.db, tenantID)
+	if err != nil {
+		return err
+	}
+	if shared != nil {
+		limit, err := shared.limit(ctx, tenantID, storageauth.ActionUploadInitiate, quotaBytes)
+		if err != nil {
+			return err
+		}
+		usage, err := q.GetUsage(ctx, tenantID)
+		if err != nil {
+			return ErrQuotaUnavailable
+		}
+		return shared.check(*usage, additionalBytes, limit)
 	}
 	if quotaBytes <= 0 {
 		// Unlimited or not configured
@@ -75,6 +105,11 @@ func (q *QuotaEnforcer) IncrementUsage(ctx context.Context, tenantID string, siz
 	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageUpdate, tenantID); err != nil {
 		return err
 	}
+	// An unkeyed delta has no reservation or replay guard. Shared writers
+	// must use the upload lifecycle, including for provider imports.
+	if shared, err := admissionQuota(ctx, q.db, tenantID); err != nil || shared != nil {
+		return ErrInvalidUploadState
+	}
 	_, err := q.db.ExecContext(ctx, `
 		INSERT INTO object_storage_usage (tenant_id, total_bytes, object_count, updated_at)
 		VALUES ($1, $2, 1, NOW())
@@ -90,6 +125,9 @@ func (q *QuotaEnforcer) IncrementUsage(ctx context.Context, tenantID string, siz
 func (q *QuotaEnforcer) DecrementUsage(ctx context.Context, tenantID string, sizeBytes int64) error {
 	if _, err := storageauth.AuthorizeTenant(ctx, storageauth.ActionUsageUpdate, tenantID); err != nil {
 		return err
+	}
+	if shared, err := admissionQuota(ctx, q.db, tenantID); err != nil || shared != nil {
+		return ErrInvalidUploadState
 	}
 	_, err := q.db.ExecContext(ctx, `
 		UPDATE object_storage_usage SET

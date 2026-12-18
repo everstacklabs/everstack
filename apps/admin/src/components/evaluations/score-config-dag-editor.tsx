@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Segmented } from '@everstack/ui/rows'
 import {
   Fragment,
   createContext,
@@ -44,7 +46,8 @@ import {
   evaluationSelectTriggerClass,
 } from './evaluation-form'
 
-const { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = ui
+const { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } =
+  ui
 
 // ─── Draft model ─────────────────────────────────────────────────────────────
 // Mirrors internal/services/eval_runner/dag_scorer.go: a dag_definition is
@@ -52,7 +55,11 @@ const { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } =
 // sub_scorer_prompt? } } }. Only a verdict leaf assigns the score — routing is
 // what makes the metric reproducible.
 
-export type DagNodeType = 'task' | 'binary_judgement' | 'non_binary_judgement' | 'verdict'
+export type DagNodeType =
+  | 'task'
+  | 'binary_judgement'
+  | 'non_binary_judgement'
+  | 'verdict'
 
 export type DagEdgeDraft = { label: string; target: string }
 
@@ -142,7 +149,10 @@ export function serializeDagDraft(draft: DagDraft): string {
       out.edges = n.edges.map((e) => ({ label: e.label, target: e.target }))
     }
     if (n.position) {
-      out.position = { x: Math.round(n.position.x), y: Math.round(n.position.y) }
+      out.position = {
+        x: Math.round(n.position.x),
+        y: Math.round(n.position.y),
+      }
     }
     nodes[n.id] = out
   }
@@ -175,7 +185,9 @@ type RawDagNode = {
 }
 
 /** Tolerant parse of a persisted dag_definition (accepts edges|children, target|node_id). */
-export function decodeDagDefinition(bytes: Uint8Array | undefined | null): DagDraft | null {
+export function decodeDagDefinition(
+  bytes: Uint8Array | undefined | null,
+): DagDraft | null {
   if (!bytes || bytes.length === 0) return null
   let text: string
   try {
@@ -186,11 +198,19 @@ export function decodeDagDefinition(bytes: Uint8Array | undefined | null): DagDr
   if (!text || text === 'null') return null
   let raw: { root?: string; nodes?: Record<string, RawDagNode> }
   try {
-    raw = JSON.parse(text) as { root?: string; nodes?: Record<string, RawDagNode> }
+    raw = JSON.parse(text) as {
+      root?: string
+      nodes?: Record<string, RawDagNode>
+    }
   } catch {
     return null
   }
-  if (!raw || typeof raw !== 'object' || !raw.nodes || typeof raw.nodes !== 'object') {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    !raw.nodes ||
+    typeof raw.nodes !== 'object'
+  ) {
     return null
   }
   const nodes: DagNodeDraft[] = Object.entries(raw.nodes).map(([key, n]) => {
@@ -207,11 +227,16 @@ export function decodeDagDefinition(bytes: Uint8Array | undefined | null): DagDr
         label: e.label ?? '',
         target: e.target?.trim() ? e.target : (e.node_id ?? ''),
       })),
-      verdictMode: !hasScore && (n.sub_scorer_prompt ?? '').trim() !== '' ? 'sub' : 'fixed',
+      verdictMode:
+        !hasScore && (n.sub_scorer_prompt ?? '').trim() !== ''
+          ? 'sub'
+          : 'fixed',
       score: hasScore ? String(n.score) : '',
       subScorerPrompt: n.sub_scorer_prompt ?? '',
       position:
-        n.position && typeof n.position.x === 'number' && typeof n.position.y === 'number'
+        n.position &&
+        typeof n.position.x === 'number' &&
+        typeof n.position.y === 'number'
           ? { x: n.position.x, y: n.position.y }
           : undefined,
     }
@@ -231,7 +256,8 @@ export function validateDagDraft(draft: DagDraft): string[] {
     ids.add(n.id)
   }
   if (draft.nodes.length === 0) errs.push('Add at least one node.')
-  if (!draft.root.trim()) errs.push('Set a root node (exactly one entry point).')
+  if (!draft.root.trim())
+    errs.push('Set a root node (exactly one entry point).')
   else if (draft.nodes.length > 0 && !ids.has(draft.root)) {
     errs.push(`Root "${draft.root}" does not exist.`)
   }
@@ -240,11 +266,15 @@ export function validateDagDraft(draft: DagDraft): string[] {
   for (const n of draft.nodes) {
     if (n.type === 'verdict') {
       if (n.edges.length > 0) {
-        errs.push(`Verdict "${n.id}" must be a leaf — remove its outgoing edges.`)
+        errs.push(
+          `Verdict "${n.id}" must be a leaf — remove its outgoing edges.`,
+        )
       }
       if (n.verdictMode === 'sub') {
         if (!n.subScorerPrompt.trim()) {
-          errs.push(`Verdict "${n.id}" needs a sub-scorer prompt (or switch to a fixed score).`)
+          errs.push(
+            `Verdict "${n.id}" needs a sub-scorer prompt (or switch to a fixed score).`,
+          )
         }
       } else {
         const score = Number(n.score)
@@ -261,11 +291,14 @@ export function validateDagDraft(draft: DagDraft): string[] {
       errs.push(`Node "${n.id}" needs at least one outgoing edge.`)
     }
     for (const e of n.edges) {
-      if (!e.label.trim()) errs.push(`Node "${n.id}" has an edge without a label.`)
+      if (!e.label.trim())
+        errs.push(`Node "${n.id}" has an edge without a label.`)
       if (!e.target.trim()) {
         errs.push(`Node "${n.id}" edge "${e.label || '?'}" has no target.`)
       } else if (!byId.has(e.target)) {
-        errs.push(`Node "${n.id}" edge "${e.label || '?'}" targets missing node "${e.target}".`)
+        errs.push(
+          `Node "${n.id}" edge "${e.label || '?'}" targets missing node "${e.target}".`,
+        )
       }
     }
   }
@@ -288,7 +321,10 @@ export function validateDagDraft(draft: DagDraft): string[] {
     state.set(id, 2)
   }
   for (const n of draft.nodes) visit(n.id)
-  if (cycleAt) errs.push(`The graph contains a cycle through "${cycleAt}" — a DAG must not loop.`)
+  if (cycleAt)
+    errs.push(
+      `The graph contains a cycle through "${cycleAt}" — a DAG must not loop.`,
+    )
 
   // Reachable verdict from root.
   if (!cycleAt && draft.root && byId.has(draft.root)) {
@@ -302,7 +338,9 @@ export function validateDagDraft(draft: DagDraft): string[] {
       return node.edges.some((e) => reach(e.target))
     }
     if (!reach(draft.root)) {
-      errs.push('No verdict is reachable from the root — every path must end in a verdict leaf.')
+      errs.push(
+        'No verdict is reachable from the root — every path must end in a verdict leaf.',
+      )
     }
   }
   return errs
@@ -361,7 +399,9 @@ function parsePathSegment(seg: string): DagPathSegment {
   const head = arrowIdx !== -1 ? inner.slice(0, arrowIdx) : inner
   const fatIdx = head.indexOf(' => ')
   const answer =
-    fatIdx !== -1 ? head.slice(0, fatIdx).trim().replace(/^"|"$/g, '') : undefined
+    fatIdx !== -1
+      ? head.slice(0, fatIdx).trim().replace(/^"|"$/g, '')
+      : undefined
   const label = fatIdx !== -1 ? head.slice(fatIdx + 4).trim() : undefined
   return { nodeId, answer, label, target, fallback }
 }
@@ -370,7 +410,10 @@ function parsePathSegment(seg: string): DagPathSegment {
  * Parse a runner reason string into the traversed path. Returns null when the
  * reason doesn't reference any known node (i.e. it isn't a DAG path).
  */
-export function parseDagPath(reason: string, knownIds: Set<string>): DagPath | null {
+export function parseDagPath(
+  reason: string,
+  knownIds: Set<string>,
+): DagPath | null {
   const segments = splitTopLevel(reason.trim()).map(parsePathSegment)
   const known = segments.filter((s) => knownIds.has(s.nodeId))
   if (known.length === 0) return null
@@ -382,14 +425,13 @@ export function DagPathBreadcrumb({ path }: { path: DagPath }) {
     <div className="flex flex-wrap items-center gap-1">
       {path.segments.map((s, i) => (
         <Fragment key={`${s.nodeId}-${i}`}>
-          {i > 0 && <MoveRight className="h-3 w-3 shrink-0 text-white/30 light:text-black/30" />}
-          <span className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-brand-secondary-300 light:text-brand-secondary-700">
+          {i > 0 && (
+            <MoveRight className="h-3 w-3 shrink-0 text-brand-main-450" />
+          )}
+          <span className="rounded border border-[var(--es-edge-strong)] bg-[var(--es-press)] px-1.5 py-0.5 font-mono text-[10.5px] text-brand-main-50">
             {s.nodeId}
             {s.answer != null && (
-              <span className="text-brand-secondary-300/60 light:text-brand-secondary-700/60">
-                {' '}
-                · {s.answer}
-              </span>
+              <span className="text-brand-main-400"> · {s.answer}</span>
             )}
           </span>
         </Fragment>
@@ -403,7 +445,9 @@ export function DagPathBreadcrumb({ path }: { path: DagPath }) {
 const LAYOUT_X_GAP = 250
 const LAYOUT_Y_GAP = 170
 
-export function autoLayoutPositions(draft: DagDraft): Map<string, { x: number; y: number }> {
+export function autoLayoutPositions(
+  draft: DagDraft,
+): Map<string, { x: number; y: number }> {
   const byId = new Map(draft.nodes.map((n) => [n.id, n]))
   const depths = new Map<string, number>()
   const queue: Array<[string, number]> = []
@@ -413,7 +457,8 @@ export function autoLayoutPositions(draft: DagDraft): Map<string, { x: number; y
     if (depths.has(id)) continue
     depths.set(id, d)
     for (const e of byId.get(id)?.edges ?? []) {
-      if (byId.has(e.target) && !depths.has(e.target)) queue.push([e.target, d + 1])
+      if (byId.has(e.target) && !depths.has(e.target))
+        queue.push([e.target, d + 1])
     }
   }
   let maxDepth = 0
@@ -449,26 +494,26 @@ const NODE_META: Record<
   task: {
     label: 'Task',
     icon: Wand2,
-    chip: 'text-sky-300 light:text-sky-700',
-    border: 'border-sky-500/40',
+    chip: 'text-brand-main-300',
+    border: 'border-[var(--es-edge-strong)]',
   },
   binary_judgement: {
     label: 'Binary',
     icon: GitBranch,
-    chip: 'text-violet-300 light:text-violet-700',
-    border: 'border-violet-500/40',
+    chip: 'text-brand-main-300',
+    border: 'border-[var(--es-edge-strong)]',
   },
   non_binary_judgement: {
     label: 'Non-binary',
     icon: ListTree,
-    chip: 'text-fuchsia-300 light:text-fuchsia-700',
-    border: 'border-fuchsia-500/40',
+    chip: 'text-brand-main-300',
+    border: 'border-[var(--es-edge-strong)]',
   },
   verdict: {
     label: 'Verdict',
     icon: CircleCheck,
-    chip: 'text-emerald-300 light:text-emerald-700',
-    border: 'border-emerald-500/40',
+    chip: 'text-brand-main-300',
+    border: 'border-[var(--es-edge-strong)]',
   },
 }
 
@@ -497,9 +542,9 @@ function DagCanvasNode({ data }: NodeProps) {
         'w-[200px] rounded-lg border bg-brand-main-950 px-2.5 py-2 text-left light:bg-white',
         'transition-[box-shadow,border-color,background-color] duration-200 ease-out-strong motion-reduce:transition-none',
         onPath
-          ? 'border-brand-secondary-500 bg-brand-secondary-500/10 shadow-lg shadow-brand-secondary-500/20'
+          ? 'border-brand-main-300 bg-[var(--es-press)] shadow-lg'
           : meta.border,
-        isSelected ? 'ring-2 ring-brand-secondary-500/70' : '',
+        isSelected ? 'ring-2 ring-[var(--es-focus)]' : '',
       ].join(' ')}
       style={
         onPath && !ctx.reducedMotion
@@ -514,19 +559,19 @@ function DagCanvasNode({ data }: NodeProps) {
       />
       <div className="flex items-center gap-1.5">
         <Icon className={`h-3 w-3 shrink-0 ${meta.chip}`} />
-        <span className={`text-[10px] font-semibold uppercase tracking-wide ${meta.chip}`}>
+        <span className={`text-[11px] font-medium ${meta.chip}`}>
           {meta.label}
         </span>
         {isRoot && (
-          <span className="ml-auto rounded bg-brand-secondary-500/15 px-1 py-px text-[9px] font-bold uppercase tracking-wider text-brand-secondary-300 light:text-brand-secondary-700">
-            root
+          <span className="ml-auto rounded bg-[var(--es-press)] px-1 py-px text-[10px] font-medium text-brand-main-100">
+            Root
           </span>
         )}
       </div>
-      <div className="mt-1 truncate font-mono text-[11px] font-medium text-white light:text-brand-main-50">
+      <div className="mt-1 truncate font-mono text-[11px] font-medium text-brand-main-50">
         {node.id}
       </div>
-      <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/45 light:text-black/45">
+      <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-brand-main-400">
         {preview}
       </div>
       {node.type !== 'verdict' && (
@@ -595,7 +640,10 @@ export function DagScorerEditor({
   const reducedMotion = usePrefersReducedMotion()
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
-  const byId = useMemo(() => new Map(value.nodes.map((n) => [n.id, n])), [value.nodes])
+  const byId = useMemo(
+    () => new Map(value.nodes.map((n) => [n.id, n])),
+    [value.nodes],
+  )
 
   const pathIndex = useMemo(() => {
     const map = new Map<string, number>()
@@ -618,7 +666,9 @@ export function DagScorerEditor({
   // from the draft (add/remove); drag-stop persists back into the draft.
   const [rfNodes, setRfNodes] = useState<Node[]>(() => {
     const layout = autoLayoutPositions(value)
-    return value.nodes.map((n) => makeRfNode(n, layout.get(n.id) ?? { x: 0, y: 0 }))
+    return value.nodes.map((n) =>
+      makeRfNode(n, layout.get(n.id) ?? { x: 0, y: 0 }),
+    )
   })
 
   const structuralKey = value.nodes.map((n) => n.id).join('|')
@@ -652,20 +702,23 @@ export function DagScorerEditor({
               label: e.label || '?',
               animated: onPath && !reducedMotion,
               style: onPath
-                ? { stroke: 'var(--color-brand-secondary-500)', strokeWidth: 2 }
+                ? { stroke: 'var(--color-brand-main-50)', strokeWidth: 2 }
                 : { stroke: 'var(--color-border)', strokeWidth: 1.5 },
               labelStyle: {
                 fill: onPath
-                  ? 'var(--color-brand-secondary-500)'
+                  ? 'var(--color-brand-main-50)'
                   : 'var(--color-foreground)',
                 fontSize: 10,
                 fontFamily: 'var(--font-mono, monospace)',
               },
-              labelBgStyle: { fill: 'var(--color-background)', fillOpacity: 0.85 },
+              labelBgStyle: {
+                fill: 'var(--color-background)',
+                fillOpacity: 0.85,
+              },
               markerEnd: {
                 type: MarkerType.ArrowClosed,
                 color: onPath
-                  ? 'var(--color-brand-secondary-500)'
+                  ? 'var(--color-brand-main-50)'
                   : 'var(--color-border)',
               },
             } satisfies Edge
@@ -675,7 +728,8 @@ export function DagScorerEditor({
   )
 
   const onNodesChange = useCallback(
-    (changes: NodeChange[]) => setRfNodes((nds) => applyNodeChanges(changes, nds)),
+    (changes: NodeChange[]) =>
+      setRfNodes((nds) => applyNodeChanges(changes, nds)),
     [],
   )
 
@@ -741,7 +795,10 @@ export function DagScorerEditor({
     const layout = autoLayoutPositions(value)
     onChange({
       ...value,
-      nodes: value.nodes.map((n) => ({ ...n, position: layout.get(n.id) ?? n.position })),
+      nodes: value.nodes.map((n) => ({
+        ...n,
+        position: layout.get(n.id) ?? n.position,
+      })),
     })
     setRfNodes((cur) =>
       cur.map((n) => ({ ...n, position: layout.get(n.id) ?? n.position })),
@@ -762,11 +819,15 @@ export function DagScorerEditor({
       nodes: value.nodes.map((n) => ({
         ...n,
         id: n.id === oldId ? newId : n.id,
-        edges: n.edges.map((e) => (e.target === oldId ? { ...e, target: newId } : e)),
+        edges: n.edges.map((e) =>
+          e.target === oldId ? { ...e, target: newId } : e,
+        ),
       })),
     })
     setRfNodes((cur) =>
-      cur.map((n) => (n.id === oldId ? { ...n, id: newId, data: { nodeId: newId } } : n)),
+      cur.map((n) =>
+        n.id === oldId ? { ...n, id: newId, data: { nodeId: newId } } : n,
+      ),
     )
     setSelectedId(newId)
   }
@@ -798,9 +859,9 @@ export function DagScorerEditor({
               key={opt.value}
               type="button"
               onClick={() => addNode(opt.value)}
-              className={`flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-white/70 hover:border-brand-secondary-500/60 hover:text-white light:border-brand-main-200 light:bg-white light:text-black/60 light:hover:text-black ${pressableClass}`}
+              className={`flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-brand-main-200 hover:border-[var(--es-edge-strong)] hover:text-brand-main-50 light:border-brand-main-200 light:bg-white ${pressableClass}`}
             >
-              <Plus className="h-3 w-3 text-white/40 light:text-black/40" />
+              <Plus className="h-3 w-3 text-brand-main-400" />
               <Icon className={`h-3 w-3 ${NODE_META[opt.value].chip}`} />
               {opt.label}
             </button>
@@ -809,7 +870,7 @@ export function DagScorerEditor({
         <button
           type="button"
           onClick={applyAutoLayout}
-          className={`ml-auto flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-white/70 hover:text-white light:border-brand-main-200 light:bg-white light:text-black/60 light:hover:text-black ${pressableClass}`}
+          className={`ml-auto flex items-center gap-1.5 rounded-lg border border-brand-main-700 bg-brand-main-900 px-2.5 py-1.5 text-xs font-medium text-brand-main-200 hover:text-brand-main-50 light:border-brand-main-200 light:bg-white ${pressableClass}`}
         >
           <LayoutGrid className="h-3 w-3" />
           Auto-layout
@@ -850,7 +911,7 @@ export function DagScorerEditor({
             </ReactFlow>
             {path && (
               <div className="absolute inset-x-2 bottom-2 z-10 rounded-lg border border-brand-main-700 bg-brand-main-950/90 px-2.5 py-2 backdrop-blur-sm light:border-brand-main-200 light:bg-white/90">
-                <span className="mb-1 block text-[9.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+                <span className="mb-1 block text-[11px] text-brand-main-300">
                   Path taken
                 </span>
                 <DagPathBreadcrumb path={path} />
@@ -872,11 +933,10 @@ export function DagScorerEditor({
               onDelete={() => deleteNode(selected.id)}
             />
           ) : (
-            <div className="flex h-full min-h-[200px] items-center justify-center rounded-lg border border-dashed border-brand-main-700 p-4 text-center text-xs leading-relaxed text-white/40 light:border-brand-main-300 light:text-black/45">
-              Select a node to edit its prompt and routes.
-              <br />
-              Drag from a node&apos;s bottom handle to draw an edge.
-            </div>
+            <ListEmpty compact icon={GitBranch} title="No node selected">
+              Select a node to edit its prompt and routes. Drag from its bottom
+              handle to draw an edge.
+            </ListEmpty>
           )}
         </div>
       </div>
@@ -912,15 +972,21 @@ function DagNodeInspector({
     'context',
     'metadata',
     'last',
-    ...draft.nodes.filter((n) => n.id !== node.id && n.type !== 'verdict').map((n) => n.id),
+    ...draft.nodes
+      .filter((n) => n.id !== node.id && n.type !== 'verdict')
+      .map((n) => n.id),
   ]
 
   const setEdge = (i: number, patch: Partial<DagEdgeDraft>) =>
-    onPatch({ edges: node.edges.map((e, idx) => (idx === i ? { ...e, ...patch } : e)) })
+    onPatch({
+      edges: node.edges.map((e, idx) => (idx === i ? { ...e, ...patch } : e)),
+    })
   const removeEdge = (i: number) =>
     onPatch({ edges: node.edges.filter((_, idx) => idx !== i) })
   const addEdge = () =>
-    onPatch({ edges: [...node.edges, { label: '', target: otherNodes[0]?.id ?? '' }] })
+    onPatch({
+      edges: [...node.edges, { label: '', target: otherNodes[0]?.id ?? '' }],
+    })
 
   const meta = NODE_META[node.type]
   const Icon = meta.icon
@@ -928,7 +994,9 @@ function DagNodeInspector({
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-brand-main-700 bg-brand-main-950 p-3 light:border-brand-main-200 light:bg-white">
       <div className="flex items-center justify-between gap-2">
-        <span className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide ${meta.chip}`}>
+        <span
+          className={`flex items-center gap-1.5 text-[11px] font-medium ${meta.chip}`}
+        >
           <Icon className="h-3 w-3" />
           {meta.label} node
         </span>
@@ -938,7 +1006,7 @@ function DagNodeInspector({
               type="button"
               onClick={onSetRoot}
               title="Set as root"
-              className={`flex items-center gap-1 rounded border border-brand-main-700 px-1.5 py-1 text-[10px] font-medium text-white/60 hover:text-white light:border-brand-main-200 light:text-black/55 light:hover:text-black ${pressableClass}`}
+              className={`flex items-center gap-1 rounded border border-brand-main-700 px-1.5 py-1 text-[10px] font-medium text-brand-main-300 hover:text-brand-main-50 light:border-brand-main-200 ${pressableClass}`}
             >
               <Crosshair className="h-3 w-3" />
               Set root
@@ -948,7 +1016,7 @@ function DagNodeInspector({
             type="button"
             onClick={onDelete}
             title="Delete node"
-            className={`rounded border border-brand-main-700 p-1 text-white/40 hover:border-danger-border hover:text-danger light:border-brand-main-200 light:text-black/40 ${pressableClass}`}
+            className={`rounded border border-brand-main-700 p-1 text-brand-main-400 hover:border-danger-border hover:text-danger light:border-brand-main-200 ${pressableClass}`}
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -963,7 +1031,9 @@ function DagNodeInspector({
             onChange={(e) => setIdDraft(e.target.value)}
             onBlur={() => {
               if (idDraft !== node.id) onRename(idDraft)
-              setIdDraft((cur) => cur.trim().replace(/[^\w-]+/g, '_') || node.id)
+              setIdDraft(
+                (cur) => cur.trim().replace(/[^\w-]+/g, '_') || node.id,
+              )
             }}
             className={`${evaluationInputClass} h-8 font-mono text-xs`}
           />
@@ -976,7 +1046,9 @@ function DagNodeInspector({
               onPatch(type === 'verdict' ? { type, edges: [] } : { type })
             }}
           >
-            <SelectTrigger className={`${evaluationSelectTriggerClass} h-8 text-xs`}>
+            <SelectTrigger
+              className={`${evaluationSelectTriggerClass} h-8 text-xs`}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent className={evaluationSelectContentClass}>
@@ -1007,7 +1079,7 @@ function DagNodeInspector({
           </EvaluationField>
 
           <div>
-            <span className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wide text-white/40 light:text-black/45">
+            <span className="mb-1.5 block text-xs font-medium text-brand-main-300">
               Routes (label → target)
             </span>
             <div className="space-y-1.5">
@@ -1016,11 +1088,18 @@ function DagNodeInspector({
                   <Input
                     value={e.label}
                     onChange={(ev) => setEdge(i, { label: ev.target.value })}
-                    placeholder={node.type === 'binary_judgement' ? 'yes' : 'label'}
+                    placeholder={
+                      node.type === 'binary_judgement' ? 'yes' : 'label'
+                    }
                     className={`${evaluationInputClass} h-8 w-24 font-mono text-xs`}
                   />
-                  <Select value={e.target || undefined} onValueChange={(v) => setEdge(i, { target: v })}>
-                    <SelectTrigger className={`${evaluationSelectTriggerClass} h-8 flex-1 text-xs`}>
+                  <Select
+                    value={e.target || undefined}
+                    onValueChange={(v) => setEdge(i, { target: v })}
+                  >
+                    <SelectTrigger
+                      className={`${evaluationSelectTriggerClass} h-8 flex-1 text-xs`}
+                    >
                       <SelectValue placeholder="target" />
                     </SelectTrigger>
                     <SelectContent className={evaluationSelectContentClass}>
@@ -1034,22 +1113,28 @@ function DagNodeInspector({
                   <button
                     type="button"
                     onClick={() => removeEdge(i)}
-                    className="shrink-0 text-white/35 hover:text-danger light:text-black/35"
+                    className="shrink-0 text-brand-main-400 hover:text-danger"
                     aria-label="Remove route"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               ))}
-              <Button type="button" variant="outline" size="sm" onClick={addEdge} disabled={otherNodes.length === 0}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={addEdge}
+                disabled={otherNodes.length === 0}
+              >
                 <Plus className="h-3 w-3" />
                 Add route
               </Button>
             </div>
-            <p className="mt-1.5 text-[10px] leading-relaxed text-white/30 light:text-black/35">
-              The judge&apos;s answer routes to the matching label. A route labeled{' '}
-              <code className="text-white/45 light:text-black/50">default</code> catches
-              unmatched answers.
+            <p className="mt-1.5 text-[10px] leading-relaxed text-brand-main-450">
+              The judge&apos;s answer routes to the matching label. A route
+              labeled <code className="text-brand-main-400">default</code>{' '}
+              catches unmatched answers.
             </p>
           </div>
         </>
@@ -1057,27 +1142,15 @@ function DagNodeInspector({
 
       {node.type === 'verdict' && (
         <>
-          <div className="flex gap-1 rounded-lg border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
-            {(
-              [
-                { value: 'fixed', label: 'Fixed score' },
-                { value: 'sub', label: 'Sub-scorer' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => onPatch({ verdictMode: opt.value })}
-                className={`flex-1 rounded px-2 py-1 text-[11px] font-medium ${pressableClass} ${
-                  node.verdictMode === opt.value
-                    ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                    : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Verdict"
+            value={node.verdictMode ?? 'fixed'}
+            options={[
+              { value: 'fixed', label: 'Fixed score' },
+              { value: 'sub', label: 'Sub-scorer' },
+            ]}
+            onChange={(verdictMode) => onPatch({ verdictMode })}
+          />
           {node.verdictMode === 'fixed' ? (
             <EvaluationField label="Score (0–1)" htmlFor="dag-verdict-score">
               <div className="flex items-center gap-3">
@@ -1089,7 +1162,7 @@ function DagNodeInspector({
                   step="0.05"
                   value={node.score || '0'}
                   onChange={(e) => onPatch({ score: e.target.value })}
-                  className="flex-1 accent-brand-secondary-500"
+                  className="flex-1 accent-brand-main-50"
                 />
                 <Input
                   type="number"

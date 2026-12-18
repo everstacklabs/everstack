@@ -671,6 +671,11 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 
 	var cohereResp struct {
 		Embeddings json.RawMessage `json:"embeddings"`
+		Meta       struct {
+			Billed struct {
+				InputTokens *int `json:"input_tokens"`
+			} `json:"billed_units"`
+		} `json:"meta"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&cohereResp); err != nil {
 		return gw.EmbeddingsResponse{}, err
@@ -691,7 +696,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 	if len(typed.Float) != 1 || len(typed.Float[0]) == 0 {
 		return gw.EmbeddingsResponse{}, fmt.Errorf("cohere embed expected one nonempty float vector")
 	}
-	return gw.EmbeddingsResponse{Embedding: typed.Float[0]}, nil
+	return gw.EmbeddingsResponse{Embedding: typed.Float[0], Model: req.Model, Usage: gw.EmbeddingUsage(cohereResp.Meta.Billed.InputTokens)}, nil
 }
 
 // SupportsModel checks if a model is supported

@@ -41,6 +41,15 @@ const (
 	SitesServiceFinalizeSiteProcedure = "/everstack.hosting.v1.SitesService/FinalizeSite"
 	// SitesServiceGetSiteProcedure is the fully-qualified name of the SitesService's GetSite RPC.
 	SitesServiceGetSiteProcedure = "/everstack.hosting.v1.SitesService/GetSite"
+	// SitesServiceListSiteVersionsProcedure is the fully-qualified name of the SitesService's
+	// ListSiteVersions RPC.
+	SitesServiceListSiteVersionsProcedure = "/everstack.hosting.v1.SitesService/ListSiteVersions"
+	// SitesServiceRollbackSiteProcedure is the fully-qualified name of the SitesService's RollbackSite
+	// RPC.
+	SitesServiceRollbackSiteProcedure = "/everstack.hosting.v1.SitesService/RollbackSite"
+	// SitesServiceDeleteSiteVersionProcedure is the fully-qualified name of the SitesService's
+	// DeleteSiteVersion RPC.
+	SitesServiceDeleteSiteVersionProcedure = "/everstack.hosting.v1.SitesService/DeleteSiteVersion"
 	// SitesServiceListSitesProcedure is the fully-qualified name of the SitesService's ListSites RPC.
 	SitesServiceListSitesProcedure = "/everstack.hosting.v1.SitesService/ListSites"
 	// SitesServiceUpdateSiteProcedure is the fully-qualified name of the SitesService's UpdateSite RPC.
@@ -84,6 +93,9 @@ type SitesServiceClient interface {
 	PublishSite(context.Context, *connect.Request[v1.PublishSiteRequest]) (*connect.Response[v1.PublishSiteResponse], error)
 	FinalizeSite(context.Context, *connect.Request[v1.FinalizeSiteRequest]) (*connect.Response[v1.FinalizeSiteResponse], error)
 	GetSite(context.Context, *connect.Request[v1.GetSiteRequest]) (*connect.Response[v1.GetSiteResponse], error)
+	ListSiteVersions(context.Context, *connect.Request[v1.ListSiteVersionsRequest]) (*connect.Response[v1.ListSiteVersionsResponse], error)
+	RollbackSite(context.Context, *connect.Request[v1.RollbackSiteRequest]) (*connect.Response[v1.RollbackSiteResponse], error)
+	DeleteSiteVersion(context.Context, *connect.Request[v1.DeleteSiteVersionRequest]) (*connect.Response[v1.DeleteSiteVersionResponse], error)
 	ListSites(context.Context, *connect.Request[v1.ListSitesRequest]) (*connect.Response[v1.ListSitesResponse], error)
 	UpdateSite(context.Context, *connect.Request[v1.UpdateSiteRequest]) (*connect.Response[v1.UpdateSiteResponse], error)
 	DeleteSite(context.Context, *connect.Request[v1.DeleteSiteRequest]) (*connect.Response[v1.DeleteSiteResponse], error)
@@ -139,6 +151,24 @@ func NewSitesServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+SitesServiceGetSiteProcedure,
 			connect.WithSchema(sitesServiceMethods.ByName("GetSite")),
+			connect.WithClientOptions(opts...),
+		),
+		listSiteVersions: connect.NewClient[v1.ListSiteVersionsRequest, v1.ListSiteVersionsResponse](
+			httpClient,
+			baseURL+SitesServiceListSiteVersionsProcedure,
+			connect.WithSchema(sitesServiceMethods.ByName("ListSiteVersions")),
+			connect.WithClientOptions(opts...),
+		),
+		rollbackSite: connect.NewClient[v1.RollbackSiteRequest, v1.RollbackSiteResponse](
+			httpClient,
+			baseURL+SitesServiceRollbackSiteProcedure,
+			connect.WithSchema(sitesServiceMethods.ByName("RollbackSite")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteSiteVersion: connect.NewClient[v1.DeleteSiteVersionRequest, v1.DeleteSiteVersionResponse](
+			httpClient,
+			baseURL+SitesServiceDeleteSiteVersionProcedure,
+			connect.WithSchema(sitesServiceMethods.ByName("DeleteSiteVersion")),
 			connect.WithClientOptions(opts...),
 		),
 		listSites: connect.NewClient[v1.ListSitesRequest, v1.ListSitesResponse](
@@ -233,6 +263,9 @@ type sitesServiceClient struct {
 	publishSite            *connect.Client[v1.PublishSiteRequest, v1.PublishSiteResponse]
 	finalizeSite           *connect.Client[v1.FinalizeSiteRequest, v1.FinalizeSiteResponse]
 	getSite                *connect.Client[v1.GetSiteRequest, v1.GetSiteResponse]
+	listSiteVersions       *connect.Client[v1.ListSiteVersionsRequest, v1.ListSiteVersionsResponse]
+	rollbackSite           *connect.Client[v1.RollbackSiteRequest, v1.RollbackSiteResponse]
+	deleteSiteVersion      *connect.Client[v1.DeleteSiteVersionRequest, v1.DeleteSiteVersionResponse]
 	listSites              *connect.Client[v1.ListSitesRequest, v1.ListSitesResponse]
 	updateSite             *connect.Client[v1.UpdateSiteRequest, v1.UpdateSiteResponse]
 	deleteSite             *connect.Client[v1.DeleteSiteRequest, v1.DeleteSiteResponse]
@@ -262,6 +295,21 @@ func (c *sitesServiceClient) FinalizeSite(ctx context.Context, req *connect.Requ
 // GetSite calls everstack.hosting.v1.SitesService.GetSite.
 func (c *sitesServiceClient) GetSite(ctx context.Context, req *connect.Request[v1.GetSiteRequest]) (*connect.Response[v1.GetSiteResponse], error) {
 	return c.getSite.CallUnary(ctx, req)
+}
+
+// ListSiteVersions calls everstack.hosting.v1.SitesService.ListSiteVersions.
+func (c *sitesServiceClient) ListSiteVersions(ctx context.Context, req *connect.Request[v1.ListSiteVersionsRequest]) (*connect.Response[v1.ListSiteVersionsResponse], error) {
+	return c.listSiteVersions.CallUnary(ctx, req)
+}
+
+// RollbackSite calls everstack.hosting.v1.SitesService.RollbackSite.
+func (c *sitesServiceClient) RollbackSite(ctx context.Context, req *connect.Request[v1.RollbackSiteRequest]) (*connect.Response[v1.RollbackSiteResponse], error) {
+	return c.rollbackSite.CallUnary(ctx, req)
+}
+
+// DeleteSiteVersion calls everstack.hosting.v1.SitesService.DeleteSiteVersion.
+func (c *sitesServiceClient) DeleteSiteVersion(ctx context.Context, req *connect.Request[v1.DeleteSiteVersionRequest]) (*connect.Response[v1.DeleteSiteVersionResponse], error) {
+	return c.deleteSiteVersion.CallUnary(ctx, req)
 }
 
 // ListSites calls everstack.hosting.v1.SitesService.ListSites.
@@ -351,6 +399,9 @@ type SitesServiceHandler interface {
 	PublishSite(context.Context, *connect.Request[v1.PublishSiteRequest]) (*connect.Response[v1.PublishSiteResponse], error)
 	FinalizeSite(context.Context, *connect.Request[v1.FinalizeSiteRequest]) (*connect.Response[v1.FinalizeSiteResponse], error)
 	GetSite(context.Context, *connect.Request[v1.GetSiteRequest]) (*connect.Response[v1.GetSiteResponse], error)
+	ListSiteVersions(context.Context, *connect.Request[v1.ListSiteVersionsRequest]) (*connect.Response[v1.ListSiteVersionsResponse], error)
+	RollbackSite(context.Context, *connect.Request[v1.RollbackSiteRequest]) (*connect.Response[v1.RollbackSiteResponse], error)
+	DeleteSiteVersion(context.Context, *connect.Request[v1.DeleteSiteVersionRequest]) (*connect.Response[v1.DeleteSiteVersionResponse], error)
 	ListSites(context.Context, *connect.Request[v1.ListSitesRequest]) (*connect.Response[v1.ListSitesResponse], error)
 	UpdateSite(context.Context, *connect.Request[v1.UpdateSiteRequest]) (*connect.Response[v1.UpdateSiteResponse], error)
 	DeleteSite(context.Context, *connect.Request[v1.DeleteSiteRequest]) (*connect.Response[v1.DeleteSiteResponse], error)
@@ -402,6 +453,24 @@ func NewSitesServiceHandler(svc SitesServiceHandler, opts ...connect.HandlerOpti
 		SitesServiceGetSiteProcedure,
 		svc.GetSite,
 		connect.WithSchema(sitesServiceMethods.ByName("GetSite")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sitesServiceListSiteVersionsHandler := connect.NewUnaryHandler(
+		SitesServiceListSiteVersionsProcedure,
+		svc.ListSiteVersions,
+		connect.WithSchema(sitesServiceMethods.ByName("ListSiteVersions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sitesServiceRollbackSiteHandler := connect.NewUnaryHandler(
+		SitesServiceRollbackSiteProcedure,
+		svc.RollbackSite,
+		connect.WithSchema(sitesServiceMethods.ByName("RollbackSite")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sitesServiceDeleteSiteVersionHandler := connect.NewUnaryHandler(
+		SitesServiceDeleteSiteVersionProcedure,
+		svc.DeleteSiteVersion,
+		connect.WithSchema(sitesServiceMethods.ByName("DeleteSiteVersion")),
 		connect.WithHandlerOptions(opts...),
 	)
 	sitesServiceListSitesHandler := connect.NewUnaryHandler(
@@ -496,6 +565,12 @@ func NewSitesServiceHandler(svc SitesServiceHandler, opts ...connect.HandlerOpti
 			sitesServiceFinalizeSiteHandler.ServeHTTP(w, r)
 		case SitesServiceGetSiteProcedure:
 			sitesServiceGetSiteHandler.ServeHTTP(w, r)
+		case SitesServiceListSiteVersionsProcedure:
+			sitesServiceListSiteVersionsHandler.ServeHTTP(w, r)
+		case SitesServiceRollbackSiteProcedure:
+			sitesServiceRollbackSiteHandler.ServeHTTP(w, r)
+		case SitesServiceDeleteSiteVersionProcedure:
+			sitesServiceDeleteSiteVersionHandler.ServeHTTP(w, r)
 		case SitesServiceListSitesProcedure:
 			sitesServiceListSitesHandler.ServeHTTP(w, r)
 		case SitesServiceUpdateSiteProcedure:
@@ -543,6 +618,18 @@ func (UnimplementedSitesServiceHandler) FinalizeSite(context.Context, *connect.R
 
 func (UnimplementedSitesServiceHandler) GetSite(context.Context, *connect.Request[v1.GetSiteRequest]) (*connect.Response[v1.GetSiteResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.hosting.v1.SitesService.GetSite is not implemented"))
+}
+
+func (UnimplementedSitesServiceHandler) ListSiteVersions(context.Context, *connect.Request[v1.ListSiteVersionsRequest]) (*connect.Response[v1.ListSiteVersionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.hosting.v1.SitesService.ListSiteVersions is not implemented"))
+}
+
+func (UnimplementedSitesServiceHandler) RollbackSite(context.Context, *connect.Request[v1.RollbackSiteRequest]) (*connect.Response[v1.RollbackSiteResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.hosting.v1.SitesService.RollbackSite is not implemented"))
+}
+
+func (UnimplementedSitesServiceHandler) DeleteSiteVersion(context.Context, *connect.Request[v1.DeleteSiteVersionRequest]) (*connect.Response[v1.DeleteSiteVersionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.hosting.v1.SitesService.DeleteSiteVersion is not implemented"))
 }
 
 func (UnimplementedSitesServiceHandler) ListSites(context.Context, *connect.Request[v1.ListSitesRequest]) (*connect.Response[v1.ListSitesResponse], error) {

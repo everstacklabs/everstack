@@ -6,7 +6,7 @@ import type {
   EsqlScope,
   PresetId,
 } from './ast'
-import { findField, type EsqlField, type EsqlFieldOp } from './fields'
+import { ESQL_FIELDS, findField, type EsqlField, type EsqlFieldOp } from './fields'
 import { PRESETS } from './presets'
 
 export type EsqlParseResult =
@@ -174,7 +174,7 @@ function parseValue(
 
   if (field.type === 'number') {
     const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) {
+    if (!value || !Number.isFinite(numberValue)) {
       errors.push(`Invalid ${field.id} value: ${rawValue}`)
       return null
     }
@@ -192,11 +192,12 @@ function predicateOpForTagged(field: EsqlField): EsqlOp {
 function parseField(
   rawName: string,
   errors: string[],
+  fields: EsqlField[],
 ): ParsedField | null {
   const ref = resolveFieldRef(rawName, errors)
   if (!ref) return null
 
-  const field = findField(ref.name)
+  const field = findField(ref.name, fields)
   if (!field) {
     errors.push(`Unknown field: ${ref.name}`)
     return null
@@ -211,8 +212,9 @@ function parsePredicate(
   rawValue: string,
   nodes: EsqlNode[],
   errors: string[],
+  fields: EsqlField[],
 ) {
-  const parsedField = parseField(rawName, errors)
+  const parsedField = parseField(rawName, errors, fields)
   if (!parsedField) return
 
   const { scope, field } = parsedField
@@ -228,8 +230,9 @@ function parseExists(
   rawName: string,
   nodes: EsqlNode[],
   errors: string[],
+  fields: EsqlField[],
 ) {
-  const parsedField = parseField(rawName, errors)
+  const parsedField = parseField(rawName, errors, fields)
   if (!parsedField) return
 
   const { scope, field } = parsedField
@@ -258,7 +261,7 @@ function parseMetadata(
   })
 }
 
-export function parseEsql(input: string): EsqlParseResult {
+export function parseEsql(input: string, fields = ESQL_FIELDS): EsqlParseResult {
   const nodes: EsqlNode[] = []
   const errors: string[] = []
   const tokens = tokenize(input.trim())
@@ -296,7 +299,7 @@ export function parseEsql(input: string): EsqlParseResult {
         errors.push(`Missing value for ${token}`)
         index += 1
       } else {
-        parsePredicate(token, 'contains', value, nodes, errors)
+        parsePredicate(token, 'contains', value, nodes, errors, fields)
         index += 3
       }
       continue
@@ -304,7 +307,7 @@ export function parseEsql(input: string): EsqlParseResult {
 
     const existsKeyword = tokens[index + 1]?.toLowerCase()
     if (existsKeyword === 'exists') {
-      parseExists(token, nodes, errors)
+      parseExists(token, nodes, errors, fields)
       index += 2
       continue
     }
@@ -316,7 +319,7 @@ export function parseEsql(input: string): EsqlParseResult {
         errors.push(`Missing value for ${token}`)
         index += 1
       } else {
-        parsePredicate(token, spacedOp, value, nodes, errors)
+        parsePredicate(token, spacedOp, value, nodes, errors, fields)
         index += 3
       }
       continue
@@ -333,7 +336,7 @@ export function parseEsql(input: string): EsqlParseResult {
     const comparison = token.match(/^([a-zA-Z][\w.-]*)(<=|>=|!=|=|<|>)(.*)$/)
     if (comparison) {
       const [, rawName, rawOp, rawValue] = comparison
-      const parsedField = parseField(rawName, errors)
+      const parsedField = parseField(rawName, errors, fields)
       if (!parsedField) {
         index += 1
         continue
@@ -344,7 +347,7 @@ export function parseEsql(input: string): EsqlParseResult {
         rawOp === '=' && field.type === 'string'
           ? predicateOpForTagged(field)
           : (rawOp as EsqlOp)
-      parsePredicate(rawName, op, rawValue, nodes, errors)
+      parsePredicate(rawName, op, rawValue, nodes, errors, fields)
       index += 1
       continue
     }
@@ -352,7 +355,7 @@ export function parseEsql(input: string): EsqlParseResult {
     const tagged = token.match(/^([a-zA-Z][\w.-]*):(.*)$/)
     if (tagged) {
       const [, rawName, rawValue] = tagged
-      parsePredicate(rawName, ':', rawValue, nodes, errors)
+      parsePredicate(rawName, ':', rawValue, nodes, errors, fields)
       index += 1
       continue
     }

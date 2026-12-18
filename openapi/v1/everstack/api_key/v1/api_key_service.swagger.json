@@ -464,6 +464,10 @@
             "type": "object",
             "$ref": "#/definitions/v1ApiKey"
           }
+        },
+        "organizationSpendLimitsEnforced": {
+          "type": "boolean",
+          "description": "Present on a managed gateway with a configured Cloud meter. The\norganization rollout switch does not disable per-key enforcement."
         }
       }
     },

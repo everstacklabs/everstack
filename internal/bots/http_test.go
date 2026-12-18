@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/enterprise"
 	"github.com/everstacklabs/everstack/internal/interop"
+	"github.com/everstacklabs/everstack/internal/lib/access"
 	"github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/gorilla/mux"
@@ -366,4 +369,93 @@ func TestBotRateLimitValidationAndResponses(t *testing.T) {
 	if !strings.Contains(r.Body.String(), `"rate_limit_rpm":null`) {
 		t.Fatal(r.Body)
 	}
+}
+
+// Bot routes need a bots permission: view to list, write to create, change or
+// rotate, delete to remove. On a managed gateway a viewer, an unknown role or a
+// person with no recorded role is refused before anything is minted, and the
+// bots page answers which permission was missing.
+func TestBotRoutesNeedBotsPermissionOnManagedGateway(t *testing.T) {
+	enterprise.SetManagedGateway(true)
+	t.Cleanup(func() { enterprise.SetManagedGateway(false) })
+	h := newHarness()
+	as := func(role string) context.Context {
+		ctx := session("tenant-a")
+		if role != "" {
+			ctx = contextkeys.WithUserRole(ctx, role)
+		}
+		return entryaccess.WithDecision(ctx, entryaccess.Decision{Mode: entryaccess.Shadow, UserID: "session-user", InstanceID: "tenant-a"})
+	}
+
+	created := map[string]Bot{}
+	for _, role := range []string{"owner", "admin", "member"} {
+		r := h.request(as(role), "POST", "/api/bots", fmt.Sprintf(`{"name":"bot-%s","kind":"custom"}`, role), "application/json")
+		checkCode(t, r, 201, "")
+		var body struct {
+			Bot Bot `json:"bot"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		created[role] = body.Bot
+	}
+	minted := len(h.keys.live)
+
+	target := created["owner"]
+	for _, role := range []string{"viewer", "billing", ""} {
+		denied := func(r *httptest.ResponseRecorder, permission string) {
+			t.Helper()
+			checkCode(t, r, 403, "permission_required")
+			if !strings.Contains(r.Body.String(), `"permission":"`+permission+`"`) {
+				t.Fatalf("role %q: want missing permission %s: %s", role, permission, r.Body.String())
+			}
+		}
+		denied(h.request(as(role), "POST", "/api/bots", `{"name":"sneaky","kind":"custom"}`, "application/json"), "bots.write")
+		denied(h.request(as(role), "PATCH", "/api/bots/"+target.ID, `{"name":"renamed"}`, "application/json"), "bots.write")
+		denied(h.request(as(role), "DELETE", "/api/bots/"+target.ID, ``, "application/json"), "bots.delete")
+		denied(h.request(as(role), "POST", "/api/bots/"+target.ID+"/rotate-key", `{}`, "application/json"), "bots.write")
+		// A permission refusal comes before the content-type check, so a
+		// refused caller learns nothing about the request shape.
+		denied(h.request(as(role), "POST", "/api/bots", `x`, "text/plain"), "bots.write")
+	}
+	if len(h.keys.live) != minted {
+		t.Fatalf("a refused write minted or revoked a key: live keys %d, want %d", len(h.keys.live), minted)
+	}
+
+	// Viewers still see the list; a person with no role on a managed gateway
+	// holds nothing.
+	checkCode(t, h.request(as("viewer"), "GET", "/api/bots", ``, ""), 200, "")
+	checkCode(t, h.request(as(""), "GET", "/api/bots", ``, ""), 403, "permission_required")
+
+	checkCode(t, h.request(as("member"), "PATCH", "/api/bots/"+created["member"].ID, `{"name":"renamed"}`, "application/json"), 200, "")
+	checkCode(t, h.request(as("admin"), "POST", "/api/bots/"+target.ID+"/rotate-key", `{}`, "application/json"), 200, "")
+	checkCode(t, h.request(as("member"), "DELETE", "/api/bots/"+created["member"].ID, ``, "application/json"), 204, "")
+}
+
+// The key cap turns each surface into a permission. A surface outside the
+// vocabulary would make every create fail closed, so every surface any bot
+// kind can carry must name a real permission.
+func TestEveryBotSurfaceIsAPermission(t *testing.T) {
+	for _, kind := range []string{"grok-bot", "meta-muse", "grok-build", "openclaw", "hermes", "nanobot", "zeroclaw", "nanoclaw", "copilotkit-openbot", "nightly-openbot", "custom"} {
+		surfaces, ok := kindSurfaces(kind)
+		if !ok {
+			t.Fatalf("kind %s unknown", kind)
+		}
+		for _, p := range keyPermissions(surfaces) {
+			if !access.Valid(p) {
+				t.Errorf("kind %s: surface permission %q is not in the vocabulary", kind, p)
+			}
+		}
+	}
+}
+
+func TestBotKeySurfacesLimitedByCustomRole(t *testing.T) {
+	h := newHarness()
+	ctx := contextkeys.WithUserRole(session("tenant-a"), "member")
+	decision := entryaccess.Decision{Mode: entryaccess.Enforce, Known: true, Allowed: true, UserID: "session-user", InstanceID: "tenant-a", Perms: access.Set{"bots.write": {}, "mcp.write": {}}}
+	ctx = entryaccess.WithDecision(ctx, decision)
+	if response := h.request(ctx, "POST", "/api/bots", `{"name":"wide","kind":"custom","surfaces":["mcp","inference"]}`, "application/json"); response.Code != 403 || len(h.keys.live) != 0 {
+		t.Fatalf("status %d, live keys %d", response.Code, len(h.keys.live))
+	}
+	checkCode(t, h.request(ctx, "POST", "/api/bots", `{"name":"limited","kind":"custom","surfaces":["mcp"]}`, "application/json"), 201, "")
 }

@@ -93,6 +93,8 @@ message PublishSiteRequest {
   repeated FileManifestEntry files = 2;
   bool spa_fallback = 3;
   SiteAccess access = 4;
+  // Refuse to replace an existing site when creating from the dashboard.
+  bool create_only = 5;
 }
 
 message PublishSiteResponse {
@@ -238,6 +240,8 @@ message HostingCapabilitiesResponse {
   bool anonymous_publishing_enabled = 3;
   bool edge_enforcement_configured = 4;
   string base_domain = 5;
+  // Optional suffix between the site slug and the first dot on a shared zone.
+  string host_label_suffix = 6;
 }
 
 message HostingOverviewRequest {}
@@ -376,3 +380,40 @@ message VerifyCodeResponse {
   string api_key = 1;
   string org_id = 2;
 }
+
+message SiteVersion {
+  int32 version = 1;
+  int64 total_bytes = 2;
+  int32 file_count = 3;
+  google.protobuf.Timestamp finalized_at = 4;
+  bool deletion_pending = 5;
+}
+
+message ListSiteVersionsRequest {
+  string slug = 1 [(validate.rules).string.min_len = 1];
+  // Exclusive cursor. Zero starts at the latest finalized version.
+  int32 before_version = 2 [(validate.rules).int32.gte = 0];
+}
+
+message ListSiteVersionsResponse {
+  repeated SiteVersion versions = 1;
+  int32 current_version = 2;
+  int32 next_before_version = 3;
+}
+
+message RollbackSiteRequest {
+  string slug = 1 [(validate.rules).string.min_len = 1];
+  int32 version = 2 [(validate.rules).int32.gt = 0];
+  int32 expected_current_version = 3 [(validate.rules).int32.gt = 0];
+}
+
+message RollbackSiteResponse {
+  Site site = 1;
+}
+
+message DeleteSiteVersionRequest {
+  string slug = 1 [(validate.rules).string.min_len = 1];
+  int32 version = 2 [(validate.rules).int32.gt = 0];
+}
+
+message DeleteSiteVersionResponse {}

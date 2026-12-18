@@ -1,3 +1,4 @@
+import { PanelExpansionButton, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * The top of the trace detail overlay: the action bar (previous/next, compare,
  * logs, close), the title with status and kind, the meta line, and the stat
@@ -7,7 +8,7 @@
 import type { ReactNode } from 'react'
 import dayjs from 'dayjs'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, ChevronDown, ChevronUp, GitCompare, X } from 'lucide-react'
+import { ArrowUpRight, GitCompare, X } from 'lucide-react'
 import type { Trace } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -21,7 +22,6 @@ import {
     RESERVED_CLIENT_KEY,
     RESERVED_TRACE_NAME_KEY,
     durationMs,
-    fmtCost,
     fmtDuration,
     fmtTokens,
     llmCalls,
@@ -32,9 +32,10 @@ import {
 import { DETAIL_GUTTER } from './trace-detail-layout'
 import { CopyButton, Kbd, MetaDot, StatusChip } from './trace-detail-parts'
 import { ProviderLogo } from './trace-detail-sections'
+import { formatTraceCost } from '@/utils/trace-cost'
 import { traceFacts, useCachedTraceSpans, type TraceFacts } from './trace-facts'
 
-const { Button, Tooltip } = ui
+const { Button } = ui
 
 
 const gutter = { paddingLeft: DETAIL_GUTTER, paddingRight: DETAIL_GUTTER }
@@ -61,18 +62,9 @@ export function TraceDetailTopBar({
     onClose: () => void
 }) {
     return (
-        <div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)]' style={gutter}>
-            <Tooltip content='Previous trace'>
-                <Button variant='outline' size='icon' className='size-7' disabled={!canGoPrevious} onClick={onPrevious} aria-label='Previous trace'>
-                    <ChevronUp className='size-4' />
-                </Button>
-            </Tooltip>
-            <Tooltip content='Next trace'>
-                <Button variant='outline' size='icon' className='size-7' disabled={!canGoNext} onClick={onNext} aria-label='Next trace'>
-                    <ChevronDown className='size-4' />
-                </Button>
-            </Tooltip>
-            <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 sm:flex'>
+        <div data-slot='sheet-toolbar' className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] px-2.5'>
+            <PanelNavigation item="trace" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
+            <span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 @min-[36rem]/panel:flex'>
                 <Kbd>J</Kbd>
                 <Kbd>K</Kbd>
                 to move
@@ -93,11 +85,13 @@ export function TraceDetailTopBar({
                         aria-pressed={logsActive}
                         onClick={onShowLogs}
                     >
-                        Logs for this trace
+                        <span className="@min-[36rem]/panel:hidden">Logs</span>
+                        <span className="hidden @min-[36rem]/panel:inline">Logs for this trace</span>
                         <ArrowUpRight className='size-3.5' />
                     </Button>
                 </>
             )}
+            <PanelExpansionButton item="trace" />
             <button type='button' aria-label='Close trace details' onClick={onClose} className={cn(QUIET_ICON_BUTTON, 'ml-1')}>
                 <X className='size-4' />
             </button>
@@ -136,7 +130,12 @@ export function traceStats(trace: Trace, facts: TraceFacts = traceFacts(trace, u
         })
     }
 
-    if (facts.cost > 0) stats.push({ label: 'Cost', value: fmtCost(facts.cost) })
+    if (facts.pricedSpans || facts.unpricedSpans) {
+        stats.push({
+            label: facts.unpricedSpans && facts.pricedSpans ? 'Cost subtotal' : 'Cost',
+            value: facts.pricedSpans ? formatTraceCost(facts.cost) : 'Unavailable',
+        })
+    }
 
     const total = facts.totalTokens
     if (total > 0) {
@@ -225,7 +224,7 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                 </span>
             </div>
 
-            <div className='mt-1.5 flex min-w-0 items-baseline gap-2 text-[12.5px] whitespace-nowrap text-brand-main-400 tabular-nums' {...replayMask}>
+            <div className='mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12.5px] whitespace-nowrap text-brand-main-400 tabular-nums' {...replayMask}>
                 {start > 0 && (
                     <span className='shrink-0'>
                         {dayjs(start).format('MMM D, HH:mm:ss')}
@@ -261,8 +260,8 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                     </>
                 )}
                 <MetaDot />
-                <span className='flex shrink-0 items-baseline gap-0.5'>
-                    <span className='font-mono text-[12px] text-brand-main-300'>{trace.traceId}</span>
+                <span className='flex min-w-0 items-baseline gap-0.5'>
+                    <span className='truncate font-mono text-[12px] text-brand-main-300'>{trace.traceId}</span>
                     <CopyButton text={trace.traceId} className='size-5 self-center' />
                 </span>
             </div>
@@ -271,10 +270,10 @@ export function TraceDetailSummary({ trace }: { trace: Trace }) {
                 <div
                     data-slot='trace-stat-strip'
                     className='mt-3.5 grid overflow-hidden rounded-[10px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'
-                    style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}
+                    style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))' }}
                 >
-                    {stats.map((s, i) => (
-                        <div key={s.label} className={cn('min-w-0 px-3.5 py-2.5', i > 0 && 'border-l border-[var(--es-edge)]')}>
+                    {stats.map((s) => (
+                        <div key={s.label} className='min-w-0 px-3.5 py-2.5 shadow-[inset_-0.5px_-0.5px_0_var(--es-edge)]'>
                             <div data-slot='stat-label' className='truncate text-[11.5px] text-brand-main-400'>
                                 {s.label}
                             </div>

@@ -55,26 +55,32 @@ export function useSlidingEdges(
       const right = target.offsetLeft + target.offsetWidth
       const last = prev.current
       prev.current = left
-      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      // Only move the strip, never its sheet or page. This also covers
+      // restoring the last selected value when a narrow panel opens.
+      if (el.hasAttribute('data-sub-tabs') && el.clientWidth > 0 && el.scrollWidth > el.clientWidth) {
+        if (left < el.scrollLeft) el.scrollLeft = left
+        else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth
+      }
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
       setBox((b) => {
         // Same position again (a repeat notification, or a resize): keep the
         // motion in flight rather than cutting it short.
         let dir: Dir = null
         if (animate && !reduce && last !== null) dir = last === left ? (b?.dir ?? null) : left > last ? 'right' : 'left'
-        else if (!animate) dir = b?.dir ?? null
+        else if (!animate && !reduce && last === left) dir = b?.dir ?? null
         return { left, right, top: target.offsetTop, height: target.offsetHeight, dir }
       })
     }
     // Re-measure, keeping any motion in flight, when the container or the
     // tracked element changes size: a page adding its actions, or the web
     // font swapping in and changing the labels' widths.
-    const ro = new ResizeObserver(() => measure(false))
-    ro.observe(el)
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure(false))
+    ro?.observe(el)
     observeTarget = (t) => {
       if (t === observed) return
-      if (observed) ro.unobserve(observed)
+      if (observed) ro?.unobserve(observed)
       observed = t
-      if (t) ro.observe(t)
+      if (t) ro?.observe(t)
     }
     measure(true)
     let live = true
@@ -89,7 +95,7 @@ export function useSlidingEdges(
     return () => {
       live = false
       cancelAnimationFrame(frame)
-      ro.disconnect()
+      ro?.disconnect()
       mo.disconnect()
     }
   }, [ref, selector, watch, attachTick])

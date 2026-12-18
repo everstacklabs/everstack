@@ -91,6 +91,9 @@ const (
 	FirecrackerAgentLogsProcedure = "/everstack.firecracker.v1.FirecrackerAgent/Logs"
 	// FirecrackerAgentShellProcedure is the fully-qualified name of the FirecrackerAgent's Shell RPC.
 	FirecrackerAgentShellProcedure = "/everstack.firecracker.v1.FirecrackerAgent/Shell"
+	// FirecrackerAgentPortForwardProcedure is the fully-qualified name of the FirecrackerAgent's
+	// PortForward RPC.
+	FirecrackerAgentPortForwardProcedure = "/everstack.firecracker.v1.FirecrackerAgent/PortForward"
 	// FirecrackerAgentSnapshotProcedure is the fully-qualified name of the FirecrackerAgent's Snapshot
 	// RPC.
 	FirecrackerAgentSnapshotProcedure = "/everstack.firecracker.v1.FirecrackerAgent/Snapshot"
@@ -115,6 +118,12 @@ const (
 	// FirecrackerAgentReportRootfsReferencesProcedure is the fully-qualified name of the
 	// FirecrackerAgent's ReportRootfsReferences RPC.
 	FirecrackerAgentReportRootfsReferencesProcedure = "/everstack.firecracker.v1.FirecrackerAgent/ReportRootfsReferences"
+	// FirecrackerAgentInstallReleaseEnvironmentProcedure is the fully-qualified name of the
+	// FirecrackerAgent's InstallReleaseEnvironment RPC.
+	FirecrackerAgentInstallReleaseEnvironmentProcedure = "/everstack.firecracker.v1.FirecrackerAgent/InstallReleaseEnvironment"
+	// FirecrackerAgentReleaseLinkProcedure is the fully-qualified name of the FirecrackerAgent's
+	// ReleaseLink RPC.
+	FirecrackerAgentReleaseLinkProcedure = "/everstack.firecracker.v1.FirecrackerAgent/ReleaseLink"
 )
 
 // FirecrackerAgentClient is a client for the everstack.firecracker.v1.FirecrackerAgent service.
@@ -160,6 +169,9 @@ type FirecrackerAgentClient interface {
 	// stdin bytes or window resize events. The server streams stdout/stderr
 	// bytes and a terminal ShellExit frame.
 	Shell(context.Context) *connect.BidiStreamForClient[v1.ShellClientMessage, v1.ShellServerMessage]
+	// PortForward connects to a TCP listener inside a running sandbox.
+	// The client sends init first and waits for ready before sending data.
+	PortForward(context.Context) *connect.BidiStreamForClient[v1.PortForwardClientMessage, v1.PortForwardServerMessage]
 	// Snapshot streams a tar.gz of a directory inside the microVM. The agent
 	// pipes `tar -czf - <path>` directly into the gRPC stream — the full
 	// archive never lives in memory on either side. The non-streaming
@@ -200,6 +212,10 @@ type FirecrackerAgentClient interface {
 	// it, and deletes no per-tag image at all until a complete report
 	// arrives. Each reporter's latest report replaces its previous one.
 	ReportRootfsReferences(context.Context, *connect.Request[v1.ReportRootfsReferencesRequest]) (*connect.Response[v1.Empty], error)
+	// Host-only operations for managed releases. Require verified mTLS and
+	// compare the complete VM identity before opening a guest vsock.
+	InstallReleaseEnvironment(context.Context, *connect.Request[v1.InstallReleaseEnvironmentRequest]) (*connect.Response[v1.Empty], error)
+	ReleaseLink(context.Context) *connect.BidiStreamForClient[v1.PortForwardClientMessage, v1.PortForwardServerMessage]
 }
 
 // NewFirecrackerAgentClient constructs a client for the everstack.firecracker.v1.FirecrackerAgent
@@ -327,6 +343,12 @@ func NewFirecrackerAgentClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(firecrackerAgentMethods.ByName("Shell")),
 			connect.WithClientOptions(opts...),
 		),
+		portForward: connect.NewClient[v1.PortForwardClientMessage, v1.PortForwardServerMessage](
+			httpClient,
+			baseURL+FirecrackerAgentPortForwardProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("PortForward")),
+			connect.WithClientOptions(opts...),
+		),
 		snapshot: connect.NewClient[v1.SnapshotRequest, v1.SnapshotChunk](
 			httpClient,
 			baseURL+FirecrackerAgentSnapshotProcedure,
@@ -375,38 +397,53 @@ func NewFirecrackerAgentClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(firecrackerAgentMethods.ByName("ReportRootfsReferences")),
 			connect.WithClientOptions(opts...),
 		),
+		installReleaseEnvironment: connect.NewClient[v1.InstallReleaseEnvironmentRequest, v1.Empty](
+			httpClient,
+			baseURL+FirecrackerAgentInstallReleaseEnvironmentProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("InstallReleaseEnvironment")),
+			connect.WithClientOptions(opts...),
+		),
+		releaseLink: connect.NewClient[v1.PortForwardClientMessage, v1.PortForwardServerMessage](
+			httpClient,
+			baseURL+FirecrackerAgentReleaseLinkProcedure,
+			connect.WithSchema(firecrackerAgentMethods.ByName("ReleaseLink")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // firecrackerAgentClient implements FirecrackerAgentClient.
 type firecrackerAgentClient struct {
-	createSandbox          *connect.Client[v1.CreateSandboxRequest, v1.SandboxInstance]
-	createAssignedSandbox  *connect.Client[v1.CreateAssignedSandboxRequest, v1.SandboxInstance]
-	reviveAssignedSandbox  *connect.Client[v1.ReviveChunk, v1.ReviveResult]
-	checkAssignedRevive    *connect.Client[v1.CreateAssignedSandboxRequest, v1.ReviveResult]
-	forkFilesystem         *connect.Client[v1.ForkFilesystemRequest, v1.SandboxInstance]
-	exportFilesystem       *connect.Client[v1.ExportFilesystemRequest, v1.SnapshotChunk]
-	importFilesystem       *connect.Client[v1.ImportFilesystemChunk, v1.SandboxInstance]
-	exec                   *connect.Client[v1.ExecRequest, v1.ExecResult]
-	writeFile              *connect.Client[v1.WriteFileRequest, v1.Empty]
-	readFile               *connect.Client[v1.ReadFileRequest, v1.ReadFileResponse]
-	listFiles              *connect.Client[v1.ListFilesRequest, v1.ListFilesResponse]
-	destroySandbox         *connect.Client[v1.DestroySandboxRequest, v1.Empty]
-	status                 *connect.Client[v1.StatusRequest, v1.SandboxInstance]
-	stats                  *connect.Client[v1.StatsRequest, v1.SandboxStats]
-	listSandboxes          *connect.Client[v1.Empty, v1.ListSandboxesResponse]
-	nodeInfo               *connect.Client[v1.Empty, v1.NodeInfoResponse]
-	getNodeHealth          *connect.Client[v1.Empty, v1.NodeHealth]
-	logs                   *connect.Client[v1.LogsRequest, v1.LogChunk]
-	shell                  *connect.Client[v1.ShellClientMessage, v1.ShellServerMessage]
-	snapshot               *connect.Client[v1.SnapshotRequest, v1.SnapshotChunk]
-	restore                *connect.Client[v1.RestoreChunk, v1.RestoreResponse]
-	listSessions           *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
-	killSession            *connect.Client[v1.KillSessionRequest, v1.Empty]
-	exposePort             *connect.Client[v1.ExposePortRequest, v1.ExposePortResponse]
-	unexposePort           *connect.Client[v1.UnexposePortRequest, v1.Empty]
-	invokeFunction         *connect.Client[v1.InvokeFunctionRequest, v1.InvokeFunctionResult]
-	reportRootfsReferences *connect.Client[v1.ReportRootfsReferencesRequest, v1.Empty]
+	createSandbox             *connect.Client[v1.CreateSandboxRequest, v1.SandboxInstance]
+	createAssignedSandbox     *connect.Client[v1.CreateAssignedSandboxRequest, v1.SandboxInstance]
+	reviveAssignedSandbox     *connect.Client[v1.ReviveChunk, v1.ReviveResult]
+	checkAssignedRevive       *connect.Client[v1.CreateAssignedSandboxRequest, v1.ReviveResult]
+	forkFilesystem            *connect.Client[v1.ForkFilesystemRequest, v1.SandboxInstance]
+	exportFilesystem          *connect.Client[v1.ExportFilesystemRequest, v1.SnapshotChunk]
+	importFilesystem          *connect.Client[v1.ImportFilesystemChunk, v1.SandboxInstance]
+	exec                      *connect.Client[v1.ExecRequest, v1.ExecResult]
+	writeFile                 *connect.Client[v1.WriteFileRequest, v1.Empty]
+	readFile                  *connect.Client[v1.ReadFileRequest, v1.ReadFileResponse]
+	listFiles                 *connect.Client[v1.ListFilesRequest, v1.ListFilesResponse]
+	destroySandbox            *connect.Client[v1.DestroySandboxRequest, v1.Empty]
+	status                    *connect.Client[v1.StatusRequest, v1.SandboxInstance]
+	stats                     *connect.Client[v1.StatsRequest, v1.SandboxStats]
+	listSandboxes             *connect.Client[v1.Empty, v1.ListSandboxesResponse]
+	nodeInfo                  *connect.Client[v1.Empty, v1.NodeInfoResponse]
+	getNodeHealth             *connect.Client[v1.Empty, v1.NodeHealth]
+	logs                      *connect.Client[v1.LogsRequest, v1.LogChunk]
+	shell                     *connect.Client[v1.ShellClientMessage, v1.ShellServerMessage]
+	portForward               *connect.Client[v1.PortForwardClientMessage, v1.PortForwardServerMessage]
+	snapshot                  *connect.Client[v1.SnapshotRequest, v1.SnapshotChunk]
+	restore                   *connect.Client[v1.RestoreChunk, v1.RestoreResponse]
+	listSessions              *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
+	killSession               *connect.Client[v1.KillSessionRequest, v1.Empty]
+	exposePort                *connect.Client[v1.ExposePortRequest, v1.ExposePortResponse]
+	unexposePort              *connect.Client[v1.UnexposePortRequest, v1.Empty]
+	invokeFunction            *connect.Client[v1.InvokeFunctionRequest, v1.InvokeFunctionResult]
+	reportRootfsReferences    *connect.Client[v1.ReportRootfsReferencesRequest, v1.Empty]
+	installReleaseEnvironment *connect.Client[v1.InstallReleaseEnvironmentRequest, v1.Empty]
+	releaseLink               *connect.Client[v1.PortForwardClientMessage, v1.PortForwardServerMessage]
 }
 
 // CreateSandbox calls everstack.firecracker.v1.FirecrackerAgent.CreateSandbox.
@@ -504,6 +541,11 @@ func (c *firecrackerAgentClient) Shell(ctx context.Context) *connect.BidiStreamF
 	return c.shell.CallBidiStream(ctx)
 }
 
+// PortForward calls everstack.firecracker.v1.FirecrackerAgent.PortForward.
+func (c *firecrackerAgentClient) PortForward(ctx context.Context) *connect.BidiStreamForClient[v1.PortForwardClientMessage, v1.PortForwardServerMessage] {
+	return c.portForward.CallBidiStream(ctx)
+}
+
 // Snapshot calls everstack.firecracker.v1.FirecrackerAgent.Snapshot.
 func (c *firecrackerAgentClient) Snapshot(ctx context.Context, req *connect.Request[v1.SnapshotRequest]) (*connect.ServerStreamForClient[v1.SnapshotChunk], error) {
 	return c.snapshot.CallServerStream(ctx, req)
@@ -542,6 +584,17 @@ func (c *firecrackerAgentClient) InvokeFunction(ctx context.Context, req *connec
 // ReportRootfsReferences calls everstack.firecracker.v1.FirecrackerAgent.ReportRootfsReferences.
 func (c *firecrackerAgentClient) ReportRootfsReferences(ctx context.Context, req *connect.Request[v1.ReportRootfsReferencesRequest]) (*connect.Response[v1.Empty], error) {
 	return c.reportRootfsReferences.CallUnary(ctx, req)
+}
+
+// InstallReleaseEnvironment calls
+// everstack.firecracker.v1.FirecrackerAgent.InstallReleaseEnvironment.
+func (c *firecrackerAgentClient) InstallReleaseEnvironment(ctx context.Context, req *connect.Request[v1.InstallReleaseEnvironmentRequest]) (*connect.Response[v1.Empty], error) {
+	return c.installReleaseEnvironment.CallUnary(ctx, req)
+}
+
+// ReleaseLink calls everstack.firecracker.v1.FirecrackerAgent.ReleaseLink.
+func (c *firecrackerAgentClient) ReleaseLink(ctx context.Context) *connect.BidiStreamForClient[v1.PortForwardClientMessage, v1.PortForwardServerMessage] {
+	return c.releaseLink.CallBidiStream(ctx)
 }
 
 // FirecrackerAgentHandler is an implementation of the everstack.firecracker.v1.FirecrackerAgent
@@ -588,6 +641,9 @@ type FirecrackerAgentHandler interface {
 	// stdin bytes or window resize events. The server streams stdout/stderr
 	// bytes and a terminal ShellExit frame.
 	Shell(context.Context, *connect.BidiStream[v1.ShellClientMessage, v1.ShellServerMessage]) error
+	// PortForward connects to a TCP listener inside a running sandbox.
+	// The client sends init first and waits for ready before sending data.
+	PortForward(context.Context, *connect.BidiStream[v1.PortForwardClientMessage, v1.PortForwardServerMessage]) error
 	// Snapshot streams a tar.gz of a directory inside the microVM. The agent
 	// pipes `tar -czf - <path>` directly into the gRPC stream — the full
 	// archive never lives in memory on either side. The non-streaming
@@ -628,6 +684,10 @@ type FirecrackerAgentHandler interface {
 	// it, and deletes no per-tag image at all until a complete report
 	// arrives. Each reporter's latest report replaces its previous one.
 	ReportRootfsReferences(context.Context, *connect.Request[v1.ReportRootfsReferencesRequest]) (*connect.Response[v1.Empty], error)
+	// Host-only operations for managed releases. Require verified mTLS and
+	// compare the complete VM identity before opening a guest vsock.
+	InstallReleaseEnvironment(context.Context, *connect.Request[v1.InstallReleaseEnvironmentRequest]) (*connect.Response[v1.Empty], error)
+	ReleaseLink(context.Context, *connect.BidiStream[v1.PortForwardClientMessage, v1.PortForwardServerMessage]) error
 }
 
 // NewFirecrackerAgentHandler builds an HTTP handler from the service implementation. It returns the
@@ -751,6 +811,12 @@ func NewFirecrackerAgentHandler(svc FirecrackerAgentHandler, opts ...connect.Han
 		connect.WithSchema(firecrackerAgentMethods.ByName("Shell")),
 		connect.WithHandlerOptions(opts...),
 	)
+	firecrackerAgentPortForwardHandler := connect.NewBidiStreamHandler(
+		FirecrackerAgentPortForwardProcedure,
+		svc.PortForward,
+		connect.WithSchema(firecrackerAgentMethods.ByName("PortForward")),
+		connect.WithHandlerOptions(opts...),
+	)
 	firecrackerAgentSnapshotHandler := connect.NewServerStreamHandler(
 		FirecrackerAgentSnapshotProcedure,
 		svc.Snapshot,
@@ -799,6 +865,18 @@ func NewFirecrackerAgentHandler(svc FirecrackerAgentHandler, opts ...connect.Han
 		connect.WithSchema(firecrackerAgentMethods.ByName("ReportRootfsReferences")),
 		connect.WithHandlerOptions(opts...),
 	)
+	firecrackerAgentInstallReleaseEnvironmentHandler := connect.NewUnaryHandler(
+		FirecrackerAgentInstallReleaseEnvironmentProcedure,
+		svc.InstallReleaseEnvironment,
+		connect.WithSchema(firecrackerAgentMethods.ByName("InstallReleaseEnvironment")),
+		connect.WithHandlerOptions(opts...),
+	)
+	firecrackerAgentReleaseLinkHandler := connect.NewBidiStreamHandler(
+		FirecrackerAgentReleaseLinkProcedure,
+		svc.ReleaseLink,
+		connect.WithSchema(firecrackerAgentMethods.ByName("ReleaseLink")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/everstack.firecracker.v1.FirecrackerAgent/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case FirecrackerAgentCreateSandboxProcedure:
@@ -839,6 +917,8 @@ func NewFirecrackerAgentHandler(svc FirecrackerAgentHandler, opts ...connect.Han
 			firecrackerAgentLogsHandler.ServeHTTP(w, r)
 		case FirecrackerAgentShellProcedure:
 			firecrackerAgentShellHandler.ServeHTTP(w, r)
+		case FirecrackerAgentPortForwardProcedure:
+			firecrackerAgentPortForwardHandler.ServeHTTP(w, r)
 		case FirecrackerAgentSnapshotProcedure:
 			firecrackerAgentSnapshotHandler.ServeHTTP(w, r)
 		case FirecrackerAgentRestoreProcedure:
@@ -855,6 +935,10 @@ func NewFirecrackerAgentHandler(svc FirecrackerAgentHandler, opts ...connect.Han
 			firecrackerAgentInvokeFunctionHandler.ServeHTTP(w, r)
 		case FirecrackerAgentReportRootfsReferencesProcedure:
 			firecrackerAgentReportRootfsReferencesHandler.ServeHTTP(w, r)
+		case FirecrackerAgentInstallReleaseEnvironmentProcedure:
+			firecrackerAgentInstallReleaseEnvironmentHandler.ServeHTTP(w, r)
+		case FirecrackerAgentReleaseLinkProcedure:
+			firecrackerAgentReleaseLinkHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -940,6 +1024,10 @@ func (UnimplementedFirecrackerAgentHandler) Shell(context.Context, *connect.Bidi
 	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.Shell is not implemented"))
 }
 
+func (UnimplementedFirecrackerAgentHandler) PortForward(context.Context, *connect.BidiStream[v1.PortForwardClientMessage, v1.PortForwardServerMessage]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.PortForward is not implemented"))
+}
+
 func (UnimplementedFirecrackerAgentHandler) Snapshot(context.Context, *connect.Request[v1.SnapshotRequest], *connect.ServerStream[v1.SnapshotChunk]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.Snapshot is not implemented"))
 }
@@ -970,4 +1058,12 @@ func (UnimplementedFirecrackerAgentHandler) InvokeFunction(context.Context, *con
 
 func (UnimplementedFirecrackerAgentHandler) ReportRootfsReferences(context.Context, *connect.Request[v1.ReportRootfsReferencesRequest]) (*connect.Response[v1.Empty], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.ReportRootfsReferences is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) InstallReleaseEnvironment(context.Context, *connect.Request[v1.InstallReleaseEnvironmentRequest]) (*connect.Response[v1.Empty], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.InstallReleaseEnvironment is not implemented"))
+}
+
+func (UnimplementedFirecrackerAgentHandler) ReleaseLink(context.Context, *connect.BidiStream[v1.PortForwardClientMessage, v1.PortForwardServerMessage]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.firecracker.v1.FirecrackerAgent.ReleaseLink is not implemented"))
 }

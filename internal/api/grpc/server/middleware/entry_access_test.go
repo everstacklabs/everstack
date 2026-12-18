@@ -5,6 +5,7 @@ import (
 	"context"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/jmoiron/sqlx"
 	"net/http"
 	"testing"
@@ -40,6 +41,7 @@ func TestConnectEntryChecksEvenCachedSession(t *testing.T) {
 			}
 			defer raw.Close()
 			i := NewAPIKeyInterceptorWithSessionDB(false, nil, sqlx.NewDb(raw, "sqlmock"))
+			entryaccesstest.StartGateway(i.entryDB, m)
 			i.sessionCache.Store("cookie\x00instance-b", sessionAuth{valid: true, userID: "22222222-2222-2222-2222-222222222222", tenantID: "instance-b", role: "member", expiresAt: time.Now().Add(30 * time.Second)})
 			expectEntrySnapshot(m, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "instance-b", true)
 			hdr := http.Header{}

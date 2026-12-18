@@ -2,10 +2,12 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/gorilla/mux"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
@@ -67,8 +69,22 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 		}
 
 		vars := mux.Vars(r)
-		inst, ok := s.resolveOwnedSandbox(r.Context(), vars, tenantID)
-		if !ok {
+		inst, ok := s.lookupOwnedSandbox(r.Context(), vars, tenantID)
+		if ok && s.productionOwnerMismatch(tenantID, inst) {
+			ok = false
+		}
+		if ok && inst != nil && productionHTTPDenied(w, s.checkHTTPMachine(r, tenantID, inst.ID, "")) {
+			return
+		}
+		if ok && inst != nil && !s.sandboxMgr.CanAccessMachine(r.Context(), tenantID, inst.ID) {
+			if s.privateProductionWrite(r, tenantID, inst.ID) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeJSONError(w, http.StatusForbidden, "production access denied")
+				return
+			}
+			ok = false
+		}
+		if !ok || inst == nil {
 			// Do not distinguish "does not exist" from "not yours".
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
 			return
@@ -89,11 +105,10 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 			r = mux.SetURLVars(r, vars)
 		}
 		// Handlers reach the guest by session id. Refuse if that session id
-		// maps, in this process, to a sandbox of a different tenant than the
-		// one just checked, so the check and the use cannot diverge.
+		// maps to a different machine, even if both belong to this tenant.
 		if !s.sandboxSessionMatchesTenant(inst) {
 			logger.WithFields("sandbox_id", inst.ID, "tenant_id", tenantID).
-				Warn("RequireSandboxOwnership: session id maps to another tenant's sandbox; refusing")
+				Warn("RequireSandboxOwnership: session no longer matches the checked sandbox")
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
 			return
 		}
@@ -107,7 +122,7 @@ func (s *Server) RequireSandboxOwnership(next http.Handler) http.Handler {
 }
 
 // sandboxSessionMatchesTenant reports whether the session id of a checked
-// sandbox still leads to a sandbox of the same tenant. Session ids can be
+// sandbox still leads to the checked machine in the same tenant. Session IDs can be
 // chosen by the caller at create time, and most guest operations are keyed by
 // session id, so an ownership check on the sandbox id is only meaningful if
 // its session id does not resolve to someone else's sandbox.
@@ -118,6 +133,9 @@ func (s *Server) sandboxSessionMatchesTenant(inst *sandbox.Instance) bool {
 	other, ok := s.sandboxMgr.GetInstance(inst.Config.SessionID)
 	if !ok || other == nil {
 		return true
+	}
+	if other.ID != inst.ID {
+		return false
 	}
 	// An instance rehydrated after a restart can be in memory before its
 	// tenant has been backfilled. An empty tenant is no evidence of another
@@ -192,13 +210,9 @@ func (s *Server) ownedSandboxHTTP(w http.ResponseWriter, r *http.Request, sandbo
 		writeJSONError(w, http.StatusNotFound, "sandbox not found")
 		return nil, false
 	}
-	scope := sandbox.TenantInstanceScope{TenantID: tenantID}
-	if inst, found := s.sandboxMgr.GetBySandboxIDOrNameInScope(sandboxID, scope); found && inst != nil {
-		return inst, true
-	}
 	dbCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	if inst, err := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, sandboxID, scope); err == nil && inst != nil {
+	if inst := s.resolveSandboxByScope(dbCtx, sandboxID, sandbox.TenantInstanceScope{TenantID: tenantID}); inst != nil && s.sandboxMgr.CanAccessMachine(dbCtx, tenantID, inst.ID) {
 		return inst, true
 	}
 	writeJSONError(w, http.StatusNotFound, "sandbox not found")
@@ -244,6 +258,14 @@ func (s *Server) RequireVerifiedTenant(next http.Handler) http.Handler {
 // back to {session_id}. Returns false if no matching sandbox is owned by the
 // tenant.
 func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string, tenantID string) (*sandbox.Instance, bool) {
+	inst, ok := s.lookupOwnedSandbox(ctx, vars, tenantID)
+	if !ok || inst == nil || s.productionOwnerMismatch(tenantID, inst) || !s.sandboxMgr.CanAccessMachine(ctx, tenantID, inst.ID) {
+		return nil, false
+	}
+	return inst, true
+}
+
+func (s *Server) lookupOwnedSandbox(ctx context.Context, vars map[string]string, tenantID string) (*sandbox.Instance, bool) {
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
@@ -278,4 +300,60 @@ func (s *Server) resolveOwnedSandbox(ctx context.Context, vars map[string]string
 	// should only be mounted on routes that carry one; treat a missing id as
 	// not-found rather than silently allowing through.
 	return nil, false
+}
+
+// sessionIDUsableByTenant guards cron jobs and webhooks, which run commands
+// by session id. See sandbox.SessionUsableByTenant; the scheduler and webhook
+// router run the same check again every time a job runs.
+func (s *Server) sessionIDUsableByTenant(ctx context.Context, sessionID, tenantID string) error {
+	if s.sandboxMgr == nil {
+		return nil
+	}
+	if err := s.sandboxMgr.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
+		return errSessionIDUnavailable
+	}
+	return nil
+}
+
+var errSandboxIDUnavailable = errors.New("sandbox_id is not available")
+
+// jobSandboxID resolves the sandbox a new cron job or webhook is stored
+// against. It is read from the caller's own sandbox for the session, never
+// taken from the request: warm-on-boot and the idle reaper find a sandbox's
+// jobs by that id, so a job naming another tenant's sandbox would keep it
+// alive and billing. A sandbox_id in the request must match what the session
+// resolves to. The console sends only the session id.
+func (s *Server) jobSandboxID(ctx context.Context, sessionID, requested, tenantID string) (string, error) {
+	if s.sandboxMgr == nil || s.sandboxMgr.DB() == nil {
+		return "", connect.NewError(connect.CodeFailedPrecondition, errors.New("database not available"))
+	}
+	if sessionID == "" || tenantID == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("session_id is required"))
+	}
+	const bySession = ` FROM sandbox_instances
+		WHERE session_id = $1 AND tenant_id = $2
+		ORDER BY (destroyed_at IS NULL) DESC, created_at DESC
+		LIMIT 1`
+	var id, owner string
+	var err error
+	if s.productionProjects() == nil {
+		err = s.sandboxMgr.DB().GetContext(ctx, &id, `SELECT id`+bySession, sessionID, tenantID)
+	} else {
+		const withOwner = `SELECT id, COALESCE(NULLIF(instance_id,''),tenant_id)` + bySession
+		err = s.sandboxMgr.DB().QueryRowContext(ctx, withOwner, sessionID, tenantID).Scan(&id, &owner)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", connect.NewError(connect.CodeFailedPrecondition,
+			errors.New("this session has no sandbox yet; start the sandbox, then add the job"))
+	}
+	if err != nil {
+		return "", connect.NewError(connect.CodeInternal, errors.New("could not look up the session's sandbox"))
+	}
+	if s.productionTenantMismatch(tenantID, owner) || !s.sandboxMgr.CanAccessMachine(ctx, tenantID, id) || !s.sandboxMgr.AutomationAllowed(ctx, id) {
+		return "", connect.NewError(connect.CodeNotFound, errSandboxIDUnavailable)
+	}
+	if requested != "" && requested != id {
+		return "", connect.NewError(connect.CodeInvalidArgument, errSandboxIDUnavailable)
+	}
+	return id, nil
 }

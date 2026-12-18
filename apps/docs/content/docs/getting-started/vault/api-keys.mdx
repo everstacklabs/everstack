@@ -40,8 +40,8 @@ short-lived jobs.
 
 - **All** preserves existing key access, subject to tenant and resource
   authorization.
-- **Read only** allows supported read operations. It cannot run inference or
-  mutate resources.
+- **Read only** allows standard reads. It excludes evaluation and review
+  data, inference and writes.
 - **Restricted** grants only the access you choose, resource by resource.
 
 Below the profiles, every resource (Inference, Agents, Sandboxes, Memory,
@@ -49,9 +49,22 @@ Storage, Observability, and so on) has its own **None**, **Read**, or **Write**
 setting. The matrix always shows the access the selected profile grants.
 Changing any row switches the key to **Restricted**, starting from that access.
 **Write** grants both read and write for resources that support both, because
-the gateway never infers read from write. Model catalog and API key metadata
-are read-only. Inference, telemetry ingestion, and agent-to-agent calls are
-write-only.
+the gateway never infers read from write. Model catalog, API key metadata,
+Evaluations and Review queues support **Read**. Inference, Evaluation checks,
+telemetry ingestion and agent-to-agent calls support **Write**.
+
+For a quality report, select **Restricted** and choose the data you need.
+
+- **Evaluations** (`evals.read`) reads saved definitions, runs, summaries
+  and quality on datasets and live traffic. Configurations can include prompt text.
+- **Review queues** (`annotations.read`) reads queue details and statistics
+  for queues visible to the key. Named reviewer restrictions still apply.
+- **Review quality** combines scores and reviewer decisions, so it requires
+  both grants. Neither grant opens individual answer rows or lets the key
+  grade answers, start a run or spend model budget.
+
+Existing keys keep their access. The **Evaluation checks** grant
+(`eval_checks.write`) remains separate and can spend model budget.
 
 For a chat-only application, select **Restricted**, set **Inference** to
 **Write**, and optionally set **Model catalog** to **Read**. Restricted keys
@@ -124,6 +137,10 @@ not enforce them.
 # Create a key for inference and model discovery.
 evs keys create "Production app" --permissions restricted \
   --scope inference.write --scope models.read
+
+# Read quality across datasets, live traffic and human review.
+evs keys create "Quality report" --permissions restricted \
+  --scope evals.read --scope annotations.read --expires 7d
 
 # Give a CI key 30 days. --expires also takes 7d, 90d, 1y, 12h, a date
 # (2027-01-31, valid to the end of that day) or an RFC 3339 time.

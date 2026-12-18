@@ -5,6 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
 import type { StructJson, Timestamp, TimestampJson, Value, ValueJson } from "@bufbuild/protobuf/wkt";
+import type { InferenceReceipt, InferenceReceiptJson } from "../../usage/v1/inference_pb.js";
 
 /**
  * Describes the file everstack/datasets/v1/datasets.proto.
@@ -693,6 +694,13 @@ export declare type ScoreConfig = Message<"everstack.datasets.v1.ScoreConfig"> &
    * @generated from field: bytes dag_definition = 25;
    */
   dagDefinition: Uint8Array;
+
+  /**
+   * populated by ListScoreConfigs with include_uses
+   *
+   * @generated from field: repeated everstack.datasets.v1.ScorerUse uses = 26;
+   */
+  uses: ScorerUse[];
 };
 
 /**
@@ -849,6 +857,13 @@ export declare type ScoreConfigJson = {
    * @generated from field: bytes dag_definition = 25;
    */
   dagDefinition?: string;
+
+  /**
+   * populated by ListScoreConfigs with include_uses
+   *
+   * @generated from field: repeated everstack.datasets.v1.ScorerUse uses = 26;
+   */
+  uses?: ScorerUseJson[];
 };
 
 /**
@@ -856,6 +871,1054 @@ export declare type ScoreConfigJson = {
  * Use `create(ScoreConfigSchema)` to create a new message.
  */
 export declare const ScoreConfigSchema: GenMessage<ScoreConfig, ScoreConfigJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ScorerUse
+ */
+export declare type ScorerUse = Message<"everstack.datasets.v1.ScorerUse"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * evaluation | live
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ScorerUse
+ */
+export declare type ScorerUseJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * evaluation | live
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ScorerUse.
+ * Use `create(ScorerUseSchema)` to create a new message.
+ */
+export declare const ScorerUseSchema: GenMessage<ScorerUse, ScorerUseJson>;
+
+/**
+ * A saved evaluation is a reusable run definition. A schedule is optional.
+ * Older schedules are also evaluations and retain their original IDs.
+ *
+ * @generated from message everstack.datasets.v1.Evaluation
+ */
+export declare type Evaluation = Message<"everstack.datasets.v1.Evaluation"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * @generated from field: string dataset_id = 4;
+   */
+  datasetId: string;
+
+  /**
+   * empty follows the active dataset
+   *
+   * @generated from field: string dataset_version_id = 5;
+   */
+  datasetVersionId: string;
+
+  /**
+   * @generated from field: string eval_target_type = 6;
+   */
+  evalTargetType: string;
+
+  /**
+   * @generated from field: string eval_target_id = 7;
+   */
+  evalTargetId: string;
+
+  /**
+   * @generated from field: google.protobuf.Struct eval_config = 8;
+   */
+  evalConfig?: JsonObject;
+
+  /**
+   * @generated from field: repeated string scorer_config_ids = 9;
+   */
+  scorerConfigIds: string[];
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGate gates = 10;
+   */
+  gates: EvalGate[];
+
+  /**
+   * empty means manual or CI only
+   *
+   * @generated from field: string cron_expression = 11;
+   */
+  cronExpression: string;
+
+  /**
+   * @generated from field: string timezone = 12;
+   */
+  timezone: string;
+
+  /**
+   * only controls the timer
+   *
+   * @generated from field: bool enabled = 13;
+   */
+  enabled: boolean;
+
+  /**
+   * required on edits to prevent lost updates
+   *
+   * @generated from field: int32 revision = 14;
+   */
+  revision: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp next_run_at = 15;
+   */
+  nextRunAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 16;
+   */
+  updatedAt?: Timestamp;
+
+  /**
+   * @generated from field: everstack.datasets.v1.EvalRun latest_run = 17;
+   */
+  latestRun?: EvalRun;
+
+  /**
+   * @generated from field: string baseline_run_id = 18;
+   */
+  baselineRunId: string;
+
+  /**
+   * @generated from field: int32 run_count = 19;
+   */
+  runCount: number;
+
+  /**
+   * @generated from field: string schedule_error = 20;
+   */
+  scheduleError: string;
+
+  /**
+   * most recent 12, oldest first
+   *
+   * @generated from field: repeated everstack.datasets.v1.EvaluationActivity recent_runs = 21;
+   */
+  recentRuns: EvaluationActivity[];
+};
+
+/**
+ * A saved evaluation is a reusable run definition. A schedule is optional.
+ * Older schedules are also evaluations and retain their original IDs.
+ *
+ * @generated from message everstack.datasets.v1.Evaluation
+ */
+export declare type EvaluationJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: string dataset_id = 4;
+   */
+  datasetId?: string;
+
+  /**
+   * empty follows the active dataset
+   *
+   * @generated from field: string dataset_version_id = 5;
+   */
+  datasetVersionId?: string;
+
+  /**
+   * @generated from field: string eval_target_type = 6;
+   */
+  evalTargetType?: string;
+
+  /**
+   * @generated from field: string eval_target_id = 7;
+   */
+  evalTargetId?: string;
+
+  /**
+   * @generated from field: google.protobuf.Struct eval_config = 8;
+   */
+  evalConfig?: StructJson;
+
+  /**
+   * @generated from field: repeated string scorer_config_ids = 9;
+   */
+  scorerConfigIds?: string[];
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGate gates = 10;
+   */
+  gates?: EvalGateJson[];
+
+  /**
+   * empty means manual or CI only
+   *
+   * @generated from field: string cron_expression = 11;
+   */
+  cronExpression?: string;
+
+  /**
+   * @generated from field: string timezone = 12;
+   */
+  timezone?: string;
+
+  /**
+   * only controls the timer
+   *
+   * @generated from field: bool enabled = 13;
+   */
+  enabled?: boolean;
+
+  /**
+   * required on edits to prevent lost updates
+   *
+   * @generated from field: int32 revision = 14;
+   */
+  revision?: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp next_run_at = 15;
+   */
+  nextRunAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 16;
+   */
+  updatedAt?: TimestampJson;
+
+  /**
+   * @generated from field: everstack.datasets.v1.EvalRun latest_run = 17;
+   */
+  latestRun?: EvalRunJson;
+
+  /**
+   * @generated from field: string baseline_run_id = 18;
+   */
+  baselineRunId?: string;
+
+  /**
+   * @generated from field: int32 run_count = 19;
+   */
+  runCount?: number;
+
+  /**
+   * @generated from field: string schedule_error = 20;
+   */
+  scheduleError?: string;
+
+  /**
+   * most recent 12, oldest first
+   *
+   * @generated from field: repeated everstack.datasets.v1.EvaluationActivity recent_runs = 21;
+   */
+  recentRuns?: EvaluationActivityJson[];
+};
+
+/**
+ * Describes the message everstack.datasets.v1.Evaluation.
+ * Use `create(EvaluationSchema)` to create a new message.
+ */
+export declare const EvaluationSchema: GenMessage<Evaluation, EvaluationJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.EvaluationActivity
+ */
+export declare type EvaluationActivity = Message<"everstack.datasets.v1.EvaluationActivity"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string status = 2;
+   */
+  status: string;
+
+  /**
+   * @generated from field: bool below_minimum = 3;
+   */
+  belowMinimum: boolean;
+
+  /**
+   * @generated from field: bool has_regression = 4;
+   */
+  hasRegression: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * @generated from field: int32 run_number = 6;
+   */
+  runNumber: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.EvaluationActivity
+ */
+export declare type EvaluationActivityJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string status = 2;
+   */
+  status?: string;
+
+  /**
+   * @generated from field: bool below_minimum = 3;
+   */
+  belowMinimum?: boolean;
+
+  /**
+   * @generated from field: bool has_regression = 4;
+   */
+  hasRegression?: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: TimestampJson;
+
+  /**
+   * @generated from field: int32 run_number = 6;
+   */
+  runNumber?: number;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.EvaluationActivity.
+ * Use `create(EvaluationActivitySchema)` to create a new message.
+ */
+export declare const EvaluationActivitySchema: GenMessage<EvaluationActivity, EvaluationActivityJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.EvalGate
+ */
+export declare type EvalGate = Message<"everstack.datasets.v1.EvalGate"> & {
+  /**
+   * @generated from field: string scorer_config_id = 1;
+   */
+  scorerConfigId: string;
+
+  /**
+   * minimum mean score across all examples
+   *
+   * @generated from field: double minimum = 2;
+   */
+  minimum: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.EvalGate
+ */
+export declare type EvalGateJson = {
+  /**
+   * @generated from field: string scorer_config_id = 1;
+   */
+  scorerConfigId?: string;
+
+  /**
+   * minimum mean score across all examples
+   *
+   * @generated from field: double minimum = 2;
+   */
+  minimum?: number | "NaN" | "Infinity" | "-Infinity";
+};
+
+/**
+ * Describes the message everstack.datasets.v1.EvalGate.
+ * Use `create(EvalGateSchema)` to create a new message.
+ */
+export declare const EvalGateSchema: GenMessage<EvalGate, EvalGateJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.EvalGateResult
+ */
+export declare type EvalGateResult = Message<"everstack.datasets.v1.EvalGateResult"> & {
+  /**
+   * @generated from field: everstack.datasets.v1.EvalGate gate = 1;
+   */
+  gate?: EvalGate;
+
+  /**
+   * @generated from field: string scorer_name = 2;
+   */
+  scorerName: string;
+
+  /**
+   * absent if missing or incomplete
+   *
+   * @generated from field: optional double actual = 3;
+   */
+  actual?: number;
+
+  /**
+   * @generated from field: bool passed = 4;
+   */
+  passed: boolean;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.EvalGateResult
+ */
+export declare type EvalGateResultJson = {
+  /**
+   * @generated from field: everstack.datasets.v1.EvalGate gate = 1;
+   */
+  gate?: EvalGateJson;
+
+  /**
+   * @generated from field: string scorer_name = 2;
+   */
+  scorerName?: string;
+
+  /**
+   * absent if missing or incomplete
+   *
+   * @generated from field: optional double actual = 3;
+   */
+  actual?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: bool passed = 4;
+   */
+  passed?: boolean;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.EvalGateResult.
+ * Use `create(EvalGateResultSchema)` to create a new message.
+ */
+export declare const EvalGateResultSchema: GenMessage<EvalGateResult, EvalGateResultJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.SaveEvaluationRequest
+ */
+export declare type SaveEvaluationRequest = Message<"everstack.datasets.v1.SaveEvaluationRequest"> & {
+  /**
+   * @generated from field: everstack.datasets.v1.Evaluation evaluation = 1;
+   */
+  evaluation?: Evaluation;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.SaveEvaluationRequest
+ */
+export declare type SaveEvaluationRequestJson = {
+  /**
+   * @generated from field: everstack.datasets.v1.Evaluation evaluation = 1;
+   */
+  evaluation?: EvaluationJson;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.SaveEvaluationRequest.
+ * Use `create(SaveEvaluationRequestSchema)` to create a new message.
+ */
+export declare const SaveEvaluationRequestSchema: GenMessage<SaveEvaluationRequest, SaveEvaluationRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.SaveEvaluationResponse
+ */
+export declare type SaveEvaluationResponse = Message<"everstack.datasets.v1.SaveEvaluationResponse"> & {
+  /**
+   * @generated from field: everstack.datasets.v1.Evaluation evaluation = 1;
+   */
+  evaluation?: Evaluation;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.SaveEvaluationResponse
+ */
+export declare type SaveEvaluationResponseJson = {
+  /**
+   * @generated from field: everstack.datasets.v1.Evaluation evaluation = 1;
+   */
+  evaluation?: EvaluationJson;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.SaveEvaluationResponse.
+ * Use `create(SaveEvaluationResponseSchema)` to create a new message.
+ */
+export declare const SaveEvaluationResponseSchema: GenMessage<SaveEvaluationResponse, SaveEvaluationResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationRequest
+ */
+export declare type GetEvaluationRequest = Message<"everstack.datasets.v1.GetEvaluationRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationRequest
+ */
+export declare type GetEvaluationRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetEvaluationRequest.
+ * Use `create(GetEvaluationRequestSchema)` to create a new message.
+ */
+export declare const GetEvaluationRequestSchema: GenMessage<GetEvaluationRequest, GetEvaluationRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationResponse
+ */
+export declare type GetEvaluationResponse = Message<"everstack.datasets.v1.GetEvaluationResponse"> & {
+  /**
+   * @generated from field: everstack.datasets.v1.Evaluation evaluation = 1;
+   */
+  evaluation?: Evaluation;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationResponse
+ */
+export declare type GetEvaluationResponseJson = {
+  /**
+   * @generated from field: everstack.datasets.v1.Evaluation evaluation = 1;
+   */
+  evaluation?: EvaluationJson;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetEvaluationResponse.
+ * Use `create(GetEvaluationResponseSchema)` to create a new message.
+ */
+export declare const GetEvaluationResponseSchema: GenMessage<GetEvaluationResponse, GetEvaluationResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ListEvaluationsRequest
+ */
+export declare type ListEvaluationsRequest = Message<"everstack.datasets.v1.ListEvaluationsRequest"> & {
+  /**
+   * @generated from field: int32 limit = 1;
+   */
+  limit: number;
+
+  /**
+   * @generated from field: int32 offset = 2;
+   */
+  offset: number;
+
+  /**
+   * @generated from field: string dataset_id = 3;
+   */
+  datasetId: string;
+
+  /**
+   * @generated from field: string prompt_id = 4;
+   */
+  promptId: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ListEvaluationsRequest
+ */
+export declare type ListEvaluationsRequestJson = {
+  /**
+   * @generated from field: int32 limit = 1;
+   */
+  limit?: number;
+
+  /**
+   * @generated from field: int32 offset = 2;
+   */
+  offset?: number;
+
+  /**
+   * @generated from field: string dataset_id = 3;
+   */
+  datasetId?: string;
+
+  /**
+   * @generated from field: string prompt_id = 4;
+   */
+  promptId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ListEvaluationsRequest.
+ * Use `create(ListEvaluationsRequestSchema)` to create a new message.
+ */
+export declare const ListEvaluationsRequestSchema: GenMessage<ListEvaluationsRequest, ListEvaluationsRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ListEvaluationsResponse
+ */
+export declare type ListEvaluationsResponse = Message<"everstack.datasets.v1.ListEvaluationsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.Evaluation evaluations = 1;
+   */
+  evaluations: Evaluation[];
+
+  /**
+   * @generated from field: int32 total = 2;
+   */
+  total: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ListEvaluationsResponse
+ */
+export declare type ListEvaluationsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.Evaluation evaluations = 1;
+   */
+  evaluations?: EvaluationJson[];
+
+  /**
+   * @generated from field: int32 total = 2;
+   */
+  total?: number;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ListEvaluationsResponse.
+ * Use `create(ListEvaluationsResponseSchema)` to create a new message.
+ */
+export declare const ListEvaluationsResponseSchema: GenMessage<ListEvaluationsResponse, ListEvaluationsResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.DeleteEvaluationRequest
+ */
+export declare type DeleteEvaluationRequest = Message<"everstack.datasets.v1.DeleteEvaluationRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.DeleteEvaluationRequest
+ */
+export declare type DeleteEvaluationRequestJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.DeleteEvaluationRequest.
+ * Use `create(DeleteEvaluationRequestSchema)` to create a new message.
+ */
+export declare const DeleteEvaluationRequestSchema: GenMessage<DeleteEvaluationRequest, DeleteEvaluationRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.DeleteEvaluationResponse
+ */
+export declare type DeleteEvaluationResponse = Message<"everstack.datasets.v1.DeleteEvaluationResponse"> & {
+};
+
+/**
+ * @generated from message everstack.datasets.v1.DeleteEvaluationResponse
+ */
+export declare type DeleteEvaluationResponseJson = {
+};
+
+/**
+ * Describes the message everstack.datasets.v1.DeleteEvaluationResponse.
+ * Use `create(DeleteEvaluationResponseSchema)` to create a new message.
+ */
+export declare const DeleteEvaluationResponseSchema: GenMessage<DeleteEvaluationResponse, DeleteEvaluationResponseJson>;
+
+/**
+ * A CI key may launch an existing definition and inspect aggregate results.
+ * No arbitrary model, prompt, row, trace, or scorer payload crosses this API.
+ *
+ * @generated from message everstack.datasets.v1.StartEvaluationCheckRequest
+ */
+export declare type StartEvaluationCheckRequest = Message<"everstack.datasets.v1.StartEvaluationCheckRequest"> & {
+  /**
+   * @generated from field: string evaluation_id = 1;
+   */
+  evaluationId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * A CI key may launch an existing definition and inspect aggregate results.
+ * No arbitrary model, prompt, row, trace, or scorer payload crosses this API.
+ *
+ * @generated from message everstack.datasets.v1.StartEvaluationCheckRequest
+ */
+export declare type StartEvaluationCheckRequestJson = {
+  /**
+   * @generated from field: string evaluation_id = 1;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.StartEvaluationCheckRequest.
+ * Use `create(StartEvaluationCheckRequestSchema)` to create a new message.
+ */
+export declare const StartEvaluationCheckRequestSchema: GenMessage<StartEvaluationCheckRequest, StartEvaluationCheckRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.StartEvaluationCheckResponse
+ */
+export declare type StartEvaluationCheckResponse = Message<"everstack.datasets.v1.StartEvaluationCheckResponse"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: int32 evaluation_revision = 2;
+   */
+  evaluationRevision: number;
+
+  /**
+   * @generated from field: string baseline_run_id = 3;
+   */
+  baselineRunId: string;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGate gates = 4;
+   */
+  gates: EvalGate[];
+};
+
+/**
+ * @generated from message everstack.datasets.v1.StartEvaluationCheckResponse
+ */
+export declare type StartEvaluationCheckResponseJson = {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId?: string;
+
+  /**
+   * @generated from field: int32 evaluation_revision = 2;
+   */
+  evaluationRevision?: number;
+
+  /**
+   * @generated from field: string baseline_run_id = 3;
+   */
+  baselineRunId?: string;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGate gates = 4;
+   */
+  gates?: EvalGateJson[];
+};
+
+/**
+ * Describes the message everstack.datasets.v1.StartEvaluationCheckResponse.
+ * Use `create(StartEvaluationCheckResponseSchema)` to create a new message.
+ */
+export declare const StartEvaluationCheckResponseSchema: GenMessage<StartEvaluationCheckResponse, StartEvaluationCheckResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationCheckRequest
+ */
+export declare type GetEvaluationCheckRequest = Message<"everstack.datasets.v1.GetEvaluationCheckRequest"> & {
+  /**
+   * @generated from field: string evaluation_id = 1;
+   */
+  evaluationId: string;
+
+  /**
+   * @generated from field: string run_id = 2;
+   */
+  runId: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationCheckRequest
+ */
+export declare type GetEvaluationCheckRequestJson = {
+  /**
+   * @generated from field: string evaluation_id = 1;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: string run_id = 2;
+   */
+  runId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetEvaluationCheckRequest.
+ * Use `create(GetEvaluationCheckRequestSchema)` to create a new message.
+ */
+export declare const GetEvaluationCheckRequestSchema: GenMessage<GetEvaluationCheckRequest, GetEvaluationCheckRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationCheckResponse
+ */
+export declare type GetEvaluationCheckResponse = Message<"everstack.datasets.v1.GetEvaluationCheckResponse"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: int32 evaluation_revision = 2;
+   */
+  evaluationRevision: number;
+
+  /**
+   * @generated from field: string baseline_run_id = 3;
+   */
+  baselineRunId: string;
+
+  /**
+   * @generated from field: string status = 4;
+   */
+  status: string;
+
+  /**
+   * @generated from field: int32 total_items = 5;
+   */
+  totalItems: number;
+
+  /**
+   * @generated from field: int32 completed_items = 6;
+   */
+  completedItems: number;
+
+  /**
+   * @generated from field: int32 failed_items = 7;
+   */
+  failedItems: number;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGateResult gate_results = 8;
+   */
+  gateResults: EvalGateResult[];
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvaluationCheckScore scores = 9;
+   */
+  scores: EvaluationCheckScore[];
+
+  /**
+   * @generated from field: everstack.datasets.v1.ComparisonVerdict overall = 10;
+   */
+  overall?: ComparisonVerdict;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ComparisonScorerResult scorer_results = 11;
+   */
+  scorerResults: ComparisonScorerResult[];
+
+  /**
+   * @generated from field: string match_mode = 12;
+   */
+  matchMode: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetEvaluationCheckResponse
+ */
+export declare type GetEvaluationCheckResponseJson = {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId?: string;
+
+  /**
+   * @generated from field: int32 evaluation_revision = 2;
+   */
+  evaluationRevision?: number;
+
+  /**
+   * @generated from field: string baseline_run_id = 3;
+   */
+  baselineRunId?: string;
+
+  /**
+   * @generated from field: string status = 4;
+   */
+  status?: string;
+
+  /**
+   * @generated from field: int32 total_items = 5;
+   */
+  totalItems?: number;
+
+  /**
+   * @generated from field: int32 completed_items = 6;
+   */
+  completedItems?: number;
+
+  /**
+   * @generated from field: int32 failed_items = 7;
+   */
+  failedItems?: number;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGateResult gate_results = 8;
+   */
+  gateResults?: EvalGateResultJson[];
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvaluationCheckScore scores = 9;
+   */
+  scores?: EvaluationCheckScoreJson[];
+
+  /**
+   * @generated from field: everstack.datasets.v1.ComparisonVerdict overall = 10;
+   */
+  overall?: ComparisonVerdictJson;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ComparisonScorerResult scorer_results = 11;
+   */
+  scorerResults?: ComparisonScorerResultJson[];
+
+  /**
+   * @generated from field: string match_mode = 12;
+   */
+  matchMode?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetEvaluationCheckResponse.
+ * Use `create(GetEvaluationCheckResponseSchema)` to create a new message.
+ */
+export declare const GetEvaluationCheckResponseSchema: GenMessage<GetEvaluationCheckResponse, GetEvaluationCheckResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.EvaluationCheckScore
+ */
+export declare type EvaluationCheckScore = Message<"everstack.datasets.v1.EvaluationCheckScore"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: int32 count = 2;
+   */
+  count: number;
+
+  /**
+   * @generated from field: optional double average = 3;
+   */
+  average?: number;
+
+  /**
+   * Only the four predefined fix_attempt_verdict buckets are exposed.
+   *
+   * @generated from field: map<string, int32> verdict_counts = 4;
+   */
+  verdictCounts: { [key: string]: number };
+};
+
+/**
+ * @generated from message everstack.datasets.v1.EvaluationCheckScore
+ */
+export declare type EvaluationCheckScoreJson = {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: int32 count = 2;
+   */
+  count?: number;
+
+  /**
+   * @generated from field: optional double average = 3;
+   */
+  average?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * Only the four predefined fix_attempt_verdict buckets are exposed.
+   *
+   * @generated from field: map<string, int32> verdict_counts = 4;
+   */
+  verdictCounts?: { [key: string]: number };
+};
+
+/**
+ * Describes the message everstack.datasets.v1.EvaluationCheckScore.
+ * Use `create(EvaluationCheckScoreSchema)` to create a new message.
+ */
+export declare const EvaluationCheckScoreSchema: GenMessage<EvaluationCheckScore, EvaluationCheckScoreJson>;
 
 /**
  * EvalRun represents an evaluation run against a dataset
@@ -969,6 +2032,45 @@ export declare type EvalRun = Message<"everstack.datasets.v1.EvalRun"> & {
    * @generated from field: google.protobuf.Struct regression_result = 21;
    */
   regressionResult?: JsonObject;
+
+  /**
+   * @generated from field: string evaluation_id = 22;
+   */
+  evaluationId: string;
+
+  /**
+   * @generated from field: string dataset_version_id = 23;
+   */
+  datasetVersionId: string;
+
+  /**
+   * @generated from field: string failure_reason = 24;
+   */
+  failureReason: string;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGateResult gate_results = 25;
+   */
+  gateResults: EvalGateResult[];
+
+  /**
+   * manual, schedule, playground or ci
+   *
+   * @generated from field: string trigger = 26;
+   */
+  trigger: string;
+
+  /**
+   * @generated from field: int32 evaluation_revision = 27;
+   */
+  evaluationRevision: number;
+
+  /**
+   * stable within the saved evaluation
+   *
+   * @generated from field: int32 run_number = 28;
+   */
+  runNumber: number;
 };
 
 /**
@@ -1083,6 +2185,45 @@ export declare type EvalRunJson = {
    * @generated from field: google.protobuf.Struct regression_result = 21;
    */
   regressionResult?: StructJson;
+
+  /**
+   * @generated from field: string evaluation_id = 22;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: string dataset_version_id = 23;
+   */
+  datasetVersionId?: string;
+
+  /**
+   * @generated from field: string failure_reason = 24;
+   */
+  failureReason?: string;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.EvalGateResult gate_results = 25;
+   */
+  gateResults?: EvalGateResultJson[];
+
+  /**
+   * manual, schedule, playground or ci
+   *
+   * @generated from field: string trigger = 26;
+   */
+  trigger?: string;
+
+  /**
+   * @generated from field: int32 evaluation_revision = 27;
+   */
+  evaluationRevision?: number;
+
+  /**
+   * stable within the saved evaluation
+   *
+   * @generated from field: int32 run_number = 28;
+   */
+  runNumber?: number;
 };
 
 /**
@@ -1218,6 +2359,8 @@ export declare type EvalRunItem = Message<"everstack.datasets.v1.EvalRunItem"> &
   latencyMs: bigint;
 
   /**
+   * Legacy answer estimate. Zero alone cannot distinguish unavailable and cached.
+   *
    * @generated from field: double cost = 9;
    */
   cost: number;
@@ -1256,6 +2399,25 @@ export declare type EvalRunItem = Message<"everstack.datasets.v1.EvalRunItem"> &
    * @generated from field: google.protobuf.Struct expected_output = 16;
    */
   expectedOutput?: JsonObject;
+
+  /**
+   * gateway request, never a provider completion id
+   *
+   * @generated from field: string correlation_id = 17;
+   */
+  correlationId: string;
+
+  /**
+   * @generated from field: everstack.usage.v1.InferenceReceipt answer_inference = 18;
+   */
+  answerInference?: InferenceReceipt;
+
+  /**
+   * Model usage for judges and retrieval, separate from the answer.
+   *
+   * @generated from field: everstack.usage.v1.InferenceReceipt grading_inference = 19;
+   */
+  gradingInference?: InferenceReceipt;
 };
 
 /**
@@ -1305,6 +2467,8 @@ export declare type EvalRunItemJson = {
   latencyMs?: string;
 
   /**
+   * Legacy answer estimate. Zero alone cannot distinguish unavailable and cached.
+   *
    * @generated from field: double cost = 9;
    */
   cost?: number | "NaN" | "Infinity" | "-Infinity";
@@ -1343,6 +2507,25 @@ export declare type EvalRunItemJson = {
    * @generated from field: google.protobuf.Struct expected_output = 16;
    */
   expectedOutput?: StructJson;
+
+  /**
+   * gateway request, never a provider completion id
+   *
+   * @generated from field: string correlation_id = 17;
+   */
+  correlationId?: string;
+
+  /**
+   * @generated from field: everstack.usage.v1.InferenceReceipt answer_inference = 18;
+   */
+  answerInference?: InferenceReceiptJson;
+
+  /**
+   * Model usage for judges and retrieval, separate from the answer.
+   *
+   * @generated from field: everstack.usage.v1.InferenceReceipt grading_inference = 19;
+   */
+  gradingInference?: InferenceReceiptJson;
 };
 
 /**
@@ -2475,6 +3658,18 @@ export declare type ListDatasetItemsRequest = Message<"everstack.datasets.v1.Lis
    * @generated from field: optional int32 offset = 5;
    */
   offset?: number;
+
+  /**
+   * @generated from field: string search = 6;
+   */
+  search: string;
+
+  /**
+   * Read immutable examples from this version of dataset_id.
+   *
+   * @generated from field: string dataset_version_id = 7;
+   */
+  datasetVersionId: string;
 };
 
 /**
@@ -2505,6 +3700,18 @@ export declare type ListDatasetItemsRequestJson = {
    * @generated from field: optional int32 offset = 5;
    */
   offset?: number;
+
+  /**
+   * @generated from field: string search = 6;
+   */
+  search?: string;
+
+  /**
+   * Read immutable examples from this version of dataset_id.
+   *
+   * @generated from field: string dataset_version_id = 7;
+   */
+  datasetVersionId?: string;
 };
 
 /**
@@ -3059,6 +4266,11 @@ export declare type ListScoreConfigsRequest = Message<"everstack.datasets.v1.Lis
    * @generated from field: optional int32 offset = 3;
    */
   offset?: number;
+
+  /**
+   * @generated from field: bool include_uses = 4;
+   */
+  includeUses: boolean;
 };
 
 /**
@@ -3079,6 +4291,11 @@ export declare type ListScoreConfigsRequestJson = {
    * @generated from field: optional int32 offset = 3;
    */
   offset?: number;
+
+  /**
+   * @generated from field: bool include_uses = 4;
+   */
+  includeUses?: boolean;
 };
 
 /**
@@ -3245,6 +4462,14 @@ export declare type UpdateScoreConfigRequest = Message<"everstack.datasets.v1.Up
    * @generated from field: bytes dag_definition = 23;
    */
   dagDefinition: Uint8Array;
+
+  /**
+   * A complete editor save clears omitted optional settings. Legacy patches
+   * keep all omitted fields, including constraints and judge parameters.
+   *
+   * @generated from field: bool replace_definition = 24;
+   */
+  replaceDefinition: boolean;
 };
 
 /**
@@ -3369,6 +4594,14 @@ export declare type UpdateScoreConfigRequestJson = {
    * @generated from field: bytes dag_definition = 23;
    */
   dagDefinition?: string;
+
+  /**
+   * A complete editor save clears omitted optional settings. Legacy patches
+   * keep all omitted fields, including constraints and judge parameters.
+   *
+   * @generated from field: bool replace_definition = 24;
+   */
+  replaceDefinition?: boolean;
 };
 
 /**
@@ -3717,6 +4950,32 @@ export declare type CreateEvalRunRequest = Message<"everstack.datasets.v1.Create
    * @generated from field: string dataset_version_id = 9;
    */
   datasetVersionId: string;
+
+  /**
+   * If supplied, the server resolves all inputs from this saved definition.
+   *
+   * @generated from field: string evaluation_id = 10;
+   */
+  evaluationId: string;
+
+  /**
+   * @generated from field: bool ci = 11;
+   */
+  ci: boolean;
+
+  /**
+   * Optional precondition for CI or a launch from an open editor.
+   *
+   * @generated from field: int32 evaluation_revision = 12;
+   */
+  evaluationRevision: number;
+
+  /**
+   * Optional one-off run of a prompt against a prior run's frozen inputs.
+   *
+   * @generated from field: everstack.datasets.v1.PlaygroundSelection playground = 13;
+   */
+  playground?: PlaygroundSelection;
 };
 
 /**
@@ -3767,6 +5026,32 @@ export declare type CreateEvalRunRequestJson = {
    * @generated from field: string dataset_version_id = 9;
    */
   datasetVersionId?: string;
+
+  /**
+   * If supplied, the server resolves all inputs from this saved definition.
+   *
+   * @generated from field: string evaluation_id = 10;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: bool ci = 11;
+   */
+  ci?: boolean;
+
+  /**
+   * Optional precondition for CI or a launch from an open editor.
+   *
+   * @generated from field: int32 evaluation_revision = 12;
+   */
+  evaluationRevision?: number;
+
+  /**
+   * Optional one-off run of a prompt against a prior run's frozen inputs.
+   *
+   * @generated from field: everstack.datasets.v1.PlaygroundSelection playground = 13;
+   */
+  playground?: PlaygroundSelectionJson;
 };
 
 /**
@@ -3868,6 +5153,16 @@ export declare const GetEvalRunResponseSchema: GenMessage<GetEvalRunResponse, Ge
  */
 export declare type ListEvalRunsRequest = Message<"everstack.datasets.v1.ListEvalRunsRequest"> & {
   /**
+   * @generated from field: optional string evaluation_id = 6;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: optional string run_trigger = 7;
+   */
+  runTrigger?: string;
+
+  /**
    * @generated from field: string tenant_id = 1;
    */
   tenantId: string;
@@ -3897,6 +5192,16 @@ export declare type ListEvalRunsRequest = Message<"everstack.datasets.v1.ListEva
  * @generated from message everstack.datasets.v1.ListEvalRunsRequest
  */
 export declare type ListEvalRunsRequestJson = {
+  /**
+   * @generated from field: optional string evaluation_id = 6;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: optional string run_trigger = 7;
+   */
+  runTrigger?: string;
+
   /**
    * @generated from field: string tenant_id = 1;
    */
@@ -4127,6 +5432,27 @@ export declare type GetEvalRunItemsRequest = Message<"everstack.datasets.v1.GetE
    * @generated from field: optional int32 offset = 5;
    */
   offset?: number;
+
+  /**
+   * literal match on inputs, outputs, expected answers and errors
+   *
+   * @generated from field: string search = 6;
+   */
+  search: string;
+
+  /**
+   * completed rows with a numeric zero or false
+   *
+   * @generated from field: bool zero_scores = 7;
+   */
+  zeroScores: boolean;
+
+  /**
+   * drill into one side of a paired comparison
+   *
+   * @generated from field: string item_id = 8;
+   */
+  itemId: string;
 };
 
 /**
@@ -4157,6 +5483,27 @@ export declare type GetEvalRunItemsRequestJson = {
    * @generated from field: optional int32 offset = 5;
    */
   offset?: number;
+
+  /**
+   * literal match on inputs, outputs, expected answers and errors
+   *
+   * @generated from field: string search = 6;
+   */
+  search?: string;
+
+  /**
+   * completed rows with a numeric zero or false
+   *
+   * @generated from field: bool zero_scores = 7;
+   */
+  zeroScores?: boolean;
+
+  /**
+   * drill into one side of a paired comparison
+   *
+   * @generated from field: string item_id = 8;
+   */
+  itemId?: string;
 };
 
 /**
@@ -4480,6 +5827,31 @@ export declare type ComparisonScorerResult = Message<"everstack.datasets.v1.Comp
    * @generated from field: int32 n = 9;
    */
   n: number;
+
+  /**
+   * @generated from field: int32 worse = 10;
+   */
+  worse: number;
+
+  /**
+   * @generated from field: int32 better = 11;
+   */
+  better: number;
+
+  /**
+   * @generated from field: int32 unchanged = 12;
+   */
+  unchanged: number;
+
+  /**
+   * @generated from field: bool is_boolean = 13;
+   */
+  isBoolean: boolean;
+
+  /**
+   * @generated from field: string scorer_id = 14;
+   */
+  scorerId: string;
 };
 
 /**
@@ -4541,6 +5913,31 @@ export declare type ComparisonScorerResultJson = {
    * @generated from field: int32 n = 9;
    */
   n?: number;
+
+  /**
+   * @generated from field: int32 worse = 10;
+   */
+  worse?: number;
+
+  /**
+   * @generated from field: int32 better = 11;
+   */
+  better?: number;
+
+  /**
+   * @generated from field: int32 unchanged = 12;
+   */
+  unchanged?: number;
+
+  /**
+   * @generated from field: bool is_boolean = 13;
+   */
+  isBoolean?: boolean;
+
+  /**
+   * @generated from field: string scorer_id = 14;
+   */
+  scorerId?: string;
 };
 
 /**
@@ -4595,6 +5992,58 @@ export declare type ComparisonVerdict = Message<"everstack.datasets.v1.Compariso
    * @generated from field: double coverage = 6;
    */
   coverage: number;
+
+  /**
+   * @generated from field: int32 paired = 7;
+   */
+  paired: number;
+
+  /**
+   * @generated from field: int32 baseline_count = 8;
+   */
+  baselineCount: number;
+
+  /**
+   * @generated from field: int32 candidate_count = 9;
+   */
+  candidateCount: number;
+
+  /**
+   * Matched, completed responses only. A missing price is never a free call.
+   *
+   * @generated from field: int32 latency_pairs = 10;
+   */
+  latencyPairs: number;
+
+  /**
+   * @generated from field: double baseline_p50_ms = 11;
+   */
+  baselineP50Ms: number;
+
+  /**
+   * @generated from field: double candidate_p50_ms = 12;
+   */
+  candidateP50Ms: number;
+
+  /**
+   * @generated from field: int32 cost_pairs = 13;
+   */
+  costPairs: number;
+
+  /**
+   * @generated from field: double baseline_cost_usd = 14;
+   */
+  baselineCostUsd: number;
+
+  /**
+   * @generated from field: double candidate_cost_usd = 15;
+   */
+  candidateCostUsd: number;
+
+  /**
+   * @generated from field: repeated string changed_scorers = 16;
+   */
+  changedScorers: string[];
 };
 
 /**
@@ -4643,6 +6092,58 @@ export declare type ComparisonVerdictJson = {
    * @generated from field: double coverage = 6;
    */
   coverage?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int32 paired = 7;
+   */
+  paired?: number;
+
+  /**
+   * @generated from field: int32 baseline_count = 8;
+   */
+  baselineCount?: number;
+
+  /**
+   * @generated from field: int32 candidate_count = 9;
+   */
+  candidateCount?: number;
+
+  /**
+   * Matched, completed responses only. A missing price is never a free call.
+   *
+   * @generated from field: int32 latency_pairs = 10;
+   */
+  latencyPairs?: number;
+
+  /**
+   * @generated from field: double baseline_p50_ms = 11;
+   */
+  baselineP50Ms?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double candidate_p50_ms = 12;
+   */
+  candidateP50Ms?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int32 cost_pairs = 13;
+   */
+  costPairs?: number;
+
+  /**
+   * @generated from field: double baseline_cost_usd = 14;
+   */
+  baselineCostUsd?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: double candidate_cost_usd = 15;
+   */
+  candidateCostUsd?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: repeated string changed_scorers = 16;
+   */
+  changedScorers?: string[];
 };
 
 /**
@@ -4676,9 +6177,37 @@ export declare type ListComparisonRowsRequest = Message<"everstack.datasets.v1.L
   offset: number;
 
   /**
+   * legacy equivalent of change=worse
+   *
    * @generated from field: bool only_regressions = 5;
    */
   onlyRegressions: boolean;
+
+  /**
+   * worse, better, unchanged, unscored or empty for all
+   *
+   * @generated from field: string change = 6;
+   */
+  change: string;
+
+  /**
+   * @generated from field: string search = 7;
+   */
+  search: string;
+
+  /**
+   * scope changes and ordering to this scorer
+   *
+   * @generated from field: string scorer = 8;
+   */
+  scorer: string;
+
+  /**
+   * drop, gain or row
+   *
+   * @generated from field: string sort = 9;
+   */
+  sort: string;
 };
 
 /**
@@ -4706,9 +6235,37 @@ export declare type ListComparisonRowsRequestJson = {
   offset?: number;
 
   /**
+   * legacy equivalent of change=worse
+   *
    * @generated from field: bool only_regressions = 5;
    */
   onlyRegressions?: boolean;
+
+  /**
+   * worse, better, unchanged, unscored or empty for all
+   *
+   * @generated from field: string change = 6;
+   */
+  change?: string;
+
+  /**
+   * @generated from field: string search = 7;
+   */
+  search?: string;
+
+  /**
+   * scope changes and ordering to this scorer
+   *
+   * @generated from field: string scorer = 8;
+   */
+  scorer?: string;
+
+  /**
+   * drop, gain or row
+   *
+   * @generated from field: string sort = 9;
+   */
+  sort?: string;
 };
 
 /**
@@ -4750,6 +6307,88 @@ export declare type ComparisonRow = Message<"everstack.datasets.v1.ComparisonRow
    * @generated from field: bool regression = 6;
    */
   regression: boolean;
+
+  /**
+   * @generated from field: string baseline_item_id = 7;
+   */
+  baselineItemId: string;
+
+  /**
+   * @generated from field: string candidate_item_id = 8;
+   */
+  candidateItemId: string;
+
+  /**
+   * one-based position in the candidate run
+   *
+   * @generated from field: int32 row_number = 9;
+   */
+  rowNumber: number;
+
+  /**
+   * @generated from field: google.protobuf.Struct input = 10;
+   */
+  input?: JsonObject;
+
+  /**
+   * @generated from field: google.protobuf.Struct expected_output = 11;
+   */
+  expectedOutput?: JsonObject;
+
+  /**
+   * @generated from field: string candidate_trace_id = 12;
+   */
+  candidateTraceId: string;
+
+  /**
+   * @generated from field: string candidate_correlation_id = 13;
+   */
+  candidateCorrelationId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp candidate_updated_at = 14;
+   */
+  candidateUpdatedAt?: Timestamp;
+
+  /**
+   * @generated from field: string candidate_error = 15;
+   */
+  candidateError: string;
+
+  /**
+   * @generated from field: string baseline_error = 16;
+   */
+  baselineError: string;
+
+  /**
+   * @generated from field: string candidate_status = 17;
+   */
+  candidateStatus: string;
+
+  /**
+   * @generated from field: string baseline_status = 18;
+   */
+  baselineStatus: string;
+
+  /**
+   * @generated from field: string dataset_item_id = 19;
+   */
+  datasetItemId: string;
+
+  /**
+   * @generated from field: double candidate_cost_usd = 20;
+   */
+  candidateCostUsd: number;
+
+  /**
+   * @generated from field: google.protobuf.Struct candidate_scores = 21;
+   */
+  candidateScores?: JsonObject;
+
+  /**
+   * @generated from field: google.protobuf.Struct baseline_scores = 22;
+   */
+  baselineScores?: JsonObject;
 };
 
 /**
@@ -4785,6 +6424,88 @@ export declare type ComparisonRowJson = {
    * @generated from field: bool regression = 6;
    */
   regression?: boolean;
+
+  /**
+   * @generated from field: string baseline_item_id = 7;
+   */
+  baselineItemId?: string;
+
+  /**
+   * @generated from field: string candidate_item_id = 8;
+   */
+  candidateItemId?: string;
+
+  /**
+   * one-based position in the candidate run
+   *
+   * @generated from field: int32 row_number = 9;
+   */
+  rowNumber?: number;
+
+  /**
+   * @generated from field: google.protobuf.Struct input = 10;
+   */
+  input?: StructJson;
+
+  /**
+   * @generated from field: google.protobuf.Struct expected_output = 11;
+   */
+  expectedOutput?: StructJson;
+
+  /**
+   * @generated from field: string candidate_trace_id = 12;
+   */
+  candidateTraceId?: string;
+
+  /**
+   * @generated from field: string candidate_correlation_id = 13;
+   */
+  candidateCorrelationId?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp candidate_updated_at = 14;
+   */
+  candidateUpdatedAt?: TimestampJson;
+
+  /**
+   * @generated from field: string candidate_error = 15;
+   */
+  candidateError?: string;
+
+  /**
+   * @generated from field: string baseline_error = 16;
+   */
+  baselineError?: string;
+
+  /**
+   * @generated from field: string candidate_status = 17;
+   */
+  candidateStatus?: string;
+
+  /**
+   * @generated from field: string baseline_status = 18;
+   */
+  baselineStatus?: string;
+
+  /**
+   * @generated from field: string dataset_item_id = 19;
+   */
+  datasetItemId?: string;
+
+  /**
+   * @generated from field: double candidate_cost_usd = 20;
+   */
+  candidateCostUsd?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: google.protobuf.Struct candidate_scores = 21;
+   */
+  candidateScores?: StructJson;
+
+  /**
+   * @generated from field: google.protobuf.Struct baseline_scores = 22;
+   */
+  baselineScores?: StructJson;
 };
 
 /**
@@ -4816,6 +6537,21 @@ export declare type ScorerCellDelta = Message<"everstack.datasets.v1.ScorerCellD
    * @generated from field: double delta = 4;
    */
   delta: number;
+
+  /**
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: string baseline_reason = 6;
+   */
+  baselineReason: string;
+
+  /**
+   * @generated from field: bool is_boolean = 7;
+   */
+  isBoolean: boolean;
 };
 
 /**
@@ -4841,6 +6577,21 @@ export declare type ScorerCellDeltaJson = {
    * @generated from field: double delta = 4;
    */
   delta?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: string reason = 5;
+   */
+  reason?: string;
+
+  /**
+   * @generated from field: string baseline_reason = 6;
+   */
+  baselineReason?: string;
+
+  /**
+   * @generated from field: bool is_boolean = 7;
+   */
+  isBoolean?: boolean;
 };
 
 /**
@@ -4862,6 +6613,29 @@ export declare type ListComparisonRowsResponse = Message<"everstack.datasets.v1.
    * @generated from field: int32 total = 2;
    */
   total: number;
+
+  /**
+   * After search but before filtering by change. Mixed rows count as worse
+   * unless the request focuses on a single scorer.
+   *
+   * @generated from field: int32 worse = 3;
+   */
+  worse: number;
+
+  /**
+   * @generated from field: int32 better = 4;
+   */
+  better: number;
+
+  /**
+   * @generated from field: int32 unchanged = 5;
+   */
+  unchanged: number;
+
+  /**
+   * @generated from field: int32 unscored = 6;
+   */
+  unscored: number;
 };
 
 /**
@@ -4877,6 +6651,29 @@ export declare type ListComparisonRowsResponseJson = {
    * @generated from field: int32 total = 2;
    */
   total?: number;
+
+  /**
+   * After search but before filtering by change. Mixed rows count as worse
+   * unless the request focuses on a single scorer.
+   *
+   * @generated from field: int32 worse = 3;
+   */
+  worse?: number;
+
+  /**
+   * @generated from field: int32 better = 4;
+   */
+  better?: number;
+
+  /**
+   * @generated from field: int32 unchanged = 5;
+   */
+  unchanged?: number;
+
+  /**
+   * @generated from field: int32 unscored = 6;
+   */
+  unscored?: number;
 };
 
 /**
@@ -5724,6 +7521,31 @@ export declare type SamplingEvalRule = Message<"everstack.datasets.v1.SamplingEv
    * @generated from field: google.protobuf.Timestamp updated_at = 16;
    */
   updatedAt?: Timestamp;
+
+  /**
+   * @generated from field: string evaluation_id = 17;
+   */
+  evaluationId: string;
+
+  /**
+   * @generated from field: int32 revision = 18;
+   */
+  revision: number;
+
+  /**
+   * @generated from field: int32 last_run_matched = 19;
+   */
+  lastRunMatched: number;
+
+  /**
+   * @generated from field: int32 last_run_scores = 20;
+   */
+  lastRunScores: number;
+
+  /**
+   * @generated from field: bool running = 21;
+   */
+  running: boolean;
 };
 
 /**
@@ -5827,6 +7649,31 @@ export declare type SamplingEvalRuleJson = {
    * @generated from field: google.protobuf.Timestamp updated_at = 16;
    */
   updatedAt?: TimestampJson;
+
+  /**
+   * @generated from field: string evaluation_id = 17;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: int32 revision = 18;
+   */
+  revision?: number;
+
+  /**
+   * @generated from field: int32 last_run_matched = 19;
+   */
+  lastRunMatched?: number;
+
+  /**
+   * @generated from field: int32 last_run_scores = 20;
+   */
+  lastRunScores?: number;
+
+  /**
+   * @generated from field: bool running = 21;
+   */
+  running?: boolean;
 };
 
 /**
@@ -5883,6 +7730,11 @@ export declare type CreateSamplingEvalRuleRequest = Message<"everstack.datasets.
    * @generated from field: optional bool enabled = 9;
    */
   enabled?: boolean;
+
+  /**
+   * @generated from field: optional string evaluation_id = 10;
+   */
+  evaluationId?: string;
 };
 
 /**
@@ -5933,6 +7785,11 @@ export declare type CreateSamplingEvalRuleRequestJson = {
    * @generated from field: optional bool enabled = 9;
    */
   enabled?: boolean;
+
+  /**
+   * @generated from field: optional string evaluation_id = 10;
+   */
+  evaluationId?: string;
 };
 
 /**
@@ -6052,6 +7909,11 @@ export declare type ListSamplingEvalRulesRequest = Message<"everstack.datasets.v
    * @generated from field: optional int32 offset = 4;
    */
   offset?: number;
+
+  /**
+   * @generated from field: optional string evaluation_id = 5;
+   */
+  evaluationId?: string;
 };
 
 /**
@@ -6077,6 +7939,11 @@ export declare type ListSamplingEvalRulesRequestJson = {
    * @generated from field: optional int32 offset = 4;
    */
   offset?: number;
+
+  /**
+   * @generated from field: optional string evaluation_id = 5;
+   */
+  evaluationId?: string;
 };
 
 /**
@@ -6174,6 +8041,16 @@ export declare type UpdateSamplingEvalRuleRequest = Message<"everstack.datasets.
    * @generated from field: optional bool enabled = 10;
    */
   enabled?: boolean;
+
+  /**
+   * @generated from field: optional string evaluation_id = 11;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: optional int32 expected_revision = 12;
+   */
+  expectedRevision?: number;
 };
 
 /**
@@ -6229,6 +8106,16 @@ export declare type UpdateSamplingEvalRuleRequestJson = {
    * @generated from field: optional bool enabled = 10;
    */
   enabled?: boolean;
+
+  /**
+   * @generated from field: optional string evaluation_id = 11;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: optional int32 expected_revision = 12;
+   */
+  expectedRevision?: number;
 };
 
 /**
@@ -6711,6 +8598,13 @@ export declare type ScoreOutputRequest = Message<"everstack.datasets.v1.ScoreOut
    * @generated from field: repeated string scorer_config_ids = 6;
    */
   scorerConfigIds: string[];
+
+  /**
+   * Test a draft without creating a persistent scorer. Exclusive with IDs.
+   *
+   * @generated from field: everstack.datasets.v1.CreateScoreConfigRequest draft = 7;
+   */
+  draft?: CreateScoreConfigRequest;
 };
 
 /**
@@ -6761,6 +8655,13 @@ export declare type ScoreOutputRequestJson = {
    * @generated from field: repeated string scorer_config_ids = 6;
    */
   scorerConfigIds?: string[];
+
+  /**
+   * Test a draft without creating a persistent scorer. Exclusive with IDs.
+   *
+   * @generated from field: everstack.datasets.v1.CreateScoreConfigRequest draft = 7;
+   */
+  draft?: CreateScoreConfigRequestJson;
 };
 
 /**
@@ -7258,6 +9159,1332 @@ export declare type DeletePlaygroundResponseJson = {
  * Use `create(DeletePlaygroundResponseSchema)` to create a new message.
  */
 export declare const DeletePlaygroundResponseSchema: GenMessage<DeletePlaygroundResponse, DeletePlaygroundResponseJson>;
+
+/**
+ * One read model, with separate read permissions for each source. Contents
+ * of runs, traces and reviews remain in their owning service.
+ *
+ * @generated from message everstack.datasets.v1.ScoreEvidence
+ */
+export declare type ScoreEvidence = Message<"everstack.datasets.v1.ScoreEvidence"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string scorer_id = 2;
+   */
+  scorerId: string;
+
+  /**
+   * @generated from field: string scorer_name = 3;
+   */
+  scorerName: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp recorded_at = 4;
+   */
+  recordedAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Value value = 5;
+   */
+  value?: Value;
+
+  /**
+   * @generated from field: string source = 6;
+   */
+  source: string;
+
+  /**
+   * Run, review queue or live rule, if available.
+   *
+   * @generated from field: string parent_id = 7;
+   */
+  parentId: string;
+
+  /**
+   * @generated from field: string parent_name = 8;
+   */
+  parentName: string;
+
+  /**
+   * Example, review item or trace.
+   *
+   * @generated from field: string item_id = 9;
+   */
+  itemId: string;
+};
+
+/**
+ * One read model, with separate read permissions for each source. Contents
+ * of runs, traces and reviews remain in their owning service.
+ *
+ * @generated from message everstack.datasets.v1.ScoreEvidence
+ */
+export declare type ScoreEvidenceJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string scorer_id = 2;
+   */
+  scorerId?: string;
+
+  /**
+   * @generated from field: string scorer_name = 3;
+   */
+  scorerName?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp recorded_at = 4;
+   */
+  recordedAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Value value = 5;
+   */
+  value?: ValueJson;
+
+  /**
+   * @generated from field: string source = 6;
+   */
+  source?: string;
+
+  /**
+   * Run, review queue or live rule, if available.
+   *
+   * @generated from field: string parent_id = 7;
+   */
+  parentId?: string;
+
+  /**
+   * @generated from field: string parent_name = 8;
+   */
+  parentName?: string;
+
+  /**
+   * Example, review item or trace.
+   *
+   * @generated from field: string item_id = 9;
+   */
+  itemId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ScoreEvidence.
+ * Use `create(ScoreEvidenceSchema)` to create a new message.
+ */
+export declare const ScoreEvidenceSchema: GenMessage<ScoreEvidence, ScoreEvidenceJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ListScoreEvidenceRequest
+ */
+export declare type ListScoreEvidenceRequest = Message<"everstack.datasets.v1.ListScoreEvidenceRequest"> & {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId: string;
+
+  /**
+   * Live traffic only, alternative to scorer_id.
+   *
+   * @generated from field: string rule_id = 2;
+   */
+  ruleId: string;
+
+  /**
+   * @generated from field: int32 limit = 3;
+   */
+  limit: number;
+
+  /**
+   * @generated from field: int32 offset = 4;
+   */
+  offset: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ListScoreEvidenceRequest
+ */
+export declare type ListScoreEvidenceRequestJson = {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId?: string;
+
+  /**
+   * Live traffic only, alternative to scorer_id.
+   *
+   * @generated from field: string rule_id = 2;
+   */
+  ruleId?: string;
+
+  /**
+   * @generated from field: int32 limit = 3;
+   */
+  limit?: number;
+
+  /**
+   * @generated from field: int32 offset = 4;
+   */
+  offset?: number;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ListScoreEvidenceRequest.
+ * Use `create(ListScoreEvidenceRequestSchema)` to create a new message.
+ */
+export declare const ListScoreEvidenceRequestSchema: GenMessage<ListScoreEvidenceRequest, ListScoreEvidenceRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ListScoreEvidenceResponse
+ */
+export declare type ListScoreEvidenceResponse = Message<"everstack.datasets.v1.ListScoreEvidenceResponse"> & {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ScoreEvidence scores = 1;
+   */
+  scores: ScoreEvidence[];
+
+  /**
+   * @generated from field: bool has_more = 2;
+   */
+  hasMore: boolean;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ListScoreEvidenceResponse
+ */
+export declare type ListScoreEvidenceResponseJson = {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ScoreEvidence scores = 1;
+   */
+  scores?: ScoreEvidenceJson[];
+
+  /**
+   * @generated from field: bool has_more = 2;
+   */
+  hasMore?: boolean;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ListScoreEvidenceResponse.
+ * Use `create(ListScoreEvidenceResponseSchema)` to create a new message.
+ */
+export declare const ListScoreEvidenceResponseSchema: GenMessage<ListScoreEvidenceResponse, ListScoreEvidenceResponseJson>;
+
+/**
+ * Quality is a projection. Dataset answers, live traces and human grades
+ * remain in their owning stores behind independent read permissions.
+ *
+ * @generated from message everstack.datasets.v1.GetDatasetQualityRequest
+ */
+export declare type GetDatasetQualityRequest = Message<"everstack.datasets.v1.GetDatasetQualityRequest"> & {
+  /**
+   * @generated from field: string evaluation_id = 1;
+   */
+  evaluationId: string;
+};
+
+/**
+ * Quality is a projection. Dataset answers, live traces and human grades
+ * remain in their owning stores behind independent read permissions.
+ *
+ * @generated from message everstack.datasets.v1.GetDatasetQualityRequest
+ */
+export declare type GetDatasetQualityRequestJson = {
+  /**
+   * @generated from field: string evaluation_id = 1;
+   */
+  evaluationId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetDatasetQualityRequest.
+ * Use `create(GetDatasetQualityRequestSchema)` to create a new message.
+ */
+export declare const GetDatasetQualityRequestSchema: GenMessage<GetDatasetQualityRequest, GetDatasetQualityRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.DatasetMeasure
+ */
+export declare type DatasetMeasure = Message<"everstack.datasets.v1.DatasetMeasure"> & {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId: string;
+
+  /**
+   * @generated from field: string dataset_id = 2;
+   */
+  datasetId: string;
+
+  /**
+   * @generated from field: string dataset_name = 3;
+   */
+  datasetName: string;
+
+  /**
+   * @generated from field: string evaluation_id = 4;
+   */
+  evaluationId: string;
+
+  /**
+   * @generated from field: string run_id = 5;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: int32 run_number = 6;
+   */
+  runNumber: number;
+
+  /**
+   * @generated from field: string status = 7;
+   */
+  status: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 8;
+   */
+  createdAt?: Timestamp;
+
+  /**
+   * @generated from field: string model = 9;
+   */
+  model: string;
+
+  /**
+   * @generated from field: string failure_reason = 10;
+   */
+  failureReason: string;
+
+  /**
+   * @generated from field: int32 total = 11;
+   */
+  total: number;
+
+  /**
+   * @generated from field: int32 failed = 12;
+   */
+  failed: number;
+
+  /**
+   * @generated from field: int32 scored = 13;
+   */
+  scored: number;
+
+  /**
+   * @generated from field: optional double mean = 14;
+   */
+  mean?: number;
+
+  /**
+   * @generated from field: optional double minimum = 15;
+   */
+  minimum?: number;
+
+  /**
+   * @generated from field: string baseline_run_id = 16;
+   */
+  baselineRunId: string;
+
+  /**
+   * @generated from field: optional double baseline_mean = 17;
+   */
+  baselineMean?: number;
+
+  /**
+   * @generated from field: optional double paired_mean = 18;
+   */
+  pairedMean?: number;
+
+  /**
+   * @generated from field: int32 paired = 19;
+   */
+  paired: number;
+
+  /**
+   * @generated from field: int32 worse = 20;
+   */
+  worse: number;
+
+  /**
+   * @generated from field: string verdict = 21;
+   */
+  verdict: string;
+
+  /**
+   * @generated from field: bool is_baseline = 22;
+   */
+  isBaseline: boolean;
+
+  /**
+   * @generated from field: string run_name = 23;
+   */
+  runName: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.DatasetMeasure
+ */
+export declare type DatasetMeasureJson = {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId?: string;
+
+  /**
+   * @generated from field: string dataset_id = 2;
+   */
+  datasetId?: string;
+
+  /**
+   * @generated from field: string dataset_name = 3;
+   */
+  datasetName?: string;
+
+  /**
+   * @generated from field: string evaluation_id = 4;
+   */
+  evaluationId?: string;
+
+  /**
+   * @generated from field: string run_id = 5;
+   */
+  runId?: string;
+
+  /**
+   * @generated from field: int32 run_number = 6;
+   */
+  runNumber?: number;
+
+  /**
+   * @generated from field: string status = 7;
+   */
+  status?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 8;
+   */
+  createdAt?: TimestampJson;
+
+  /**
+   * @generated from field: string model = 9;
+   */
+  model?: string;
+
+  /**
+   * @generated from field: string failure_reason = 10;
+   */
+  failureReason?: string;
+
+  /**
+   * @generated from field: int32 total = 11;
+   */
+  total?: number;
+
+  /**
+   * @generated from field: int32 failed = 12;
+   */
+  failed?: number;
+
+  /**
+   * @generated from field: int32 scored = 13;
+   */
+  scored?: number;
+
+  /**
+   * @generated from field: optional double mean = 14;
+   */
+  mean?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: optional double minimum = 15;
+   */
+  minimum?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: string baseline_run_id = 16;
+   */
+  baselineRunId?: string;
+
+  /**
+   * @generated from field: optional double baseline_mean = 17;
+   */
+  baselineMean?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: optional double paired_mean = 18;
+   */
+  pairedMean?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int32 paired = 19;
+   */
+  paired?: number;
+
+  /**
+   * @generated from field: int32 worse = 20;
+   */
+  worse?: number;
+
+  /**
+   * @generated from field: string verdict = 21;
+   */
+  verdict?: string;
+
+  /**
+   * @generated from field: bool is_baseline = 22;
+   */
+  isBaseline?: boolean;
+
+  /**
+   * @generated from field: string run_name = 23;
+   */
+  runName?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.DatasetMeasure.
+ * Use `create(DatasetMeasureSchema)` to create a new message.
+ */
+export declare const DatasetMeasureSchema: GenMessage<DatasetMeasure, DatasetMeasureJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetDatasetQualityResponse
+ */
+export declare type GetDatasetQualityResponse = Message<"everstack.datasets.v1.GetDatasetQualityResponse"> & {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.DatasetMeasure measures = 1;
+   */
+  measures: DatasetMeasure[];
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetDatasetQualityResponse
+ */
+export declare type GetDatasetQualityResponseJson = {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.DatasetMeasure measures = 1;
+   */
+  measures?: DatasetMeasureJson[];
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetDatasetQualityResponse.
+ * Use `create(GetDatasetQualityResponseSchema)` to create a new message.
+ */
+export declare const GetDatasetQualityResponseSchema: GenMessage<GetDatasetQualityResponse, GetDatasetQualityResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetTrafficQualityRequest
+ */
+export declare type GetTrafficQualityRequest = Message<"everstack.datasets.v1.GetTrafficQualityRequest"> & {
+  /**
+   * 1, 7, 14 or 30
+   *
+   * @generated from field: int32 days = 1;
+   */
+  days: number;
+
+  /**
+   * @generated from field: string evaluation_id = 2;
+   */
+  evaluationId: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetTrafficQualityRequest
+ */
+export declare type GetTrafficQualityRequestJson = {
+  /**
+   * 1, 7, 14 or 30
+   *
+   * @generated from field: int32 days = 1;
+   */
+  days?: number;
+
+  /**
+   * @generated from field: string evaluation_id = 2;
+   */
+  evaluationId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetTrafficQualityRequest.
+ * Use `create(GetTrafficQualityRequestSchema)` to create a new message.
+ */
+export declare const GetTrafficQualityRequestSchema: GenMessage<GetTrafficQualityRequest, GetTrafficQualityRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.TrafficDay
+ */
+export declare type TrafficDay = Message<"everstack.datasets.v1.TrafficDay"> & {
+  /**
+   * UTC calendar day
+   *
+   * @generated from field: string day = 1;
+   */
+  day: string;
+
+  /**
+   * @generated from field: int32 scored = 2;
+   */
+  scored: number;
+
+  /**
+   * @generated from field: int32 numeric_count = 3;
+   */
+  numericCount: number;
+
+  /**
+   * @generated from field: optional double mean = 4;
+   */
+  mean?: number;
+
+  /**
+   * false or below a threshold captured at scoring time
+   *
+   * @generated from field: int32 flagged = 5;
+   */
+  flagged: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.TrafficDay
+ */
+export declare type TrafficDayJson = {
+  /**
+   * UTC calendar day
+   *
+   * @generated from field: string day = 1;
+   */
+  day?: string;
+
+  /**
+   * @generated from field: int32 scored = 2;
+   */
+  scored?: number;
+
+  /**
+   * @generated from field: int32 numeric_count = 3;
+   */
+  numericCount?: number;
+
+  /**
+   * @generated from field: optional double mean = 4;
+   */
+  mean?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * false or below a threshold captured at scoring time
+   *
+   * @generated from field: int32 flagged = 5;
+   */
+  flagged?: number;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.TrafficDay.
+ * Use `create(TrafficDaySchema)` to create a new message.
+ */
+export declare const TrafficDaySchema: GenMessage<TrafficDay, TrafficDayJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.TrafficMeasure
+ */
+export declare type TrafficMeasure = Message<"everstack.datasets.v1.TrafficMeasure"> & {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId: string;
+
+  /**
+   * @generated from field: string rule_id = 2;
+   */
+  ruleId: string;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.TrafficDay days = 3;
+   */
+  days: TrafficDay[];
+
+  /**
+   * @generated from field: string latest_flagged_trace_id = 4;
+   */
+  latestFlaggedTraceId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_scored_at = 5;
+   */
+  lastScoredAt?: Timestamp;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.TrafficMeasure
+ */
+export declare type TrafficMeasureJson = {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId?: string;
+
+  /**
+   * @generated from field: string rule_id = 2;
+   */
+  ruleId?: string;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.TrafficDay days = 3;
+   */
+  days?: TrafficDayJson[];
+
+  /**
+   * @generated from field: string latest_flagged_trace_id = 4;
+   */
+  latestFlaggedTraceId?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_scored_at = 5;
+   */
+  lastScoredAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.TrafficMeasure.
+ * Use `create(TrafficMeasureSchema)` to create a new message.
+ */
+export declare const TrafficMeasureSchema: GenMessage<TrafficMeasure, TrafficMeasureJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetTrafficQualityResponse
+ */
+export declare type GetTrafficQualityResponse = Message<"everstack.datasets.v1.GetTrafficQualityResponse"> & {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.TrafficMeasure measures = 1;
+   */
+  measures: TrafficMeasure[];
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetTrafficQualityResponse
+ */
+export declare type GetTrafficQualityResponseJson = {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.TrafficMeasure measures = 1;
+   */
+  measures?: TrafficMeasureJson[];
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetTrafficQualityResponse.
+ * Use `create(GetTrafficQualityResponseSchema)` to create a new message.
+ */
+export declare const GetTrafficQualityResponseSchema: GenMessage<GetTrafficQualityResponse, GetTrafficQualityResponseJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetReviewQualityRequest
+ */
+export declare type GetReviewQualityRequest = Message<"everstack.datasets.v1.GetReviewQualityRequest"> & {
+  /**
+   * @generated from field: int32 days = 1;
+   */
+  days: number;
+
+  /**
+   * @generated from field: string evaluation_id = 2;
+   */
+  evaluationId: string;
+
+  /**
+   * With a run, also find visible queue links for this page of answers.
+   *
+   * @generated from field: string run_id = 3;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: repeated string item_ids = 4;
+   */
+  itemIds: string[];
+
+  /**
+   * If set, only link to reviews for this scorer. Does not filter the
+   * aggregate measures. An answer may be in several queues at once.
+   *
+   * @generated from field: string link_scorer_id = 5;
+   */
+  linkScorerId: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetReviewQualityRequest
+ */
+export declare type GetReviewQualityRequestJson = {
+  /**
+   * @generated from field: int32 days = 1;
+   */
+  days?: number;
+
+  /**
+   * @generated from field: string evaluation_id = 2;
+   */
+  evaluationId?: string;
+
+  /**
+   * With a run, also find visible queue links for this page of answers.
+   *
+   * @generated from field: string run_id = 3;
+   */
+  runId?: string;
+
+  /**
+   * @generated from field: repeated string item_ids = 4;
+   */
+  itemIds?: string[];
+
+  /**
+   * If set, only link to reviews for this scorer. Does not filter the
+   * aggregate measures. An answer may be in several queues at once.
+   *
+   * @generated from field: string link_scorer_id = 5;
+   */
+  linkScorerId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetReviewQualityRequest.
+ * Use `create(GetReviewQualityRequestSchema)` to create a new message.
+ */
+export declare const GetReviewQualityRequestSchema: GenMessage<GetReviewQualityRequest, GetReviewQualityRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ReviewMeasure
+ */
+export declare type ReviewMeasure = Message<"everstack.datasets.v1.ReviewMeasure"> & {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId: string;
+
+  /**
+   * @generated from field: string queue_id = 2;
+   */
+  queueId: string;
+
+  /**
+   * @generated from field: string queue_name = 3;
+   */
+  queueName: string;
+
+  /**
+   * @generated from field: int32 waiting = 4;
+   */
+  waiting: number;
+
+  /**
+   * @generated from field: int32 reviewed = 5;
+   */
+  reviewed: number;
+
+  /**
+   * @generated from field: int32 comparable = 6;
+   */
+  comparable: number;
+
+  /**
+   * @generated from field: int32 agreed = 7;
+   */
+  agreed: number;
+
+  /**
+   * @generated from field: string next_item_id = 8;
+   */
+  nextItemId: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ReviewMeasure
+ */
+export declare type ReviewMeasureJson = {
+  /**
+   * @generated from field: string scorer_id = 1;
+   */
+  scorerId?: string;
+
+  /**
+   * @generated from field: string queue_id = 2;
+   */
+  queueId?: string;
+
+  /**
+   * @generated from field: string queue_name = 3;
+   */
+  queueName?: string;
+
+  /**
+   * @generated from field: int32 waiting = 4;
+   */
+  waiting?: number;
+
+  /**
+   * @generated from field: int32 reviewed = 5;
+   */
+  reviewed?: number;
+
+  /**
+   * @generated from field: int32 comparable = 6;
+   */
+  comparable?: number;
+
+  /**
+   * @generated from field: int32 agreed = 7;
+   */
+  agreed?: number;
+
+  /**
+   * @generated from field: string next_item_id = 8;
+   */
+  nextItemId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ReviewMeasure.
+ * Use `create(ReviewMeasureSchema)` to create a new message.
+ */
+export declare const ReviewMeasureSchema: GenMessage<ReviewMeasure, ReviewMeasureJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.ReviewLink
+ */
+export declare type ReviewLink = Message<"everstack.datasets.v1.ReviewLink"> & {
+  /**
+   * @generated from field: string run_item_id = 1;
+   */
+  runItemId: string;
+
+  /**
+   * @generated from field: string queue_id = 2;
+   */
+  queueId: string;
+
+  /**
+   * @generated from field: string queue_item_id = 3;
+   */
+  queueItemId: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.ReviewLink
+ */
+export declare type ReviewLinkJson = {
+  /**
+   * @generated from field: string run_item_id = 1;
+   */
+  runItemId?: string;
+
+  /**
+   * @generated from field: string queue_id = 2;
+   */
+  queueId?: string;
+
+  /**
+   * @generated from field: string queue_item_id = 3;
+   */
+  queueItemId?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.ReviewLink.
+ * Use `create(ReviewLinkSchema)` to create a new message.
+ */
+export declare const ReviewLinkSchema: GenMessage<ReviewLink, ReviewLinkJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetReviewQualityResponse
+ */
+export declare type GetReviewQualityResponse = Message<"everstack.datasets.v1.GetReviewQualityResponse"> & {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ReviewMeasure measures = 1;
+   */
+  measures: ReviewMeasure[];
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ReviewLink links = 2;
+   */
+  links: ReviewLink[];
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetReviewQualityResponse
+ */
+export declare type GetReviewQualityResponseJson = {
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ReviewMeasure measures = 1;
+   */
+  measures?: ReviewMeasureJson[];
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ReviewLink links = 2;
+   */
+  links?: ReviewLinkJson[];
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetReviewQualityResponse.
+ * Use `create(GetReviewQualityResponseSchema)` to create a new message.
+ */
+export declare const GetReviewQualityResponseSchema: GenMessage<GetReviewQualityResponse, GetReviewQualityResponseJson>;
+
+/**
+ * The gateway resolves membership. The same selection can be previewed
+ * and launched, without sending examples or scores back to the server.
+ *
+ * @generated from message everstack.datasets.v1.PlaygroundSelection
+ */
+export declare type PlaygroundSelection = Message<"everstack.datasets.v1.PlaygroundSelection"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: string comparison_id = 2;
+   */
+  comparisonId: string;
+
+  /**
+   * @generated from field: string scorer_id = 3;
+   */
+  scorerId: string;
+
+  /**
+   * worse | random (up to 20) | all
+   *
+   * @generated from field: string subset = 4;
+   */
+  subset: string;
+
+  /**
+   * @generated from field: string seed = 5;
+   */
+  seed: string;
+};
+
+/**
+ * The gateway resolves membership. The same selection can be previewed
+ * and launched, without sending examples or scores back to the server.
+ *
+ * @generated from message everstack.datasets.v1.PlaygroundSelection
+ */
+export declare type PlaygroundSelectionJson = {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId?: string;
+
+  /**
+   * @generated from field: string comparison_id = 2;
+   */
+  comparisonId?: string;
+
+  /**
+   * @generated from field: string scorer_id = 3;
+   */
+  scorerId?: string;
+
+  /**
+   * worse | random (up to 20) | all
+   *
+   * @generated from field: string subset = 4;
+   */
+  subset?: string;
+
+  /**
+   * @generated from field: string seed = 5;
+   */
+  seed?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.PlaygroundSelection.
+ * Use `create(PlaygroundSelectionSchema)` to create a new message.
+ */
+export declare const PlaygroundSelectionSchema: GenMessage<PlaygroundSelection, PlaygroundSelectionJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetPlaygroundPageRequest
+ */
+export declare type GetPlaygroundPageRequest = Message<"everstack.datasets.v1.GetPlaygroundPageRequest"> & {
+  /**
+   * @generated from field: everstack.datasets.v1.PlaygroundSelection selection = 1;
+   */
+  selection?: PlaygroundSelection;
+
+  /**
+   * When set, read the selection frozen on this draft instead.
+   *
+   * @generated from field: string draft_run_id = 2;
+   */
+  draftRunId: string;
+
+  /**
+   * @generated from field: int32 limit = 3;
+   */
+  limit: number;
+
+  /**
+   * @generated from field: int32 offset = 4;
+   */
+  offset: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetPlaygroundPageRequest
+ */
+export declare type GetPlaygroundPageRequestJson = {
+  /**
+   * @generated from field: everstack.datasets.v1.PlaygroundSelection selection = 1;
+   */
+  selection?: PlaygroundSelectionJson;
+
+  /**
+   * When set, read the selection frozen on this draft instead.
+   *
+   * @generated from field: string draft_run_id = 2;
+   */
+  draftRunId?: string;
+
+  /**
+   * @generated from field: int32 limit = 3;
+   */
+  limit?: number;
+
+  /**
+   * @generated from field: int32 offset = 4;
+   */
+  offset?: number;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetPlaygroundPageRequest.
+ * Use `create(GetPlaygroundPageRequestSchema)` to create a new message.
+ */
+export declare const GetPlaygroundPageRequestSchema: GenMessage<GetPlaygroundPageRequest, GetPlaygroundPageRequestJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.PlaygroundMetric
+ */
+export declare type PlaygroundMetric = Message<"everstack.datasets.v1.PlaygroundMetric"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * empty for word count and estimated model cost
+   *
+   * @generated from field: string scorer_id = 2;
+   */
+  scorerId: string;
+
+  /**
+   * @generated from field: bool is_boolean = 3;
+   */
+  isBoolean: boolean;
+
+  /**
+   * @generated from field: int32 count = 4;
+   */
+  count: number;
+
+  /**
+   * @generated from field: optional double original = 5;
+   */
+  original?: number;
+
+  /**
+   * @generated from field: optional double draft = 6;
+   */
+  draft?: number;
+
+  /**
+   * @generated from field: int32 better = 7;
+   */
+  better: number;
+
+  /**
+   * @generated from field: int32 worse = 8;
+   */
+  worse: number;
+
+  /**
+   * score | words | cost
+   *
+   * @generated from field: string kind = 9;
+   */
+  kind: string;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.PlaygroundMetric
+ */
+export declare type PlaygroundMetricJson = {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name?: string;
+
+  /**
+   * empty for word count and estimated model cost
+   *
+   * @generated from field: string scorer_id = 2;
+   */
+  scorerId?: string;
+
+  /**
+   * @generated from field: bool is_boolean = 3;
+   */
+  isBoolean?: boolean;
+
+  /**
+   * @generated from field: int32 count = 4;
+   */
+  count?: number;
+
+  /**
+   * @generated from field: optional double original = 5;
+   */
+  original?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: optional double draft = 6;
+   */
+  draft?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int32 better = 7;
+   */
+  better?: number;
+
+  /**
+   * @generated from field: int32 worse = 8;
+   */
+  worse?: number;
+
+  /**
+   * score | words | cost
+   *
+   * @generated from field: string kind = 9;
+   */
+  kind?: string;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.PlaygroundMetric.
+ * Use `create(PlaygroundMetricSchema)` to create a new message.
+ */
+export declare const PlaygroundMetricSchema: GenMessage<PlaygroundMetric, PlaygroundMetricJson>;
+
+/**
+ * @generated from message everstack.datasets.v1.GetPlaygroundPageResponse
+ */
+export declare type GetPlaygroundPageResponse = Message<"everstack.datasets.v1.GetPlaygroundPageResponse"> & {
+  /**
+   * @generated from field: everstack.datasets.v1.PlaygroundSelection selection = 1;
+   */
+  selection?: PlaygroundSelection;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ComparisonRow rows = 2;
+   */
+  rows: ComparisonRow[];
+
+  /**
+   * @generated from field: int32 total = 3;
+   */
+  total: number;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.PlaygroundMetric metrics = 4;
+   */
+  metrics: PlaygroundMetric[];
+
+  /**
+   * @generated from field: repeated string changed_scorers = 5;
+   */
+  changedScorers: string[];
+
+  /**
+   * @generated from field: string against_run_id = 6;
+   */
+  againstRunId: string;
+
+  /**
+   * @generated from field: int32 completed = 7;
+   */
+  completed: number;
+
+  /**
+   * @generated from field: int32 failed = 8;
+   */
+  failed: number;
+};
+
+/**
+ * @generated from message everstack.datasets.v1.GetPlaygroundPageResponse
+ */
+export declare type GetPlaygroundPageResponseJson = {
+  /**
+   * @generated from field: everstack.datasets.v1.PlaygroundSelection selection = 1;
+   */
+  selection?: PlaygroundSelectionJson;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.ComparisonRow rows = 2;
+   */
+  rows?: ComparisonRowJson[];
+
+  /**
+   * @generated from field: int32 total = 3;
+   */
+  total?: number;
+
+  /**
+   * @generated from field: repeated everstack.datasets.v1.PlaygroundMetric metrics = 4;
+   */
+  metrics?: PlaygroundMetricJson[];
+
+  /**
+   * @generated from field: repeated string changed_scorers = 5;
+   */
+  changedScorers?: string[];
+
+  /**
+   * @generated from field: string against_run_id = 6;
+   */
+  againstRunId?: string;
+
+  /**
+   * @generated from field: int32 completed = 7;
+   */
+  completed?: number;
+
+  /**
+   * @generated from field: int32 failed = 8;
+   */
+  failed?: number;
+};
+
+/**
+ * Describes the message everstack.datasets.v1.GetPlaygroundPageResponse.
+ * Use `create(GetPlaygroundPageResponseSchema)` to create a new message.
+ */
+export declare const GetPlaygroundPageResponseSchema: GenMessage<GetPlaygroundPageResponse, GetPlaygroundPageResponseJson>;
 
 /**
  * @generated from enum everstack.datasets.v1.ComparisonGrade

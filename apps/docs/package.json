@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite dev --port 3002",
     "prebuild": "node --import tsx/esm scripts/generate-llms.mts",
-    "build": "NODE_OPTIONS=--max-old-space-size=8192 vite build",
+    "build": "NODE_OPTIONS=--max-old-space-size=8192 vite build && node --import tsx/esm scripts/check-docs-images.mts",
     "generate:llms": "node --import tsx/esm scripts/generate-llms.mts",
     "start": "sh -c \"wrangler deploy --config wrangler.toml --x-autoconfig=false\"",
     "test": "node --import tsx/esm --test src/lib/*.test.mts",
@@ -14,7 +14,8 @@
     "postinstall": "fumadocs-mdx",
     "lint": "biome check",
     "format": "biome format --write",
-    "generate:api": "node --import tsx/esm scripts/generate-api-docs.mts",
+    "generate:api": "node --import tsx/esm scripts/generate-api-docs.mts && pnpm format:api",
+    "format:api": "biome format --write src/openapi content/docs/api-reference",
     "deploy": "pnpm build && wrangler deploy",
     "deploy:preview": "pnpm build && wrangler versions upload"
   },

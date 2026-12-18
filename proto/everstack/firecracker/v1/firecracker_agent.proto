@@ -68,6 +68,10 @@ service FirecrackerAgent {
   // bytes and a terminal ShellExit frame.
   rpc Shell(stream ShellClientMessage) returns (stream ShellServerMessage);
 
+  // PortForward connects to a TCP listener inside a running sandbox.
+  // The client sends init first and waits for ready before sending data.
+  rpc PortForward(stream PortForwardClientMessage) returns (stream PortForwardServerMessage);
+
   // Snapshot streams a tar.gz of a directory inside the microVM. The agent
   // pipes `tar -czf - <path>` directly into the gRPC stream — the full
   // archive never lives in memory on either side. The non-streaming
@@ -115,6 +119,11 @@ service FirecrackerAgent {
   // it, and deletes no per-tag image at all until a complete report
   // arrives. Each reporter's latest report replaces its previous one.
   rpc ReportRootfsReferences(ReportRootfsReferencesRequest) returns (Empty);
+
+  // Host-only operations for managed releases. Require verified mTLS and
+  // compare the complete VM identity before opening a guest vsock.
+  rpc InstallReleaseEnvironment(InstallReleaseEnvironmentRequest) returns (Empty);
+  rpc ReleaseLink(stream PortForwardClientMessage) returns (stream PortForwardServerMessage);
 }
 
 message Empty {}
@@ -198,6 +207,9 @@ message ExecRequest {
   string work_dir = 3;
   map<string, string> env = 4;
   int32 timeout_ms = 5;
+  // Keep this exec out of the sandbox's Logs tab: gateway plumbing such as
+  // process-session bookkeeping, the file browser and code search.
+  bool silent_log = 6;
 }
 
 message ExecResult {
@@ -246,6 +258,7 @@ message FileInfo {
 
 message StatsRequest {
   string sandbox_id = 1;
+  bool include_dns_history = 2;
 }
 
 message SandboxStats {
@@ -259,6 +272,17 @@ message SandboxStats {
   int64 block_write = 8;
   int32 pids = 9;
   int64 timestamp_unix = 10;
+  optional bool network_counters_available = 11;
+  string dns_source = 12;
+  repeated DNSLookupCount dns_counts = 13;
+}
+
+message DNSLookupCount {
+  string domain = 1;
+  string action = 2;
+  int64 count = 3;
+  int64 first_unix = 4;
+  int64 last_unix = 5;
 }
 
 // --- Port exposure ---
@@ -600,4 +624,56 @@ message ImportFilesystemChunk {
  int64 size_bytes = 3;
  string sha256 = 4;
  bytes data = 5;
+}
+
+// --- Sandbox Port Forwarding ---
+
+message PortForwardInit {
+  string sandbox_id = 1;
+  uint32 port = 2;
+}
+
+message PortForwardData {
+  // Each frame carries at most 32 KiB.
+  bytes data = 1;
+}
+
+message PortForwardClose {
+  string error = 1;
+}
+
+message PortForwardClientMessage {
+  oneof msg {
+    PortForwardInit init = 1;
+    PortForwardData data = 2;
+    Empty close = 3;
+    ReleaseLinkInit release = 4;
+  }
+}
+
+message PortForwardServerMessage {
+  oneof msg {
+    Empty ready = 1;
+    PortForwardData data = 2;
+    PortForwardClose close = 3;
+  }
+}
+
+message ReleaseTarget {
+  string sandbox_id = 1;
+  string tenant_id = 2;
+  string owner_run_id = 3;
+  string release_id = 4;
+}
+
+message InstallReleaseEnvironmentRequest {
+  ReleaseTarget target = 1;
+  // Confidential. Empty removes the environment on release retirement.
+  bytes environment = 2;
+}
+
+message ReleaseLinkInit {
+  ReleaseTarget target = 1;
+  // Ephemeral guest-side authentication material, never a destination.
+  bytes guest_config = 2;
 }

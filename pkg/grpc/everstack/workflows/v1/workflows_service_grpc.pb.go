@@ -19,12 +19,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	WorkflowsService_ListWorkflowActions_FullMethodName       = "/everstack.workflows.v1.WorkflowsService/ListWorkflowActions"
 	WorkflowsService_CreateWorkflow_FullMethodName            = "/everstack.workflows.v1.WorkflowsService/CreateWorkflow"
 	WorkflowsService_GetWorkflow_FullMethodName               = "/everstack.workflows.v1.WorkflowsService/GetWorkflow"
 	WorkflowsService_ListWorkflows_FullMethodName             = "/everstack.workflows.v1.WorkflowsService/ListWorkflows"
 	WorkflowsService_UpdateWorkflow_FullMethodName            = "/everstack.workflows.v1.WorkflowsService/UpdateWorkflow"
 	WorkflowsService_DeleteWorkflow_FullMethodName            = "/everstack.workflows.v1.WorkflowsService/DeleteWorkflow"
 	WorkflowsService_ExecuteWorkflow_FullMethodName           = "/everstack.workflows.v1.WorkflowsService/ExecuteWorkflow"
+	WorkflowsService_TestWorkflow_FullMethodName              = "/everstack.workflows.v1.WorkflowsService/TestWorkflow"
 	WorkflowsService_GetWorkflowVersionHistory_FullMethodName = "/everstack.workflows.v1.WorkflowsService/GetWorkflowVersionHistory"
 	WorkflowsService_GetWorkflowAtVersion_FullMethodName      = "/everstack.workflows.v1.WorkflowsService/GetWorkflowAtVersion"
 	WorkflowsService_SaveWorkflowDraft_FullMethodName         = "/everstack.workflows.v1.WorkflowsService/SaveWorkflowDraft"
@@ -39,6 +41,8 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type WorkflowsServiceClient interface {
+	// List available Everstack workflow actions
+	ListWorkflowActions(ctx context.Context, in *ListWorkflowActionsRequest, opts ...grpc.CallOption) (*ListWorkflowActionsResponse, error)
 	CreateWorkflow(ctx context.Context, in *CreateWorkflowRequest, opts ...grpc.CallOption) (*CreateWorkflowResponse, error)
 	GetWorkflow(ctx context.Context, in *GetWorkflowRequest, opts ...grpc.CallOption) (*GetWorkflowResponse, error)
 	ListWorkflows(ctx context.Context, in *ListWorkflowsRequest, opts ...grpc.CallOption) (*ListWorkflowsResponse, error)
@@ -46,6 +50,8 @@ type WorkflowsServiceClient interface {
 	DeleteWorkflow(ctx context.Context, in *DeleteWorkflowRequest, opts ...grpc.CallOption) (*DeleteWorkflowResponse, error)
 	// Execute a workflow with streaming events
 	ExecuteWorkflow(ctx context.Context, in *ExecuteWorkflowRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecuteWorkflowEvent], error)
+	// Test a workflow with isolated state and optional pinned outputs
+	TestWorkflow(ctx context.Context, in *TestWorkflowRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecuteWorkflowEvent], error)
 	// Get version history for a workflow
 	GetWorkflowVersionHistory(ctx context.Context, in *GetWorkflowVersionHistoryRequest, opts ...grpc.CallOption) (*GetWorkflowVersionHistoryResponse, error)
 	// Get reconstructed workflow state at a specific version
@@ -70,6 +76,16 @@ type workflowsServiceClient struct {
 
 func NewWorkflowsServiceClient(cc grpc.ClientConnInterface) WorkflowsServiceClient {
 	return &workflowsServiceClient{cc}
+}
+
+func (c *workflowsServiceClient) ListWorkflowActions(ctx context.Context, in *ListWorkflowActionsRequest, opts ...grpc.CallOption) (*ListWorkflowActionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWorkflowActionsResponse)
+	err := c.cc.Invoke(ctx, WorkflowsService_ListWorkflowActions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *workflowsServiceClient) CreateWorkflow(ctx context.Context, in *CreateWorkflowRequest, opts ...grpc.CallOption) (*CreateWorkflowResponse, error) {
@@ -140,6 +156,25 @@ func (c *workflowsServiceClient) ExecuteWorkflow(ctx context.Context, in *Execut
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkflowsService_ExecuteWorkflowClient = grpc.ServerStreamingClient[ExecuteWorkflowEvent]
+
+func (c *workflowsServiceClient) TestWorkflow(ctx context.Context, in *TestWorkflowRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecuteWorkflowEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkflowsService_ServiceDesc.Streams[1], WorkflowsService_TestWorkflow_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[TestWorkflowRequest, ExecuteWorkflowEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkflowsService_TestWorkflowClient = grpc.ServerStreamingClient[ExecuteWorkflowEvent]
 
 func (c *workflowsServiceClient) GetWorkflowVersionHistory(ctx context.Context, in *GetWorkflowVersionHistoryRequest, opts ...grpc.CallOption) (*GetWorkflowVersionHistoryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -213,7 +248,7 @@ func (c *workflowsServiceClient) GetWorkflowExecution(ctx context.Context, in *G
 
 func (c *workflowsServiceClient) ReplayWorkflowExecution(ctx context.Context, in *ReplayWorkflowExecutionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecuteWorkflowEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &WorkflowsService_ServiceDesc.Streams[1], WorkflowsService_ReplayWorkflowExecution_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &WorkflowsService_ServiceDesc.Streams[2], WorkflowsService_ReplayWorkflowExecution_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +269,8 @@ type WorkflowsService_ReplayWorkflowExecutionClient = grpc.ServerStreamingClient
 // All implementations must embed UnimplementedWorkflowsServiceServer
 // for forward compatibility.
 type WorkflowsServiceServer interface {
+	// List available Everstack workflow actions
+	ListWorkflowActions(context.Context, *ListWorkflowActionsRequest) (*ListWorkflowActionsResponse, error)
 	CreateWorkflow(context.Context, *CreateWorkflowRequest) (*CreateWorkflowResponse, error)
 	GetWorkflow(context.Context, *GetWorkflowRequest) (*GetWorkflowResponse, error)
 	ListWorkflows(context.Context, *ListWorkflowsRequest) (*ListWorkflowsResponse, error)
@@ -241,6 +278,8 @@ type WorkflowsServiceServer interface {
 	DeleteWorkflow(context.Context, *DeleteWorkflowRequest) (*DeleteWorkflowResponse, error)
 	// Execute a workflow with streaming events
 	ExecuteWorkflow(*ExecuteWorkflowRequest, grpc.ServerStreamingServer[ExecuteWorkflowEvent]) error
+	// Test a workflow with isolated state and optional pinned outputs
+	TestWorkflow(*TestWorkflowRequest, grpc.ServerStreamingServer[ExecuteWorkflowEvent]) error
 	// Get version history for a workflow
 	GetWorkflowVersionHistory(context.Context, *GetWorkflowVersionHistoryRequest) (*GetWorkflowVersionHistoryResponse, error)
 	// Get reconstructed workflow state at a specific version
@@ -267,6 +306,9 @@ type WorkflowsServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedWorkflowsServiceServer struct{}
 
+func (UnimplementedWorkflowsServiceServer) ListWorkflowActions(context.Context, *ListWorkflowActionsRequest) (*ListWorkflowActionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListWorkflowActions not implemented")
+}
 func (UnimplementedWorkflowsServiceServer) CreateWorkflow(context.Context, *CreateWorkflowRequest) (*CreateWorkflowResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateWorkflow not implemented")
 }
@@ -284,6 +326,9 @@ func (UnimplementedWorkflowsServiceServer) DeleteWorkflow(context.Context, *Dele
 }
 func (UnimplementedWorkflowsServiceServer) ExecuteWorkflow(*ExecuteWorkflowRequest, grpc.ServerStreamingServer[ExecuteWorkflowEvent]) error {
 	return status.Error(codes.Unimplemented, "method ExecuteWorkflow not implemented")
+}
+func (UnimplementedWorkflowsServiceServer) TestWorkflow(*TestWorkflowRequest, grpc.ServerStreamingServer[ExecuteWorkflowEvent]) error {
+	return status.Error(codes.Unimplemented, "method TestWorkflow not implemented")
 }
 func (UnimplementedWorkflowsServiceServer) GetWorkflowVersionHistory(context.Context, *GetWorkflowVersionHistoryRequest) (*GetWorkflowVersionHistoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetWorkflowVersionHistory not implemented")
@@ -328,6 +373,24 @@ func RegisterWorkflowsServiceServer(s grpc.ServiceRegistrar, srv WorkflowsServic
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&WorkflowsService_ServiceDesc, srv)
+}
+
+func _WorkflowsService_ListWorkflowActions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWorkflowActionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkflowsServiceServer).ListWorkflowActions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkflowsService_ListWorkflowActions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkflowsServiceServer).ListWorkflowActions(ctx, req.(*ListWorkflowActionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _WorkflowsService_CreateWorkflow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -430,6 +493,17 @@ func _WorkflowsService_ExecuteWorkflow_Handler(srv interface{}, stream grpc.Serv
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkflowsService_ExecuteWorkflowServer = grpc.ServerStreamingServer[ExecuteWorkflowEvent]
+
+func _WorkflowsService_TestWorkflow_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(TestWorkflowRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(WorkflowsServiceServer).TestWorkflow(m, &grpc.GenericServerStream[TestWorkflowRequest, ExecuteWorkflowEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkflowsService_TestWorkflowServer = grpc.ServerStreamingServer[ExecuteWorkflowEvent]
 
 func _WorkflowsService_GetWorkflowVersionHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetWorkflowVersionHistoryRequest)
@@ -576,6 +650,10 @@ var WorkflowsService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*WorkflowsServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
+			MethodName: "ListWorkflowActions",
+			Handler:    _WorkflowsService_ListWorkflowActions_Handler,
+		},
+		{
 			MethodName: "CreateWorkflow",
 			Handler:    _WorkflowsService_CreateWorkflow_Handler,
 		},
@@ -628,6 +706,11 @@ var WorkflowsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ExecuteWorkflow",
 			Handler:       _WorkflowsService_ExecuteWorkflow_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "TestWorkflow",
+			Handler:       _WorkflowsService_TestWorkflow_Handler,
 			ServerStreams: true,
 		},
 		{

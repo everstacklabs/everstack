@@ -1,5 +1,6 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
-import { Search, ChevronDown } from 'lucide-react'
+import { Search, ChevronDown, Server, SearchX } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import type { McpServer } from '@/server/mcp'
@@ -64,26 +65,9 @@ export function McpTabContent({
 
   if (mcpServers.length === 0) {
     return (
-      <div className="rounded-md border border-brand-main-800/70 bg-brand-main-900/30 px-6 py-10 text-center">
-        <Iconify.Icon
-          icon="heroicons:server-stack"
-          className="mx-auto h-8 w-8 text-white/30 light:text-black/30"
-        />
-        <div className="mt-3 text-sm font-medium text-white/80 light:text-black/80">
-          No MCP servers configured
-        </div>
-        <div className="mt-1 text-xs text-white/50 light:text-black/50">
-          Register an MCP server in the gateway to make its tools available to agents.
-        </div>
-        <a
-          href="/gateway/mcp"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-4 inline-flex items-center justify-center rounded bg-brand-secondary-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-secondary-600 transition-colors"
-        >
-          Open MCP Gateway
-        </a>
-      </div>
+      <ListEmpty compact icon={Server} title="No MCP servers" action={<Button asChild size="sm" className="h-7"><a href="/gateway/mcp" target="_blank" rel="noopener noreferrer">Open Gateway MCP</a></Button>}>
+        Register an MCP server in the gateway to make its tools available to agents.
+      </ListEmpty>
     )
   }
 
@@ -93,6 +77,7 @@ export function McpTabContent({
         <div className="relative flex-1">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30 light:text-black/30" />
           <Input
+            type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search MCP servers and tools..."
@@ -105,9 +90,9 @@ export function McpTabContent({
       </div>
 
       {filteredServers.length === 0 && (
-        <div className="text-center py-8 text-sm text-white/40 light:text-black/40">
-          No MCP servers matching "{search}"
-        </div>
+        <ListEmpty compact icon={SearchX} title="No matching MCP servers">
+          Try a different server name.
+        </ListEmpty>
       )}
 
       {filteredServers.map((server) => (
@@ -180,11 +165,11 @@ function McpServerCard({
           indeterminate={someSelected}
           onCheckedChange={handleAttachToggle}
           disabled={tools.length === 0}
-          className="border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+          className="border-brand-main-600"
         />
         <Iconify.Icon
           icon="heroicons:server-stack"
-          className="h-4 w-4 text-brand-secondary-400 shrink-0"
+          className="h-4 w-4 text-brand-main-300 shrink-0"
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
@@ -251,7 +236,7 @@ function McpServerCard({
                   <Checkbox
                     checked={selectedTools.includes(tool.name)}
                     onCheckedChange={() => toggleTool(tool.name)}
-                    className="mt-0.5 border-brand-main-600 data-[state=checked]:bg-brand-secondary-500 data-[state=checked]:border-brand-secondary-500"
+                    className="mt-0.5 border-brand-main-600"
                   />
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-white/85 truncate light:text-black/85">

@@ -1,223 +1,101 @@
 ---
-title: Node Reference
-description: Available node types for building workflows.
+title: Node reference
+description: What each Studio step does and how agent resources, actions and branches connect.
 icon: Blocks
 ---
 
-Every node in Workflow Studio belongs to one of seven categories. This page documents each node type, what it does, its key configuration options, and its handle types.
+The palette groups steps by function. The gateway configuration, license and caller permissions determine which services and actions are available. Select a node to see its specific configuration. When a step offers an **Error** output, connect both its normal and recovery paths.
 
-Handles are the connection points on a node. **Input handles** accept data from upstream nodes. **Output handles** emit data to downstream nodes. Some nodes have multiple output handles for branching (for example, guardrail nodes produce both a **pass** and a **block** handle).
+## Entry, routing and output
 
-## AI
+| Step | Behavior | Outputs |
+| --- | --- | --- |
+| Start | Reads the original input and initializes the workflow prompt, variables and skills. | Out |
+| Auth | Applies the configured request authentication check. | Out |
+| Rate Limiter | Checks configured usage limits. | Out |
+| Cache | Looks up a previous response. A hit can go straight to Response. | Hit, Miss |
+| Input Guardrails | Evaluates the input against the configured policy. | Pass, Block |
+| Output Guardrails | Evaluates the generated response. | Pass, Block |
+| Router | Resolves a model mapping for a later provider step. | Out |
+| Load Balancer | Applies the configured provider selection strategy. | Out |
+| If/Else | Evaluates a condition with two outcomes. | True, False |
+| Switch | Evaluates one to eight ordered rules. The first match wins. | One per rule, then Other |
+| Wait | Delays for 0.01 to 60 seconds. Isolated tests simulate the delay. | Out |
+| Stop with error | Ends the current path with a configured failure. | Terminal |
+| Response | Returns the current answer or renders a mapped response. | Terminal |
 
-### LLM
+Keep step IDs stable for consumers of `$node` expressions. Branch outputs also have stable IDs. Reordering or renaming a Switch rule preserves its connection. Removing the rule removes its outgoing edge.
 
-Sends a prompt to a language model and returns the response.
+## Models, agents and memory
 
-| Config | Description |
+| Step | Behavior |
 | --- | --- |
-| **Provider** | Which provider and model to use (e.g., OpenAI GPT-4, Anthropic Claude) |
-| **System prompt** | The system message sent with the request |
-| **User prompt** | Template for the user message, supports variable interpolation from upstream handles |
-| **Temperature** | Sampling temperature for the model response |
-| **Max tokens** | Maximum tokens in the response |
-| **Streaming** | Whether to stream tokens as they arrive |
+| Provider | Calls a model through the gateway using the current request. |
+| Agent | Invokes a saved or inline agent, optionally with connected resources. |
+| Memory | Performs an explicit operation on a memory collection at this point in the run. |
+| Text to Speech | Produces speech from text through a configured audio provider. |
+| Speech to Text | Transcribes audio. |
+| Voice Clone | Uses the configured voice profile and audio provider. |
 
-**Handles:** One input (prompt variables), one output (model response).
+### Agent connectors
 
-### Agent
+A resource belongs to one agent. The agent decides whether and when to call available tools and load skills. Select a port to configure a resource or drag the connector to a compatible disconnected resource.
 
-Spawns an Everstack agent and waits for or streams its result. Use this when a step requires autonomous multi-turn reasoning with tool use rather than a single model call.
+| Port | Capacity | Configuration |
+| --- | --- | --- |
+| Model | 1 | Gateway model or alias. Optional sampling overrides take precedence over the agent configuration. |
+| Fallback | 1 | A distinct model with one to three attempts. |
+| Memory | 1 | Recent conversation turns or retrieval from a vector collection. |
+| Tools | 32 | Everstack actions, MCP, HTTP, functions, other saved agents and published workflows. |
+| Skills | 32 | Named instructions from the workflow library. |
+| Output | 1 | A self-contained object or array JSON Schema up to 32 KiB. External schema references are disabled. The validated result is available as `structured`. |
 
-| Config | Description |
+The agent can use an existing model configuration without a connected Model. A connected resource takes precedence. Connected tools have a call limit and a set of allowed model inputs. The supported types are string, integer, number, boolean, object and array. The selected agent's tool policy still applies.
+
+## Data and state
+
+| Step | Behavior | Typical reference after the step |
+| --- | --- | --- |
+| Set fields | Evaluates a map, returns its fields and writes them to run variables. | `$var.region` |
+| Transform list | Maps, filters, sorts, slices, removes duplicates, flattens, counts or sums a list. | `$prev.items` or `$prev.value` for count and sum |
+| Merge data | Appends two arrays, pairs them by position or joins them by key. Both sources must be available in the current run. | `$prev.items` |
+| State | Reads a saved value, stages an update or compares the current observation with the last committed value. | `$prev.value` or `$prev.changed` |
+
+List operations accept up to 1,000 items per input and bound the output size. The **Changed** and **Unchanged** ports appear when State is set to detect changes. The first observation follows Unchanged. Workflow state is scoped by tenant and workflow. A successful normal run commits pending writes. Tests discard them.
+
+## Integrations
+
+| Step | Behavior |
 | --- | --- |
-| **Agent definition** | Which agent configuration to use |
-| **Input message** | The message sent to the agent, supports variable interpolation |
-| **Timeout** | Maximum time the agent is allowed to run |
-| **Async** | Whether to wait for completion or continue and check later |
+| Everstack action | Calls a selected gateway method with mapped request fields. Open **Actions** for the list available on this gateway. |
+| MCP tool | Calls a discovered tool on a registered MCP server. Use the tool's argument schema to fill the request. |
+| HTTP Request | Sends a request with mapped query parameters, headers and body. Supports raw text, JSON, form data and bounded pagination. |
+| Webhook | Sends an outbound webhook. To receive a webhook, create a trigger in **Triggers**. |
+| Function | Invokes an existing function with mapped input. |
+| Notify | Sends a message to a channel or webhook destination. |
+| Run workflow | Invokes a published workflow once or for each item of a list. |
 
-**Handles:** One input (message and context), one output (agent response).
+### Discover actions
 
-## Code
+The action catalog includes selected operations for models, agents, OpenAI agents, sandboxes, functions, memory, MCP, channels, storage, sites, prompts, datasets, evaluations, annotations, traces, metrics, events, alerts, issues and voice. A deployed gateway may expose a subset. The dedicated MCP node handles tool invocation.
 
-### Function
+Use the [action catalog API](/api-reference/workflows/list-available-everstack-workflow-actions) or the CLI to inspect the actions available on your gateway.
 
-Executes a registered Everstack function. Functions can run as webhook handlers, proxy handlers, or in isolated sandbox runtimes depending on their configuration.
+```sh
+evs workflows actions
+evs workflows actions datasets -o json
+```
 
-| Config | Description |
-| --- | --- |
-| **Function** | Which registered function to execute |
-| **Input mapping** | Map upstream handle values to function input parameters |
-| **Timeout** | Maximum execution time |
+The detailed listing includes field names, types, enum choices and required permissions. Workspace actions and MCP tools require a signed-in user or an authenticated key with the right access. Studio cannot grant extra access through a field mapping. A workspace request and its response must each fit within 1 MiB. Narrow queries and select a page size for large collections.
 
-**Handles:** One input (function parameters), one output (function return value).
+### HTTP and webhook credentials
 
-## Integration
+Select bearer, Basic or API key authentication. Enter a **metadata key**, such as `inventoryToken`. Supply the value through **Headers and auth** in a test or as request metadata when invoking the workflow. Basic expects `username:password` and bearer expects the raw token. Use a fixed HTTPS origin. Authenticated requests reject redirects to another origin.
 
-### HTTP
+HTTP retries are available for GET and HEAD, up to three retries. Configure webhook retries only when the receiving system can handle repeated deliveries. For paginated requests, choose the page number or cursor parameter and the path to the items array. Cursor mode also needs the next cursor path. A request can collect up to 20 pages and 1,000 items. Inspect `items`, `count`, `pages` and `limited` on the result.
 
-Makes an HTTP request to an external API and returns the response. Use this for calling third-party services, internal APIs, or any REST endpoint.
+### Child workflows
 
-| Config | Description |
-| --- | --- |
-| **Method** | GET, POST, PUT, PATCH, DELETE |
-| **URL** | The endpoint URL, supports variable interpolation |
-| **Headers** | Request headers, supports variable interpolation |
-| **Body** | Request body template for POST/PUT/PATCH |
-| **Timeout** | Maximum time to wait for a response |
-| **Retry** | Number of retries on failure |
+Use **Run workflow** to repeat a bounded task. Select a published workflow, configure the child input and optionally enable per-item execution. Use `{{$item}}` and `{{$index}}` in the per-item template. With up to four concurrent calls, results remain in input order. The call tree allows 25 child runs and a nesting depth of four. Cycles are rejected.
 
-**Handles:** One input (request parameters), one output (response body, status code, headers).
-
-### Webhook
-
-Defines an inbound webhook trigger point within the workflow. When the workflow is triggered by a webhook, this node receives the incoming request payload and makes it available to downstream nodes.
-
-| Config | Description |
-| --- | --- |
-| **Path** | The webhook path suffix |
-| **Secret** | Shared secret for request signature verification |
-| **Method filter** | Which HTTP methods to accept |
-
-**Handles:** No input handle (this is a trigger node), one output (request payload, headers, method).
-
-## Logic
-
-### Condition
-
-Evaluates an expression and routes execution to one of two branches. This is how you build if/else logic in a workflow.
-
-| Config | Description |
-| --- | --- |
-| **Expression** | The condition to evaluate, supports variable references from upstream handles |
-| **Operator** | Comparison operator (equals, not equals, contains, greater than, less than, regex match, etc.) |
-
-**Handles:** One input (variables to evaluate), two outputs -- **true** and **false**. Connect downstream nodes to the appropriate output handle.
-
-### Loop
-
-Iterates over a list or repeats a subgraph a fixed number of times. Each iteration passes the current item and index to the loop body.
-
-| Config | Description |
-| --- | --- |
-| **Mode** | `for-each` (iterate over a list) or `count` (repeat N times) |
-| **Source** | The list variable to iterate over (for-each mode) |
-| **Count** | Number of iterations (count mode) |
-| **Max parallel** | How many iterations can run concurrently |
-
-**Handles:** One input (the list or context), one output (aggregated results from all iterations).
-
-### Transform
-
-Applies a data transformation to reshape, filter, or map values between nodes. Use this when the output format of one node does not match the input format of the next.
-
-| Config | Description |
-| --- | --- |
-| **Expression** | A transformation expression or template |
-| **Output format** | Expected output shape (JSON schema or freeform) |
-
-**Handles:** One input (source data), one output (transformed data).
-
-## Safety
-
-### Input Guardrails
-
-Runs input safety checks (PII detection, prompt injection prevention, content filtering) on data flowing through the workflow. Produces two output handles so you can route safe and blocked content differently.
-
-| Config | Description |
-| --- | --- |
-| **Checks** | Which guardrail checks to enable (PII, prompt injection, content filter) |
-| **PII action** | Block or redact when PII is detected |
-| **Sensitivity** | Threshold for content filtering (0.0 to 1.0) |
-
-**Handles:** One input (content to check), two outputs -- **pass** (content is safe, continues to next step) and **block** (violation detected, routes to error handling or alternative path).
-
-See [Input Guardrails](/getting-started/guardrails/input-guardrails) for details on each check.
-
-### Output Guardrails
-
-Runs output safety checks (jailbreak detection, toxicity filtering, code execution prevention) on model responses before they reach downstream nodes or the end user.
-
-| Config | Description |
-| --- | --- |
-| **Checks** | Which output checks to enable (jailbreak, toxicity, code execution) |
-| **Sensitivity** | Threshold for toxicity detection (0.0 to 1.0) |
-
-**Handles:** One input (model output to check), two outputs -- **pass** and **block**.
-
-See [Output Guardrails](/getting-started/guardrails/output-guardrails) for details on each check.
-
-## Voice
-
-### TTS (Text-to-Speech)
-
-Converts text to audio using a configured voice provider.
-
-| Config | Description |
-| --- | --- |
-| **Provider** | TTS provider and voice model |
-| **Voice** | Voice selection or voice ID |
-| **Speed** | Playback speed multiplier |
-| **Output format** | Audio format (mp3, wav, opus) |
-
-**Handles:** One input (text content), one output (audio data and metadata).
-
-### STT (Speech-to-Text)
-
-Transcribes audio input to text using a configured speech recognition provider.
-
-| Config | Description |
-| --- | --- |
-| **Provider** | STT provider and model |
-| **Language** | Expected language for transcription |
-| **Timestamps** | Whether to include word-level timestamps |
-
-**Handles:** One input (audio data), one output (transcribed text and metadata).
-
-### Voice Clone
-
-Creates or uses a cloned voice profile for TTS synthesis. Combine with the TTS node for personalized voice output.
-
-| Config | Description |
-| --- | --- |
-| **Source audio** | Reference audio for voice cloning |
-| **Voice name** | Label for the cloned voice profile |
-| **Provider** | Voice cloning provider |
-
-**Handles:** One input (reference audio or voice ID), one output (cloned voice profile for use by TTS nodes).
-
-## Data
-
-### Memory Query
-
-Queries the Everstack memory layer to retrieve stored context, facts, or embeddings. Use this to give downstream LLM or Agent nodes access to relevant stored knowledge.
-
-| Config | Description |
-| --- | --- |
-| **Query** | The search query, supports variable interpolation |
-| **Limit** | Maximum number of results to return |
-| **Filter** | Optional metadata filters to narrow results |
-
-**Handles:** One input (query parameters), one output (retrieved memory entries).
-
-### Memory Store
-
-Writes data to the Everstack memory layer. Use this to persist outputs from earlier workflow steps for future retrieval.
-
-| Config | Description |
-| --- | --- |
-| **Content** | The content to store, supports variable interpolation |
-| **Metadata** | Key-value metadata to attach to the memory entry |
-
-**Handles:** One input (content to store), one output (confirmation and stored entry ID).
-
-## Custom nodes
-
-Beyond the built-in types, you can register custom node types by wrapping an Everstack function as a node. Custom nodes appear in the node palette alongside built-in types and follow the same handle and configuration conventions.
-
-## Related pages
-
-- [Building Workflows](/getting-started/studio/building-workflows) -- connecting nodes and configuring workflow logic.
-- [Execution](/getting-started/studio/execution) -- running and monitoring workflow executions.
-- [Guardrails Overview](/getting-started/guardrails/overview) -- deeper detail on safety checks.
-- [Workflows API](/api-reference/workflows) -- programmatic node and workflow management.
+For a single child, `$prev.content` is the text response and `$prev.result` is the parsed result when the response contains JSON. For a batch use `$prev.items`, `$prev.count` and `$prev.executionIds`.

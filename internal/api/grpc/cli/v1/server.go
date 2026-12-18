@@ -7,19 +7,21 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"net/http"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/google/uuid"
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/api/common"
+	"github.com/everstacklabs/everstack/internal/api/surfaceauth"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -58,8 +60,40 @@ func (s *CLIServer) SetSandboxManager(mgr *sandbox.SandboxManager) {
 
 // apiKeyContext holds the user/org resolved from an API key.
 type apiKeyContext struct {
-	UserID string
-	OrgID  string
+	Email, OrgSlug string // Display hints from a verified device token only.
+	UserID         string
+	OrgID          string
+	// Decision is the entry decision for a device-token principal, made for
+	// the member the token resolved to on the request's instance. The CLI
+	// handlers authenticate inside the handler, so there is no later context
+	// to attach it to: it travels on the principal instead. Zero for API-key
+	// principals and when no platform database is configured (no check ran).
+	Decision entryaccess.Decision
+}
+
+// The CLI can authenticate a second credential inside its handler. Check
+// that principal's decision even when another principal reached the interceptor.
+func (s *CLIServer) authorizeCLIRequest(ctx context.Context, header http.Header, procedure string) (*apiKeyContext, error) {
+	principal, err := s.resolveAPIKeyContext(ctx, header)
+	if err != nil {
+		return nil, err
+	}
+	permission, ok := surfaceauth.AccessFor(procedure)
+	if !ok {
+		return nil, connect.NewError(connect.CodePermissionDenied, entryaccess.ErrPermissionDenied)
+	}
+	if principal.Decision.Mode != "" {
+		err = principal.Decision.CheckPermission(procedure, permission)
+	} else {
+		err = entryaccess.CheckPermission(ctx, s.entryDB, procedure, permission)
+	}
+	if errors.Is(err, entryaccess.ErrPolicyUnavailable) {
+		return nil, connect.NewError(connect.CodeUnavailable, err)
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	}
+	return principal, nil
 }
 
 // resolveAPIKeyContext extracts user_id and org_id from the API key used to authenticate.
@@ -215,12 +249,17 @@ func (s *CLIServer) resolveJWTContext(ctx context.Context, tokenStr string) (*ap
 	}
 	// A JWT is only proof of a past membership; when the platform DB is
 	// available, require that the membership still exists.
+	var decision entryaccess.Decision
+	if s.authDB == nil && entryaccess.Managed(ctx) {
+		return nil, connect.NewError(connect.CodeUnavailable, entryaccess.ErrPolicyUnavailable)
+	}
 	if s.authDB != nil {
-		if err := s.requireCurrentMembership(ctx, identity); err != nil {
+		decision, err = s.currentMembershipDecision(ctx, identity)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID}, nil
+	return &apiKeyContext{UserID: identity.UserID, OrgID: identity.OrganizationID, Email: identity.Email, OrgSlug: identity.OrganizationSlug, Decision: decision}, nil
 }
 
 // requestOrganizationID returns the organization the middleware bound this
@@ -254,6 +293,13 @@ func (s *CLIServer) SetAuthorizationDB(db *sqlx.DB) {
 func (s *CLIServer) SetEntryAuthorizationDB(db *sqlx.DB) { s.entryDB = db }
 
 func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *deviceauth.Identity) error {
+	_, err := s.currentMembershipDecision(ctx, identity)
+	return err
+}
+
+// currentMembershipDecision is requireCurrentMembership with the entry
+// decision for the member on the request's instance.
+func (s *CLIServer) currentMembershipDecision(ctx context.Context, identity *deviceauth.Identity) (entryaccess.Decision, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var membership struct {
@@ -280,17 +326,17 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			logger.WithError(err).Warn("cli: membership lookup failed")
 		}
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
 	// Refused once the account's credentials were revoked after the token
 	// was issued (an undone email change).
 	revoked, err := deviceauth.CredentialsRevoked(queryCtx, s.authDB, membership.UserID, identity.IssuedAt)
 	if err != nil {
 		logger.WithError(err).Warn("cli: credential revocation check failed")
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token could not be checked"))
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token could not be checked"))
 	}
 	if revoked {
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired device token"))
 	}
 	target := entryaccess.Target{}
 	if tc := tenant.ConfigFromContext(ctx); tc != nil {
@@ -300,10 +346,15 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 	} else {
 		target.InstanceID = identity.InstanceID
 	}
-	if !entryaccess.Allowed(queryCtx, s.entryDB, membership.UserID, target, "cli_handler") {
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
+	decision := entryaccess.Decide(queryCtx, s.entryDB, membership.UserID, target, "cli_handler")
+	if !decision.Allowed {
+		if decision.Unavailable {
+			// The policy could not be read: an outage, not a bad token.
+			return entryaccess.Decision{}, connect.NewError(connect.CodeUnavailable, errors.New("access verification unavailable, retry shortly"))
+		}
+		return entryaccess.Decision{}, connect.NewError(connect.CodeUnauthenticated, errors.New("CLI token user is no longer a member of this organization"))
 	}
-	return nil
+	return decision, nil
 }
 
 // ============================================
@@ -311,7 +362,7 @@ func (s *CLIServer) requireCurrentMembership(ctx context.Context, identity *devi
 // ============================================
 
 func (s *CLIServer) Whoami(ctx context.Context, req *connect.Request[clipb.WhoamiRequest]) (*connect.Response[clipb.WhoamiResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceWhoamiProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -320,6 +371,13 @@ func (s *CLIServer) Whoami(ctx context.Context, req *connect.Request[clipb.Whoam
 	_ = s.db.GetContext(ctx, &email, `SELECT email FROM users WHERE id = $1`, akCtx.UserID)
 	_ = s.db.GetContext(ctx, &orgSlug, `SELECT slug FROM organizations WHERE id = $1`, akCtx.OrgID)
 
+	// Managed identity records may be absent from the local gateway DB.
+	if email == "" {
+		email = akCtx.Email
+	}
+	if orgSlug == "" {
+		orgSlug = akCtx.OrgSlug
+	}
 	return connect.NewResponse(&clipb.WhoamiResponse{
 		UserId:  akCtx.UserID,
 		Email:   email,
@@ -346,7 +404,7 @@ type worktreeConfigRow struct {
 }
 
 func (s *CLIServer) PushConfig(ctx context.Context, req *connect.Request[clipb.PushConfigRequest]) (*connect.Response[clipb.PushConfigResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServicePushConfigProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +461,7 @@ func (s *CLIServer) PushConfig(ctx context.Context, req *connect.Request[clipb.P
 }
 
 func (s *CLIServer) ListConfigs(ctx context.Context, req *connect.Request[clipb.ListConfigsRequest]) (*connect.Response[clipb.ListConfigsResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceListConfigsProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +495,7 @@ func (s *CLIServer) ListConfigs(ctx context.Context, req *connect.Request[clipb.
 }
 
 func (s *CLIServer) GetConfig(ctx context.Context, req *connect.Request[clipb.GetConfigRequest]) (*connect.Response[clipb.GetConfigResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceGetConfigProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +519,7 @@ func (s *CLIServer) GetConfig(ctx context.Context, req *connect.Request[clipb.Ge
 }
 
 func (s *CLIServer) DeleteConfig(ctx context.Context, req *connect.Request[clipb.DeleteConfigRequest]) (*connect.Response[clipb.DeleteConfigResponse], error) {
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceDeleteConfigProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +546,7 @@ func (s *CLIServer) CreateSandbox(ctx context.Context, req *connect.Request[clip
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox provisioning is not configured"))
 	}
 
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceCreateSandboxProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -543,7 +601,7 @@ func (s *CLIServer) ListSandboxes(ctx context.Context, req *connect.Request[clip
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox provisioning is not configured"))
 	}
 
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceListSandboxesProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -571,7 +629,7 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox provisioning is not configured"))
 	}
 
-	akCtx, err := s.resolveAPIKeyContext(ctx, req.Header())
+	akCtx, err := s.authorizeCLIRequest(ctx, req.Header(), cliconnect.CLIServiceStopSandboxProcedure)
 	if err != nil {
 		return nil, err
 	}
@@ -585,6 +643,20 @@ func (s *CLIServer) StopSandbox(ctx context.Context, req *connect.Request[clipb.
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
 	}
 
+	if instance := inst.EffectiveTenantID(); s.sandboxMgr.ProductionEnabled(instance) {
+		accessCtx := ctx
+		// An explicit CLI credential is a second principal. A key or an
+		// unverified device login cannot borrow an outer dashboard decision.
+		if req.Header().Get("Authorization") != "" || common.GetHeader(req.Header().Get, common.EverstackApiKey, common.LegacyMFApiKey, common.LegacyEverstackApiKey) != "" {
+			accessCtx = projects.WithLoginDecision(ctx, akCtx.Decision)
+		}
+		if err := s.sandboxMgr.CheckMachineWrite(accessCtx, instance, inst.ID, ""); err != nil {
+			if errors.Is(err, sandbox.ErrProductionForbidden) {
+				return nil, connect.NewError(connect.CodePermissionDenied, err)
+			}
+			return nil, connect.NewError(connect.CodeUnavailable, err)
+		}
+	}
 	if err := s.sandboxMgr.StopSandbox(ctx, req.Msg.SandboxId); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop sandbox: %w", err))
 	}

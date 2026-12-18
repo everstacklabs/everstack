@@ -2516,6 +2516,93 @@ func (m *GetUsageResponse) validate(all bool) error {
 
 	// no validation rules for SandboxBillingActive
 
+	if all {
+		switch v := interface{}(m.GetPeriodCreditUsage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, GetUsageResponseValidationError{
+					field:  "PeriodCreditUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, GetUsageResponseValidationError{
+					field:  "PeriodCreditUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPeriodCreditUsage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return GetUsageResponseValidationError{
+				field:  "PeriodCreditUsage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetComputeAllowanceUsage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, GetUsageResponseValidationError{
+					field:  "ComputeAllowanceUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, GetUsageResponseValidationError{
+					field:  "ComputeAllowanceUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetComputeAllowanceUsage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return GetUsageResponseValidationError{
+				field:  "ComputeAllowanceUsage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetModelUsageCoverage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, GetUsageResponseValidationError{
+					field:  "ModelUsageCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, GetUsageResponseValidationError{
+					field:  "ModelUsageCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetModelUsageCoverage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return GetUsageResponseValidationError{
+				field:  "ModelUsageCoverage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return GetUsageResponseMultiError(errors)
 	}
@@ -2593,6 +2680,116 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = GetUsageResponseValidationError{}
+
+// Validate checks the field values on ModelUsageCoverage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ModelUsageCoverage) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ModelUsageCoverage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ModelUsageCoverageMultiError, or nil if none found.
+func (m *ModelUsageCoverage) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ModelUsageCoverage) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for MeasuredRequests
+
+	// no validation rules for UnpricedModelCalls
+
+	// no validation rules for UnpricedCachedCalls
+
+	// no validation rules for Partial
+
+	if len(errors) > 0 {
+		return ModelUsageCoverageMultiError(errors)
+	}
+
+	return nil
+}
+
+// ModelUsageCoverageMultiError is an error wrapping multiple validation errors
+// returned by ModelUsageCoverage.ValidateAll() if the designated constraints
+// aren't met.
+type ModelUsageCoverageMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ModelUsageCoverageMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ModelUsageCoverageMultiError) AllErrors() []error { return m }
+
+// ModelUsageCoverageValidationError is the validation error returned by
+// ModelUsageCoverage.Validate if the designated constraints aren't met.
+type ModelUsageCoverageValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ModelUsageCoverageValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ModelUsageCoverageValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ModelUsageCoverageValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ModelUsageCoverageValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ModelUsageCoverageValidationError) ErrorName() string {
+	return "ModelUsageCoverageValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ModelUsageCoverageValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sModelUsageCoverage.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ModelUsageCoverageValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ModelUsageCoverageValidationError{}
 
 // Validate checks the field values on GetUsageHistoryRequest with the rules
 // defined in the proto definition for this message. If any rules are
@@ -3277,6 +3474,35 @@ func (m *ReportOverageUsageRequest) validate(all bool) error {
 
 	// no validation rules for TotalRequests
 
+	if all {
+		switch v := interface{}(m.GetRequestInterval()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ReportOverageUsageRequestValidationError{
+					field:  "RequestInterval",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ReportOverageUsageRequestValidationError{
+					field:  "RequestInterval",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetRequestInterval()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ReportOverageUsageRequestValidationError{
+				field:  "RequestInterval",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return ReportOverageUsageRequestMultiError(errors)
 	}
@@ -3539,6 +3765,64 @@ func (m *ReportInstanceSnapshotRequest) validate(all bool) error {
 
 	// no validation rules for CumulativeBrowserRuntimeCostMicros
 
+	if all {
+		switch v := interface{}(m.GetMeasuredUsage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ReportInstanceSnapshotRequestValidationError{
+					field:  "MeasuredUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ReportInstanceSnapshotRequestValidationError{
+					field:  "MeasuredUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetMeasuredUsage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ReportInstanceSnapshotRequestValidationError{
+				field:  "MeasuredUsage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetObservedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ReportInstanceSnapshotRequestValidationError{
+					field:  "ObservedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ReportInstanceSnapshotRequestValidationError{
+					field:  "ObservedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetObservedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ReportInstanceSnapshotRequestValidationError{
+				field:  "ObservedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return ReportInstanceSnapshotRequestMultiError(errors)
 	}
@@ -3643,6 +3927,8 @@ func (m *ReportInstanceSnapshotResponse) validate(all bool) error {
 	var errors []error
 
 	// no validation rules for Success
+
+	// no validation rules for MeasuredUsageAccepted
 
 	if len(errors) > 0 {
 		return ReportInstanceSnapshotResponseMultiError(errors)
@@ -9504,6 +9790,8 @@ func (m *SpendTotals) validate(all bool) error {
 	// no validation rules for InputTokens
 
 	// no validation rules for OutputTokens
+
+	// no validation rules for PendingMicros
 
 	if len(errors) > 0 {
 		return SpendTotalsMultiError(errors)
@@ -16587,3 +16875,686 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = GetModelTrialResponseValidationError{}
+
+// Validate checks the field values on PeriodCreditUsage with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *PeriodCreditUsage) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PeriodCreditUsage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// PeriodCreditUsageMultiError, or nil if none found.
+func (m *PeriodCreditUsage) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PeriodCreditUsage) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SpentMicros
+
+	// no validation rules for SandboxMicros
+
+	// no validation rules for BrowserMicros
+
+	// no validation rules for InferenceMicros
+
+	if len(errors) > 0 {
+		return PeriodCreditUsageMultiError(errors)
+	}
+
+	return nil
+}
+
+// PeriodCreditUsageMultiError is an error wrapping multiple validation errors
+// returned by PeriodCreditUsage.ValidateAll() if the designated constraints
+// aren't met.
+type PeriodCreditUsageMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PeriodCreditUsageMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PeriodCreditUsageMultiError) AllErrors() []error { return m }
+
+// PeriodCreditUsageValidationError is the validation error returned by
+// PeriodCreditUsage.Validate if the designated constraints aren't met.
+type PeriodCreditUsageValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PeriodCreditUsageValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PeriodCreditUsageValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PeriodCreditUsageValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PeriodCreditUsageValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PeriodCreditUsageValidationError) ErrorName() string {
+	return "PeriodCreditUsageValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e PeriodCreditUsageValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPeriodCreditUsage.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PeriodCreditUsageValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PeriodCreditUsageValidationError{}
+
+// Validate checks the field values on ComputeAllowanceUsage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ComputeAllowanceUsage) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ComputeAllowanceUsage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ComputeAllowanceUsageMultiError, or nil if none found.
+func (m *ComputeAllowanceUsage) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ComputeAllowanceUsage) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetPeriodStart()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ComputeAllowanceUsageValidationError{
+					field:  "PeriodStart",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ComputeAllowanceUsageValidationError{
+					field:  "PeriodStart",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPeriodStart()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ComputeAllowanceUsageValidationError{
+				field:  "PeriodStart",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetPeriodEnd()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ComputeAllowanceUsageValidationError{
+					field:  "PeriodEnd",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ComputeAllowanceUsageValidationError{
+					field:  "PeriodEnd",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPeriodEnd()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ComputeAllowanceUsageValidationError{
+				field:  "PeriodEnd",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for CoveredMicros
+
+	if m.ProjectedOverageMicros != nil {
+		// no validation rules for ProjectedOverageMicros
+	}
+
+	if len(errors) > 0 {
+		return ComputeAllowanceUsageMultiError(errors)
+	}
+
+	return nil
+}
+
+// ComputeAllowanceUsageMultiError is an error wrapping multiple validation
+// errors returned by ComputeAllowanceUsage.ValidateAll() if the designated
+// constraints aren't met.
+type ComputeAllowanceUsageMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ComputeAllowanceUsageMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ComputeAllowanceUsageMultiError) AllErrors() []error { return m }
+
+// ComputeAllowanceUsageValidationError is the validation error returned by
+// ComputeAllowanceUsage.Validate if the designated constraints aren't met.
+type ComputeAllowanceUsageValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ComputeAllowanceUsageValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ComputeAllowanceUsageValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ComputeAllowanceUsageValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ComputeAllowanceUsageValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ComputeAllowanceUsageValidationError) ErrorName() string {
+	return "ComputeAllowanceUsageValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ComputeAllowanceUsageValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sComputeAllowanceUsage.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ComputeAllowanceUsageValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ComputeAllowanceUsageValidationError{}
+
+// Validate checks the field values on RequestUsageInterval with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RequestUsageInterval) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RequestUsageInterval with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// RequestUsageIntervalMultiError, or nil if none found.
+func (m *RequestUsageInterval) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RequestUsageInterval) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for InstanceId
+
+	if all {
+		switch v := interface{}(m.GetCounterStartedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, RequestUsageIntervalValidationError{
+					field:  "CounterStartedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, RequestUsageIntervalValidationError{
+					field:  "CounterStartedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCounterStartedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return RequestUsageIntervalValidationError{
+				field:  "CounterStartedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetPeriodStart()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, RequestUsageIntervalValidationError{
+					field:  "PeriodStart",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, RequestUsageIntervalValidationError{
+					field:  "PeriodStart",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPeriodStart()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return RequestUsageIntervalValidationError{
+				field:  "PeriodStart",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetPeriodEnd()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, RequestUsageIntervalValidationError{
+					field:  "PeriodEnd",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, RequestUsageIntervalValidationError{
+					field:  "PeriodEnd",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPeriodEnd()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return RequestUsageIntervalValidationError{
+				field:  "PeriodEnd",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for CumulativeRequests
+
+	// no validation rules for RequestCount
+
+	if len(errors) > 0 {
+		return RequestUsageIntervalMultiError(errors)
+	}
+
+	return nil
+}
+
+// RequestUsageIntervalMultiError is an error wrapping multiple validation
+// errors returned by RequestUsageInterval.ValidateAll() if the designated
+// constraints aren't met.
+type RequestUsageIntervalMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RequestUsageIntervalMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RequestUsageIntervalMultiError) AllErrors() []error { return m }
+
+// RequestUsageIntervalValidationError is the validation error returned by
+// RequestUsageInterval.Validate if the designated constraints aren't met.
+type RequestUsageIntervalValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RequestUsageIntervalValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RequestUsageIntervalValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RequestUsageIntervalValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RequestUsageIntervalValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RequestUsageIntervalValidationError) ErrorName() string {
+	return "RequestUsageIntervalValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RequestUsageIntervalValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRequestUsageInterval.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RequestUsageIntervalValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RequestUsageIntervalValidationError{}
+
+// Validate checks the field values on RedeemCreditCodeRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RedeemCreditCodeRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RedeemCreditCodeRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// RedeemCreditCodeRequestMultiError, or nil if none found.
+func (m *RedeemCreditCodeRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RedeemCreditCodeRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for OrganizationId
+
+	// no validation rules for Code
+
+	if len(errors) > 0 {
+		return RedeemCreditCodeRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// RedeemCreditCodeRequestMultiError is an error wrapping multiple validation
+// errors returned by RedeemCreditCodeRequest.ValidateAll() if the designated
+// constraints aren't met.
+type RedeemCreditCodeRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RedeemCreditCodeRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RedeemCreditCodeRequestMultiError) AllErrors() []error { return m }
+
+// RedeemCreditCodeRequestValidationError is the validation error returned by
+// RedeemCreditCodeRequest.Validate if the designated constraints aren't met.
+type RedeemCreditCodeRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RedeemCreditCodeRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RedeemCreditCodeRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RedeemCreditCodeRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RedeemCreditCodeRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RedeemCreditCodeRequestValidationError) ErrorName() string {
+	return "RedeemCreditCodeRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RedeemCreditCodeRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRedeemCreditCodeRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RedeemCreditCodeRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RedeemCreditCodeRequestValidationError{}
+
+// Validate checks the field values on RedeemCreditCodeResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RedeemCreditCodeResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RedeemCreditCodeResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// RedeemCreditCodeResponseMultiError, or nil if none found.
+func (m *RedeemCreditCodeResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RedeemCreditCodeResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for AmountMicros
+
+	// no validation rules for AlreadyApplied
+
+	if len(errors) > 0 {
+		return RedeemCreditCodeResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// RedeemCreditCodeResponseMultiError is an error wrapping multiple validation
+// errors returned by RedeemCreditCodeResponse.ValidateAll() if the designated
+// constraints aren't met.
+type RedeemCreditCodeResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RedeemCreditCodeResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RedeemCreditCodeResponseMultiError) AllErrors() []error { return m }
+
+// RedeemCreditCodeResponseValidationError is the validation error returned by
+// RedeemCreditCodeResponse.Validate if the designated constraints aren't met.
+type RedeemCreditCodeResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RedeemCreditCodeResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RedeemCreditCodeResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RedeemCreditCodeResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RedeemCreditCodeResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RedeemCreditCodeResponseValidationError) ErrorName() string {
+	return "RedeemCreditCodeResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RedeemCreditCodeResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRedeemCreditCodeResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RedeemCreditCodeResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RedeemCreditCodeResponseValidationError{}

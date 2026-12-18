@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	storagesvc "github.com/everstacklabs/everstack/internal/api/grpc/storage/v1"
+	"github.com/everstacklabs/everstack/internal/api/workflowactions"
 	"github.com/everstacklabs/everstack/internal/domain/voice_clone"
 	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	"github.com/everstacklabs/everstack/internal/memory"
@@ -55,6 +56,21 @@ type Server struct {
 	// Notifier is optional. Channel-target notify nodes fail clearly until it
 	// is wired; webhook targets remain available.
 	notifier executors.Notifier
+	actions  *workflowactions.Registry
+}
+
+func (s *Server) SetActions(actions *workflowactions.Registry) { s.actions = actions }
+
+func (s *Server) ListWorkflowActions(ctx context.Context, _ *connect.Request[workflowspb.ListWorkflowActionsRequest]) (*connect.Response[workflowspb.ListWorkflowActionsResponse], error) {
+	return connect.NewResponse(&workflowspb.ListWorkflowActionsResponse{Actions: s.actions.List(ctx)}), nil
+}
+
+func (g *GrpcServer) ListWorkflowActions(ctx context.Context, req *workflowspb.ListWorkflowActionsRequest) (*workflowspb.ListWorkflowActionsResponse, error) {
+	res, err := g.base.ListWorkflowActions(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, err
+	}
+	return res.Msg, nil
 }
 
 type GrpcServer struct {

@@ -33,6 +33,12 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// OnboardingServiceGetOnboardingProgressProcedure is the fully-qualified name of the
+	// OnboardingService's GetOnboardingProgress RPC.
+	OnboardingServiceGetOnboardingProgressProcedure = "/everstack.onboarding.v1.OnboardingService/GetOnboardingProgress"
+	// OnboardingServiceMarkOnboardingEventProcedure is the fully-qualified name of the
+	// OnboardingService's MarkOnboardingEvent RPC.
+	OnboardingServiceMarkOnboardingEventProcedure = "/everstack.onboarding.v1.OnboardingService/MarkOnboardingEvent"
 	// OnboardingServiceGetOnboardingStateProcedure is the fully-qualified name of the
 	// OnboardingService's GetOnboardingState RPC.
 	OnboardingServiceGetOnboardingStateProcedure = "/everstack.onboarding.v1.OnboardingService/GetOnboardingState"
@@ -43,6 +49,10 @@ const (
 
 // OnboardingServiceClient is a client for the everstack.onboarding.v1.OnboardingService service.
 type OnboardingServiceClient interface {
+	// GetOnboardingProgress returns latched milestones and edition-specific steps.
+	GetOnboardingProgress(context.Context, *connect.Request[v1.GetOnboardingProgressRequest]) (*connect.Response[v1.GetOnboardingProgressResponse], error)
+	// MarkOnboardingEvent accepts the trace_opened console event.
+	MarkOnboardingEvent(context.Context, *connect.Request[v1.MarkOnboardingEventRequest]) (*connect.Response[v1.MarkOnboardingEventResponse], error)
 	// GetOnboardingState returns the stored state for the caller's tenant, or a
 	// zero-value state if nothing has been persisted yet.
 	GetOnboardingState(context.Context, *connect.Request[v1.GetOnboardingStateRequest]) (*connect.Response[v1.GetOnboardingStateResponse], error)
@@ -62,6 +72,18 @@ func NewOnboardingServiceClient(httpClient connect.HTTPClient, baseURL string, o
 	baseURL = strings.TrimRight(baseURL, "/")
 	onboardingServiceMethods := v1.File_everstack_onboarding_v1_onboarding_service_proto.Services().ByName("OnboardingService").Methods()
 	return &onboardingServiceClient{
+		getOnboardingProgress: connect.NewClient[v1.GetOnboardingProgressRequest, v1.GetOnboardingProgressResponse](
+			httpClient,
+			baseURL+OnboardingServiceGetOnboardingProgressProcedure,
+			connect.WithSchema(onboardingServiceMethods.ByName("GetOnboardingProgress")),
+			connect.WithClientOptions(opts...),
+		),
+		markOnboardingEvent: connect.NewClient[v1.MarkOnboardingEventRequest, v1.MarkOnboardingEventResponse](
+			httpClient,
+			baseURL+OnboardingServiceMarkOnboardingEventProcedure,
+			connect.WithSchema(onboardingServiceMethods.ByName("MarkOnboardingEvent")),
+			connect.WithClientOptions(opts...),
+		),
 		getOnboardingState: connect.NewClient[v1.GetOnboardingStateRequest, v1.GetOnboardingStateResponse](
 			httpClient,
 			baseURL+OnboardingServiceGetOnboardingStateProcedure,
@@ -79,8 +101,20 @@ func NewOnboardingServiceClient(httpClient connect.HTTPClient, baseURL string, o
 
 // onboardingServiceClient implements OnboardingServiceClient.
 type onboardingServiceClient struct {
+	getOnboardingProgress *connect.Client[v1.GetOnboardingProgressRequest, v1.GetOnboardingProgressResponse]
+	markOnboardingEvent   *connect.Client[v1.MarkOnboardingEventRequest, v1.MarkOnboardingEventResponse]
 	getOnboardingState    *connect.Client[v1.GetOnboardingStateRequest, v1.GetOnboardingStateResponse]
 	updateOnboardingState *connect.Client[v1.UpdateOnboardingStateRequest, v1.UpdateOnboardingStateResponse]
+}
+
+// GetOnboardingProgress calls everstack.onboarding.v1.OnboardingService.GetOnboardingProgress.
+func (c *onboardingServiceClient) GetOnboardingProgress(ctx context.Context, req *connect.Request[v1.GetOnboardingProgressRequest]) (*connect.Response[v1.GetOnboardingProgressResponse], error) {
+	return c.getOnboardingProgress.CallUnary(ctx, req)
+}
+
+// MarkOnboardingEvent calls everstack.onboarding.v1.OnboardingService.MarkOnboardingEvent.
+func (c *onboardingServiceClient) MarkOnboardingEvent(ctx context.Context, req *connect.Request[v1.MarkOnboardingEventRequest]) (*connect.Response[v1.MarkOnboardingEventResponse], error) {
+	return c.markOnboardingEvent.CallUnary(ctx, req)
 }
 
 // GetOnboardingState calls everstack.onboarding.v1.OnboardingService.GetOnboardingState.
@@ -96,6 +130,10 @@ func (c *onboardingServiceClient) UpdateOnboardingState(ctx context.Context, req
 // OnboardingServiceHandler is an implementation of the everstack.onboarding.v1.OnboardingService
 // service.
 type OnboardingServiceHandler interface {
+	// GetOnboardingProgress returns latched milestones and edition-specific steps.
+	GetOnboardingProgress(context.Context, *connect.Request[v1.GetOnboardingProgressRequest]) (*connect.Response[v1.GetOnboardingProgressResponse], error)
+	// MarkOnboardingEvent accepts the trace_opened console event.
+	MarkOnboardingEvent(context.Context, *connect.Request[v1.MarkOnboardingEventRequest]) (*connect.Response[v1.MarkOnboardingEventResponse], error)
 	// GetOnboardingState returns the stored state for the caller's tenant, or a
 	// zero-value state if nothing has been persisted yet.
 	GetOnboardingState(context.Context, *connect.Request[v1.GetOnboardingStateRequest]) (*connect.Response[v1.GetOnboardingStateResponse], error)
@@ -111,6 +149,18 @@ type OnboardingServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewOnboardingServiceHandler(svc OnboardingServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	onboardingServiceMethods := v1.File_everstack_onboarding_v1_onboarding_service_proto.Services().ByName("OnboardingService").Methods()
+	onboardingServiceGetOnboardingProgressHandler := connect.NewUnaryHandler(
+		OnboardingServiceGetOnboardingProgressProcedure,
+		svc.GetOnboardingProgress,
+		connect.WithSchema(onboardingServiceMethods.ByName("GetOnboardingProgress")),
+		connect.WithHandlerOptions(opts...),
+	)
+	onboardingServiceMarkOnboardingEventHandler := connect.NewUnaryHandler(
+		OnboardingServiceMarkOnboardingEventProcedure,
+		svc.MarkOnboardingEvent,
+		connect.WithSchema(onboardingServiceMethods.ByName("MarkOnboardingEvent")),
+		connect.WithHandlerOptions(opts...),
+	)
 	onboardingServiceGetOnboardingStateHandler := connect.NewUnaryHandler(
 		OnboardingServiceGetOnboardingStateProcedure,
 		svc.GetOnboardingState,
@@ -125,6 +175,10 @@ func NewOnboardingServiceHandler(svc OnboardingServiceHandler, opts ...connect.H
 	)
 	return "/everstack.onboarding.v1.OnboardingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case OnboardingServiceGetOnboardingProgressProcedure:
+			onboardingServiceGetOnboardingProgressHandler.ServeHTTP(w, r)
+		case OnboardingServiceMarkOnboardingEventProcedure:
+			onboardingServiceMarkOnboardingEventHandler.ServeHTTP(w, r)
 		case OnboardingServiceGetOnboardingStateProcedure:
 			onboardingServiceGetOnboardingStateHandler.ServeHTTP(w, r)
 		case OnboardingServiceUpdateOnboardingStateProcedure:
@@ -137,6 +191,14 @@ func NewOnboardingServiceHandler(svc OnboardingServiceHandler, opts ...connect.H
 
 // UnimplementedOnboardingServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedOnboardingServiceHandler struct{}
+
+func (UnimplementedOnboardingServiceHandler) GetOnboardingProgress(context.Context, *connect.Request[v1.GetOnboardingProgressRequest]) (*connect.Response[v1.GetOnboardingProgressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.onboarding.v1.OnboardingService.GetOnboardingProgress is not implemented"))
+}
+
+func (UnimplementedOnboardingServiceHandler) MarkOnboardingEvent(context.Context, *connect.Request[v1.MarkOnboardingEventRequest]) (*connect.Response[v1.MarkOnboardingEventResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.onboarding.v1.OnboardingService.MarkOnboardingEvent is not implemented"))
+}
 
 func (UnimplementedOnboardingServiceHandler) GetOnboardingState(context.Context, *connect.Request[v1.GetOnboardingStateRequest]) (*connect.Response[v1.GetOnboardingStateResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.onboarding.v1.OnboardingService.GetOnboardingState is not implemented"))

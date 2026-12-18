@@ -8,6 +8,9 @@ import {
   listWorkspaces as listWorkspacesApi,
 } from '@/server/organizations'
 import { useSession } from '@/hooks/auth'
+import { getActiveOrgId } from '@/lib/active-org'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { memberDateISO } from '@/lib/member-display'
 
 export interface WorkspaceMemberInfo {
   id: string
@@ -26,31 +29,31 @@ export interface WorkspaceMemberInfo {
  * Resolves the workspace ID for the current session's organization.
  * In cloud mode, each tenant maps to exactly one workspace.
  */
-export function useCurrentWorkspace() {
+export function useCurrentWorkspace(enabled = true) {
   const { data: session } = useSession()
   const orgId = session?.user?.organizations?.[0]?.id
 
   return useQuery({
-    queryKey: ['workspace', 'current', orgId],
-    queryFn: async () => {
+    queryKey: ['workspace', 'current', orgId, getApiBaseUrl()],
+    queryFn: async ({ signal }) => {
       if (!orgId) throw new Error('No organization found')
-      const response = await listWorkspacesApi(orgId)
+      const response = await listWorkspacesApi(orgId, signal)
       const workspaces = response.workspaces ?? []
       if (workspaces.length === 0) return null
       return workspaces[0]
     },
-    enabled: !!orgId,
+    enabled: enabled && !!orgId,
     staleTime: Infinity,
   })
 }
 
 export function useWorkspaceMembers(workspaceId: string | undefined) {
   return useQuery({
-    queryKey: ['workspace', workspaceId, 'members'],
+    queryKey: ['workspace', workspaceId, 'members', getApiBaseUrl(), getActiveOrgId()],
     queryFn: async () => {
       if (!workspaceId) throw new Error('No workspace ID')
       const response = await listWorkspaceMembersApi(workspaceId)
-      return (response.members ?? []) as unknown as WorkspaceMemberInfo[]
+      return (response.members ?? []).map((member) => ({ ...member, createdAt: memberDateISO(member.createdAt) })) as unknown as WorkspaceMemberInfo[]
     },
     enabled: !!workspaceId,
   })

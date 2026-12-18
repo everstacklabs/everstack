@@ -31,6 +31,8 @@ var (
 type WebhookHandler struct {
 	app   *App
 	store *Store
+	// OnPush may only make an existing branch check due sooner.
+	OnPush func(context.Context, PushRef, string)
 }
 
 // NewWebhookHandler creates a new webhook handler.
@@ -185,6 +187,9 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Route by event type
 	eventType := r.Header.Get("X-GitHub-Event")
+	if eventType == "push" && webhookKey != "" && h.OnPush != nil {
+		h.notifyPush(ctx, tenantID, appID, deliveryID, body)
+	}
 	logger.WithFields("event", eventType, "delivery_id", deliveryID).
 		Debug("github: received webhook event")
 

@@ -108,9 +108,8 @@ func (sctx *SandboxSessionContext) CloneForPersistentChild(childAgentID string) 
 // deadGuestSignatures are substrings that mean "the sandbox VM is gone /
 // the guest agent is unreachable" — the recoverable condition every
 // sandbox tool should respond to by reviving the sandbox and retrying,
-// rather than surfacing a raw failure. Mirrors the backend's
-// isDeadGuestSnapshotError (manager_executor.go) so the tool layer reacts
-// to the same signal the lifecycle layer does. The typed
+// rather than surfacing a raw failure. These signals are insufficient to
+// discard workspace contents during a stop. The typed
 // sandbox.ErrSandboxNotRunning is handled separately by callers via
 // errors.Is; this covers the wrapped/stringified cases (e.g. the browser
 // sidecar probe failing because vsock is gone).
@@ -201,6 +200,7 @@ func recoverSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.
 // the same behaviour exec/file/port handlers already had inline, now
 // shared so every tool reacts to a dead guest uniformly.
 func (c *SandboxSessionContext) ExecWithRecovery(ctx context.Context, req sandbox.ExecRequest) (*sandbox.ExecResult, error) {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	res, err := c.Manager.Exec(ctx, c.SessionID, req)
 	if err == nil || !isDeadGuestToolError(err) {
 		return res, err
@@ -213,6 +213,7 @@ func (c *SandboxSessionContext) ExecWithRecovery(ctx context.Context, req sandbo
 
 // ReadFileWithRecovery is ReadFile with the same dead-guest revive-and-retry.
 func (c *SandboxSessionContext) ReadFileWithRecovery(ctx context.Context, path string) ([]byte, error) {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	data, err := c.Manager.ReadFile(ctx, c.SessionID, path)
 	if err == nil || !isDeadGuestToolError(err) {
 		return data, err
@@ -225,6 +226,7 @@ func (c *SandboxSessionContext) ReadFileWithRecovery(ctx context.Context, path s
 
 // WriteFileWithRecovery is WriteFile with the same dead-guest revive-and-retry.
 func (c *SandboxSessionContext) WriteFileWithRecovery(ctx context.Context, path string, content []byte) error {
+	ctx = sandbox.WithAgentSandbox(ctx)
 	err := c.Manager.WriteFile(ctx, c.SessionID, path, content)
 	if err == nil || !isDeadGuestToolError(err) {
 		return err
@@ -309,8 +311,14 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 		handlers = append(handlers, &sandboxGitCloneHandler{ctx: ctx})
 	}
 
-	// Cron scheduling — always available when sandbox is enabled.
-	// Channel info is passed through so crons can notify the originating channel.
+	if ctx.Manager.ProductionEnabled(ctx.TenantID) {
+		for i, h := range handlers {
+			handlers[i] = checkedSandboxTool{SyntheticToolHandler: h, session: ctx}
+		}
+	}
+
+	// Channel sessions bind notification details to the concrete cron handler.
+	// Its Execute method performs the same per-invocation check.
 	handlers = append(handlers, &SandboxCronHandler{
 		Ctx:             ctx,
 		ChannelConfigID: ctx.ChannelConfigID,
@@ -340,6 +348,10 @@ func NewSandboxHandlers(ctx *SandboxSessionContext) []SyntheticToolHandler {
 // For persistent troopers (Config.Persistent && AgentID != ""), routes to
 // GetOrCreateTrooper which shares a single sandbox across sessions.
 func ensureSandbox(ctx context.Context, sctx *SandboxSessionContext) (*sandbox.Instance, error) {
+	ctx = sandbox.WithAgentSandbox(ctx)
+	if err := sctx.checkTarget(ctx); err != nil {
+		return nil, err
+	}
 	var inst *sandbox.Instance
 	var err error
 

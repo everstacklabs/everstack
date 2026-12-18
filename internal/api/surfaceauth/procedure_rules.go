@@ -1,11 +1,11 @@
 package surfaceauth
 
-// rule separates the future member vocabulary from the unchanged API key scopes.
-// Access is classification only. No runtime decision reads it in phase 0.
+// Member permissions and API key scopes are independent.
 type rule struct {
-	Access string // resource.view, resource.read, resource.write or resource.delete; empty only for Exempt
-	Key    string // Legacy API key scope; empty means denied to scoped keys
-	Exempt string // Specific reason this is not an instance resource
+	Access  string // resource.view, resource.read, resource.write or resource.delete; empty only for Exempt
+	Key     string // API key scope, empty means denied to scoped keys
+	AlsoKey string // When present, scoped keys must carry both grants
+	Exempt  string // Specific reason this is not an instance resource
 }
 
 // Explicit registry: unlisted operations (including new RPCs) are denied for
@@ -45,6 +45,15 @@ var procedureRules = map[string]rule{
 	"/everstack.agents.v1.AgentsService/EstimateSandboxRecoveryCost": {Access: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/CreateSandbox":               {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/GetSandboxOverview":          {Access: "sandboxes.read", Key: "sandboxes.read"},
+	"/everstack.agents.v1.AgentsService/ListSandboxProjects":         {Access: "sandboxes.read", Key: "sandboxes.read"},
+	"/everstack.agents.v1.AgentsService/SaveSandboxProject":          {Access: "sandboxes.write", Key: "sandboxes.write"},
+	"/everstack.agents.v1.AgentsService/GetSandboxProject":           {Access: "sandboxes.read", Key: "sandboxes.read"},
+	"/everstack.agents.v1.AgentsService/DeleteSandboxProject":        {Access: "sandboxes.delete", Key: "sandboxes.write"},
+	"/everstack.agents.v1.AgentsService/ListSandboxCodingTasks":      {Access: "sandboxes.read", Key: "sandboxes.read"},
+	"/everstack.agents.v1.AgentsService/StartSandboxCodingTask":      {Access: "sandboxes.write", Key: "sandboxes.write"},
+	"/everstack.agents.v1.AgentsService/GetSandboxCodingTask":        {Access: "sandboxes.read", Key: "sandboxes.read"},
+	"/everstack.agents.v1.AgentsService/ControlSandboxCodingTask":    {Access: "sandboxes.write", Key: "sandboxes.write"},
+	"/everstack.agents.v1.AgentsService/ListSandboxUsage":            {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/ListSandboxInstances":        {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/GetSandboxInstance":          {Access: "sandboxes.read", Key: "sandboxes.read"},
 	"/everstack.agents.v1.AgentsService/DestroySandbox":              {Access: "sandboxes.delete", Key: "sandboxes.write"},
@@ -91,6 +100,8 @@ var procedureRules = map[string]rule{
 	"/everstack.agents.v1.AgentsService/RevokeSandboxSSHToken":      {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/GetSandboxPreviewUrl":       {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/ResizeSandbox":              {Access: "sandboxes.write", Key: "sandboxes.write"},
+	// tailscale/status shares this method with mutations, so classify upward.
+	"/everstack.agents.v1.AgentsService/UpdateSandboxAccess": {Access: "sandboxes.write", Key: "sandboxes.write"},
 	// Executes a sandbox command, so classify upward despite the search semantics.
 	"/everstack.agents.v1.AgentsService/ContentSearch":              {Access: "sandboxes.write", Key: "sandboxes.write"},
 	"/everstack.agents.v1.AgentsService/GlobalReplace":              {Access: "sandboxes.write", Key: "sandboxes.write"},
@@ -154,27 +165,30 @@ var procedureRules = map[string]rule{
 	"/everstack.agents.v1.AgentsService/GetAgentRevision":           {Access: "agents.read", Key: "agents.read"},
 
 	// everstack.alerts.v1.AlertsService (see proto/everstack/alerts/v1/alerts_service.proto).
-	"/everstack.alerts.v1.AlertsService/CreateAlertRule":          {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/GetAlertRule":             {Access: "alerts.read"},
-	"/everstack.alerts.v1.AlertsService/UpdateAlertRule":          {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/DeleteAlertRule":          {Access: "alerts.delete"},
-	"/everstack.alerts.v1.AlertsService/ListAlertRules":           {Access: "alerts.read"},
-	"/everstack.alerts.v1.AlertsService/CreateNotificationTarget": {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/GetNotificationTarget":    {Access: "alerts.read"},
-	"/everstack.alerts.v1.AlertsService/UpdateNotificationTarget": {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/DeleteNotificationTarget": {Access: "alerts.delete"},
-	"/everstack.alerts.v1.AlertsService/ListNotificationTargets":  {Access: "alerts.read"},
-	"/everstack.alerts.v1.AlertsService/TestNotificationTarget":   {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/ListAlertEvents":          {Access: "alerts.read"},
-	"/everstack.alerts.v1.AlertsService/AcknowledgeAlert":         {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/ResolveAlert":             {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/SeedBuiltinRules":         {Access: "alerts.write"},
-	"/everstack.alerts.v1.AlertsService/GetAlertsSummary":         {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/CreateAlertRule":                  {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/GetAlertRule":                     {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/UpdateAlertRule":                  {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/DeleteAlertRule":                  {Access: "alerts.delete"},
+	"/everstack.alerts.v1.AlertsService/ListAlertRules":                   {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/GetSlackDestinationAuthorization": {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/CreateNotificationTarget":         {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/GetNotificationTarget":            {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/UpdateNotificationTarget":         {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/DeleteNotificationTarget":         {Access: "alerts.delete"},
+	"/everstack.alerts.v1.AlertsService/ListNotificationTargets":          {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/TestNotificationTarget":           {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/ListAlertEvents":                  {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/AcknowledgeAlert":                 {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/ResolveAlert":                     {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/SeedBuiltinRules":                 {Access: "alerts.write"},
+	"/everstack.alerts.v1.AlertsService/ListBuiltinRules":                 {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/ListAlertScoreNames":              {Access: "alerts.read"},
+	"/everstack.alerts.v1.AlertsService/GetAlertsSummary":                 {Access: "alerts.read"},
 
 	// everstack.annotations.v1.AnnotationService (see proto/everstack/annotations/v1/annotations_service.proto).
 	"/everstack.annotations.v1.AnnotationService/CreateQueue":          {Access: "annotations.write"},
-	"/everstack.annotations.v1.AnnotationService/GetQueue":             {Access: "annotations.read"},
-	"/everstack.annotations.v1.AnnotationService/ListQueues":           {Access: "annotations.read"},
+	"/everstack.annotations.v1.AnnotationService/GetQueue":             {Access: "annotations.read", Key: "annotations.read"},
+	"/everstack.annotations.v1.AnnotationService/ListQueues":           {Access: "annotations.read", Key: "annotations.read"},
 	"/everstack.annotations.v1.AnnotationService/UpdateQueue":          {Access: "annotations.write"},
 	"/everstack.annotations.v1.AnnotationService/DeleteQueue":          {Access: "annotations.delete"},
 	"/everstack.annotations.v1.AnnotationService/AddItemToQueue":       {Access: "annotations.write"},
@@ -184,7 +198,7 @@ var procedureRules = map[string]rule{
 	"/everstack.annotations.v1.AnnotationService/SubmitAnnotation":   {Access: "annotations.write"},
 	"/everstack.annotations.v1.AnnotationService/SkipItem":           {Access: "annotations.write"},
 	"/everstack.annotations.v1.AnnotationService/ListQueueItems":     {Access: "annotations.read"},
-	"/everstack.annotations.v1.AnnotationService/GetQueueStats":      {Access: "annotations.read"},
+	"/everstack.annotations.v1.AnnotationService/GetQueueStats":      {Access: "annotations.read", Key: "annotations.read"},
 	"/everstack.annotations.v1.AnnotationService/PopulateFromTraces": {Access: "annotations.write"},
 
 	// everstack.api_key.v1.ApiKeyService (see proto/everstack/api_key/v1/api_key_service.proto).
@@ -295,14 +309,20 @@ var procedureRules = map[string]rule{
 	"/everstack.datasets.v1.DatasetService/ListBuiltinMetrics":     {Access: "evals.read"},
 
 	// everstack.datasets.v1.EvalService (see proto/everstack/datasets/v1/datasets_service.proto).
+	"/everstack.datasets.v1.EvalService/SaveEvaluation":         {Access: "evals.write"},
+	"/everstack.datasets.v1.EvalService/GetEvaluation":          {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListEvaluations":        {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/DeleteEvaluation":       {Access: "evals.delete"},
+	"/everstack.datasets.v1.EvalService/StartEvaluationCheck":   {Access: "evals.write", Key: "eval_checks.write"},
+	"/everstack.datasets.v1.EvalService/GetEvaluationCheck":     {Access: "evals.read", Key: "eval_checks.write"},
 	"/everstack.datasets.v1.EvalService/CreateEvalRun":          {Access: "evals.write"},
-	"/everstack.datasets.v1.EvalService/GetEvalRun":             {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/ListEvalRuns":           {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetEvalRun":             {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListEvalRuns":           {Access: "evals.read", Key: "evals.read"},
 	"/everstack.datasets.v1.EvalService/CancelEvalRun":          {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/DeleteEvalRun":          {Access: "evals.delete"},
 	"/everstack.datasets.v1.EvalService/RetryEvalRun":           {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/GetEvalRunItems":        {Access: "evals.read"},
-	"/everstack.datasets.v1.EvalService/GetEvalRunSummary":      {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetEvalRunSummary":      {Access: "evals.read", Key: "evals.read"},
 	"/everstack.datasets.v1.EvalService/CompareEvalRuns":        {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/ListComparisonRows":     {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/SetBaseline":            {Access: "evals.write"},
@@ -311,6 +331,13 @@ var procedureRules = map[string]rule{
 	"/everstack.datasets.v1.EvalService/ListEvalSchedules":      {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/UpdateEvalSchedule":     {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/DeleteEvalSchedule":     {Access: "evals.delete"},
+	"/everstack.datasets.v1.EvalService/GetPlaygroundPage":      {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetDatasetQuality":      {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetTrafficQuality":      {Access: "evals.read", Key: "evals.read"},
+	"/everstack.datasets.v1.EvalService/GetReviewQuality":       {Access: "annotations.read", Key: "annotations.read", AlsoKey: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListRunScores":          {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListTrafficScores":      {Access: "evals.read"},
+	"/everstack.datasets.v1.EvalService/ListReviewScores":       {Access: "annotations.read"},
 	"/everstack.datasets.v1.EvalService/CreateSamplingEvalRule": {Access: "evals.write"},
 	"/everstack.datasets.v1.EvalService/GetSamplingEvalRule":    {Access: "evals.read"},
 	"/everstack.datasets.v1.EvalService/ListSamplingEvalRules":  {Access: "evals.read"},
@@ -384,6 +411,9 @@ var procedureRules = map[string]rule{
 	// everstack.hosting.v1.SitesService (see proto/everstack/hosting/v1/hosting_service.proto).
 	"/everstack.hosting.v1.SitesService/PublishSite":            {Access: "sites.write"},
 	"/everstack.hosting.v1.SitesService/FinalizeSite":           {Access: "sites.write"},
+	"/everstack.hosting.v1.SitesService/ListSiteVersions":       {Access: "sites.read"},
+	"/everstack.hosting.v1.SitesService/RollbackSite":           {Access: "sites.write"},
+	"/everstack.hosting.v1.SitesService/DeleteSiteVersion":      {Access: "sites.delete"},
 	"/everstack.hosting.v1.SitesService/GetSite":                {Access: "sites.read"},
 	"/everstack.hosting.v1.SitesService/ListSites":              {Access: "sites.read"},
 	"/everstack.hosting.v1.SitesService/UpdateSite":             {Access: "sites.write"},
@@ -455,8 +485,10 @@ var procedureRules = map[string]rule{
 	"/everstack.modelmetrics.v1.PublicModelMetricsService/GetProviderModelBreakdown": {Exempt: "Public aggregate model metrics, with no tenant data."},
 
 	// everstack.onboarding.v1.OnboardingService (see proto/everstack/onboarding/v1/onboarding_service.proto).
-	"/everstack.onboarding.v1.OnboardingService/GetOnboardingState":    {Access: "settings.read"},
+	"/everstack.onboarding.v1.OnboardingService/GetOnboardingState":    {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.onboarding.v1.OnboardingService/UpdateOnboardingState": {Access: "settings.write"},
+	"/everstack.onboarding.v1.OnboardingService/GetOnboardingProgress": {Exempt: "Caller-scoped console bootstrap."},
+	"/everstack.onboarding.v1.OnboardingService/MarkOnboardingEvent":   {Access: "settings.write"},
 
 	// everstack.openai_agents.v1.OpenAIAgentsService (see proto/everstack/openai_agents/v1/openai_agents_service.proto).
 	"/everstack.openai_agents.v1.OpenAIAgentsService/GetCapabilities":  {Access: "agents.read"},
@@ -485,9 +517,9 @@ var procedureRules = map[string]rule{
 
 	// everstack.org.v1.OrganizationService (see proto/everstack/org/v1/org_service.proto).
 	"/everstack.org.v1.OrganizationService/CreateOrganization":                   {Access: "members.write"},
-	"/everstack.org.v1.OrganizationService/GetOrganization":                      {Access: "members.read"},
-	"/everstack.org.v1.OrganizationService/ListOrganizations":                    {Access: "members.read"},
-	"/everstack.org.v1.OrganizationService/CheckOrganizationAccess":              {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/GetOrganization":                      {Exempt: "Caller-scoped console bootstrap."},
+	"/everstack.org.v1.OrganizationService/ListOrganizations":                    {Exempt: "Caller-scoped console bootstrap."},
+	"/everstack.org.v1.OrganizationService/CheckOrganizationAccess":              {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.org.v1.OrganizationService/GetOrganizationIdentitySettings":      {Access: "members.read"},
 	"/everstack.org.v1.OrganizationService/UpdateOrganizationIdentityPolicy":     {Access: "members.write"},
 	"/everstack.org.v1.OrganizationService/GetOrganizationDataPolicy":            {Access: "members.read"},
@@ -513,7 +545,7 @@ var procedureRules = map[string]rule{
 	"/everstack.org.v1.OrganizationService/ListAvailableWorkspaceMembers":        {Access: "members.read"},
 	// Controls (roles, access, audit) is cloud-only; the gateway answers Unimplemented.
 	"/everstack.org.v1.OrganizationService/ListRoles":          {Access: "members.read"},
-	"/everstack.org.v1.OrganizationService/GetMyAccess":        {Access: "members.read"},
+	"/everstack.org.v1.OrganizationService/GetMyAccess":        {Exempt: "Caller-scoped console bootstrap."},
 	"/everstack.org.v1.OrganizationService/ListAccess":         {Access: "members.read"},
 	"/everstack.org.v1.OrganizationService/ListAuditEvents":    {Access: "members.read"},
 	"/everstack.org.v1.OrganizationService/CreateRole":         {Access: "members.write"},
@@ -643,9 +675,11 @@ var procedureRules = map[string]rule{
 	"/everstack.workflows.v1.WorkflowsService/CreateWorkflow":            {Access: "workflows.write", Key: "workflows.write"},
 	"/everstack.workflows.v1.WorkflowsService/GetWorkflow":               {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/ListWorkflows":             {Access: "workflows.read", Key: "workflows.read"},
+	"/everstack.workflows.v1.WorkflowsService/ListWorkflowActions":       {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/UpdateWorkflow":            {Access: "workflows.write", Key: "workflows.write"},
 	"/everstack.workflows.v1.WorkflowsService/DeleteWorkflow":            {Access: "workflows.delete", Key: "workflows.write"},
 	"/everstack.workflows.v1.WorkflowsService/ExecuteWorkflow":           {Access: "workflows.write", Key: "workflows.write"},
+	"/everstack.workflows.v1.WorkflowsService/TestWorkflow":              {Access: "workflows.write", Key: "workflows.write"},
 	"/everstack.workflows.v1.WorkflowsService/GetWorkflowVersionHistory": {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/GetWorkflowAtVersion":      {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/SaveWorkflowDraft":         {Access: "workflows.write", Key: "workflows.write"},
@@ -654,4 +688,11 @@ var procedureRules = map[string]rule{
 	"/everstack.workflows.v1.WorkflowsService/ListWorkflowExecutions":    {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/GetWorkflowExecution":      {Access: "workflows.read", Key: "workflows.read"},
 	"/everstack.workflows.v1.WorkflowsService/ReplayWorkflowExecution":   {Access: "workflows.write", Key: "workflows.write"},
+}
+
+// AccessFor returns the permission a human needs on a gateway procedure.
+// A classified exemption requires only entry. Unknown procedures never match.
+func AccessFor(procedure string) (string, bool) {
+	r, ok := procedureRules[procedure]
+	return r.Access, ok
 }

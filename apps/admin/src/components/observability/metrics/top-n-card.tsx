@@ -2,8 +2,10 @@ import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
 import { ProviderDisplay } from '../../providers/provider-icon'
 import { deltaBadge } from './delta'
+import { comparableCosts, type PriceComparison } from './table-model'
 import {
   DeltaPill,
+  WidgetEmpty,
   WidgetError,
   WidgetSkeleton,
   WidgetTitle,
@@ -12,7 +14,7 @@ import {
 
 const { Card, CardContent, Tooltip } = ui
 
-export type TopNRow = {
+export type TopNRow = PriceComparison & {
   key: string
   value: number
   requestCount?: bigint | number
@@ -61,7 +63,7 @@ export function TopNCard({
           {state === 'ready' &&
             totalGroups !== undefined &&
             Number(totalGroups) > rows.length && (
-              <span className="text-[10px] text-white/35 light:text-black/35">
+              <span className="text-[10px] text-brand-main-450">
                 {Number(totalGroups)} groups
               </span>
             )}
@@ -72,17 +74,13 @@ export function TopNCard({
         ) : state === 'error' ? (
           <WidgetError height={BODY_HEIGHT} onRetry={onRetry} />
         ) : state === 'empty' || rows.length === 0 ? (
-          <div
-            className="flex items-center justify-center text-xs text-white/25 light:text-black/25"
-            style={{ height: BODY_HEIGHT }}
-          >
-            No data in this range
-          </div>
+          <WidgetEmpty height={BODY_HEIGHT} />
         ) : (
           <div className="space-y-1.5">
             {rows.map((row, index) => {
               const width = max > 0 ? Math.max((row.value / max) * 100, 4) : 0
-              const badge = compare
+              const canCompare = comparableCosts(row) && (!row.costCoverage || (row.previousValue ?? 0) > 0)
+              const badge = compare && canCompare
                 ? deltaBadge(row.value, row.previousValue, lowerIsBetter)
                 : null
               const button = (
@@ -94,16 +92,16 @@ export function TopNCard({
                   className={cn(
                     'group relative w-full overflow-hidden rounded border border-white/5 bg-white/[0.025] px-2 py-2 text-left light:border-black/5 light:bg-black/[0.025]',
                     onRowClick &&
-                      'cursor-pointer transition-colors hover:border-brand-secondary-500/40 hover:bg-white/[0.05] light:hover:bg-black/[0.04]',
+                      'cursor-pointer transition-colors hover:bg-[var(--es-hover)]',
                   )}
                 >
                   <div
-                    className="absolute inset-y-0 left-0 bg-brand-secondary-500/12"
+                    className="absolute inset-y-0 left-0 bg-brand-main-50/[0.07]"
                     style={{ width: `${width}%` }}
                   />
                   <div className="relative flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="w-4 shrink-0 text-[10px] text-white/30 light:text-black/30">
+                      <span className="w-4 shrink-0 text-[10px] text-brand-main-450">
                         {index + 1}
                       </span>
                       {row.provider && (
@@ -115,14 +113,14 @@ export function TopNCard({
                           />
                         </span>
                       )}
-                      <span className="truncate font-mono text-xs text-white/85 light:text-black/85">
+                      <span className="truncate font-mono text-xs text-brand-main-100">
                         {labelFormatter ? labelFormatter(row.key) : row.key}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <DeltaPill badge={badge} />
                       <span className="font-mono text-xs text-white light:text-brand-main-50">
-                        {valueFormatter(row.value)}
+                        {valueFormatter(row.value)}{row.costCoverage && row.costCoverage.unpricedSpanCount > 0 ? ' (partial)' : ''}
                       </span>
                     </div>
                   </div>

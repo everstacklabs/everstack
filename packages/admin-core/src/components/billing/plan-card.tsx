@@ -51,6 +51,7 @@ export function PlanCard({
     const salesOnly = isEnterprise || (contactSales && plan.tier !== 'free')
     const meta = PLAN_META[plan.tier] ?? DEFAULT_META
     const isHighlighted = plan.highlight && !isCurrent
+    const accent = `var(--es-plan-accent, ${meta.accent})`
 
     const currentRank = PLAN_RANK[currentPlanId || ''] ?? -1
     const thisRank = PLAN_RANK[plan.tier] ?? -1
@@ -92,21 +93,22 @@ export function PlanCard({
             className={cn(
                 'group relative flex flex-col rounded-sm border p-6 transition-all duration-300 hover:border-white/[0.12]',
                 isHighlighted
-                    ? 'border-brand-secondary-500/25 bg-brand-secondary-500/[0.04]'
+                    ? 'border-[color:var(--es-plan-highlight-border,color-mix(in_oklab,var(--color-brand-secondary-500)_25%,transparent))] bg-[color:var(--es-plan-highlight-bg,color-mix(in_oklab,var(--color-brand-secondary-500)_4%,transparent))]'
                     : 'border-white/[0.06] bg-white/[0.015]',
             )}
         >
             {isHighlighted && (
                 <div
-                    className="absolute -top-3 right-5 rounded-full px-3 py-1 font-mono text-[11px] font-medium tracking-wider uppercase text-brand-secondary-900"
-                    style={{ backgroundColor: meta.accent }}
+                    data-slot="plan-badge"
+                    className="absolute -top-3 right-5 rounded-full px-3 py-1 font-mono text-[11px] font-medium tracking-wider uppercase text-[color:var(--es-plan-accent-fg,var(--color-brand-secondary-900))]"
+                    style={{ backgroundColor: `var(--es-plan-badge-bg, ${accent})` }}
                 >
                     Popular
                 </div>
             )}
 
             {isCurrent && (
-                <div className="absolute -top-3 right-5 rounded-full bg-brand-secondary-500 px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-wider text-brand-secondary-900">
+                <div data-slot="plan-badge" className="absolute -top-3 right-5 rounded-full bg-[color:var(--es-plan-badge-bg,var(--es-plan-accent,var(--color-brand-secondary-500)))] px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-wider text-[color:var(--es-plan-accent-fg,var(--color-brand-secondary-900))]">
                     Current
                 </div>
             )}
@@ -116,8 +118,8 @@ export function PlanCard({
                 <span
                     className="h-1.5 w-1.5 rounded-full"
                     style={{
-                        backgroundColor: meta.accent,
-                        boxShadow: `0 0 6px ${meta.accent}50`,
+                        backgroundColor: accent,
+                        boxShadow: `0 0 6px var(--es-plan-marker-glow, ${meta.accent}50)`,
                     }}
                 />
                 <h3 className="text-base font-semibold text-brand-main-50">{plan.name}</h3>
@@ -165,13 +167,13 @@ export function PlanCard({
             {/* Divider */}
             <div
                 className="mt-0.5 mb-3 h-px w-full"
-                style={{ backgroundColor: `${meta.accent}15` }}
+                style={{ backgroundColor: `var(--es-plan-divider, ${meta.accent}15)` }}
             />
 
             {/* All features */}
             <ul className="flex-1 space-y-2">
                 <li className="flex items-center gap-2">
-                    <Icon icon="lucide:check" className="h-3.5 w-3.5 shrink-0" style={{ color: meta.accent }} />
+                    <Icon icon="lucide:check" className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />
                     <span className="text-sm text-brand-main-100">
                         {formatSeatsLabel(plan.seat_limit)}
                     </span>
@@ -181,7 +183,7 @@ export function PlanCard({
                         <Icon
                             icon="lucide:check"
                             className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                            style={{ color: meta.accent }}
+                            style={{ color: accent }}
                         />
                         <span className="text-sm leading-relaxed text-brand-main-100">
                             {formatUsageLimit(limit)}
@@ -193,7 +195,7 @@ export function PlanCard({
                         <Icon
                             icon="lucide:check"
                             className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                            style={{ color: meta.accent }}
+                            style={{ color: accent }}
                         />
                         <span className="text-sm leading-relaxed text-brand-main-100">
                             {getFeatureDescription(feature)}
@@ -257,17 +259,19 @@ export function PlanCard({
                         }
                     }}
                     disabled={ctaDisabled}
+                    data-slot="plan-action"
+                    data-highlighted={isHighlighted || undefined}
                     className={cn(
                         'flex w-full items-center justify-center gap-2 rounded-sm px-4 py-2.5 text-sm font-medium transition-all duration-300',
                         isCurrent
-                            ? 'cursor-default border border-brand-secondary-500/20 text-brand-secondary-400 opacity-60'
+                            ? 'cursor-default border border-[color:var(--es-plan-action-border,color-mix(in_oklab,var(--color-brand-secondary-500)_20%,transparent))] text-[color:var(--es-plan-action-muted-fg,var(--color-brand-secondary-400))] light:text-[color:var(--es-plan-action-muted-fg,var(--color-brand-secondary-800))] opacity-60'
                             : isHighlighted
-                            ? 'text-brand-secondary-900 hover:brightness-110'
+                            ? 'text-[color:var(--es-plan-accent-fg,var(--color-brand-secondary-900))] hover:brightness-110'
                             : showComingSoon
-                            ? 'cursor-not-allowed border border-white/[0.06] text-brand-main-400 opacity-50'
-                            : 'border border-white/[0.08] text-brand-main-100 hover:border-white/[0.16] hover:text-brand-main-50',
+                            ? 'cursor-not-allowed border border-[color:var(--es-plan-action-border,rgb(255_255_255/0.06))] text-brand-main-400 opacity-50'
+                            : 'border border-[color:var(--es-plan-action-border,rgb(255_255_255/0.08))] text-brand-main-100 hover:border-[color:var(--es-plan-action-hover-border,rgb(255_255_255/0.16))] hover:text-brand-main-50',
                     )}
-                    style={isHighlighted && !isCurrent ? { backgroundColor: meta.accent } : undefined}
+                    style={isHighlighted ? { backgroundColor: `var(--es-plan-action-bg, ${accent})` } : undefined}
                 >
                     {loading && !isCurrent ? (
                         <Icon icon="lucide:loader-2" className="h-3.5 w-3.5 animate-spin" />

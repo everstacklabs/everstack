@@ -92,8 +92,9 @@ export const QuietIconButton = forwardRef<HTMLButtonElement, QuietIconButtonProp
 // ─── Primary action ──────────────────────────────────────────────────
 
 /**
- * The row's one primary action (Create alert rule). On a phone it folds to
- * an icon-only button the height of the quiet controls, named by its
+ * The row's one primary action (Create alert rule). Below xl in compact rows,
+ * or on a phone elsewhere, it folds to an icon-only button the height of
+ * the quiet controls, named by its
  * tooltip, so the views and controls keep one line.
  */
 export function PrimaryAction({
@@ -104,21 +105,24 @@ export function PrimaryAction({
   disabled,
   className,
   children,
+  compact = false,
 }: {
-  /** The accessible name and tooltip on a phone; a literal, since session replay records it. */
+  /** The accessible name and tooltip when folded; a literal, since session replay records it. */
   label: string
   onClick: () => void
-  /** The phone button's mark; a plus by default. */
+  /** The folded button's mark; a plus by default. */
   icon?: ReactNode
   variant?: string
   disabled?: boolean
   className?: string
   /** The full button's content, when it is more than the label. */
   children?: ReactNode
+  /** Give product tabs room by folding the label below xl. */
+  compact?: boolean
 }) {
   return (
     <>
-      <Button variant={variant} onClick={onClick} disabled={disabled} className={cn('max-md:hidden', className)}>
+      <Button variant={variant} onClick={onClick} disabled={disabled} data-tab-primary="full" className={cn('h-7', compact ? 'max-xl:hidden' : 'max-md:hidden', className)}>
         {children ?? label}
       </Button>
       <TooltipProvider>
@@ -128,7 +132,8 @@ export function PrimaryAction({
             onClick={onClick}
             disabled={disabled}
             aria-label={label}
-            className="size-7 shrink-0 p-0 md:hidden [&_svg]:size-4"
+            data-tab-primary="icon"
+            className={cn('size-7 shrink-0 p-0 [&_svg]:size-4', compact ? 'xl:hidden' : 'md:hidden')}
           >
             {icon ?? <Plus aria-hidden />}
           </Button>
@@ -299,7 +304,18 @@ function FilterValues({ dimension }: { dimension: FilterDimension }) {
  * submenu per dimension when there are several); the button counts the
  * active filters. Draws nothing when the page has no dimensions to offer.
  */
-export function FilterMenu({ dimensions, label = 'Filter' }: { dimensions: FilterDimension[]; label?: string }) {
+export function FilterMenu({
+  dimensions,
+  label = 'Filter',
+  compact = false,
+  onClearAll,
+}: {
+  dimensions: FilterDimension[]
+  label?: string
+  compact?: boolean
+  /** Clear several URL-backed dimensions in a single navigation. */
+  onClearAll?: () => void
+}) {
   if (dimensions.length === 0) return null
   const active = activeFilterDimensions(dimensions)
   const single = dimensions.length === 1 ? dimensions[0] : undefined
@@ -313,9 +329,13 @@ export function FilterMenu({ dimensions, label = 'Filter' }: { dimensions: Filte
               className={cn(QUIET_BUTTON, active.length > 0 && 'bg-[var(--es-press)] text-brand-main-50')}
             >
               <ListFilter />
-              {label}
+              <span data-tab-label className={compact ? 'max-xl:sr-only' : undefined}>
+                {label}
+              </span>
               {active.length > 0 && (
-                <span className="font-mono text-[11px] tabular-nums text-brand-main-200">{active.length}</span>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-brand-main-200">
+                  {active.length}<span className="sr-only"> active</span>
+                </span>
               )}
             </button>
           </DropdownMenuTrigger>
@@ -351,7 +371,7 @@ export function FilterMenu({ dimensions, label = 'Filter' }: { dimensions: Filte
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                onSelect={() => active.forEach((d) => d.onChange(undefined))}
+                onSelect={onClearAll ?? (() => active.forEach((d) => d.onChange(undefined)))}
                 className="text-[13px] text-brand-main-300"
               >
                 Clear filters
@@ -425,11 +445,13 @@ export function ToolbarSearch({
   onChange,
   placeholder,
   label,
+  compact = false,
   className,
 }: {
   value: string
   onChange: (value: string) => void
   placeholder: string
+  compact?: boolean
   /** The accessible name; a literal, since session replay records it. */
   label: string
   className?: string
@@ -452,12 +474,18 @@ export function ToolbarSearch({
   }, [draft, onChange])
   return (
     <div
+      data-tab-search
       className={cn(
-        'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors focus-within:bg-[var(--es-hover)] hover:bg-[var(--es-hover)]',
+        'group flex h-7 w-56 min-w-0 items-center gap-2 rounded-md pr-0.5 pl-2 text-brand-main-450 transition-colors',
+        compact &&
+          'relative w-44 text-brand-main-300 focus-within:ring-2 focus-within:ring-[var(--es-focus)] max-xl:w-7 max-xl:focus-within:w-28 max-xl:has-[button]:w-28',
         className,
       )}
     >
-      <Search className="size-3.5 shrink-0" aria-hidden />
+      <Search
+        className={cn('size-3.5 shrink-0', compact && 'pointer-events-none max-xl:absolute max-xl:left-2')}
+        aria-hidden
+      />
       <input
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -466,7 +494,12 @@ export function ToolbarSearch({
         }}
         placeholder={placeholder}
         aria-label={label}
-        className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none placeholder:text-brand-main-450"
+        className={cn(
+          'h-full min-w-0 flex-1 bg-transparent text-[13px] text-brand-main-50 outline-none',
+          compact
+            ? 'placeholder:text-brand-main-200 max-xl:-ml-2 max-xl:pl-7 max-xl:cursor-pointer max-xl:focus:cursor-text'
+            : 'placeholder:text-brand-main-450',
+        )}
       />
       {draft && (
         <button
@@ -511,7 +544,7 @@ export function DetailHeading({
 }) {
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <Link to={backTo as never} search={backSearch as never} className={cn(QUIET_BUTTON, '-ml-2')}>
+      <Link to={backTo as never} search={backSearch as never} className={cn(QUIET_BUTTON, 'focus-visible:ring-inset')}>
         <ArrowLeft />
         {backLabel}
       </Link>

@@ -42,7 +42,7 @@ func identitySamplesSQL(w metricsWindow, identity, id string) (string, []interfa
 	}
 	where, args := w.where()
 	condition := fmt.Sprintf("TraceId IN (SELECT DISTINCT TraceId FROM otel_traces WHERE %s AND %s = ?)", where, identityExpr)
-	return requestSamplesWithConditionSQL(w, condition, append(args, id))
+	return requestSamplesWithConditionSQL(w, condition, append(args, id), true)
 }
 
 // Casts retain the existing read model wire types. Tags were always an empty
@@ -76,7 +76,10 @@ func groupedSessionsSQL(w metricsWindow, q *ListSessionsQuery, id string, active
 		toUInt64(sum(duration_ns)) AS total_duration_ns,
 		toUInt64(sum(input_tokens)) AS total_input_tokens,
 		toUInt64(sum(output_tokens)) AS total_output_tokens,
+		toUInt64(sum(reported_tokens)) AS total_tokens,
 		sum(cost) AS total_cost,
+		toUInt64(sum(priced_spans)) AS priced_span_count,
+		toUInt64(sum(unpriced_spans)) AS unpriced_span_count,
 		toUInt32(countIf(is_error)) AS error_count,
 		arrayFilter(x -> x != '', groupUniqArray(model)) AS models,
 		CAST([], 'Array(String)') AS tags,
@@ -106,15 +109,17 @@ func groupedUsersSQL(w metricsWindow, q *ListUsersQuery, id string, activeWindow
 		having = append(having, "user_id LIKE ?")
 		args = append(args, "%"+q.Search+"%")
 	}
-	// Metrics defines total tokens as input + output, excluding cached tokens.
+	// Preserve reported totals when the provider omitted the split.
 	sql := fmt.Sprintf(`SELECT
 		user_id,
 		min(ts) AS first_seen,
 		max(last_ts) AS last_seen,
 		toUInt32(uniqExactIf(session_id, session_id != '')) AS session_count,
 		toUInt32(count()) AS trace_count,
-		toUInt64(sum(input_tokens + output_tokens)) AS total_tokens,
+		toUInt64(sum(reported_tokens)) AS total_tokens,
 		sum(cost) AS total_cost,
+		toUInt64(sum(priced_spans)) AS priced_span_count,
+		toUInt64(sum(unpriced_spans)) AS unpriced_span_count,
 		countIf(is_error) / count() AS error_rate,
 		toUInt64(avg(duration_ns)) AS avg_latency_ns
 	FROM (%s) AS samples

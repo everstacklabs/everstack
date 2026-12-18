@@ -41,7 +41,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full group py-2.5"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
+        <h4 className="text-[13px] font-medium text-brand-main-200">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -131,14 +131,14 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
     <div>
       <DeploymentTimeNote>
         Enable Agents takes effect per tenant. Memory backend selection
-        (pgvector, qdrant, pinecone, weaviate) is deployment-time — the
+        (pgvector, qdrant, pinecone, weaviate) is deployment-time , the
         gateway pod has one connection per backend type and tenants can&rsquo;t
         run different stacks on a shared instance.
       </DeploymentTimeNote>
       {/* Enable Agents toggle */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <Label className="text-white light:text-brand-main-50 text-sm">Enable Agents</Label>
+          <Label className="text-white light:text-brand-main-50 text-sm">Enable agents</Label>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Enable AI agent capabilities
           </p>
@@ -164,7 +164,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
             <div className="pb-4 space-y-4">
               <div className="flex items-center justify-between py-2.5">
                 <div>
-                  <Label className="text-white light:text-brand-main-50 text-sm">Enable Memory</Label>
+                  <Label className="text-white light:text-brand-main-50 text-sm">Enable memory</Label>
                   <p className="text-xs text-brand-main-200 mt-0.5">
                     Controls features.enable_memory
                   </p>
@@ -196,7 +196,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="Embedding Model" hint="Only models enabled in your LLM providers are shown">
+                <Field label="Embedding model" hint="Only models enabled in your LLM providers are shown">
                   {availableEmbeddingModels.length > 0 ? (
                     <Select
                       value={config.memory?.embeddingModels?.[0]?.model ?? ''}
@@ -238,7 +238,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
               </div>
 
               {availableEmbeddingModels.length > 0 && (
-                <Field label="Embedding Dimension" hint="Auto-filled from model, override if needed">
+                <Field label="Embedding dimension" hint="Auto-filled from model, override if needed">
                   <Input
                     type="number"
                     value={config.memory?.embeddingModels?.[0]?.dimension ?? 1536}
@@ -260,7 +260,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
 
               {config.memory?.backend === 'qdrant' && (
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Qdrant Address">
+                  <Field label="Qdrant address">
                     <Input
                       value={config.memory?.qdrant?.address ?? ''}
                       onChange={(e) =>
@@ -270,7 +270,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Qdrant API Key">
+                  <Field label="Qdrant API key">
                     <Input
                       value={config.memory?.qdrant?.apiKey ?? ''}
                       onChange={(e) =>
@@ -284,7 +284,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
 
               {config.memory?.backend === 'pinecone' && (
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Pinecone API Key">
+                  <Field label="Pinecone API key">
                     <Input
                       value={config.memory?.pinecone?.apiKey ?? ''}
                       onChange={(e) =>
@@ -293,7 +293,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Pinecone Cloud">
+                  <Field label="Pinecone cloud">
                     <Input
                       value={config.memory?.pinecone?.cloud ?? 'aws'}
                       onChange={(e) =>
@@ -302,7 +302,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Pinecone Region">
+                  <Field label="Pinecone region">
                     <Input
                       value={config.memory?.pinecone?.region ?? 'us-east-1'}
                       onChange={(e) =>
@@ -311,7 +311,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Pinecone Environment">
+                  <Field label="Pinecone environment">
                     <Input
                       value={config.memory?.pinecone?.environment ?? ''}
                       onChange={(e) =>
@@ -335,7 +335,7 @@ export function AgentsForm({ config, onChange }: AgentsFormProps) {
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Weaviate API Key">
+                  <Field label="Weaviate API key">
                     <Input
                       value={config.memory?.weaviate?.apiKey ?? ''}
                       onChange={(e) =>

@@ -39,6 +39,7 @@ export type ListLogsParams = {
     to?: string
     pageSize?: number
     offset?: number
+    query?: string
 }
 
 // Stream logs from the server-streaming ListLogs RPC.
@@ -53,6 +54,7 @@ export async function* streamLogs(
         to: to ?? '',
         pageSize: pageSize ?? 100,
         offset: offset ?? 0,
+        query: params.query ?? '',
     })
     const stream = logsClient.listLogs(req, { signal: opts?.signal })
     for await (const msg of stream) {

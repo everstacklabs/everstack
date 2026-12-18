@@ -1,4 +1,4 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState, useEffect } from 'react'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
@@ -15,7 +15,7 @@ const {
     Button, Input, Label,
     Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
     Switch,
-    Tabs, TabsTrigger, TabsContent,
+    Tabs, TabsContent,
 } = ui
 
 interface ChannelConfigSheetProps {
@@ -192,7 +192,7 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent className="bg-brand-main-900 border-l-brand-main-500 w-full sm:max-w-[500px]">
-                <SheetHeader className="flex items-center space-x-2.5">
+                <SheetHeader>
                     <SheetTitle className="text-white light:text-brand-main-50 text-base font-semibold flex items-center gap-2">
                         {selectedPlatform && (
                             <Iconify.Icon icon={selectedPlatform.icon} className="h-5 w-5" />
@@ -209,25 +209,16 @@ export function ChannelConfigSheet({ open, onOpenChange, mode, channelId }: Chan
                 <SheetBody className="py-4">
                     <form onSubmit={handleSubmit} className="space-y-4">
                         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-                            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                                <TabsTrigger
-                                    value="general"
-                                    className={SEGMENTED_TRIGGER_CLASS}
-                                >
+                            <SlidingTabsList>
+                                <SlidingTabsTrigger value="general">
                                     General
-                                </TabsTrigger>
-                                <TabsTrigger
-                                    value="credentials"
-                                    className={SEGMENTED_TRIGGER_CLASS}
-                                >
+                                </SlidingTabsTrigger>
+                                <SlidingTabsTrigger value="credentials">
                                     Credentials
-                                </TabsTrigger>
-                                <TabsTrigger
-                                    value="advanced"
-                                    className={SEGMENTED_TRIGGER_CLASS}
-                                >
+                                </SlidingTabsTrigger>
+                                <SlidingTabsTrigger value="advanced">
                                     Advanced
-                                </TabsTrigger>
+                                </SlidingTabsTrigger>
                             </SlidingTabsList>
 
                             {/* General Tab */}

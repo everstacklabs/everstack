@@ -55,7 +55,7 @@ func TestExecuteScheduleSkipsTheOccurrenceAtTheMonthlyCap(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(5))
 	mock.ExpectExec(regexp.QuoteMeta("SELECT pg_advisory_unlock($1)")).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules")).
-		WithArgs("schedule-42", time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)).
+		WithArgs("schedule-42", time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC), "tenant-1", 0).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	if err := scheduler.executeSchedule(context.Background(), sched, now); err != nil {

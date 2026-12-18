@@ -50,3 +50,36 @@ func TestScoreOutput_BuiltinExactMatch(t *testing.T) {
 		}
 	})
 }
+
+// The same completion can arrive as text from a run and as content
+// blocks from a captured gateway trace. Compare the answer a person read.
+func TestCapturedTextReference(t *testing.T) {
+	blocks := []any{
+		map[string]any{"type": "text", "text": "Refunds take "},
+		map[string]any{"type": "text", "text": "7 days."},
+	}
+	message := map[string]any{"role": "assistant", "content": blocks}
+	plain := map[string]any{"content": "Refunds take 7 days."}
+	cfg := ScoreConfig{ID: "match", Name: "same", DataType: "builtin_exact_match"}
+	for _, pair := range []ScoreInput{
+		{Output: message, ExpectedOutput: plain},
+		{Output: plain, ExpectedOutput: message},
+	} {
+		got := new(Runner).ScoreOutput(nil, "tenant-1", "captures", pair, []ScoreConfig{cfg})
+		if got["same"] != true {
+			t.Errorf("equivalent answers differed: %#v", got)
+		}
+	}
+	if text := templateText(message); text != plain["content"] {
+		t.Errorf("reference substitution: %s", text)
+	}
+	// Mixed parts must not be silently reduced to a partial answer.
+	mixed := map[string]any{"role": "assistant", "content": append(blocks, map[string]any{"type": "image_url", "image_url": "x"})}
+	if toStringForScore(mixed) == plain["content"] {
+		t.Error("image part was discarded")
+	}
+	structured := map[string]any{"content": blocks, "currency": "USD"}
+	if toStringForScore(structured) == plain["content"] {
+		t.Error("structured response was reduced to text")
+	}
+}

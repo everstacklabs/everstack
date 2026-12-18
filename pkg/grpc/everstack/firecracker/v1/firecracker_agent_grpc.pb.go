@@ -25,33 +25,36 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	FirecrackerAgent_CreateSandbox_FullMethodName          = "/everstack.firecracker.v1.FirecrackerAgent/CreateSandbox"
-	FirecrackerAgent_CreateAssignedSandbox_FullMethodName  = "/everstack.firecracker.v1.FirecrackerAgent/CreateAssignedSandbox"
-	FirecrackerAgent_ReviveAssignedSandbox_FullMethodName  = "/everstack.firecracker.v1.FirecrackerAgent/ReviveAssignedSandbox"
-	FirecrackerAgent_CheckAssignedRevive_FullMethodName    = "/everstack.firecracker.v1.FirecrackerAgent/CheckAssignedRevive"
-	FirecrackerAgent_ForkFilesystem_FullMethodName         = "/everstack.firecracker.v1.FirecrackerAgent/ForkFilesystem"
-	FirecrackerAgent_ExportFilesystem_FullMethodName       = "/everstack.firecracker.v1.FirecrackerAgent/ExportFilesystem"
-	FirecrackerAgent_ImportFilesystem_FullMethodName       = "/everstack.firecracker.v1.FirecrackerAgent/ImportFilesystem"
-	FirecrackerAgent_Exec_FullMethodName                   = "/everstack.firecracker.v1.FirecrackerAgent/Exec"
-	FirecrackerAgent_WriteFile_FullMethodName              = "/everstack.firecracker.v1.FirecrackerAgent/WriteFile"
-	FirecrackerAgent_ReadFile_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/ReadFile"
-	FirecrackerAgent_ListFiles_FullMethodName              = "/everstack.firecracker.v1.FirecrackerAgent/ListFiles"
-	FirecrackerAgent_DestroySandbox_FullMethodName         = "/everstack.firecracker.v1.FirecrackerAgent/DestroySandbox"
-	FirecrackerAgent_Status_FullMethodName                 = "/everstack.firecracker.v1.FirecrackerAgent/Status"
-	FirecrackerAgent_Stats_FullMethodName                  = "/everstack.firecracker.v1.FirecrackerAgent/Stats"
-	FirecrackerAgent_ListSandboxes_FullMethodName          = "/everstack.firecracker.v1.FirecrackerAgent/ListSandboxes"
-	FirecrackerAgent_NodeInfo_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/NodeInfo"
-	FirecrackerAgent_GetNodeHealth_FullMethodName          = "/everstack.firecracker.v1.FirecrackerAgent/GetNodeHealth"
-	FirecrackerAgent_Logs_FullMethodName                   = "/everstack.firecracker.v1.FirecrackerAgent/Logs"
-	FirecrackerAgent_Shell_FullMethodName                  = "/everstack.firecracker.v1.FirecrackerAgent/Shell"
-	FirecrackerAgent_Snapshot_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/Snapshot"
-	FirecrackerAgent_Restore_FullMethodName                = "/everstack.firecracker.v1.FirecrackerAgent/Restore"
-	FirecrackerAgent_ListSessions_FullMethodName           = "/everstack.firecracker.v1.FirecrackerAgent/ListSessions"
-	FirecrackerAgent_KillSession_FullMethodName            = "/everstack.firecracker.v1.FirecrackerAgent/KillSession"
-	FirecrackerAgent_ExposePort_FullMethodName             = "/everstack.firecracker.v1.FirecrackerAgent/ExposePort"
-	FirecrackerAgent_UnexposePort_FullMethodName           = "/everstack.firecracker.v1.FirecrackerAgent/UnexposePort"
-	FirecrackerAgent_InvokeFunction_FullMethodName         = "/everstack.firecracker.v1.FirecrackerAgent/InvokeFunction"
-	FirecrackerAgent_ReportRootfsReferences_FullMethodName = "/everstack.firecracker.v1.FirecrackerAgent/ReportRootfsReferences"
+	FirecrackerAgent_CreateSandbox_FullMethodName             = "/everstack.firecracker.v1.FirecrackerAgent/CreateSandbox"
+	FirecrackerAgent_CreateAssignedSandbox_FullMethodName     = "/everstack.firecracker.v1.FirecrackerAgent/CreateAssignedSandbox"
+	FirecrackerAgent_ReviveAssignedSandbox_FullMethodName     = "/everstack.firecracker.v1.FirecrackerAgent/ReviveAssignedSandbox"
+	FirecrackerAgent_CheckAssignedRevive_FullMethodName       = "/everstack.firecracker.v1.FirecrackerAgent/CheckAssignedRevive"
+	FirecrackerAgent_ForkFilesystem_FullMethodName            = "/everstack.firecracker.v1.FirecrackerAgent/ForkFilesystem"
+	FirecrackerAgent_ExportFilesystem_FullMethodName          = "/everstack.firecracker.v1.FirecrackerAgent/ExportFilesystem"
+	FirecrackerAgent_ImportFilesystem_FullMethodName          = "/everstack.firecracker.v1.FirecrackerAgent/ImportFilesystem"
+	FirecrackerAgent_Exec_FullMethodName                      = "/everstack.firecracker.v1.FirecrackerAgent/Exec"
+	FirecrackerAgent_WriteFile_FullMethodName                 = "/everstack.firecracker.v1.FirecrackerAgent/WriteFile"
+	FirecrackerAgent_ReadFile_FullMethodName                  = "/everstack.firecracker.v1.FirecrackerAgent/ReadFile"
+	FirecrackerAgent_ListFiles_FullMethodName                 = "/everstack.firecracker.v1.FirecrackerAgent/ListFiles"
+	FirecrackerAgent_DestroySandbox_FullMethodName            = "/everstack.firecracker.v1.FirecrackerAgent/DestroySandbox"
+	FirecrackerAgent_Status_FullMethodName                    = "/everstack.firecracker.v1.FirecrackerAgent/Status"
+	FirecrackerAgent_Stats_FullMethodName                     = "/everstack.firecracker.v1.FirecrackerAgent/Stats"
+	FirecrackerAgent_ListSandboxes_FullMethodName             = "/everstack.firecracker.v1.FirecrackerAgent/ListSandboxes"
+	FirecrackerAgent_NodeInfo_FullMethodName                  = "/everstack.firecracker.v1.FirecrackerAgent/NodeInfo"
+	FirecrackerAgent_GetNodeHealth_FullMethodName             = "/everstack.firecracker.v1.FirecrackerAgent/GetNodeHealth"
+	FirecrackerAgent_Logs_FullMethodName                      = "/everstack.firecracker.v1.FirecrackerAgent/Logs"
+	FirecrackerAgent_Shell_FullMethodName                     = "/everstack.firecracker.v1.FirecrackerAgent/Shell"
+	FirecrackerAgent_PortForward_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/PortForward"
+	FirecrackerAgent_Snapshot_FullMethodName                  = "/everstack.firecracker.v1.FirecrackerAgent/Snapshot"
+	FirecrackerAgent_Restore_FullMethodName                   = "/everstack.firecracker.v1.FirecrackerAgent/Restore"
+	FirecrackerAgent_ListSessions_FullMethodName              = "/everstack.firecracker.v1.FirecrackerAgent/ListSessions"
+	FirecrackerAgent_KillSession_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/KillSession"
+	FirecrackerAgent_ExposePort_FullMethodName                = "/everstack.firecracker.v1.FirecrackerAgent/ExposePort"
+	FirecrackerAgent_UnexposePort_FullMethodName              = "/everstack.firecracker.v1.FirecrackerAgent/UnexposePort"
+	FirecrackerAgent_InvokeFunction_FullMethodName            = "/everstack.firecracker.v1.FirecrackerAgent/InvokeFunction"
+	FirecrackerAgent_ReportRootfsReferences_FullMethodName    = "/everstack.firecracker.v1.FirecrackerAgent/ReportRootfsReferences"
+	FirecrackerAgent_InstallReleaseEnvironment_FullMethodName = "/everstack.firecracker.v1.FirecrackerAgent/InstallReleaseEnvironment"
+	FirecrackerAgent_ReleaseLink_FullMethodName               = "/everstack.firecracker.v1.FirecrackerAgent/ReleaseLink"
 )
 
 // FirecrackerAgentClient is the client API for FirecrackerAgent service.
@@ -102,6 +105,9 @@ type FirecrackerAgentClient interface {
 	// stdin bytes or window resize events. The server streams stdout/stderr
 	// bytes and a terminal ShellExit frame.
 	Shell(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ShellClientMessage, ShellServerMessage], error)
+	// PortForward connects to a TCP listener inside a running sandbox.
+	// The client sends init first and waits for ready before sending data.
+	PortForward(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[PortForwardClientMessage, PortForwardServerMessage], error)
 	// Snapshot streams a tar.gz of a directory inside the microVM. The agent
 	// pipes `tar -czf - <path>` directly into the gRPC stream — the full
 	// archive never lives in memory on either side. The non-streaming
@@ -142,6 +148,10 @@ type FirecrackerAgentClient interface {
 	// it, and deletes no per-tag image at all until a complete report
 	// arrives. Each reporter's latest report replaces its previous one.
 	ReportRootfsReferences(ctx context.Context, in *ReportRootfsReferencesRequest, opts ...grpc.CallOption) (*Empty, error)
+	// Host-only operations for managed releases. Require verified mTLS and
+	// compare the complete VM identity before opening a guest vsock.
+	InstallReleaseEnvironment(ctx context.Context, in *InstallReleaseEnvironmentRequest, opts ...grpc.CallOption) (*Empty, error)
+	ReleaseLink(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[PortForwardClientMessage, PortForwardServerMessage], error)
 }
 
 type firecrackerAgentClient struct {
@@ -369,9 +379,22 @@ func (c *firecrackerAgentClient) Shell(ctx context.Context, opts ...grpc.CallOpt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FirecrackerAgent_ShellClient = grpc.BidiStreamingClient[ShellClientMessage, ShellServerMessage]
 
+func (c *firecrackerAgentClient) PortForward(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[PortForwardClientMessage, PortForwardServerMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[5], FirecrackerAgent_PortForward_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[PortForwardClientMessage, PortForwardServerMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_PortForwardClient = grpc.BidiStreamingClient[PortForwardClientMessage, PortForwardServerMessage]
+
 func (c *firecrackerAgentClient) Snapshot(ctx context.Context, in *SnapshotRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SnapshotChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[5], FirecrackerAgent_Snapshot_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[6], FirecrackerAgent_Snapshot_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +413,7 @@ type FirecrackerAgent_SnapshotClient = grpc.ServerStreamingClient[SnapshotChunk]
 
 func (c *firecrackerAgentClient) Restore(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[RestoreChunk, RestoreResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[6], FirecrackerAgent_Restore_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[7], FirecrackerAgent_Restore_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -461,6 +484,29 @@ func (c *firecrackerAgentClient) ReportRootfsReferences(ctx context.Context, in 
 	return out, nil
 }
 
+func (c *firecrackerAgentClient) InstallReleaseEnvironment(ctx context.Context, in *InstallReleaseEnvironmentRequest, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, FirecrackerAgent_InstallReleaseEnvironment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *firecrackerAgentClient) ReleaseLink(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[PortForwardClientMessage, PortForwardServerMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FirecrackerAgent_ServiceDesc.Streams[8], FirecrackerAgent_ReleaseLink_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[PortForwardClientMessage, PortForwardServerMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ReleaseLinkClient = grpc.BidiStreamingClient[PortForwardClientMessage, PortForwardServerMessage]
+
 // FirecrackerAgentServer is the server API for FirecrackerAgent service.
 // All implementations must embed UnimplementedFirecrackerAgentServer
 // for forward compatibility.
@@ -509,6 +555,9 @@ type FirecrackerAgentServer interface {
 	// stdin bytes or window resize events. The server streams stdout/stderr
 	// bytes and a terminal ShellExit frame.
 	Shell(grpc.BidiStreamingServer[ShellClientMessage, ShellServerMessage]) error
+	// PortForward connects to a TCP listener inside a running sandbox.
+	// The client sends init first and waits for ready before sending data.
+	PortForward(grpc.BidiStreamingServer[PortForwardClientMessage, PortForwardServerMessage]) error
 	// Snapshot streams a tar.gz of a directory inside the microVM. The agent
 	// pipes `tar -czf - <path>` directly into the gRPC stream — the full
 	// archive never lives in memory on either side. The non-streaming
@@ -549,6 +598,10 @@ type FirecrackerAgentServer interface {
 	// it, and deletes no per-tag image at all until a complete report
 	// arrives. Each reporter's latest report replaces its previous one.
 	ReportRootfsReferences(context.Context, *ReportRootfsReferencesRequest) (*Empty, error)
+	// Host-only operations for managed releases. Require verified mTLS and
+	// compare the complete VM identity before opening a guest vsock.
+	InstallReleaseEnvironment(context.Context, *InstallReleaseEnvironmentRequest) (*Empty, error)
+	ReleaseLink(grpc.BidiStreamingServer[PortForwardClientMessage, PortForwardServerMessage]) error
 	mustEmbedUnimplementedFirecrackerAgentServer()
 }
 
@@ -616,6 +669,9 @@ func (UnimplementedFirecrackerAgentServer) Logs(*LogsRequest, grpc.ServerStreami
 func (UnimplementedFirecrackerAgentServer) Shell(grpc.BidiStreamingServer[ShellClientMessage, ShellServerMessage]) error {
 	return status.Error(codes.Unimplemented, "method Shell not implemented")
 }
+func (UnimplementedFirecrackerAgentServer) PortForward(grpc.BidiStreamingServer[PortForwardClientMessage, PortForwardServerMessage]) error {
+	return status.Error(codes.Unimplemented, "method PortForward not implemented")
+}
 func (UnimplementedFirecrackerAgentServer) Snapshot(*SnapshotRequest, grpc.ServerStreamingServer[SnapshotChunk]) error {
 	return status.Error(codes.Unimplemented, "method Snapshot not implemented")
 }
@@ -639,6 +695,12 @@ func (UnimplementedFirecrackerAgentServer) InvokeFunction(context.Context, *Invo
 }
 func (UnimplementedFirecrackerAgentServer) ReportRootfsReferences(context.Context, *ReportRootfsReferencesRequest) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportRootfsReferences not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) InstallReleaseEnvironment(context.Context, *InstallReleaseEnvironmentRequest) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method InstallReleaseEnvironment not implemented")
+}
+func (UnimplementedFirecrackerAgentServer) ReleaseLink(grpc.BidiStreamingServer[PortForwardClientMessage, PortForwardServerMessage]) error {
+	return status.Error(codes.Unimplemented, "method ReleaseLink not implemented")
 }
 func (UnimplementedFirecrackerAgentServer) mustEmbedUnimplementedFirecrackerAgentServer() {}
 func (UnimplementedFirecrackerAgentServer) testEmbeddedByValue()                          {}
@@ -956,6 +1018,13 @@ func _FirecrackerAgent_Shell_Handler(srv interface{}, stream grpc.ServerStream) 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type FirecrackerAgent_ShellServer = grpc.BidiStreamingServer[ShellClientMessage, ShellServerMessage]
 
+func _FirecrackerAgent_PortForward_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(FirecrackerAgentServer).PortForward(&grpc.GenericServerStream[PortForwardClientMessage, PortForwardServerMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_PortForwardServer = grpc.BidiStreamingServer[PortForwardClientMessage, PortForwardServerMessage]
+
 func _FirecrackerAgent_Snapshot_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(SnapshotRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1082,6 +1151,31 @@ func _FirecrackerAgent_ReportRootfsReferences_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FirecrackerAgent_InstallReleaseEnvironment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InstallReleaseEnvironmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FirecrackerAgentServer).InstallReleaseEnvironment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FirecrackerAgent_InstallReleaseEnvironment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FirecrackerAgentServer).InstallReleaseEnvironment(ctx, req.(*InstallReleaseEnvironmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FirecrackerAgent_ReleaseLink_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(FirecrackerAgentServer).ReleaseLink(&grpc.GenericServerStream[PortForwardClientMessage, PortForwardServerMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FirecrackerAgent_ReleaseLinkServer = grpc.BidiStreamingServer[PortForwardClientMessage, PortForwardServerMessage]
+
 // FirecrackerAgent_ServiceDesc is the grpc.ServiceDesc for FirecrackerAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1169,6 +1263,10 @@ var FirecrackerAgent_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ReportRootfsReferences",
 			Handler:    _FirecrackerAgent_ReportRootfsReferences_Handler,
 		},
+		{
+			MethodName: "InstallReleaseEnvironment",
+			Handler:    _FirecrackerAgent_InstallReleaseEnvironment_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1198,6 +1296,12 @@ var FirecrackerAgent_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 		{
+			StreamName:    "PortForward",
+			Handler:       _FirecrackerAgent_PortForward_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
 			StreamName:    "Snapshot",
 			Handler:       _FirecrackerAgent_Snapshot_Handler,
 			ServerStreams: true,
@@ -1205,6 +1309,12 @@ var FirecrackerAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Restore",
 			Handler:       _FirecrackerAgent_Restore_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "ReleaseLink",
+			Handler:       _FirecrackerAgent_ReleaseLink_Handler,
+			ServerStreams: true,
 			ClientStreams: true,
 		},
 	},

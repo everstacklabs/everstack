@@ -695,16 +695,16 @@ func TestActivateVersionRejectsDeletedOrDeletingSiteUnderProjectionLock(t *testi
 			store := &cleanupObjectStore{}
 			s := &Server{db: db, store: store, cfg: Config{Bucket: "sites"}, purger: hosting.NoopPurger{}}
 
+			mock.ExpectExec("pg_advisory_lock").WithArgs("demo").WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec("UPDATE sites SET manifest_repair_at").WithArgs("site-1").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectBegin()
-			mock.ExpectExec("pg_advisory_xact_lock").
-				WithArgs("demo").
-				WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectQuery("SELECT s.current_version").
 				WithArgs("version-2").
 				WillReturnRows(sqlmock.NewRows([]string{
 					"current_version", "spa_fallback", "access", "expires_at", "claim_token_hash", "status", "moderation_generation",
 				}).AddRow(int32(1), false, "public", nil, nil, status, 0))
 			mock.ExpectRollback()
+			mock.ExpectExec("pg_advisory_unlock").WithArgs("demo").WillReturnResult(sqlmock.NewResult(0, 1))
 
 			_, _, err = s.activateVersion(context.Background(), &siteRow{ID: "site-1", Slug: "demo"}, "version-2", 2, nil)
 			if !errors.Is(err, errSiteDeletedDuringActivation) {

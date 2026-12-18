@@ -37,6 +37,8 @@ type Identity struct {
 	ClientID         string
 	// IssuedAt is the token's iat, set by Verify. Issue ignores it.
 	IssuedAt time.Time
+	// ExpiresAt is the signed deadline, without the verification leeway.
+	ExpiresAt time.Time
 }
 
 type tokenClaims struct {
@@ -145,6 +147,7 @@ func (m *TokenManager) Verify(tokenString string) (*Identity, error) {
 	if claims.IssuedAt != nil {
 		identity.IssuedAt = claims.IssuedAt.Time
 	}
+	identity.ExpiresAt = claims.ExpiresAt.Time
 	return identity, nil
 }
 
@@ -157,11 +160,11 @@ func deriveTokenKey(masterKey []byte) []byte {
 	return derivedKey
 }
 
-// cliClientIDs are the client_id values real CLI tokens carry: "evs-cli"
-// (self-hosted device flow and the CLI's own OAuth client), "ewt-cli" (cloud
-// device authorization default) and "ewt" (the cloud auth service's
-// issueCLIToken). Every verifier must accept exactly this set; a narrower
-// list broke cloud CLI login (EVS-309 review).
+// cliClientIDs are the client_id values CLI tokens carry. Every verifier must
+// accept exactly this set; a narrower list broke cloud CLI login (EVS-309
+// review). New tokens carry "evs-cli". "ewt-cli" and "ewt" are legacy values
+// from the cloud auth service: keep them until tokens issued before
+// 2026-12-06 expire (90 days), then remove both.
 var cliClientIDs = map[string]struct{}{"evs-cli": {}, "ewt-cli": {}, "ewt": {}}
 
 // IsCLIClientID reports whether a verified token's client_id belongs to a

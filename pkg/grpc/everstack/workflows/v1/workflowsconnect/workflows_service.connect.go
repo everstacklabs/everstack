@@ -33,6 +33,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// WorkflowsServiceListWorkflowActionsProcedure is the fully-qualified name of the
+	// WorkflowsService's ListWorkflowActions RPC.
+	WorkflowsServiceListWorkflowActionsProcedure = "/everstack.workflows.v1.WorkflowsService/ListWorkflowActions"
 	// WorkflowsServiceCreateWorkflowProcedure is the fully-qualified name of the WorkflowsService's
 	// CreateWorkflow RPC.
 	WorkflowsServiceCreateWorkflowProcedure = "/everstack.workflows.v1.WorkflowsService/CreateWorkflow"
@@ -51,6 +54,9 @@ const (
 	// WorkflowsServiceExecuteWorkflowProcedure is the fully-qualified name of the WorkflowsService's
 	// ExecuteWorkflow RPC.
 	WorkflowsServiceExecuteWorkflowProcedure = "/everstack.workflows.v1.WorkflowsService/ExecuteWorkflow"
+	// WorkflowsServiceTestWorkflowProcedure is the fully-qualified name of the WorkflowsService's
+	// TestWorkflow RPC.
+	WorkflowsServiceTestWorkflowProcedure = "/everstack.workflows.v1.WorkflowsService/TestWorkflow"
 	// WorkflowsServiceGetWorkflowVersionHistoryProcedure is the fully-qualified name of the
 	// WorkflowsService's GetWorkflowVersionHistory RPC.
 	WorkflowsServiceGetWorkflowVersionHistoryProcedure = "/everstack.workflows.v1.WorkflowsService/GetWorkflowVersionHistory"
@@ -79,6 +85,8 @@ const (
 
 // WorkflowsServiceClient is a client for the everstack.workflows.v1.WorkflowsService service.
 type WorkflowsServiceClient interface {
+	// List available Everstack workflow actions
+	ListWorkflowActions(context.Context, *connect.Request[v1.ListWorkflowActionsRequest]) (*connect.Response[v1.ListWorkflowActionsResponse], error)
 	CreateWorkflow(context.Context, *connect.Request[v1.CreateWorkflowRequest]) (*connect.Response[v1.CreateWorkflowResponse], error)
 	GetWorkflow(context.Context, *connect.Request[v1.GetWorkflowRequest]) (*connect.Response[v1.GetWorkflowResponse], error)
 	ListWorkflows(context.Context, *connect.Request[v1.ListWorkflowsRequest]) (*connect.Response[v1.ListWorkflowsResponse], error)
@@ -86,6 +94,8 @@ type WorkflowsServiceClient interface {
 	DeleteWorkflow(context.Context, *connect.Request[v1.DeleteWorkflowRequest]) (*connect.Response[v1.DeleteWorkflowResponse], error)
 	// Execute a workflow with streaming events
 	ExecuteWorkflow(context.Context, *connect.Request[v1.ExecuteWorkflowRequest]) (*connect.ServerStreamForClient[v1.ExecuteWorkflowEvent], error)
+	// Test a workflow with isolated state and optional pinned outputs
+	TestWorkflow(context.Context, *connect.Request[v1.TestWorkflowRequest]) (*connect.ServerStreamForClient[v1.ExecuteWorkflowEvent], error)
 	// Get version history for a workflow
 	GetWorkflowVersionHistory(context.Context, *connect.Request[v1.GetWorkflowVersionHistoryRequest]) (*connect.Response[v1.GetWorkflowVersionHistoryResponse], error)
 	// Get reconstructed workflow state at a specific version
@@ -115,6 +125,12 @@ func NewWorkflowsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 	baseURL = strings.TrimRight(baseURL, "/")
 	workflowsServiceMethods := v1.File_everstack_workflows_v1_workflows_service_proto.Services().ByName("WorkflowsService").Methods()
 	return &workflowsServiceClient{
+		listWorkflowActions: connect.NewClient[v1.ListWorkflowActionsRequest, v1.ListWorkflowActionsResponse](
+			httpClient,
+			baseURL+WorkflowsServiceListWorkflowActionsProcedure,
+			connect.WithSchema(workflowsServiceMethods.ByName("ListWorkflowActions")),
+			connect.WithClientOptions(opts...),
+		),
 		createWorkflow: connect.NewClient[v1.CreateWorkflowRequest, v1.CreateWorkflowResponse](
 			httpClient,
 			baseURL+WorkflowsServiceCreateWorkflowProcedure,
@@ -149,6 +165,12 @@ func NewWorkflowsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			httpClient,
 			baseURL+WorkflowsServiceExecuteWorkflowProcedure,
 			connect.WithSchema(workflowsServiceMethods.ByName("ExecuteWorkflow")),
+			connect.WithClientOptions(opts...),
+		),
+		testWorkflow: connect.NewClient[v1.TestWorkflowRequest, v1.ExecuteWorkflowEvent](
+			httpClient,
+			baseURL+WorkflowsServiceTestWorkflowProcedure,
+			connect.WithSchema(workflowsServiceMethods.ByName("TestWorkflow")),
 			connect.WithClientOptions(opts...),
 		),
 		getWorkflowVersionHistory: connect.NewClient[v1.GetWorkflowVersionHistoryRequest, v1.GetWorkflowVersionHistoryResponse](
@@ -204,12 +226,14 @@ func NewWorkflowsServiceClient(httpClient connect.HTTPClient, baseURL string, op
 
 // workflowsServiceClient implements WorkflowsServiceClient.
 type workflowsServiceClient struct {
+	listWorkflowActions       *connect.Client[v1.ListWorkflowActionsRequest, v1.ListWorkflowActionsResponse]
 	createWorkflow            *connect.Client[v1.CreateWorkflowRequest, v1.CreateWorkflowResponse]
 	getWorkflow               *connect.Client[v1.GetWorkflowRequest, v1.GetWorkflowResponse]
 	listWorkflows             *connect.Client[v1.ListWorkflowsRequest, v1.ListWorkflowsResponse]
 	updateWorkflow            *connect.Client[v1.UpdateWorkflowRequest, v1.UpdateWorkflowResponse]
 	deleteWorkflow            *connect.Client[v1.DeleteWorkflowRequest, v1.DeleteWorkflowResponse]
 	executeWorkflow           *connect.Client[v1.ExecuteWorkflowRequest, v1.ExecuteWorkflowEvent]
+	testWorkflow              *connect.Client[v1.TestWorkflowRequest, v1.ExecuteWorkflowEvent]
 	getWorkflowVersionHistory *connect.Client[v1.GetWorkflowVersionHistoryRequest, v1.GetWorkflowVersionHistoryResponse]
 	getWorkflowAtVersion      *connect.Client[v1.GetWorkflowAtVersionRequest, v1.GetWorkflowAtVersionResponse]
 	saveWorkflowDraft         *connect.Client[v1.SaveWorkflowDraftRequest, v1.SaveWorkflowDraftResponse]
@@ -218,6 +242,11 @@ type workflowsServiceClient struct {
 	listWorkflowExecutions    *connect.Client[v1.ListWorkflowExecutionsRequest, v1.ListWorkflowExecutionsResponse]
 	getWorkflowExecution      *connect.Client[v1.GetWorkflowExecutionRequest, v1.GetWorkflowExecutionResponse]
 	replayWorkflowExecution   *connect.Client[v1.ReplayWorkflowExecutionRequest, v1.ExecuteWorkflowEvent]
+}
+
+// ListWorkflowActions calls everstack.workflows.v1.WorkflowsService.ListWorkflowActions.
+func (c *workflowsServiceClient) ListWorkflowActions(ctx context.Context, req *connect.Request[v1.ListWorkflowActionsRequest]) (*connect.Response[v1.ListWorkflowActionsResponse], error) {
+	return c.listWorkflowActions.CallUnary(ctx, req)
 }
 
 // CreateWorkflow calls everstack.workflows.v1.WorkflowsService.CreateWorkflow.
@@ -248,6 +277,11 @@ func (c *workflowsServiceClient) DeleteWorkflow(ctx context.Context, req *connec
 // ExecuteWorkflow calls everstack.workflows.v1.WorkflowsService.ExecuteWorkflow.
 func (c *workflowsServiceClient) ExecuteWorkflow(ctx context.Context, req *connect.Request[v1.ExecuteWorkflowRequest]) (*connect.ServerStreamForClient[v1.ExecuteWorkflowEvent], error) {
 	return c.executeWorkflow.CallServerStream(ctx, req)
+}
+
+// TestWorkflow calls everstack.workflows.v1.WorkflowsService.TestWorkflow.
+func (c *workflowsServiceClient) TestWorkflow(ctx context.Context, req *connect.Request[v1.TestWorkflowRequest]) (*connect.ServerStreamForClient[v1.ExecuteWorkflowEvent], error) {
+	return c.testWorkflow.CallServerStream(ctx, req)
 }
 
 // GetWorkflowVersionHistory calls
@@ -294,6 +328,8 @@ func (c *workflowsServiceClient) ReplayWorkflowExecution(ctx context.Context, re
 // WorkflowsServiceHandler is an implementation of the everstack.workflows.v1.WorkflowsService
 // service.
 type WorkflowsServiceHandler interface {
+	// List available Everstack workflow actions
+	ListWorkflowActions(context.Context, *connect.Request[v1.ListWorkflowActionsRequest]) (*connect.Response[v1.ListWorkflowActionsResponse], error)
 	CreateWorkflow(context.Context, *connect.Request[v1.CreateWorkflowRequest]) (*connect.Response[v1.CreateWorkflowResponse], error)
 	GetWorkflow(context.Context, *connect.Request[v1.GetWorkflowRequest]) (*connect.Response[v1.GetWorkflowResponse], error)
 	ListWorkflows(context.Context, *connect.Request[v1.ListWorkflowsRequest]) (*connect.Response[v1.ListWorkflowsResponse], error)
@@ -301,6 +337,8 @@ type WorkflowsServiceHandler interface {
 	DeleteWorkflow(context.Context, *connect.Request[v1.DeleteWorkflowRequest]) (*connect.Response[v1.DeleteWorkflowResponse], error)
 	// Execute a workflow with streaming events
 	ExecuteWorkflow(context.Context, *connect.Request[v1.ExecuteWorkflowRequest], *connect.ServerStream[v1.ExecuteWorkflowEvent]) error
+	// Test a workflow with isolated state and optional pinned outputs
+	TestWorkflow(context.Context, *connect.Request[v1.TestWorkflowRequest], *connect.ServerStream[v1.ExecuteWorkflowEvent]) error
 	// Get version history for a workflow
 	GetWorkflowVersionHistory(context.Context, *connect.Request[v1.GetWorkflowVersionHistoryRequest]) (*connect.Response[v1.GetWorkflowVersionHistoryResponse], error)
 	// Get reconstructed workflow state at a specific version
@@ -326,6 +364,12 @@ type WorkflowsServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewWorkflowsServiceHandler(svc WorkflowsServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	workflowsServiceMethods := v1.File_everstack_workflows_v1_workflows_service_proto.Services().ByName("WorkflowsService").Methods()
+	workflowsServiceListWorkflowActionsHandler := connect.NewUnaryHandler(
+		WorkflowsServiceListWorkflowActionsProcedure,
+		svc.ListWorkflowActions,
+		connect.WithSchema(workflowsServiceMethods.ByName("ListWorkflowActions")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workflowsServiceCreateWorkflowHandler := connect.NewUnaryHandler(
 		WorkflowsServiceCreateWorkflowProcedure,
 		svc.CreateWorkflow,
@@ -360,6 +404,12 @@ func NewWorkflowsServiceHandler(svc WorkflowsServiceHandler, opts ...connect.Han
 		WorkflowsServiceExecuteWorkflowProcedure,
 		svc.ExecuteWorkflow,
 		connect.WithSchema(workflowsServiceMethods.ByName("ExecuteWorkflow")),
+		connect.WithHandlerOptions(opts...),
+	)
+	workflowsServiceTestWorkflowHandler := connect.NewServerStreamHandler(
+		WorkflowsServiceTestWorkflowProcedure,
+		svc.TestWorkflow,
+		connect.WithSchema(workflowsServiceMethods.ByName("TestWorkflow")),
 		connect.WithHandlerOptions(opts...),
 	)
 	workflowsServiceGetWorkflowVersionHistoryHandler := connect.NewUnaryHandler(
@@ -412,6 +462,8 @@ func NewWorkflowsServiceHandler(svc WorkflowsServiceHandler, opts ...connect.Han
 	)
 	return "/everstack.workflows.v1.WorkflowsService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case WorkflowsServiceListWorkflowActionsProcedure:
+			workflowsServiceListWorkflowActionsHandler.ServeHTTP(w, r)
 		case WorkflowsServiceCreateWorkflowProcedure:
 			workflowsServiceCreateWorkflowHandler.ServeHTTP(w, r)
 		case WorkflowsServiceGetWorkflowProcedure:
@@ -424,6 +476,8 @@ func NewWorkflowsServiceHandler(svc WorkflowsServiceHandler, opts ...connect.Han
 			workflowsServiceDeleteWorkflowHandler.ServeHTTP(w, r)
 		case WorkflowsServiceExecuteWorkflowProcedure:
 			workflowsServiceExecuteWorkflowHandler.ServeHTTP(w, r)
+		case WorkflowsServiceTestWorkflowProcedure:
+			workflowsServiceTestWorkflowHandler.ServeHTTP(w, r)
 		case WorkflowsServiceGetWorkflowVersionHistoryProcedure:
 			workflowsServiceGetWorkflowVersionHistoryHandler.ServeHTTP(w, r)
 		case WorkflowsServiceGetWorkflowAtVersionProcedure:
@@ -449,6 +503,10 @@ func NewWorkflowsServiceHandler(svc WorkflowsServiceHandler, opts ...connect.Han
 // UnimplementedWorkflowsServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWorkflowsServiceHandler struct{}
 
+func (UnimplementedWorkflowsServiceHandler) ListWorkflowActions(context.Context, *connect.Request[v1.ListWorkflowActionsRequest]) (*connect.Response[v1.ListWorkflowActionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.workflows.v1.WorkflowsService.ListWorkflowActions is not implemented"))
+}
+
 func (UnimplementedWorkflowsServiceHandler) CreateWorkflow(context.Context, *connect.Request[v1.CreateWorkflowRequest]) (*connect.Response[v1.CreateWorkflowResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.workflows.v1.WorkflowsService.CreateWorkflow is not implemented"))
 }
@@ -471,6 +529,10 @@ func (UnimplementedWorkflowsServiceHandler) DeleteWorkflow(context.Context, *con
 
 func (UnimplementedWorkflowsServiceHandler) ExecuteWorkflow(context.Context, *connect.Request[v1.ExecuteWorkflowRequest], *connect.ServerStream[v1.ExecuteWorkflowEvent]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.workflows.v1.WorkflowsService.ExecuteWorkflow is not implemented"))
+}
+
+func (UnimplementedWorkflowsServiceHandler) TestWorkflow(context.Context, *connect.Request[v1.TestWorkflowRequest], *connect.ServerStream[v1.ExecuteWorkflowEvent]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("everstack.workflows.v1.WorkflowsService.TestWorkflow is not implemented"))
 }
 
 func (UnimplementedWorkflowsServiceHandler) GetWorkflowVersionHistory(context.Context, *connect.Request[v1.GetWorkflowVersionHistoryRequest]) (*connect.Response[v1.GetWorkflowVersionHistoryResponse], error) {

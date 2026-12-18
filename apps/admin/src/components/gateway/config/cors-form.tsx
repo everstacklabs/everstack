@@ -146,34 +146,34 @@ export function CORSForm({ config, onChange }: CORSFormProps) {
       {config.enabled && (
         <div className="space-y-4 pt-2">
           <TagInput
-            label="Allowed Origins"
+            label="Allowed origins"
             hint='Use "*" to allow all origins'
             values={config.allowedOrigins ?? []}
             onChange={(allowedOrigins) => updateConfig({ allowedOrigins })}
             suggestions={['*', 'http://localhost:3000', 'https://example.com']}
           />
           <TagInput
-            label="Allowed Methods"
+            label="Allowed methods"
             values={config.allowedMethods ?? []}
             onChange={(allowedMethods) => updateConfig({ allowedMethods })}
             suggestions={COMMON_METHODS}
           />
           <TagInput
-            label="Allowed Headers"
+            label="Allowed headers"
             hint='Use "*" to allow all headers'
             values={config.allowedHeaders ?? []}
             onChange={(allowedHeaders) => updateConfig({ allowedHeaders })}
             suggestions={COMMON_HEADERS}
           />
           <TagInput
-            label="Exposed Headers"
+            label="Exposed headers"
             hint="Headers accessible by the client"
             values={config.exposedHeaders ?? []}
             onChange={(exposedHeaders) => updateConfig({ exposedHeaders })}
             suggestions={['X-Request-ID', 'X-RateLimit-Remaining']}
           />
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Preflight Max Age" hint="Seconds to cache preflight responses">
+            <Field label="Preflight max age" hint="Seconds to cache preflight responses">
               <Input
                 value={config.maxAge ?? ''}
                 onChange={(e) => updateConfig({ maxAge: e.target.value })}
@@ -184,7 +184,7 @@ export function CORSForm({ config, onChange }: CORSFormProps) {
           </div>
           <div className="flex items-center justify-between py-2.5 border-t border-brand-main-600/30">
             <div>
-              <Label className="text-white light:text-brand-main-50 text-sm">Allow Credentials</Label>
+              <Label className="text-white light:text-brand-main-50 text-sm">Allow credentials</Label>
               <p className="text-xs text-brand-main-200 mt-0.5">
                 Allow cookies and auth headers
               </p>

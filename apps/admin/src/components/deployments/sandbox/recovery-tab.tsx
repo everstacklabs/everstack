@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { History } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -11,41 +13,103 @@ import {
 } from '@/server/sandbox'
 import { useSandboxContext } from './sandbox-context'
 import { isSandboxRunning } from './lifecycle'
+import { ConsoleConfirm } from './console-panel'
+import { usePermissions } from '@/hooks/auth/use-permissions'
+import { SETTINGS_LINK, SettingsCard, SettingsNote, SettingsRow, SettingsSelect, friendlyTime } from './settings-rows'
 
-const { Button, Input, Label } = ui
+const { Button, Input, Dialog, DialogContent, DialogHeader, DialogTitle } = ui
 const GiB = 1024 ** 3
 const bytes = (n?: string) => `${(Number(n ?? 0) / GiB).toFixed(2)} GiB`
-const finished = (s?: string) =>
-  ['completed', 'running', 'failed', 'error', 'terminated'].includes(s ?? '')
+const usd = (n?: string) => `$${Number(n ?? 0).toFixed(2)}`
 
-export function RecoveryTab() {
-  const { activeSandboxId: id, instances } = useSandboxContext()
-  const instance = instances.find((i) => i.id === id)
-  const cache = useQueryClient()
-  const scope = [instance?.tenantId, id]
-  const [allSources, setAllSources] = useState(false)
-  const settings = useQuery({
-    queryKey: ['sandbox-backup-settings', ...scope],
+// A recovery operation's state is its own (queued, capturing, completed,
+// failed) until a fork or restore has a child sandbox; from then on the
+// server reports the child's lifecycle state. Any settled child state ends
+// the operation, including one that has since stopped or been deleted.
+const SETTLED_STATES = new Set([
+  'completed', 'failed', 'error', 'terminated',
+  'running', 'idle', 'sleeping', 'stopped', 'archived', 'deleted',
+])
+export const operationFinished = (state?: string) => SETTLED_STATES.has(state ?? '')
+
+/** One plain sentence for where a recovery operation is. */
+export function operationMessage(op: Pick<RecoveryOperation, 'state' | 'kind' | 'errorCode'>): string {
+  const capture = op.kind === 'capture'
+  switch (op.state) {
+    case 'queued':
+    case 'capturing':
+      return capture ? 'Creating a recovery point…' : 'Preparing the new sandbox…'
+    case 'completed':
+      return capture ? 'Recovery point created.' : 'The new sandbox is ready.'
+    case 'running':
+      return 'The new sandbox is running.'
+    case 'idle':
+    case 'sleeping':
+    case 'stopped':
+    case 'archived':
+      return `The new sandbox was created and is now ${op.state}.`
+    case 'deleted':
+    case 'terminated':
+      return 'The new sandbox was created and has since been deleted.'
+    case 'failed':
+    case 'error':
+      return capture
+        ? "Couldn't create the recovery point. Make sure the sandbox is running and try again."
+        : "Couldn't create the new sandbox. Try again, and contact support if it keeps failing."
+    default:
+      return 'Starting the new sandbox…'
+  }
+}
+
+/** Recovery settings for one sandbox; shared with the section list. */
+export function useRecoverySettings(id: string | undefined, tenantId: string | undefined) {
+  return useQuery({
+    queryKey: ['sandbox-backup-settings', tenantId, id],
     queryFn: () => sandboxRecovery.settings(id!),
     enabled: !!id,
     retry: false,
   })
+}
+
+/** Recovery is worth showing only when the server can capture or restore. */
+export const recoveryAvailable = (settings?: BackupSettings) =>
+  !!settings && (!!settings.captureEnabled || !!settings.restoreEnabled)
+
+export function BackupsCard() {
+  const { activeSandboxId: id, instances } = useSandboxContext()
+  const instance = instances.find((i) => i.id === id)
+  const running = !!instance && isSandboxRunning(instance)
+  const { can } = usePermissions()
+  const canEdit = can('resource:edit')
+  const canDelete = can('resource:delete')
+  const cache = useQueryClient()
+  const scope = [instance?.tenantId, id]
+  const [allSources, setAllSources] = useState(false)
+  const settings = useRecoverySettings(id, instance?.tenantId)
+  const captureEnabled = !!settings.data?.captureEnabled
+  const restoreEnabled = !!settings.data?.restoreEnabled
+  const forkEnabled = !!settings.data?.filesystemForkEnabled
+  // New points only appear while captures can run against a started sandbox.
+  const livePoints = captureEnabled && running
   const points = useQuery({
     queryKey: ['sandbox-checkpoints', ...scope, allSources],
     queryFn: () => sandboxRecovery.list(allSources ? '' : id!),
     enabled: !!id,
-    refetchInterval: 15000,
+    refetchInterval: livePoints ? 15000 : false,
     retry: false,
   })
+  // Recovery billing is not active while the server reports shadow billing,
+  // so there is nothing to estimate for the customer.
   const estimate = useQuery({
     queryKey: ['sandbox-recovery-estimate', ...scope],
     queryFn: sandboxRecovery.estimate,
-    enabled: !!id && settings.isSuccess,
-    refetchInterval: 30000,
+    enabled: !!id && settings.isSuccess && !settings.data?.shadowBilling,
+    refetchInterval: livePoints ? 30000 : false,
   })
   const [operation, setOperation] = useState<RecoveryOperation>()
   const [name, setName] = useState('')
   const [deleting, setDeleting] = useState<string>()
+  const [dialog, setDialog] = useState<'schedule' | 'points'>()
   const requestKeys = useRef(new Map<string, string>())
   useEffect(() => {
     setOperation(undefined)
@@ -57,12 +121,12 @@ export function RecoveryTab() {
     queryFn: () => sandboxRecovery.operation(operation!.operationId),
     enabled: !!operation,
     refetchInterval: (query) =>
-      finished(query.state.data?.state) ? false : 1500,
+      operationFinished(query.state.data?.state) ? false : 1500,
     retry: false,
   })
   const current = job.data ?? operation
   useEffect(() => {
-    if (finished(job.data?.state)) {
+    if (operationFinished(job.data?.state)) {
       cache.invalidateQueries({ queryKey: ['sandbox-checkpoints'] })
       cache.invalidateQueries({ queryKey: ['sandbox-instances'] })
       cache.invalidateQueries({ queryKey: ['sandbox-recovery-estimate'] })
@@ -93,7 +157,8 @@ export function RecoveryTab() {
       requestKeys.current.delete(intent)
       return op
     },
-    onSuccess: setOperation,
+    // Not every response names its kind; keep the one that was launched.
+    onSuccess: (op, vars) => setOperation({ ...op, kind: op.kind || vars.kind }),
     onError: (error: Error) => toast.error(error.message),
   })
   const remove = useMutation({
@@ -102,383 +167,289 @@ export function RecoveryTab() {
       setDeleting(undefined)
       cache.invalidateQueries({ queryKey: ['sandbox-checkpoints'] })
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      setDeleting(undefined)
+      toast.error(error.message)
+    },
   })
-  const busy = action.isPending || (!!current && !finished(current.state))
-  if (!id)
-    return <p className="p-4">Select a sandbox to view its recovery points.</p>
+  const busy = action.isPending || (!!current && !operationFinished(current.state))
+  if (!id || !recoveryAvailable(settings.data)) return null
+  const nameField = (forkEnabled || restoreEnabled) && canEdit
+  const list = points.data ?? []
+  const latest = list[0]
+  const policy = settings.data?.policy
+  const scheduleWords = !policy?.enabled
+    ? 'No schedule'
+    : `${cadenceWords(String(policy.intervalSeconds ?? 0))}, kept ${keepWords(Number(policy.retentionSeconds ?? 0))}`
+  const showPolicy = !!settings.data && (captureEnabled || !!policy?.enabled)
   return (
-    <div className="h-full overflow-y-auto p-4 space-y-5 max-w-5xl">
-      <section className="rounded-lg border border-brand-main-700 p-4 space-y-3">
-        <h2 className="font-medium">Filesystem recovery</h2>
-        <p className="text-sm opacity-70">
-          Capture files and installed tools. Forks and restores start fresh
-          processes in a new sandbox with networking denied. External volumes
-          and running process memory are not included.
-        </p>
-        <p className="text-sm opacity-70">
-          Recovery points survive deletion of the source sandbox until expiry.
-          Ordinary sleep still preserves only /workspace.
-        </p>
-        {settings.error && (
-          <p role="alert" className="text-sm text-red-400">
-            {settings.error.message}
-          </p>
-        )}
-        {settings.data && !settings.data.captureEnabled && (
-          <p className="text-sm opacity-70">
-            New checkpoint captures are not enabled on this deployment.
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2 items-center">
-          <Button
-            disabled={
-              busy ||
-              !settings.data?.captureEnabled ||
-              !instance ||
-              !isSandboxRunning(instance)
-            }
-            onClick={() => action.mutate({ kind: 'capture' })}
-          >
-            Create recovery point
-          </Button>
-          <Input
-            aria-label="New sandbox name"
-            placeholder="New sandbox name (optional)"
-            className="max-w-64"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Button
-            variant="outline"
-            disabled={
-              busy ||
-              !settings.data?.filesystemForkEnabled ||
-              !instance ||
-              !isSandboxRunning(instance)
-            }
-            onClick={() => action.mutate({ kind: 'fork' })}
-          >
-            Fork filesystem
-          </Button>
-        </div>
-        {current && (
-          <div role="status" className="text-sm">
-            Operation: {current.state}
-            {current.errorCode ? ` (${current.errorCode})` : ''}
-            {current.sandboxId && current.sandboxId !== id && (
-              <Link
-                className="ml-3 underline"
-                to="/deployments/sandboxes/$sandboxId"
-                params={{ sandboxId: current.sandboxId }}
-              >
-                Open child sandbox
-              </Link>
+    <SettingsCard
+      id="backups"
+      title="Backups"
+      info="Copies of this sandbox's files and installed tools. Restoring or forking makes a new sandbox with networking off; running processes and memory are not copied."
+      action={captureEnabled && canEdit && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !running}
+          title={running ? undefined : 'Start the sandbox to back it up.'}
+          onClick={() => action.mutate({ kind: 'capture' })}
+        >
+          Back up now
+        </Button>
+      )}
+      headline={points.isLoading ? 'Loading…' : points.error ? "Couldn't load recovery points" : list.length === 0 ? 'No recovery points yet' : `${list.length} recovery ${list.length === 1 ? 'point' : 'points'}`}
+      sub={latest ? `Latest ${friendlyTime(latest.createdAt)} · ${bytes(latest.logicalBytes)}` : undefined}
+    >
+      {current && (
+        <SettingsRow
+          label={<span role="status">{operationMessage({ ...current, kind: current.kind || operation?.kind })}</span>}
+          detail={job.error ? "Couldn't check its progress. It may still finish." : undefined}
+        >
+          {current.sandboxId && current.sandboxId !== id && (
+            <Link className={SETTINGS_LINK} to="/deployments/sandboxes/$sandboxId" params={{ sandboxId: current.sandboxId }}>
+              Open the new sandbox
+            </Link>
+          )}
+        </SettingsRow>
+      )}
+      {showPolicy && (
+        <SettingsRow label={scheduleWords} detail={settings.data?.lastPolicyError ? <span className="text-warning">The last scheduled backup wasn't made.</span> : undefined}>
+          <button type="button" className={SETTINGS_LINK} onClick={() => setDialog('schedule')}>{canEdit ? 'Change' : 'View'}</button>
+        </SettingsRow>
+      )}
+      <SettingsRow label={restoreEnabled ? 'Restore into a new sandbox' : 'Recovery points'}>
+        <button type="button" className={SETTINGS_LINK} onClick={() => setDialog('points')}>View points</button>
+      </SettingsRow>
+      {estimate.data && !estimate.data.shadow && (
+        <SettingsRow label="This month" detail="New sandboxes made from a recovery point are billed like any other.">
+          <span className="text-[13px] text-brand-main-100">{usd(estimate.data.chargeUsd)}</span>
+        </SettingsRow>
+      )}
+
+      <Dialog open={dialog === 'schedule'} onOpenChange={(open) => setDialog(open ? 'schedule' : undefined)}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-lg">
+          <DialogHeader><DialogTitle>Backup schedule</DialogTitle></DialogHeader>
+          {settings.data && showPolicy && (
+            <div className="[&>*:first-child]:border-t-0">
+              <PolicyRows
+                key={id}
+                id={id}
+                settings={settings.data}
+                canEdit={canEdit}
+                onSaved={() => {
+                  cache.invalidateQueries({ queryKey: ['sandbox-backup-settings'] })
+                  setDialog(undefined)
+                }}
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={dialog === 'points'} onOpenChange={(open) => setDialog(open ? 'points' : undefined)}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-xl">
+          <DialogHeader><DialogTitle>Recovery points</DialogTitle></DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto [&>*:first-child]:border-t-0">
+            {nameField && (
+              <SettingsRow label="New sandbox name" detail="For restores and forks. Leave empty for a generated name." labelFor={`recovery-name-${id}`}>
+                <Input id={`recovery-name-${id}`} placeholder="Optional" className="h-8 w-48 text-xs" value={name} onChange={(e) => setName(e.target.value)} />
+              </SettingsRow>
             )}
-            {job.error && (
-              <span className="ml-2 text-red-400">
-                Status unavailable: {job.error.message}
-              </span>
+            {forkEnabled && canEdit && (
+              <SettingsRow label="Fork the current files" detail="A new sandbox from its files as they are now.">
+                <Button size="sm" variant="outline" disabled={busy || !running} title={running ? undefined : 'Start the sandbox to fork it.'} onClick={() => action.mutate({ kind: 'fork' })}>
+                  Fork
+                </Button>
+              </SettingsRow>
             )}
+            {points.isLoading ? (
+              <SettingsNote>Loading…</SettingsNote>
+            ) : points.error ? (
+              <SettingsNote tone="bad">Couldn't load recovery points. Try again in a moment.</SettingsNote>
+            ) : list.length === 0 ? (
+              <ListEmpty compact icon={History} title="No recovery points">
+                Back up this sandbox to save a point you can restore or fork.
+              </ListEmpty>
+            ) : (
+              list.map((point) => (
+                <SettingsRow
+                  key={point.id}
+                  label={friendlyTime(point.createdAt).replace(/^./, (c) => c.toUpperCase())}
+                  detail={
+                    <span title={point.id}>
+                      {bytes(point.logicalBytes)}, kept until {friendlyTime(point.expiresAt)}
+                      {allSources && point.sourceSandboxId !== id && <>, from {point.sourceSandboxId}</>}
+                    </span>
+                  }
+                >
+                  {canEdit && restoreEnabled && (
+                    <button type="button" className={SETTINGS_LINK} disabled={busy} onClick={() => action.mutate({ kind: 'restore', checkpoint: point.id })}>
+                      Restore
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button type="button" className={SETTINGS_LINK} disabled={remove.isPending} onClick={() => setDeleting(point.id)}>
+                      Delete
+                    </button>
+                  )}
+                </SettingsRow>
+              ))
+            )}
+            <label className="flex items-center gap-2 border-t border-[var(--es-edge)] py-3 text-xs text-brand-main-200">
+              <input type="checkbox" checked={allSources} onChange={(e) => setAllSources(e.target.checked)} />
+              Include points from other sandboxes, including deleted ones
+            </label>
           </div>
-        )}
-      </section>
-      <section className="rounded-lg border border-brand-main-700 p-4 space-y-3">
-        <h3 className="font-medium">Recovery points</h3>
-        <label className="flex gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={allSources}
-            onChange={(e) => setAllSources(e.target.checked)}
-          />
-          Include other source sandboxes, including deleted ones
-        </label>
-        {points.isLoading && (
-          <p className="text-sm opacity-70">Loading recovery points…</p>
-        )}
-        {points.error && (
-          <p role="alert" className="text-sm text-red-400">
-            {points.error.message}
-          </p>
-        )}
-        {points.data?.length === 0 && (
-          <p className="text-sm opacity-70">No retained recovery points yet.</p>
-        )}
-        {!!points.data?.length && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead>
-                <tr className="border-b border-brand-main-700">
-                  <th className="py-2">Captured</th>
-                  <th>Disk</th>
-                  <th>Stored</th>
-                  <th>Expires</th>
-                  <th>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {points.data.map((point) => (
-                  <tr
-                    key={point.id}
-                    className="border-b border-brand-main-700/50"
-                  >
-                    <td className="py-3">
-                      {new Date(point.createdAt).toLocaleString()}
-                      <div className="font-mono text-xs opacity-50">
-                        {point.id}
-                      </div>
-                      {allSources && (
-                        <div className="text-xs opacity-60">
-                          Source: {point.sourceSandboxId}
-                        </div>
-                      )}
-                    </td>
-                    <td>{bytes(point.logicalBytes)}</td>
-                    <td>{bytes(point.storedBytes)}</td>
-                    <td>{new Date(point.expiresAt).toLocaleString()}</td>
-                    <td className="py-2 flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy || !settings.data?.restoreEnabled}
-                        onClick={() =>
-                          action.mutate({
-                            kind: 'restore',
-                            checkpoint: point.id,
-                          })
-                        }
-                      >
-                        Restore to new
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={remove.isPending}
-                        onClick={() =>
-                          deleting === point.id
-                            ? remove.mutate(point.id)
-                            : setDeleting(point.id)
-                        }
-                      >
-                        {deleting === point.id ? 'Confirm delete' : 'Delete'}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="text-xs opacity-60">
-          Stored sizes can share chunks. Organization usage counts each retained
-          chunk once.
-        </p>
-      </section>
-      {settings.data && (
-        <PolicyEditor
-          key={id}
-          id={id}
-          settings={settings.data}
-          onSaved={() =>
-            cache.invalidateQueries({ queryKey: ['sandbox-backup-settings'] })
-          }
-        />
-      )}
-      {estimate.data && (
-        <section className="rounded-lg border border-brand-main-700 p-4 space-y-2">
-          <h3 className="font-medium">Cost estimate</h3>
-          <p className="text-sm">
-            Estimated overage this month: $
-            {estimate.data.totalUsd ?? '0.000000'}. Current recovery charges: $
-            {estimate.data.chargeUsd ?? '0.000000'}.
-          </p>
-          <p className="text-sm opacity-70">
-            Experimental allowances:{' '}
-            {bytes(settings.data?.includedRetainedBytes)} retained storage and{' '}
-            {bytes(settings.data?.includedWorkBytes)} successful materialization
-            and restore work. Internal scan work:{' '}
-            {bytes(estimate.data.scannedBytes)}.
-          </p>
-          <p className="text-xs opacity-60">
-            Proposed prices, {estimate.data.priceVersion}. Estimates are for
-            qualification; recovery billing is not active. Child sandboxes use
-            normal compute billing.
-          </p>
-        </section>
-      )}
-      {estimate.error && (
-        <p role="alert" className="text-sm text-red-400">
-          Cost estimate unavailable: {estimate.error.message}
-        </p>
-      )}
-    </div>
+        </DialogContent>
+      </Dialog>
+
+      <ConsoleConfirm
+        open={!!deleting}
+        title="Delete this recovery point?"
+        description="You won't be able to restore from it again. This can't be undone."
+        confirmLabel="Delete recovery point"
+        pending={remove.isPending}
+        onCancel={() => setDeleting(undefined)}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+      />
+    </SettingsCard>
   )
 }
 
-function PolicyEditor({
+function cadenceWords(seconds: string): string {
+  if (seconds === '86400') return 'Daily'
+  if (seconds === '3600') return 'Hourly'
+  if (seconds === '0') return 'When you back up'
+  return `Every ${Number(seconds) / 3600} hours`
+}
+
+function keepWords(seconds: number): string {
+  const hours = Math.round(seconds / 3600)
+  if (hours > 0 && hours % 24 === 0) return `${hours / 24} ${hours === 24 ? 'day' : 'days'}`
+  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+}
+
+type Cadence = 'off' | '0' | '3600' | '86400'
+
+function PolicyRows({
   id,
   settings,
+  canEdit,
   onSaved,
 }: {
   id: string
   settings: BackupSettings
+  canEdit: boolean
   onSaved: () => void
 }) {
-  const [enabled, setEnabled] = useState(settings.policy?.enabled ?? false)
-  const [interval, setInterval] = useState(
-    String(settings.policy?.intervalSeconds ?? 0),
+  const savedCadence: Cadence = settings.policy?.enabled
+    ? (String(settings.policy?.intervalSeconds ?? 0) as Cadence)
+    : 'off'
+  const savedHours = String(
+    Number(settings.policy?.retentionSeconds || settings.maxRetentionSeconds) / 3600,
   )
-  const [retention, setRetention] = useState(
-    String(
-      Number(
-        settings.policy?.retentionSeconds || settings.maxRetentionSeconds,
-      ) / 3600,
-    ),
-  )
-  const [points, setPoints] = useState(
-    String(settings.policy?.maxRecoveryPoints || settings.maxRecoveryPoints),
-  )
-  const [storage, setStorage] = useState(
-    String(
-      Number(
-        settings.policy?.maxStoredBytes || settings.includedRetainedBytes,
-      ) / GiB,
-    ),
-  )
-  const [work, setWork] = useState(
-    String(
-      Number(settings.policy?.maxWorkBytes || settings.monthlyScanBytes) / GiB,
-    ),
-  )
-  const [beforeAction, setBeforeAction] = useState(
-    settings.policy?.beforeRiskyAction ?? false,
-  )
-  const [required, setRequired] = useState(settings.policy?.required ?? false)
+  const [cadence, setCadence] = useState<Cadence>(savedCadence)
+  const [retention, setRetention] = useState(savedHours)
+  const dirty = cadence !== savedCadence || retention !== savedHours
   const save = useMutation({
     mutationFn: (policy: BackupPolicy) => sandboxRecovery.policy(id, policy),
     onSuccess: () => {
-      toast.success('Backup policy saved')
+      toast.success('Backup schedule saved')
       onSaved()
     },
     onError: (error: Error) => toast.error(error.message),
   })
+  const enabled = cadence !== 'off'
   const submit = () => {
-    const values = [
-      Number(retention) * 3600,
-      Number(points),
-      Number(storage) * GiB,
-      Number(work) * GiB,
-    ]
-    if (enabled && values.some((v) => !Number.isSafeInteger(v) || v <= 0)) {
-      toast.error('Enter positive limits in the fields below')
+    const hours = Number(retention)
+    const maxHours = Number(settings.maxRetentionSeconds) / 3600
+    const saved = Number(settings.policy?.retentionSeconds ?? 0)
+    const unchanged = saved > 0 && Math.round(hours * 3600) === saved
+    if (enabled && !unchanged && (!Number.isInteger(hours) || hours <= 0 || (maxHours > 0 && hours > maxHours))) {
+      toast.error(
+        maxHours > 0
+          ? `Keep recovery points for a whole number of hours, from 1 to ${maxHours}`
+          : 'Keep recovery points for a whole number of hours, at least 1',
+      )
       return
     }
+    // The server also wants per-sandbox limits. They are not something to
+    // tune here, so send the saved values or the plan's allowance.
     save.mutate({
       ...settings.policy,
       enabled,
-      beforeRiskyAction: beforeAction,
-      required: beforeAction && required,
-      intervalSeconds: interval,
-      retentionSeconds: String(values[0]),
-      maxRecoveryPoints: values[1],
-      maxStoredBytes: String(values[2]),
-      maxWorkBytes: String(values[3]),
+      intervalSeconds: enabled ? cadence : String(settings.policy?.intervalSeconds ?? 0),
+      retentionSeconds: String(unchanged ? saved : hours * 3600),
+      maxRecoveryPoints:
+        settings.policy?.maxRecoveryPoints || settings.maxRecoveryPoints,
+      maxStoredBytes: String(
+        settings.policy?.maxStoredBytes || settings.includedRetainedBytes,
+      ),
+      maxWorkBytes: String(
+        settings.policy?.maxWorkBytes || settings.monthlyScanBytes,
+      ),
     })
   }
   const minimum = Number(settings.minimumIntervalSeconds ?? 0)
+  const options: { value: Cadence; label: string }[] = [
+    { value: 'off', label: 'Off' },
+    { value: '0', label: 'Only when I back up' },
+    ...(minimum > 0 && minimum <= 86400 ? [{ value: '86400' as const, label: 'Daily' }] : []),
+    ...(minimum > 0 && minimum <= 3600 ? [{ value: '3600' as const, label: 'Hourly' }] : []),
+  ]
+  // A saved cadence this plan no longer offers stays visible rather than
+  // silently reading as another one.
+  if (!options.some((option) => option.value === cadence)) {
+    options.push({ value: cadence, label: `Every ${Number(cadence) / 3600} hours` })
+  }
+  const saveButton = canEdit && dirty && (
+    <Button size="sm" disabled={save.isPending} onClick={submit}>
+      {save.isPending ? 'Saving…' : 'Save'}
+    </Button>
+  )
   return (
-    <section className="rounded-lg border border-brand-main-700 p-4 space-y-3">
-      <h3 className="font-medium">Backup policy</h3>
-      <label className="flex gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
-          disabled={!settings.captureEnabled && !enabled}
+    <>
+      <SettingsRow
+        label="Schedule"
+        detail={
+          settings.lastPolicyError ? (
+            <span role="alert" className="text-warning">
+              The last scheduled backup wasn't made. Check that the sandbox is running.
+            </span>
+          ) : cadence === 'off' ? (
+            'Nothing is backed up on a schedule. Back up now still works.'
+          ) : (
+            'Aims for the interval; a stopped sandbox is not backed up.'
+          )
+        }
+      >
+        <SettingsSelect
+          label="Backup schedule"
+          value={cadence}
+          options={options}
+          onChange={setCadence}
+          disabled={!canEdit || (!settings.captureEnabled && !settings.policy?.enabled)}
         />
-        Use a backup policy
-      </label>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div>
-          <Label htmlFor="backup-cadence">Schedule</Label>
-          <select
-            id="backup-cadence"
-            value={interval}
-            onChange={(e) => setInterval(e.target.value)}
-            className="w-full rounded border border-brand-main-600 bg-brand-main-900 p-2 text-sm"
-          >
-            <option value="0">Manual</option>
-            {minimum > 0 && minimum <= 86400 && (
-              <option value="86400">Daily</option>
-            )}
-            {minimum > 0 && minimum <= 3600 && (
-              <option value="3600">Hourly</option>
-            )}
-          </select>
-        </div>
-        {(
-          [
-            ['Retention (hours)', retention, setRetention],
-            ['Maximum recovery points', points, setPoints],
-            ['Stored storage ceiling (GiB)', storage, setStorage],
-            ['Monthly scan ceiling (GiB)', work, setWork],
-          ] as const
-        ).map(([label, value, change], i) => (
-          <div key={label}>
-            <Label htmlFor={`backup-limit-${i}`}>{label}</Label>
+      </SettingsRow>
+      {enabled && (
+        <SettingsRow label="Keep for" detail="Older recovery points are removed on their own." labelFor={`backup-retention-${id}`}>
+          <div className="relative w-48">
             <Input
-              id={`backup-limit-${i}`}
+              id={`backup-retention-${id}`}
               type="number"
-              min="0"
-              value={value}
-              onChange={(e) => change(e.target.value)}
+              min="1"
+              step="1"
+              value={retention}
+              disabled={!canEdit}
+              onChange={(e) => setRetention(e.target.value)}
+              className="h-8 pr-14 text-xs"
             />
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-brand-main-400">hours</span>
           </div>
-        ))}
-      </div>
-      <p className="text-xs opacity-60">
-        Schedules target an interval, not a recovery guarantee. A stopped
-        source, quota limit, or failed capture can leave protection behind
-        schedule. Full-disk scanning counts toward the internal scan ceiling
-        even when few chunks change.
-      </p>
-      {minimum > 0 && (
-        <div className="space-y-2 text-sm">
-          <label className="flex gap-2">
-            <input
-              type="checkbox"
-              checked={beforeAction}
-              onChange={(e) => setBeforeAction(e.target.checked)}
-            />
-            Capture before actions wrapped with the SDK backup-policy helper
-          </label>
-          {beforeAction && (
-            <label className="flex gap-2">
-              <input
-                type="checkbox"
-                checked={required}
-                onChange={(e) => setRequired(e.target.checked)}
-              />
-              Block the wrapped action if protection fails
-            </label>
-          )}
-          <p className="text-xs opacity-60">
-            This applies to explicit SDK hooks. Shell commands are not
-            automatically intercepted.
-          </p>
-        </div>
+        </SettingsRow>
       )}
-      {settings.lastPolicyError && (
-        <p role="alert" className="text-sm text-amber-400">
-          Last scheduled protection failed or was skipped. Check the source state and policy
-          limits.
-        </p>
-      )}
-      <Button variant="outline" disabled={save.isPending} onClick={submit}>
-        Save policy
-      </Button>
-    </section>
+      {saveButton && <div className="flex justify-end border-t border-[var(--es-edge)] pt-3">{saveButton}</div>}
+    </>
   )
 }

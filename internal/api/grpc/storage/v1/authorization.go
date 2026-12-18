@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	"github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/internal/storageauth"
 )
 
@@ -37,4 +38,17 @@ func writeStorageAuthorizationError(w http.ResponseWriter, err error) {
 		status = http.StatusForbidden
 	}
 	http.Error(w, http.StatusText(status), status)
+}
+
+func writeSharedQuotaError(w http.ResponseWriter, err error, shared bool) bool {
+	var quota *storage.QuotaExceededError
+	switch {
+	case shared && errors.As(err, &quota):
+		http.Error(w, "storage quota exceeded", http.StatusConflict)
+	case errors.Is(err, storage.ErrQuotaUnavailable):
+		http.Error(w, "storage quota unavailable", http.StatusServiceUnavailable)
+	default:
+		return false
+	}
+	return true
 }

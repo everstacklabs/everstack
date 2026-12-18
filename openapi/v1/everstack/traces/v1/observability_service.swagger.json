@@ -559,6 +559,12 @@
         "provider": {
           "type": "string",
           "description": "Dominant provider for the row, set for group_by = \"model\" and\n\"provider_api_key_id\". Empty otherwise."
+        },
+        "costCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
+        },
+        "previousCostCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
         }
       }
     },
@@ -1108,6 +1114,20 @@
         }
       }
     },
+    "v1MetricCostCoverage": {
+      "type": "object",
+      "properties": {
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "Coverage of stored model estimates in this bucket or group. A known\nsubtotal requires a priced span. Cost per request also requires that\nevery measured call is priced. A span with a partial estimate can\ncontribute to both counts."
+    },
     "v1MetricsDashboard": {
       "type": "object",
       "properties": {
@@ -1232,6 +1252,15 @@
         "activeSessions": {
           "type": "string",
           "format": "int64"
+        },
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Stored price evidence for total_cost, after deduplicating model spans.\nA zero is measured only when priced_span_count is positive. A positive\nunpriced_span_count means total_cost is at most a known subtotal."
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
         }
       },
       "description": "MetricsDashboard contains top-level KPIs for the observability dashboard.\n\nTwo populations are reported and never mixed:\n  - Requests: one per trace (a gateway API call, an agent run, a workflow\n    run, or a trace ingested from an SDK). Fields 1-17 and the usage fields\n    describe requests, using the same per-trace rules as the Traces list, so\n    the two pages reconcile. A request counts as an error when any span in\n    it failed, which is the rule the Traces list uses for its status.\n  - LLM calls: one per generation span (a single upstream model call). A\n    request can make zero, one or many. The llm_* fields, TTFT and output\n    throughput describe LLM calls."
@@ -1306,6 +1335,10 @@
         "agentTurns": {
           "type": "number",
           "format": "double"
+        },
+        "costUnavailable": {
+          "type": "boolean",
+          "description": "A price is missing in either window or the previous amount is zero.\nIn this case cost has no percentage interpretation."
         }
       },
       "description": "MetricsDeltas contains previous-period percentage deltas. Values are\n(current - previous) / previous, or 0 when the previous value is 0."
@@ -1374,6 +1407,12 @@
         "provider": {
           "type": "string",
           "description": "Dominant provider, for group_by \"model\" and \"provider_api_key_id\"."
+        },
+        "costCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
+        },
+        "previousCostCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
         }
       }
     },
@@ -1522,6 +1561,10 @@
         "label": {
           "type": "string",
           "title": "Optional label for multi-series (e.g., model name)"
+        },
+        "costCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage",
+          "description": "USD metrics only. A zero-filled cost bucket without a priced span\nhas no measured value."
         }
       },
       "title": "TimeSeriesBucket represents a single data point in a time series"
@@ -1588,6 +1631,20 @@
             "type": "string"
           },
           "description": "Execution kinds present in the session, e.g. [\"agent\"], [\"workflow\", \"llm\"],\n[\"sandbox\"]. Derived from each trace's root span so the Sessions view can\nshow what a session actually is instead of an opaque id."
+        },
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Coverage of total_cost follows MetricsDashboard."
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalTokens": {
+          "type": "string",
+          "format": "int64",
+          "description": "Includes calls that reported only a total without an input/output split."
         }
       },
       "title": "TraceSession represents an aggregated user session"
@@ -1628,6 +1685,15 @@
           "title": "0.0-1.0"
         },
         "avgLatencyNs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Coverage of total_cost follows MetricsDashboard."
+        },
+        "unpricedSpanCount": {
           "type": "string",
           "format": "int64"
         }

@@ -118,8 +118,7 @@ func (r *Repository) InsertFork(ctx context.Context, row Row, a ForkAdmission, l
 	if limit != runtimesandbox.UnlimitedSandboxLimit {
 		var used int
 		err = tx.GetContext(ctx, &used, `SELECT COUNT(*) FROM sandbox_instances WHERE tenant_id=ANY($1::text[])
- AND (lifecycle_state IN ('pending','creating','provisioning','running','stopping','reviving','terminating')
- OR (billing_started_at IS NOT NULL AND billing_ended_at IS NULL))`, scope.AliasArray())
+ AND `+runtimesandbox.ConcurrentReservationSQL, scope.AliasArray())
 		if err != nil {
 			return nil, err
 		}
@@ -133,7 +132,7 @@ func (r *Repository) InsertFork(ctx context.Context, row Row, a ForkAdmission, l
 	}
 	var id string
 	err = tx.QueryRowxContext(ctx, insertPendingQuery, row.ID, row.SessionID, row.TenantID, row.Backend, row.Image,
-		StatePending, row.Config, StatePending, DesireRunning, row.Name, false, code, []byte("{}"), 7, -1, 15, 10080, nil).Scan(&id)
+		StatePending, row.Config, StatePending, DesireRunning, row.Name, false, code, []byte("{}"), 7, -1, 15, 10080, nil, row.CreateFingerprint).Scan(&id)
 	if err != nil {
 		return nil, err
 	}

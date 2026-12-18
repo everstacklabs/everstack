@@ -2,8 +2,6 @@
 package docker
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -143,7 +141,6 @@ func (b *DockerBackend) RunnerCapabilities() sandbox.RunnerCapabilities {
 		Health:    sandbox.RunnerHealthDockerDaemon,
 		Features: sandbox.RunnerFeatures{
 			WorkspaceSnapshot: true,
-			DockerCPSnapshot:  true,
 			GitImport:         true,
 			PortExposure:      true,
 			PortDetection:     true,
@@ -184,10 +181,16 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		imageName = b.config.ImagePrefix + ":base"
 	}
 
-	// Pull image if needed
-	if b.config.AutoPull {
-		if err := b.ensureImage(ctx, imageName); err != nil {
+	// Inspect once on the common path. Recheck after a pull or local build
+	// so new and cached images use the same startup contract.
+	inspected, _, inspectErr := b.client.ImageInspectWithRaw(ctx, imageName)
+	if inspectErr != nil && b.config.AutoPull {
+		if err := b.pullOrBuild(ctx, imageName); err != nil {
 			return nil, fmt.Errorf("failed to ensure image %s: %w", imageName, err)
+		}
+		inspected, _, inspectErr = b.client.ImageInspectWithRaw(ctx, imageName)
+		if inspectErr != nil {
+			return nil, fmt.Errorf("inspect sandbox image after pull: %w", inspectErr)
 		}
 	}
 
@@ -234,8 +237,11 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 	if config.RepoHostPath != "" {
 		repoSymlink = " && ln -sf /repo " + workDir + "/repo"
 	}
+	// PID 1 ignores an unhandled SIGTERM. Keep the shell as PID 1 so it
+	// acknowledges Docker stop immediately instead of charging the entire
+	// grace period while an idle sleep waits to be killed.
 	initCmd := fmt.Sprintf(
-		"mkdir -p %[1]s/.npm-global/bin %[1]s/.npm-cache %[1]s/.tmp %[1]s/.pip-packages/bin %[1]s/.cargo/bin %[1]s/.go/bin%[2]s && exec sleep infinity",
+		"mkdir -p %[1]s/.npm-global/bin %[1]s/.npm-cache %[1]s/.tmp %[1]s/.pip-packages/bin %[1]s/.cargo/bin %[1]s/.go/bin%[2]s && { trap 'exit 0' TERM INT; sleep infinity & wait $!; }",
 		workDir, repoSymlink,
 	)
 
@@ -257,7 +263,6 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 
 	containerConfig := &container.Config{
 		Image:      imageName,
-		Cmd:        []string{"sh", "-c", initCmd}, // Create dirs then keep alive
 		WorkingDir: workDir,
 		Env:        envSlice,
 		// Run as UID/GID 1000 to match tmpfs ownership. Without CAP_DAC_OVERRIDE
@@ -265,6 +270,12 @@ func (b *DockerBackend) Create(ctx context.Context, id string, config sandbox.In
 		User:   "1000:1000",
 		Labels: labels,
 	}
+
+	var entrypoint []string
+	if inspected.Config != nil {
+		entrypoint = inspected.Config.Entrypoint
+	}
+	setSandboxInit(containerConfig, entrypoint, initCmd)
 
 	networkMode := "none"
 	switch config.NetworkMode {
@@ -508,10 +519,10 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	// Read stdout/stderr in a goroutine so we can enforce the timeout.
 	// stdcopy.StdCopy blocks on the Docker multiplexed stream and does not
 	// respect Go contexts, so we need to close the connection to unblock it.
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := sandbox.NewCappedWriter(req.MaxOutputBytes), sandbox.NewCappedWriter(req.MaxOutputBytes)
 	copyDone := make(chan error, 1)
 	go func() {
-		_, err := stdcopy.StdCopy(&stdout, &stderr, attachResp.Reader)
+		_, err := stdcopy.StdCopy(stdout, stderr, attachResp.Reader)
 		copyDone <- err
 	}()
 
@@ -542,48 +553,51 @@ func (b *DockerBackend) Exec(ctx context.Context, id string, req sandbox.ExecReq
 	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer inspectCancel()
 
-	// Capture exec output into the application log buffer, unless this is an
-	// internal introspection exec (SilentLog) whose plumbing would just be
-	// noise in the user-facing Logs tab.
-	if !req.SilentLog {
-		sl := b.getOrCreateLogs(id)
-		now := time.Now()
-		cmdStr := strings.Join(req.Command, " ")
-		sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
-		if s := stdout.String(); s != "" {
-			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
-			}
+	// Capture the exec into the application log buffer as one block
+	// (command, output, exit), unless this is an internal introspection exec
+	// (SilentLog) whose plumbing would just be noise in the user-facing Logs
+	// tab.
+	logExec := func(exitCode int, durationMs int64, timedOut bool) {
+		if req.SilentLog {
+			return
 		}
-		if s := stderr.String(); s != "" {
-			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
-			}
-		}
+		b.getOrCreateLogs(id).AppendAll(logbuffer.ExecEntries(logbuffer.ExecResult{
+			Start: start, Command: req.Command,
+			Stdout: stdout.String(), Stderr: stderr.String(),
+			ExitCode: exitCode, DurationMs: durationMs, TimedOut: timedOut,
+		}))
 	}
 
 	if timedOut {
+		durationMs := time.Since(start).Milliseconds()
+		logExec(-1, durationMs, true)
 		return &sandbox.ExecResult{
-			ExitCode:   -1,
-			Stdout:     truncateOutput(stdout.String()),
-			Stderr:     truncateOutput(stderr.String()),
-			DurationMs: time.Since(start).Milliseconds(),
-			TimedOut:   true,
+			ExitCode:        -1,
+			Stdout:          truncateOutput(stdout.String()),
+			Stderr:          truncateOutput(stderr.String()),
+			DurationMs:      durationMs,
+			TimedOut:        true,
+			StdoutTruncated: stdout.Truncated(),
+			StderrTruncated: stderr.Truncated(),
 		}, nil
 	}
 
 	// Get exit code with a fresh context
 	inspectResp, err := b.client.ContainerExecInspect(inspectCtx, execResp.ID)
 	if err != nil {
+		logExec(-1, time.Since(start).Milliseconds(), false)
 		return nil, fmt.Errorf("failed to inspect exec: %w", err)
 	}
 
+	durationMs := time.Since(start).Milliseconds()
+	logExec(inspectResp.ExitCode, durationMs, false)
 	return &sandbox.ExecResult{
-		ExitCode:   inspectResp.ExitCode,
-		Stdout:     truncateOutput(stdout.String()),
-		Stderr:     truncateOutput(stderr.String()),
-		DurationMs: time.Since(start).Milliseconds(),
-		TimedOut:   false,
+		ExitCode:        inspectResp.ExitCode,
+		Stdout:          truncateOutput(stdout.String()),
+		Stderr:          truncateOutput(stderr.String()),
+		DurationMs:      durationMs,
+		StdoutTruncated: stdout.Truncated(),
+		StderrTruncated: stderr.Truncated(),
 	}, nil
 }
 
@@ -674,6 +688,7 @@ func (b *DockerBackend) ReadFile(ctx context.Context, id string, path string) ([
 
 // ListFiles lists directory contents inside the container.
 func (b *DockerBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
+	path = sandbox.FindRoot(path)
 	// Use exec to run ls -la
 	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
 		Command: []string{"find", path, "-maxdepth", "1", "-printf", "%y %s %p\\n"},
@@ -764,6 +779,9 @@ func (b *DockerBackend) removeContainer(ctx context.Context, id string, options 
 // Status returns the current state of a sandbox container.
 func (b *DockerBackend) Status(ctx context.Context, id string) (*sandbox.Instance, error) {
 	inspect, err := b.client.ContainerInspect(ctx, id)
+	if client.IsErrNotFound(err) {
+		return nil, &sandbox.SandboxAbsentError{Err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to inspect container: %w", err)
 	}
@@ -798,17 +816,25 @@ func (b *DockerBackend) Healthy(ctx context.Context) error {
 // known images at startup, eliminating the 10–30s first-pull stall on the
 // first sandbox create.
 func (b *DockerBackend) EnsureImage(ctx context.Context, imageName string) error {
-	return b.ensureImage(ctx, imageName)
-}
-
-func (b *DockerBackend) ensureImage(ctx context.Context, imageName string) error {
-	// 1. Check local
-	_, _, err := b.client.ImageInspectWithRaw(ctx, imageName)
-	if err == nil {
+	if _, _, err := b.client.ImageInspectWithRaw(ctx, imageName); err == nil {
 		return nil
 	}
+	return b.pullOrBuild(ctx, imageName)
+}
 
-	// 2. Try pull from registry
+// Docker appends Cmd to an image ENTRYPOINT. Published sandbox images
+// inherit ["sleep", "infinity"], which would run "sleep infinity sh -c ..."
+// and exit before the first command. Preserve real entrypoints (e.g. Chromium).
+func setSandboxInit(cfg *container.Config, entry []string, script string) {
+	cfg.Cmd = []string{"sh", "-c", script}
+	if len(entry) == 2 && entry[1] == "infinity" && (entry[0] == "sleep" || entry[0] == "/bin/sleep" || entry[0] == "/usr/bin/sleep") {
+		cfg.Entrypoint = []string{"/bin/sh", "-c"}
+		cfg.Cmd = []string{script}
+	}
+}
+
+func (b *DockerBackend) pullOrBuild(ctx context.Context, imageName string) error {
+	// Try the registry before building locally.
 	logger.WithFields("image", imageName).Info("docker_sandbox: pulling image")
 	reader, pullErr := b.client.ImagePull(ctx, imageName, image.PullOptions{})
 	if pullErr == nil {
@@ -839,24 +865,13 @@ func (b *DockerBackend) buildImage(ctx context.Context, imageName string) error 
 	logger.WithFields("image", imageName).
 		Info("docker_sandbox: building image from embedded Dockerfile (this may take a few minutes)")
 
-	// Create tar build context with embedded Dockerfile
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name: "Dockerfile",
-		Mode: 0644,
-		Size: int64(len(EmbeddedDockerfile)),
-	}); err != nil {
+	// Tar build context: the embedded Dockerfile plus the files it COPYs.
+	buf, err := buildContextTar()
+	if err != nil {
 		return fmt.Errorf("failed to create build context: %w", err)
 	}
-	if _, err := tw.Write(EmbeddedDockerfile); err != nil {
-		return fmt.Errorf("failed to write Dockerfile to build context: %w", err)
-	}
-	if err := tw.Close(); err != nil {
-		return fmt.Errorf("failed to close build context: %w", err)
-	}
 
-	resp, err := b.client.ImageBuild(ctx, &buf, build.ImageBuildOptions{
+	resp, err := b.client.ImageBuild(ctx, buf, build.ImageBuildOptions{
 		Dockerfile:  "Dockerfile",
 		Tags:        []string{imageName},
 		Remove:      true,
@@ -894,7 +909,7 @@ func (b *DockerBackend) buildImage(ctx context.Context, imageName string) error 
 }
 
 // Logs returns a stream of sandbox logs captured from exec and shell output.
-// Docker's ContainerLogs API only captures PID 1 (sleep infinity) output, which
+// Docker's ContainerLogs API only captures PID 1 (the idle shell) output, which
 // is always empty. Instead we stream from the application-level log buffer.
 func (b *DockerBackend) Logs(ctx context.Context, id string, opts sandbox.LogsOptions) (io.ReadCloser, error) {
 	sl := b.getOrCreateLogs(id)
@@ -1022,16 +1037,17 @@ func (b *DockerBackend) Stats(ctx context.Context, id string) (*sandbox.Containe
 	}
 
 	return &sandbox.ContainerStats{
-		CPUPercent:     cpuPercent,
-		MemoryUsage:    raw.MemoryStats.Usage,
-		MemoryLimit:    raw.MemoryStats.Limit,
-		MemoryPercent:  memPercent,
-		NetworkRxBytes: rxBytes,
-		NetworkTxBytes: txBytes,
-		BlockRead:      blockRead,
-		BlockWrite:     blockWrite,
-		PIDs:           raw.PIDs.Current,
-		Timestamp:      time.Now(),
+		CPUPercent:               cpuPercent,
+		MemoryUsage:              raw.MemoryStats.Usage,
+		MemoryLimit:              raw.MemoryStats.Limit,
+		MemoryPercent:            memPercent,
+		NetworkCountersAvailable: len(raw.Networks) != 0,
+		NetworkRxBytes:           rxBytes,
+		NetworkTxBytes:           txBytes,
+		BlockRead:                blockRead,
+		BlockWrite:               blockWrite,
+		PIDs:                     raw.PIDs.Current,
+		Timestamp:                time.Now(),
 	}, nil
 }
 
@@ -1051,12 +1067,15 @@ func (c *shellConn) Close() error                { return c.closer.Close() }
 // Shell opens an interactive TTY shell session inside the container.
 func (b *DockerBackend) Shell(ctx context.Context, id string, cmd []string) (*sandbox.ShellSession, error) {
 	if len(cmd) == 0 {
-		cmd = []string{"/bin/sh"}
+		cmd = sandbox.InteractiveShellCommand()
 	}
 
+	// No PS1 here: the image's shell config (/etc/everstack/shell.*) owns
+	// the prompt. An injected one with unwrapped colour codes made the
+	// line editor miscount its width, so backspace ate into the prompt.
 	execConfig := container.ExecOptions{
 		Cmd:          cmd,
-		Env:          []string{"TERM=xterm", "PS1=\033[97m◆\033[0m \033[90m$PWD\033[0m \033[90m$\033[0m "},
+		Env:          []string{"TERM=xterm-256color"},
 		Tty:          true,
 		AttachStdin:  true,
 		AttachStdout: true,
@@ -1784,11 +1803,12 @@ func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]
 	ssCtx, ssCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer ssCancel()
 	ssResult, err := b.Exec(ssCtx, id, sandbox.ExecRequest{
-		Command: []string{"ss", "-tlnp"},
-		Timeout: 5 * time.Second,
+		Command:   []string{"ss", "-tlnp"},
+		Timeout:   5 * time.Second,
+		SilentLog: true, // port polling from the console; not user activity
 	})
 	if err == nil && ssResult.ExitCode == 0 && ssResult.Stdout != "" {
-		return parseSSOutput(ssResult.Stdout), nil
+		return sandbox.ParseListeningSockets(ssResult.Stdout), nil
 	}
 
 	// Fallback: parse /proc/net/tcp and /proc/net/tcp6
@@ -1809,91 +1829,6 @@ func (b *DockerBackend) DetectListeningPorts(ctx context.Context, id string) ([]
 	}
 
 	return ports, nil
-}
-
-// parseSSOutput parses the output of `ss -tlnp` into ListeningPort entries.
-// Example line: "LISTEN 0 128 0.0.0.0:5173 0.0.0.0:* users:(("node",pid=42,fd=19))"
-func parseSSOutput(output string) []sandbox.ListeningPort {
-	var ports []sandbox.ListeningPort
-	lines := strings.Split(output, "\n")
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "LISTEN") {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			continue
-		}
-
-		// fields[3] is the local address:port (e.g., "0.0.0.0:5173", "127.0.0.1:3000", "[::]:8080")
-		localAddr := fields[3]
-		addr, portStr := parseSSAddr(localAddr)
-		portNum, err := strconv.Atoi(portStr)
-		if err != nil || portNum == 0 {
-			continue
-		}
-
-		protocol := "tcp"
-		if strings.HasPrefix(addr, "[") || addr == "::" || addr == "::1" {
-			protocol = "tcp6"
-		}
-
-		lp := sandbox.ListeningPort{
-			Port:     portNum,
-			Protocol: protocol,
-			Address:  addr,
-		}
-
-		// Try to extract process info from the users:(...) field
-		for _, f := range fields {
-			if strings.HasPrefix(f, "users:") {
-				lp.Process, lp.PID = parseSSUsers(f)
-				break
-			}
-		}
-
-		ports = append(ports, lp)
-	}
-
-	return ports
-}
-
-// parseSSAddr splits an ss local address field like "0.0.0.0:5173" or "[::]:8080".
-func parseSSAddr(s string) (addr, port string) {
-	// Handle IPv6 format [::]:port
-	if idx := strings.LastIndex(s, "]:"); idx >= 0 {
-		return s[1:idx], s[idx+2:]
-	}
-	// Handle IPv4 format addr:port
-	if idx := strings.LastIndex(s, ":"); idx >= 0 {
-		return s[:idx], s[idx+1:]
-	}
-	return s, ""
-}
-
-// parseSSUsers extracts process name and PID from ss users field.
-// Format: users:(("node",pid=42,fd=19))
-func parseSSUsers(s string) (process string, pid int) {
-	// Extract content between ((" and the first quote
-	if idx := strings.Index(s, "((\""); idx >= 0 {
-		rest := s[idx+3:]
-		if end := strings.Index(rest, "\""); end >= 0 {
-			process = rest[:end]
-		}
-	}
-	// Extract pid=N
-	if idx := strings.Index(s, "pid="); idx >= 0 {
-		rest := s[idx+4:]
-		end := strings.IndexAny(rest, ",)")
-		if end < 0 {
-			end = len(rest)
-		}
-		pid, _ = strconv.Atoi(rest[:end])
-	}
-	return
 }
 
 // parseProcNetTCP parses /proc/net/tcp or /proc/net/tcp6 content.

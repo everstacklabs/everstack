@@ -54,6 +54,8 @@ enum UsageLimitsType {
   USAGE_LIMITS_TYPE_BROWSER_SESSION_MAX_SECONDS = 24;
   USAGE_LIMITS_TYPE_CHANNELS = 25;
   USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS = 26;
+  // Days captured sandbox command output stays queryable in the Logs tab.
+  USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS = 27;
 }
 
 message UsageLimits {
@@ -293,7 +295,8 @@ message UpdateSpendUsageRequest {
   string instance_id = 2;       // Optional: specific instance
   double estimated_cost = 3;    // Estimated cost to add (from gateway)
   double actual_cost = 4;       // Actual cost to add (from billing)
-  string idempotency_key = 5;   // UUID for deduplication (reused on retry, cleared on success)
+  string idempotency_key = 5;   // Immutable per organization and instance, reuse with the original payload on retry
+  google.protobuf.Timestamp observed_at = 6; // UTC usage time. A batch must not span UTC days. Absent for legacy clients.
 }
 
 message UpdateSpendUsageResponse {
@@ -301,4 +304,6 @@ message UpdateSpendUsageResponse {
   double new_actual_spend = 2;
   bool limit_exceeded = 3;       // Whether any limit is now exceeded
   SpendLimitAction action = 4;   // Action to take if limit exceeded
+  repeated SpendLimit effective_limits = 5; // Current counters after commit, including instance overrides
+  bool limits_resolved = 6; // Distinguish an empty set from an older server without this field
 }

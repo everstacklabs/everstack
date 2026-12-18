@@ -15,7 +15,17 @@ const (
 	RestrictedPolicy = "api:restricted"
 )
 
-var PermissionResources = []string{"models", "inference", "agents", "sandboxes", "memory", "functions", "workflows", "storage", "observability", "providers", "api_keys", "mcp", "telemetry", "a2a"}
+var PermissionResources = []string{
+	"models", "inference", "agents", "sandboxes", "memory", "functions", "workflows",
+	"storage", "observability", "providers", "api_keys", "mcp", "telemetry", "a2a",
+	"eval_checks", "evals", "annotations",
+}
+
+// Adding a sensitive read to the scope vocabulary must not expand the
+// Read Only preset on keys that are already in circulation.
+func optInRead(resource string) bool {
+	return resource == "evals" || resource == "annotations"
+}
 
 func IsPermissionPolicy(capabilities []string) bool {
 	return slices.Contains(capabilities, ReadOnlyPolicy) || slices.Contains(capabilities, RestrictedPolicy)
@@ -29,10 +39,10 @@ func ValidPermission(scope string) bool {
 	if !ok || !slices.Contains(PermissionResources, resource) {
 		return false
 	}
-	if resource == "models" || resource == "api_keys" {
+	if resource == "models" || resource == "api_keys" || optInRead(resource) {
 		return action == "read"
 	}
-	if resource == "inference" || resource == "a2a" || resource == "telemetry" {
+	if resource == "inference" || resource == "a2a" || resource == "telemetry" || resource == "eval_checks" {
 		return action == "write"
 	}
 	return action == "read" || action == "write"
@@ -91,7 +101,8 @@ func Permits(capabilities []string, scope string) bool {
 		return false
 	}
 	if slices.Contains(capabilities, ReadOnlyPolicy) {
-		return strings.HasSuffix(scope, ".read")
+		resource, read := strings.CutSuffix(scope, ".read")
+		return read && !optInRead(resource)
 	}
 	return slices.Contains(capabilities, "api:"+scope)
 }

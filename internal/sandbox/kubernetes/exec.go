@@ -1,7 +1,6 @@
 package kubernetes
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -65,10 +64,10 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 		return nil, fmt.Errorf("failed to create SPDY executor: %w", err)
 	}
 
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := sandbox.NewCappedWriter(req.MaxOutputBytes), sandbox.NewCappedWriter(req.MaxOutputBytes)
 	err = executor.StreamWithContext(execCtx, remotecommand.StreamOptions{
-		Stdout: &stdout,
-		Stderr: &stderr,
+		Stdout: stdout,
+		Stderr: stderr,
 	})
 
 	duration := time.Since(start).Milliseconds()
@@ -76,11 +75,13 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 	// Check for timeout
 	if execCtx.Err() != nil {
 		return &sandbox.ExecResult{
-			ExitCode:   -1,
-			Stdout:     truncateOutput(stdout.String()),
-			Stderr:     truncateOutput(stderr.String()),
-			DurationMs: duration,
-			TimedOut:   true,
+			ExitCode:        -1,
+			Stdout:          truncateOutput(stdout.String()),
+			Stderr:          truncateOutput(stderr.String()),
+			DurationMs:      duration,
+			TimedOut:        true,
+			StdoutTruncated: stdout.Truncated(),
+			StderrTruncated: stderr.Truncated(),
 		}, nil
 	}
 
@@ -99,32 +100,25 @@ func (b *KubernetesBackend) Exec(ctx context.Context, id string, req sandbox.Exe
 		}
 	}
 
-	// Capture exec output into the application log buffer, unless this is an
-	// internal introspection exec (SilentLog) whose plumbing would just be
-	// noise in the user-facing Logs tab.
+	// Capture the exec into the application log buffer as one block
+	// (command, output, exit), unless this is an internal introspection exec
+	// (SilentLog) whose plumbing would just be noise in the user-facing Logs
+	// tab.
 	if !req.SilentLog {
-		sl := b.getOrCreateLogs(id)
-		now := time.Now()
-		cmdStr := strings.Join(req.Command, " ")
-		sl.Append(logbuffer.Entry{Timestamp: now, Stream: "system", Line: fmt.Sprintf("$ %s", cmdStr)})
-		if s := stdout.String(); s != "" {
-			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stdout", Line: line})
-			}
-		}
-		if s := stderr.String(); s != "" {
-			for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
-				sl.Append(logbuffer.Entry{Timestamp: now, Stream: "stderr", Line: line})
-			}
-		}
+		b.getOrCreateLogs(id).AppendAll(logbuffer.ExecEntries(logbuffer.ExecResult{
+			Start: start, Command: req.Command,
+			Stdout: stdout.String(), Stderr: stderr.String(),
+			ExitCode: exitCode, DurationMs: duration,
+		}))
 	}
 
 	return &sandbox.ExecResult{
-		ExitCode:   exitCode,
-		Stdout:     truncateOutput(stdout.String()),
-		Stderr:     truncateOutput(stderr.String()),
-		DurationMs: duration,
-		TimedOut:   false,
+		ExitCode:        exitCode,
+		Stdout:          truncateOutput(stdout.String()),
+		Stderr:          truncateOutput(stderr.String()),
+		DurationMs:      duration,
+		StdoutTruncated: stdout.Truncated(),
+		StderrTruncated: stderr.Truncated(),
 	}, nil
 }
 
@@ -169,6 +163,7 @@ func (b *KubernetesBackend) ReadFile(ctx context.Context, id string, path string
 
 // ListFiles lists directory contents inside the sandbox pod.
 func (b *KubernetesBackend) ListFiles(ctx context.Context, id string, path string) ([]sandbox.FileInfo, error) {
+	path = sandbox.FindRoot(path)
 	result, err := b.Exec(ctx, id, sandbox.ExecRequest{
 		Command: []string{"find", path, "-maxdepth", "1", "-printf", "%f\t%s\t%y\n"},
 		Timeout: 10 * time.Second,

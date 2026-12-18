@@ -474,7 +474,7 @@ The submitted answer may either be a subset or superset of the expert answer, or
 	},
 	{
 		Key:         "exact_match",
-		Name:        "ExactMatch",
+		Name:        "Exact match",
 		Description: "Test for exact equality between output and expected values",
 		DataType:    "builtin_exact_match",
 		Category:    "quality",

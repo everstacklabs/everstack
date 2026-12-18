@@ -1,4 +1,8 @@
-import { showAlertPlanError } from '@/lib/alert-plan-error'
+import { RelativeTime } from '@everstack/admin-core'
+import { replayMask } from '@/lib/replay-privacy'
+import { destinationFor, targetTypeLabel } from '@/components/observability/alerts/destinations'
+import { clearRefusedTargetKind, noteRefusedTargetKind, showAlertPlanError } from '@/lib/alert-plan-error'
+import { summarizeAddresses } from '@/lib/alert-email-addresses'
 import { Fragment, useRef, useState, useMemo, type ReactNode } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { FeatureKey } from '@/config/features'
@@ -8,10 +12,9 @@ import { FeatureGatedError } from '@/components/ee/feature-gated-error'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
 import { Button, toast } from '@everstack/ui/components'
-import { Zap } from 'lucide-react'
+import { Zap, Bell, Filter, Gauge, Send as SendIcon } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { z } from 'zod'
-import { formatTimestamp } from '@everstack/utils/functions/index'
 import {
     useAlertRules,
     useAlertEvents,
@@ -24,7 +27,7 @@ import {
     useTestNotificationTarget,
     useAcknowledgeAlert,
     useResolveAlert,
-    useSeedBuiltinRules,
+    useOrganizationId,
 } from '@/hooks/observability/use-alerts'
 import {
     AlertCategory,
@@ -33,9 +36,12 @@ import {
     ComparisonOperator,
 } from '@/server/alerts'
 import type { AlertRule, AlertEvent, NotificationTarget } from '@/server/alerts'
-import { AlertRuleSheet, NotificationTargetSheet } from '@/components/layout/topbar/routes/observability/alerts'
+import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
+import { AlertRuleSheet } from '@/components/observability/alerts/alert-rule-sheet'
 import { useChannels } from '@/hooks/deployments/use-channels'
 import { IssueTargetsDialog, SpikeThresholdPopover } from '@/components/observability/issues/issue-rule-dialog'
+import { BuiltinRulesDialog } from '@/components/observability/alerts/builtin-rules-dialog'
+import { describeMetric } from '@/components/observability/alerts/alert-metrics'
 import {
     isIssueRule,
     issueEventCount,
@@ -47,14 +53,16 @@ import {
     DEFAULT_SPIKE_WINDOW,
 } from '@/components/observability/issues/issue-alerts'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import { PageViews } from '@/components/layout/shell/page-views'
-import { FilterChips, FilterMenu, OverflowMenu, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
+import { FilterMenu, OverflowMenu, PrimaryAction, type FilterDimension } from '@/components/layout/shell/toolbar-controls'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import {
     InfoTip,
     MUTED_TEXT_CLASS,
     ROW_DIVIDER,
-    ROW_MENU_TRIGGER,
     RuleIcon,
     Sentence,
     SkelLine,
@@ -73,10 +81,7 @@ const {
     DialogContent,
     DialogTitle,
     DialogDescription,
-    DropdownMenu,
-    DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuTrigger,
     Switch,
 } = ui
 
@@ -84,7 +89,7 @@ const EVENT_STATUSES = ['firing', 'acknowledged', 'resolved'] as const
 type EventStatus = (typeof EVENT_STATUSES)[number]
 
 const alertsSearchSchema = z.object({
-    tab: z.enum(['rules', 'history', 'targets']).optional().default('rules').catch('rules'),
+    tab: z.enum(['rules', 'history', 'targets', 'destinations']).optional().default('rules').catch('rules'),
     /** Rules: a category label (performance, cost, provider, custom). */
     category: z.string().optional(),
     /** History: an event status. */
@@ -132,15 +137,6 @@ function severityLabel(s: number): string {
     }
 }
 
-function targetTypeLabel(t: number): string {
-    switch (t) {
-        case NotificationTargetType.CHANNEL: return 'Channel'
-        case NotificationTargetType.WEBHOOK: return 'Webhook'
-        case NotificationTargetType.EMAIL: return 'Email'
-        default: return 'Unknown'
-    }
-}
-
 function statusStr(s: number): string {
     switch (s) {
         case 1: return 'firing'
@@ -172,13 +168,19 @@ function AlertsPage() {
 
 function AlertsPageContent() {
     const search = Route.useSearch()
-    const { tab } = search
+    const tab = search.tab === 'targets' ? 'destinations' : search.tab
     const navigate = Route.useNavigate()
     const { data: summary } = useAlertsSummary()
     const { data: rules } = useAlertRules()
     const { data: events } = useAlertEvents()
     const { data: targets } = useNotificationTargets()
-    const seedBuiltin = useSeedBuiltinRules()
+    const [addingBuiltins, setAddingBuiltins] = useState(false)
+    // The row's one primary action follows the open view, as it did in the
+    // topbar: a destination on Destinations, a rule everywhere else. The page
+    // only renders past the Alerts feature gate (AlertsPage), which is the
+    // gate the topbar action checked.
+    const [creatingRule, setCreatingRule] = useState(false)
+    const [creatingDestination, setCreatingDestination] = useState(false)
     useRememberPage('alerts', search, MEMORY_KEYS)
 
     const update = (patch: Partial<z.infer<typeof alertsSearchSchema>>) =>
@@ -230,32 +232,51 @@ function AlertsPageContent() {
                             count: summary && summary.firingCount > 0 ? summary.firingCount : undefined,
                             countTone: 'alert',
                         },
-                        { key: 'targets', label: 'Targets', count: targets?.length },
+                        { key: 'destinations', label: 'Destinations', count: targets?.length },
                     ]}
                 />
-                <span className="ml-auto" />
-                <FilterMenu dimensions={filters} />
-                {tab === 'rules' && (
-                    <OverflowMenu
-                        actions={[
-                            {
-                                key: 'seed',
-                                label: seedBuiltin.isPending ? 'Adding built-in rules...' : 'Add built-in rules',
-                                icon: <Zap />,
-                                disabled: seedBuiltin.isPending,
-                                onSelect: () => seedBuiltin.mutate(),
-                            },
-                        ]}
-                    />
-                )}
             </PageToolbar>
-            <FilterChips dimensions={filters} className="shrink-0 px-4 py-1.5 es-rule-b" />
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    <FilterMenu compact dimensions={filters} />
+                    {tab === 'rules' && (
+                        <OverflowMenu
+                            actions={[
+                                {
+                                    key: 'seed',
+                                    label: 'Add built-in rules',
+                                    icon: <Zap />,
+                                    onSelect: () => setAddingBuiltins(true),
+                                },
+                            ]}
+                        />
+                    )}
+                    {tab === 'destinations' ? (
+                        <PrimaryAction compact
+                            label="New destination"
+                            className="h-7"
+                            onClick={() => setCreatingDestination(true)}
+                        />
+                    ) : (
+                        <PrimaryAction compact label="Create alert rule" className="h-7" onClick={() => setCreatingRule(true)} />
+                    )}
+                </div>
+            </PageTabsTrailing>
 
             <div className="flex-1 overflow-hidden flex flex-col">
-                {tab === 'rules' && <RulesTab category={search.category} onClearCategory={() => update({ category: undefined })} />}
+                {tab === 'rules' && (
+                    <RulesTab
+                        category={search.category}
+                        onClearCategory={() => update({ category: undefined })}
+                        onAddBuiltins={() => setAddingBuiltins(true)}
+                    />
+                )}
                 {tab === 'history' && <HistoryTab status={search.status} onClearStatus={() => update({ status: undefined })} />}
-                {tab === 'targets' && <TargetsTab />}
+                {tab === 'destinations' && <TargetsTab />}
             </div>
+            <BuiltinRulesDialog open={addingBuiltins} onOpenChange={setAddingBuiltins} />
+            <AlertRuleSheet mode="create" open={creatingRule} onOpenChange={setCreatingRule} />
+            <NotificationTargetSheet mode="create" open={creatingDestination} onOpenChange={setCreatingDestination} />
         </div>
     )
 }
@@ -315,7 +336,7 @@ function ruleSentence(rule: AlertRule): Seg[] {
     }
     const segs = [
         plain('Alert when '),
-        strong(rule.metric),
+        strong(describeMetric(rule.metric).label),
         plain(` ${OPERATOR_WORDS[rule.operator] ?? 'is above'} `),
         strong(String(rule.threshold)),
     ]
@@ -327,7 +348,7 @@ function ruleSentence(rule: AlertRule): Seg[] {
 function Meta({ parts, className }: { parts: ReactNode[]; className?: string }) {
     const shown = parts.filter(p => p !== null && p !== undefined && p !== false && p !== '')
     return (
-        <p className={cn('mt-0.5 text-xs', MUTED_TEXT_CLASS, className)}>
+        <p className={cn('text-xs text-brand-main-400', className)}>
             {shown.map((p, i) => (
                 <Fragment key={i}>
                     {i > 0 && <span aria-hidden> · </span>}
@@ -335,38 +356,6 @@ function Meta({ parts, className }: { parts: ReactNode[]; className?: string }) 
                 </Fragment>
             ))}
         </p>
-    )
-}
-
-function RowMenu({
-    label,
-    children,
-    onCloseAutoFocus,
-}: {
-    label: string
-    children: ReactNode
-    onCloseAutoFocus?: (e: Event) => void
-}) {
-    return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-                <button type="button" aria-label={label} className={ROW_MENU_TRIGGER}>
-                    <Iconify.Icon icon="lucide:ellipsis" className="size-4" />
-                </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-44 p-1" onCloseAutoFocus={onCloseAutoFocus}>
-                {children}
-            </DropdownMenuContent>
-        </DropdownMenu>
-    )
-}
-
-function RowMenuItem({ icon, label, onSelect, danger }: { icon: string; label: string; onSelect: () => void; danger?: boolean }) {
-    return (
-        <DropdownMenuItem onSelect={onSelect} className={cn('gap-2 text-[13px]', danger && 'text-danger focus:text-danger')}>
-            <Iconify.Icon icon={icon} className="size-3.5" />
-            {label}
-        </DropdownMenuItem>
     )
 }
 
@@ -382,22 +371,13 @@ function GroupHead({ title, count, info }: { title: string; count: number; info?
         <div className="flex items-center gap-1.5 px-4 pt-5 pb-2">
             <h2 className="text-[13px] font-medium text-brand-main-50">{title}</h2>
             {info && <InfoTip label={`About ${title.toLowerCase()}`}>{info}</InfoTip>}
-            <span className={cn('ml-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>
+            <span className={cn('ml-1 text-[13px] tabular-nums text-brand-main-400')}>{count}</span>
         </div>
     )
 }
 
 /** An empty list, in the list's place. */
-function EmptyCard({ icon, title, children, action }: { icon: string; title: string; children?: ReactNode; action?: ReactNode }) {
-    return (
-        <div className="grid justify-items-center px-6 py-16 text-center">
-            <RuleIcon icon={icon} className="mb-3 size-9 rounded-lg" />
-            <p className="text-sm font-medium text-brand-main-50">{title}</p>
-            {children && <p className="mt-1 max-w-lg text-balance text-sm text-brand-main-200">{children}</p>}
-            {action && <div className="mt-4">{action}</div>}
-        </div>
-    )
-}
+const EmptyCard = ListEmpty
 
 /** The scrolling body every tab sits in. */
 function TabBody({ children }: { children: ReactNode }) {
@@ -406,10 +386,11 @@ function TabBody({ children }: { children: ReactNode }) {
     )
 }
 
-function LoadError({ error }: { error: unknown }) {
+function LoadError({ error, onRetry }: { error: unknown; onRetry: () => unknown }) {
     return (
         <FeatureGatedError
             error={error}
+            onRetry={onRetry}
             featureKey={FeatureKey.ALERTS}
             featureName="Alerts"
             description="Alert evaluation and routing for production monitoring."
@@ -419,15 +400,22 @@ function LoadError({ error }: { error: unknown }) {
 
 // ─── Rules Tab ───────────────────────────────────────────────────────
 
-function RulesTab({ category, onClearCategory }: { category: string | undefined; onClearCategory: () => void }) {
+function RulesTab({
+    category,
+    onClearCategory,
+    onAddBuiltins,
+}: {
+    category: string | undefined
+    onClearCategory: () => void
+    onAddBuiltins: () => void
+}) {
     const [editRule, setEditRule] = useState<AlertRule | null>(null)
     const [targetsRule, setTargetsRule] = useState<AlertRule | null>(null)
     const [deleting, setDeleting] = useState<AlertRule | null>(null)
     const [addingTarget, setAddingTarget] = useState(false)
-    const { data: rules, isLoading, error } = useAlertRules()
+    const { data: rules, isLoading, error, refetch } = useAlertRules()
     const updateRule = useUpdateAlertRule()
     const deleteRuleMutation = useDeleteAlertRule()
-    const seedBuiltin = useSeedBuiltinRules()
     const { data: events } = useAlertEvents()
     const { data: targets } = useNotificationTargets()
 
@@ -453,7 +441,7 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     const handleDelete = async (rule: AlertRule) => {
         try {
@@ -476,9 +464,9 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
     }
 
     const seedButton = (
-        <Button variant="outline" size="sm" onClick={() => seedBuiltin.mutate()} disabled={seedBuiltin.isPending}>
+        <Button variant="outline" size="sm" onClick={onAddBuiltins}>
             <Zap className="size-3.5" />
-            {seedBuiltin.isPending ? 'Adding built-in rules...' : 'Add built-in rules'}
+            Add built-in rules
         </Button>
     )
     const noTargets = targets !== undefined && targets.length === 0 && (rules?.length ?? 0) > 0
@@ -499,20 +487,20 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
         <TabBody>
             {noTargets && (
                 <p className="flex flex-wrap items-center gap-x-2 px-4 py-2 text-xs text-warning bg-warning-surface es-rule-b">
-                    No targets yet, so no rule sends a notification.
+                    Add a destination to receive notifications from your rules.
                     <button type="button" onClick={() => setAddingTarget(true)} className="font-medium underline-offset-2 hover:underline">
-                        Add a target
+                        Add a destination
                     </button>
                 </p>
             )}
 
             {!rules?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alert rules yet" action={seedButton}>
-                    Start from the built-in rules for error rate, latency and cost, or create your own.
+                <EmptyCard icon={Bell} title="No alert rules yet">
+                    Create your own, or start from the built-in rules for error rate, latency and cost in the menu next to Create alert rule.
                 </EmptyCard>
             ) : !shown.length ? (
                 <EmptyCard
-                    icon="lucide:filter"
+                    icon={Filter}
                     title="No rules in this category"
                     action={<Button variant="outline" size="sm" onClick={onClearCategory}>Show all rules</Button>}
                 />
@@ -537,7 +525,7 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
                     {!category && metricRules.length === 0 && (
                         <section>
                             <GroupHead title="Metrics" count={0} />
-                            <EmptyCard icon="lucide:gauge" title="No metric rules yet" action={seedButton}>
+                            <EmptyCard icon={Gauge} title="No metric rules yet" action={seedButton}>
                                 Start from the built-in rules for error rate, latency and cost, or create your own.
                             </EmptyCard>
                         </section>
@@ -551,7 +539,7 @@ function RulesTab({ category, onClearCategory }: { category: string | undefined;
                 open={editRule !== null}
                 onOpenChange={(open) => { if (!open) setEditRule(null) }}
             />
-            <IssueTargetsDialog rule={targetsRule} onOpenChange={(open) => { if (!open) setTargetsRule(null) }} />
+            <IssueTargetsDialog rule={rules?.find(rule => rule.id === targetsRule?.id) ?? targetsRule} onOpenChange={(open) => { if (!open) setTargetsRule(null) }} />
             <NotificationTargetSheet mode="create" open={addingTarget} onOpenChange={setAddingTarget} />
 
             <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
@@ -621,7 +609,7 @@ function RuleRow({
                         {rule.metric === 'issue.spike' && (
                             <RowMenuItem icon="lucide:sliders-horizontal" label="Edit threshold" onSelect={() => { openThreshold.current = true }} />
                         )}
-                        <RowMenuItem icon="lucide:send" label="Edit targets" onSelect={onEditTargets} />
+                        <RowMenuItem icon="lucide:send" label="Edit destinations" onSelect={onEditTargets} />
                     </>
                 ) : (
                     <>
@@ -633,7 +621,7 @@ function RuleRow({
         </div>
     )
     return (
-        <li className="flex items-center gap-3 px-4 py-3">
+        <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
             <RuleIcon icon={CATEGORY_ICON[category] ?? 'lucide:bell'} className={cn(firing && 'text-danger')} />
             <div className="min-w-0 flex-1">
                 <p className="text-sm">
@@ -671,7 +659,7 @@ const SEVERITY_ICON: Record<string, string> = {
 }
 
 function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined; onClearStatus: () => void }) {
-    const { data: events, isLoading, error } = useAlertEvents()
+    const { data: events, isLoading, error, refetch } = useAlertEvents()
     const acknowledgeAlert = useAcknowledgeAlert()
     const resolveAlert = useResolveAlert()
 
@@ -688,17 +676,17 @@ function HistoryTab({ status, onClearStatus }: { status: EventStatus | undefined
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     return (
         <TabBody>
             {!events?.length ? (
-                <EmptyCard icon="lucide:bell" title="No alerts have fired yet">
+                <EmptyCard icon={Bell} title="No alerts have fired yet">
                     When a rule fires, it shows here with its value and what was done about it.
                 </EmptyCard>
             ) : !filteredEvents.length ? (
                 <EmptyCard
-                    icon="lucide:filter"
+                    icon={Filter}
                     title={`No ${status} alerts`}
                     action={<Button variant="outline" size="sm" onClick={onClearStatus}>Show all alerts</Button>}
                 />
@@ -739,12 +727,12 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
         : status === 'firing'
             ? <span className="text-danger">firing</span>
             : status === 'acknowledged'
-                ? `acknowledged${event.acknowledgedAt ? ` ${formatTimestamp(event.acknowledgedAt)}` : ''}`
-                : `resolved${event.resolvedAt ? ` ${formatTimestamp(event.resolvedAt)}` : ''}`
+                ? <>acknowledged {event.acknowledgedAt && <RelativeTime value={event.acknowledgedAt} />}</>
+                : <>resolved {event.resolvedAt && <RelativeTime value={event.resolvedAt} />}</>
     const canAct = !issueHeadline && (status === 'firing' || status === 'acknowledged')
 
     return (
-        <li className="flex items-center gap-3 px-4 py-3">
+        <li className="flex min-h-12 items-center gap-3 px-4 py-1.5">
             <RuleIcon icon={SEVERITY_ICON[severity] ?? 'lucide:bell'} className={SEVERITY_TONE[severity]} />
             <div className="min-w-0 flex-1">
                 <p className="text-sm">
@@ -752,7 +740,7 @@ function HistoryRow({ event, onAcknowledge, onResolve }: {
                 </p>
                 <Meta
                     parts={[
-                        <span className="tabular-nums">{formatTimestamp(event.firedAt)}</span>,
+                        <span className="tabular-nums"><RelativeTime value={event.firedAt} /></span>,
                         state,
                         event.notificationCount > 1 && `notified ${event.notificationCount}×`,
                     ]}
@@ -784,12 +772,6 @@ function formatValue(n: number): string {
 
 // ─── Targets Tab ─────────────────────────────────────────────────────
 
-const TYPE_ICON: Record<number, string> = {
-    [NotificationTargetType.CHANNEL]: 'lucide:message-square',
-    [NotificationTargetType.WEBHOOK]: 'lucide:globe',
-    [NotificationTargetType.EMAIL]: 'lucide:mail',
-}
-
 function webhookHost(url: string): string {
     try {
         return new URL(url).host
@@ -799,14 +781,15 @@ function webhookHost(url: string): string {
 }
 
 function TargetsTab() {
+    const navigate = Route.useNavigate()
     const [editTarget, setEditTarget] = useState<NotificationTarget | null>(null)
     const [deleting, setDeleting] = useState<NotificationTarget | null>(null)
-    const [creating, setCreating] = useState(false)
-    const { data: targets, isLoading, error } = useNotificationTargets()
-    const { data: channels } = useChannels()
+    const { data: targets, isLoading, error, refetch } = useNotificationTargets()
+    const { data: channels } = useChannels({}, targets?.some(t => t.targetType === NotificationTargetType.CHANNEL) ?? false)
     const updateTarget = useUpdateNotificationTarget()
     const deleteTargetMutation = useDeleteNotificationTarget()
     const testTarget = useTestNotificationTarget()
+    const orgId = useOrganizationId()
 
     if (isLoading) {
         return (
@@ -815,13 +798,18 @@ function TargetsTab() {
             </TabBody>
         )
     }
-    if (error) return <LoadError error={error} />
+    if (error) return <LoadError error={error} onRetry={refetch} />
 
     const handleToggleEnabled = async (target: NotificationTarget) => {
         try {
             await updateTarget.mutateAsync({ id: target.id, enabled: !target.enabled })
             toast.success(`${target.name} ${target.enabled ? 'off' : 'on'}`)
-        } catch {
+            clearRefusedTargetKind(target.targetType, orgId)
+        } catch (error) {
+            // Every update is checked against the plan, so a kind the plan
+            // dropped (after a downgrade) refuses even this toggle.
+            noteRefusedTargetKind(error, target.targetType, NotificationTargetType.EMAIL, orgId)
+            if (showAlertPlanError(error, 'target')) return
             toast.error('Failed to update notification target')
         }
     }
@@ -849,31 +837,39 @@ function TargetsTab() {
     return (
         <TabBody>
             {!targets?.length ? (
-                <EmptyCard
-                    icon="lucide:send"
-                    title="No targets yet"
-                    action={<Button variant="outline" size="sm" onClick={() => setCreating(true)}>Create target</Button>}
-                >
-                    A target is where alerts go: a channel you already connected, a webhook or email.
+                <EmptyCard icon={SendIcon} title="No destinations yet">
+                    Choose a destination to receive alerts from your rules.
                 </EmptyCard>
             ) : (
                 <ul className={cn(ROW_DIVIDER, 'es-rule-b')}>
                     {targets.map(target => {
-                        const channel = target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
+                        // A target keeps the fields of a kind it was switched away
+                        // from, so the kind decides which one names the destination.
+                        const provider = destinationFor(target.targetType)
+                        const isChannel = target.targetType === NotificationTargetType.CHANNEL
+                        const channel = isChannel && target.channelConfigId ? channels?.find(c => c.id === target.channelConfigId) : undefined
                         const plat = channel?.platform ? PLATFORM_ICONS[channel.platform] : undefined
+                        const emails = target.targetType === NotificationTargetType.EMAIL ? summarizeAddresses(target.emailAddresses ?? []) : null
                         const destination: Seg[] = channel
                             ? [plain(' to '), strong(channel.name), plain(plat ? ` on ${plat.label}` : '')]
-                            : target.webhookUrl
+                            : target.targetType === NotificationTargetType.WEBHOOK && target.webhookUrl
                                 ? [plain(' to '), strong(webhookHost(target.webhookUrl))]
-                                : target.emailAddresses?.length
-                                    ? [plain(' to '), strong(target.emailAddresses[0]!), plain(target.emailAddresses.length > 1 ? ` and ${target.emailAddresses.length - 1} more` : '')]
+                                : emails
+                                    ? [plain(' to '), strong(emails.first)]
                                     : []
                         return (
-                            <li key={target.id} className="flex items-center gap-3 px-4 py-3">
-                                <RuleIcon icon={plat?.icon ?? TYPE_ICON[target.targetType] ?? 'lucide:send'} />
+                            <li key={target.id} className="flex min-h-12 items-center gap-3 px-4 py-1.5">
+                                <RuleIcon icon={plat?.icon ?? provider?.icon ?? 'lucide:send'} />
                                 <div className="min-w-0 flex-1">
-                                    <p className="text-sm">
-                                        <Sentence segs={[strong(target.name), ...destination]} />
+                                    <p className="flex min-w-0 items-baseline gap-1.5 text-sm">
+                                        <Sentence segs={[strong(target.name), ...destination]} className="min-w-0 truncate" />
+                                        {emails && emails.more > 0 && (
+                                            <span
+                                                className={cn('shrink-0 font-mono text-xs tabular-nums', MUTED_TEXT_CLASS)}
+                                            >
+                                                +{emails.more}<span className="sr-only"> recipients: {target.emailAddresses.slice(1).join(', ')}</span>
+                                            </span>
+                                        )}
                                     </p>
                                     <Meta
                                         parts={[
@@ -893,6 +889,8 @@ function TargetsTab() {
                                     <RowMenu label="Target actions">
                                         <RowMenuItem icon="lucide:pencil" label="Edit" onSelect={() => setEditTarget(target)} />
                                         <RowMenuItem icon="lucide:zap" label="Send a test" onSelect={() => handleTest(target.id)} />
+                                        {provider && !isChannel && <RowMenuItem icon="lucide:plug" label="Open in Integrations"
+                                            onSelect={() => navigate({ to: '/settings/integrations', search: { integration: provider.id } })} />}
                                         <RowMenuItem icon="lucide:trash-2" label="Delete" onSelect={() => setDeleting(target)} danger />
                                     </RowMenu>
                                 </div>
@@ -902,7 +900,6 @@ function TargetsTab() {
                 </ul>
             )}
 
-            <NotificationTargetSheet mode="create" open={creating} onOpenChange={setCreating} />
             <NotificationTargetSheet
                 mode="edit"
                 target={editTarget ?? undefined}

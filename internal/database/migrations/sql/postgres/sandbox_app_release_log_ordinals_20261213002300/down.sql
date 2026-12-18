@@ -1,0 +1,3 @@
+DROP TRIGGER sandbox_app_release_log_prune_count ON sandbox_app_release_logs;
+DROP FUNCTION count_pruned_sandbox_app_release_logs();
+ALTER TABLE sandbox_app_releases DROP COLUMN log_lines_pruned;

@@ -239,10 +239,11 @@ func (e *MemoryExecutor) executeQuery(
 	return engine.NodeResult{
 		NextHandle: "out",
 		Output: map[string]interface{}{
-			"operation":    "query",
-			"collection":   coll.Name,
+			"operation":     "query",
+			"collection":    coll.Name,
 			"results_count": len(results),
-			"results_text": resultsText.String(),
+			"results":       resultsJSON,
+			"results_text":  resultsText.String(),
 		},
 	}
 }
@@ -258,7 +259,10 @@ func resolveContentSource(node *engine.GraphNode, ec *engine.ExecutionContext) s
 		if varName == "" {
 			return ""
 		}
-		return ec.GetStringVariable(varName)
+		if v, ok := ec.GetVariable(varName); ok {
+			return engine.Text(v)
+		}
+		return ""
 
 	case "previous":
 		if ec.Ledger == nil {

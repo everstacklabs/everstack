@@ -11,7 +11,11 @@ import (
 
 func renderAccount(t *testing.T, typ types.EmailType, data map[string]interface{}) (string, string) {
 	t.Helper()
-	return renderBilling(t, typ, data)
+	rendered, err := RenderPreview(config.DefaultConfig(), Preview{Type: typ, Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rendered.Subject, rendered.HTML
 }
 
 func TestAuthEmailsNameTheAccountTimeAndExpiry(t *testing.T) {
@@ -97,24 +101,6 @@ func TestInvitationNamesInviterOrganizationRoleAndExpiry(t *testing.T) {
 		}
 	}
 	assertText(t, "invitation without org", html, "Join your team on Everstack", "Invited by jane@acme.com", "jane@acme.com invited you to join their team on Everstack.")
-}
-
-// The Cloud welcome states the signup credit and its 30-day expiry; the
-// self-hosted welcome (no credit) never mentions one.
-func TestWelcomeEmailSignupCredit(t *testing.T) {
-	data := welcomeData("sam@example.com", "Sam")
-	data["starter_credit"] = formatWholeUSD(5)
-	subject, html := renderAccount(t, types.EmailTypeWelcome, data)
-	assertClean(t, subject, html)
-	assertText(t, "cloud welcome", html, "Your account includes $5 of usage credit to try Everstack. It expires 30 days after signup.")
-
-	_, plain := renderAccount(t, types.EmailTypeWelcome, welcomeData("sam@example.com", "Sam"))
-	if strings.Contains(visibleText(plain), "credit") {
-		t.Error("the welcome without a signup credit mentions credit")
-	}
-	if got := formatWholeUSD(2.5); got != "$2.50" {
-		t.Errorf("formatWholeUSD(2.5) = %q", got)
-	}
 }
 
 func TestWelcomeEmail(t *testing.T) {

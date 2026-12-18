@@ -117,6 +117,7 @@ func newConfigureCmd() *cobra.Command {
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Configured %s object storage %q.\n", out.Provider, out.ID)
+		cmdutil.Next(cmd, "storage", "list")
 		return nil
 	}}
 	cmd.Flags().StringVar(&endpoint, "endpoint", "", "custom storage endpoint")

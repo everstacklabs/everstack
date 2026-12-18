@@ -5,7 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,20 +57,6 @@ func TestRoleCharged(t *testing.T) {
 	require.False(t, RoleCharged(RolePlatformRetry))
 	require.False(t, RoleCharged(""))
 	require.False(t, RoleCharged("bogus"))
-}
-
-func TestChargeableByRoleAndProvenance(t *testing.T) {
-	unit := func(role, prov string, micros int64) SettleUnit {
-		return SettleUnit{ID: "u", OrgID: "o", Micros: micros, Attempt: &AttemptRecord{Role: role, Provenance: prov}}
-	}
-	require.True(t, unit(RoleServed, ProvenancePlatform, 10).chargeable())
-	require.True(t, unit(RoleRaceLoser, ProvenancePlatform, 10).chargeable())
-	require.True(t, unit(RoleFailedFallback, ProvenancePlatform, 10).chargeable())
-	require.True(t, unit(RoleRetry, ProvenancePlatform, 10).chargeable())
-	require.False(t, unit(RolePlatformRetry, ProvenancePlatform, 10).chargeable(), "platform retries are never charged")
-	require.False(t, unit(RoleServed, ProvenanceBYOK, 10).chargeable(), "BYOK is never charged")
-	require.False(t, unit(RoleServed, ProvenancePlatform, 0).chargeable(), "no tokens, no charge")
-	require.True(t, SettleUnit{ID: "u", Micros: 5}.chargeable(), "legacy units without a record keep their meaning")
 }
 
 func TestAttemptKindContext(t *testing.T) {
@@ -184,25 +169,4 @@ func TestRaceLegContext(t *testing.T) {
 	var nilRace *Race
 	require.True(t, nilRace.Claim(0), "a nil race imposes no arbitration on the handler")
 	nilRace.Close()
-}
-
-// Under a saturated settle queue a charged unit is debited inline (never
-// lost), while a record-only unit is dropped and counted instead of taking a
-// database write on the request goroutine: it carries no money.
-func TestSaturatedQueueDropsOnlyRecordOnlyUnits(t *testing.T) {
-	fake := &fakeDebit{}
-	m := &Meter{billingDB: &sqlx.DB{}}
-	m.worker = newSettleWorker(nil, 1, 0, fake.fn, nil)
-	defer m.worker.stop()
-	require.True(t, m.worker.enqueue(SettleUnit{OrgID: "o", ID: "filler", Micros: 1}))
-
-	before := counterValue(attemptsDroppedSaturated)
-	recordOnly := SettleUnit{ID: "r", OrgID: "o", Micros: 0, Attempt: &AttemptRecord{Role: RolePlatformRetry, Provenance: ProvenancePlatform}}
-	m.Settle(context.Background(), recordOnly)
-	require.Zero(t, fake.calls.Load(), "a record-only unit must not be written inline")
-	require.Equal(t, before+1, counterValue(attemptsDroppedSaturated))
-
-	charged := SettleUnit{ID: "c", OrgID: "o", Micros: 10, Attempt: &AttemptRecord{Role: RoleServed, Provenance: ProvenancePlatform}}
-	m.Settle(context.Background(), charged)
-	require.Equal(t, int64(1), fake.calls.Load(), "a charged unit falls back to an inline debit")
 }

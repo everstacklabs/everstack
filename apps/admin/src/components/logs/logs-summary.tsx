@@ -35,7 +35,7 @@ export function LogsSummary({
   onLoadMore,
   isFetchingMore,
   noun = ['request', 'requests'],
-  spent,
+  estimatedCost,
   filterCount = 0,
   onClearFilters,
 }: {
@@ -56,8 +56,8 @@ export function LogsSummary({
   isFetchingMore?: boolean
   /** What a row is, singular and plural. */
   noun?: [string, string]
-  /** Total spend over the rows, already formatted ("$0.14"). */
-  spent?: string
+  /** Estimate for visible traces, including any missing price qualifier. */
+  estimatedCost?: string
   /** Filters narrowing the list; the sentence says so and offers to clear them. */
   filterCount?: number
   onClearFilters?: () => void
@@ -66,7 +66,7 @@ export function LogsSummary({
   return (
     <div className="flex h-9 shrink-0 items-center gap-2.5 border-t border-[var(--es-edge)] px-4 text-[13px] text-brand-main-450 tabular-nums">
       {isLive ? (
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-brand-secondary-500" />
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-brand-main-50" />
       ) : (
         <Play aria-hidden className="size-2.5 shrink-0 text-brand-main-400" />
       )}
@@ -96,8 +96,10 @@ export function LogsSummary({
             onClick={onErrorsToggle}
             className={cn(
               PHRASE,
-              'text-danger decoration-[color-mix(in_srgb,var(--color-danger-solid)_45%,transparent)] hover:text-danger',
-              errorsOnly && 'bg-danger-surface px-1',
+              'decoration-[color-mix(in_srgb,var(--color-danger-solid)_45%,transparent)]',
+              errorsOnly
+                ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)] px-1'
+                : 'text-danger hover:text-danger',
             )}
           >
             {n(failed)} failed
@@ -111,10 +113,10 @@ export function LogsSummary({
             <span className="font-medium text-brand-main-200">{ms(p50)}</span>
           </>
         )}
-        {spent && (
+        {estimatedCost && (
           <>
             {', '}
-            <span className="font-medium text-brand-main-200">{spent}</span> spent
+            <span className="font-medium text-brand-main-200">{estimatedCost}</span>
           </>
         )}
         {' · '}
@@ -124,7 +126,7 @@ export function LogsSummary({
           className={cn(
             PHRASE,
             isLive &&
-              'text-brand-secondary-300 decoration-[color-mix(in_srgb,var(--color-brand-secondary-500)_50%,transparent)] hover:text-brand-secondary-200',
+              'text-brand-main-50 decoration-[var(--es-edge-strong)] hover:decoration-current',
           )}
         >
           {isLive ? 'streaming live' : 'paused'}
@@ -141,7 +143,7 @@ export function LogsSummary({
             Clear filters
           </button>
         )}
-        {errorsOnly && partial && onLoadMore && (
+        {partial && onLoadMore && (
           <button type="button" onClick={onLoadMore} disabled={isFetchingMore} className={cn(PHRASE, 'disabled:opacity-50')}>
             {isFetchingMore ? 'Loading…' : 'Load older'}
           </button>

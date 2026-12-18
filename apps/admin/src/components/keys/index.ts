@@ -1,2 +1,2 @@
-export { ApiKeysCreateAction } from './api-keys-create-action'
+export { ApiKeysToolbar } from './api-keys-toolbar'
 export { useCanManageApiKeys } from './use-can-manage-api-keys'

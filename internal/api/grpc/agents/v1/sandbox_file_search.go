@@ -19,6 +19,37 @@ import (
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 )
 
+// Request values reach these scripts only as positional parameters. They must
+// never be formatted into the script text, where the shell would run them.
+const (
+	// ripgrep --json when available, grep fallback. Cap at 500 matches / 8MB.
+	contentSearchScript = `if command -v rg >/dev/null 2>&1; then
+  rg --json -n -m 500 -e "$1" -- "$2" 2>/dev/null | head -c 8388608
+else
+  grep -rn -m 500 -e "$1" -- "$2" 2>/dev/null | head -c 8388608
+fi`
+
+	replacePreviewScript = `grep -rn -e "$1" -- "$2" 2>/dev/null | head -200`
+
+	replaceScript = `find "$3" -type f -print0 | xargs -0 -r perl -pi -e "$4" -- "$1" "$2" 2>/dev/null && echo "done"`
+
+	// replaceProgram takes the pattern and the replacement as its first two
+	// arguments. The pattern is compiled before any file is opened, because
+	// perl -i has already emptied a file by the time a later error stops it.
+	// A pattern held in a variable cannot contain (?{ code }). The
+	// replacement supports $1, ${1}, $&, \1, \n, \r and \t, and nothing
+	// else in it is evaluated.
+	replaceProgram = `BEGIN { $p = shift; $p = qr/$p/; $r = shift; %c = (n => "\n", r => "\r", t => "\t"); }
+s{$p}{
+  my @g = ($&, map { ${$_} } 1 .. $#+);
+  my $o = $r;
+  $o =~ s/\\([1-9])|\\(.)|\$(\d+)|\$\{(\d+)\}|\$&/
+    defined $2 ? (exists $c{$2} ? $c{$2} : $2) : do {
+      my $n = defined $1 ? $1 : defined $3 ? $3 : defined $4 ? $4 : 0;
+      defined $g[$n] ? $g[$n] : "" }/gesx;
+  $o }ge`
+)
+
 // ContentSearch greps file contents inside a sandbox (ripgrep, grep fallback).
 func (s *Server) ContentSearch(
 	ctx context.Context,
@@ -41,18 +72,10 @@ func (s *Server) ContentSearch(
 		searchPath = "."
 	}
 
-	// ripgrep --json when available, grep fallback. Cap at 500 matches / 8MB.
-	rgCmd := fmt.Sprintf(
-		`if command -v rg >/dev/null 2>&1; then `+
-			`rg --json -n -m 500 %q %q 2>/dev/null | head -c 8388608; `+
-			`else grep -rn --include="*" -m 500 %q %q 2>/dev/null | head -c 8388608; fi`,
-		msg.GetPattern(), searchPath, msg.GetPattern(), searchPath,
-	)
-
 	execCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	result, err := s.sandboxMgr.Exec(execCtx, sessionID, sandbox.ExecRequest{
-		Command:   []string{"/bin/sh", "-c", rgCmd},
+		Command:   []string{"/bin/sh", "-c", contentSearchScript, "sh", msg.GetPattern(), searchPath},
 		Timeout:   25,
 		SilentLog: true, // code-search plumbing; not user activity
 	})
@@ -131,22 +154,15 @@ func (s *Server) GlobalReplace(
 		searchPath = "."
 	}
 
-	var cmd string
-	if msg.GetDryRun() {
-		// Preview: show matches without modifying files.
-		cmd = fmt.Sprintf(`grep -rn %q %q 2>/dev/null | head -200`, msg.GetPattern(), searchPath)
-	} else {
-		// Apply: perl in-place regex replace (portable, no GNU sed extensions).
-		cmd = fmt.Sprintf(
-			`find %q -type f | xargs -r perl -pi -e 's/%s/%s/g' 2>/dev/null && echo "done"`,
-			searchPath, msg.GetPattern(), msg.GetReplacement(),
-		)
+	cmd := []string{"/bin/sh", "-c", replacePreviewScript, "sh", msg.GetPattern(), searchPath}
+	if !msg.GetDryRun() {
+		cmd = []string{"/bin/sh", "-c", replaceScript, "sh", msg.GetPattern(), msg.GetReplacement(), sandbox.FindRoot(searchPath), replaceProgram}
 	}
 
 	execCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	result, err := s.sandboxMgr.Exec(execCtx, sessionID, sandbox.ExecRequest{
-		Command:   []string{"/bin/sh", "-c", cmd},
+		Command:   cmd,
 		Timeout:   55,
 		SilentLog: true, // search-and-replace plumbing; not user activity
 	})

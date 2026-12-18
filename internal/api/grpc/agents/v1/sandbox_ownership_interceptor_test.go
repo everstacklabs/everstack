@@ -50,7 +50,7 @@ func collisionLifecycleTestServer(t *testing.T) (*Server, sqlmock.Sqlmock) {
 
 func expectCollisionStopTargetsOwner(mock sqlmock.Sqlmock) {
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE sandbox_instances")).
-		WithArgs("sbx-a", sandboxlc.DesireSleeping).
+		WithArgs("sbx-a", sandboxlc.DesireSleeping, "requested").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 }
 

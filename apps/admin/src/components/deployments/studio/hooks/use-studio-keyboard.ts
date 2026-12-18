@@ -1,24 +1,38 @@
 import { useEffect } from 'react'
 import { useStudioStore } from '@/stores/studio-store'
 
-export function useStudioKeyboard() {
+export function useStudioKeyboard(enabled = true) {
     const undo = useStudioStore((s) => s.undo)
     const redo = useStudioStore((s) => s.redo)
     const removeNode = useStudioStore((s) => s.removeNode)
     const selectNode = useStudioStore((s) => s.selectNode)
 
     useEffect(() => {
+        if (!enabled) return
         const handler = (e: KeyboardEvent) => {
+            if (e.defaultPrevented) return
             // Don't intercept when typing in inputs
             const target = e.target as HTMLElement
-            if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+            if (target.closest('[role="dialog"], [role="alertdialog"]')) return
+            if (target.tagName === 'SELECT' || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
                 return
             }
+
+            if (useStudioStore.getState().canvas.isLocked) return
 
             // Ctrl/Cmd+Z = Undo
             if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
                 e.preventDefault()
                 undo()
+                return
+            }
+
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+                const { selectedNodeId, duplicateNode } = useStudioStore.getState()
+                if (selectedNodeId) {
+                    e.preventDefault()
+                    duplicateNode(selectedNodeId)
+                }
                 return
             }
 
@@ -53,5 +67,5 @@ export function useStudioKeyboard() {
 
         window.addEventListener('keydown', handler)
         return () => window.removeEventListener('keydown', handler)
-    }, [undo, redo, removeNode, selectNode])
+    }, [enabled, undo, redo, removeNode, selectNode])
 }

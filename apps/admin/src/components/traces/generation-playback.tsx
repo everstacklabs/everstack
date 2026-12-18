@@ -174,7 +174,7 @@ export function GenerationPlayback({ span }: GenerationPlaybackProps) {
                         </span>
                     ) : (
                         <>
-                            <span className="text-zinc-200 whitespace-pre-wrap">
+                            <span className="text-brand-main-100 whitespace-pre-wrap">
                                 {output.slice(0, charsRevealed)}
                             </span>
                             {charsRevealed < totalLen && (

@@ -142,6 +142,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
         <PopoverContent align="start" className="w-64 border-brand-main-600 bg-brand-main-900 p-2">
           <Input
             ref={inputRef}
+            type="search"
             autoFocus
             value={text}
             maxLength={60}
@@ -153,7 +154,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
               setActive(0)
             }}
             onKeyDown={onKeyDown}
-            className="h-8 border-brand-main-600 bg-brand-main-800/50 font-mono text-xs text-white light:text-brand-main-50"
+            className="h-8 font-mono text-xs text-white light:text-brand-main-50"
           />
           <div className="mt-1.5 max-h-56 overflow-auto" role="listbox" aria-label="Label suggestions">
             {options.map((l, i) => (
@@ -167,7 +168,7 @@ export function IssueLabelsEditor({ fingerprint, labels }: { fingerprint: string
                 disabled={add.isPending}
                 className={cn(
                   'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] text-white/75 light:text-black/75',
-                  i === active && 'bg-brand-secondary-600/20 text-brand-secondary-300',
+                  i === active && 'bg-[var(--es-press)] text-brand-main-50',
                 )}
               >
                 <span className="truncate">{l}</span>

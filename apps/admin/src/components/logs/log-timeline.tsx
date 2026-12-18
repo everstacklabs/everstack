@@ -145,14 +145,14 @@ export function LogTimeline({
           })}
         </div>
         {isLive && (
-          <span aria-hidden className="pointer-events-none absolute -top-1 -right-1 bottom-0 w-px bg-gradient-to-b from-brand-secondary-500 to-transparent">
-            <span className="absolute -top-1 -left-[3px] size-[7px] rounded-full bg-brand-secondary-500 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-brand-secondary-500)_30%,transparent)]" />
+          <span aria-hidden className="pointer-events-none absolute -top-1 -right-1 bottom-0 w-px bg-gradient-to-b from-brand-main-50 to-transparent">
+            <span className="absolute -top-1 -left-[3px] size-[7px] rounded-full bg-brand-main-50 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-brand-main-50)_20%,transparent)]" />
           </span>
         )}
         {sel && (
           <span
             aria-hidden
-            className="pointer-events-none absolute -top-1 bottom-0 border-x-[1.5px] border-brand-secondary-500 bg-brand-secondary-500/15"
+            className="pointer-events-none absolute -top-1 bottom-0 border-x-[1.5px] border-brand-main-300 bg-brand-main-50/10"
             style={{ left: `${sel.lo * 100}%`, width: `${(sel.hi - sel.lo) * 100}%` }}
           />
         )}

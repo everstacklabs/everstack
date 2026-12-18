@@ -1,106 +1,80 @@
 ---
-title: Evaluations Overview
-description: LLM-as-judge scoring, built-in metrics, and regression detection for AI quality.
+title: Evaluations
+description: Find regressions, inspect individual answers and test a prompt change before you promote it.
 icon: Brain
 ---
 
-Evaluations let you measure and track the quality of your AI outputs systematically. Instead of relying on gut checks or manual spot-checking, you define scoring criteria, run them against datasets or production traces, and get repeatable, comparable results.
+Open **Evaluations → Evals → Quality** to see how your measures are doing.
+A measure is a scorer, such as reference match or a judge that checks whether
+an answer follows a policy. Each row brings together evidence from dataset
+runs, sampled traffic and human review.
 
-Evaluations are part of the observe pillar in Everstack, sitting alongside tracing and logging. Where traces show you what happened, evals tell you how good it was.
+## Run a first check
 
-## What evaluations are
+1. In [Datasets](/getting-started/evaluations/datasets), add a few questions and their reference answers. Save a dataset version so each run uses the same examples.
+2. In [Scorers](/getting-started/evaluations/scorers), create a built-in exact match check. Test it with a correct answer and a wrong one.
+3. Open **Evals → New eval**. Choose the version, a configured chat model and the scorer. Set a minimum pass rate if the team has a release requirement.
+4. Save and [run the evaluation](/getting-started/evaluations/running-evals). Inspect individual answers before you make a completed run the baseline.
+5. Change the prompt or model and run the same evaluation again. Open the comparison to inspect regressions. For a statistical verdict, use at least five comparable examples and check the reported coverage.
 
-An evaluation in Everstack is a scored assessment of AI-generated content. The system supports several scoring approaches:
+A saved evaluation keeps the dataset, target, scorers, pass criteria and optional
+schedule together. Each execution adds a numbered run. **All runs** also
+includes one-off work, so you can investigate a result without first creating
+a saved evaluation.
 
-- **LLM-as-judge** scoring, where a separate LLM grades the output against defined criteria
-- **Built-in metrics** for common quality dimensions like relevancy, faithfulness, and safety
-- **Custom score configs** for domain-specific quality checks using numeric, boolean, categorical, LLM-judge, or code-based scorers
-- **Code scorers** that execute Python, JavaScript, or TypeScript in sandboxed environments for deterministic or rule-based evaluation
-- **Human annotations** through review queues for cases where automated scoring is not sufficient
+## Try a policy change
 
-## The LLM-as-judge concept
+[Download 24 fictional refund questions](/examples/refund-policy.jsonl),
+import the JSON Lines file into a dataset and save a version. Create a
+[prompt](/getting-started/evaluations/playground) with this user message.
 
-LLM-as-judge is a pattern where a language model evaluates the output of another language model. You provide the judge with the original input, the generated output, and optionally a reference answer or context. The judge then scores the output on the criteria you define.
+```text
+Answer the customer's question using only the supplied policy.
+Policy: {{context}}
+Question: {{input.content}}
+```
 
-This approach scales better than human review for most quality dimensions while being more nuanced than simple heuristic checks. It works especially well for subjective criteria like relevance, coherence, and tone.
+Create a numeric LLM judge named *Faithfulness* with a range of 0 to 1.
+Choose a configured judge model and use the following rubric.
 
-## Built-in metrics
+```text
+Read the policy in {{context}} and the answer in {{output}}.
+Give 1 if the policy supports every claim, 0.5 if the answer omits a
+condition that affects the decision, and 0 if it contradicts the policy.
+Explain your score by quoting the relevant policy sentence.
+```
 
-Everstack ships five built-in metrics that cover the most common quality concerns:
+Run the first prompt version on the dataset with this judge. Check several
+grades by hand before setting the baseline. In a second version, ask the
+assistant to state any time limit exactly. Update the saved evaluation to
+use that version, run it again and compare the answers. Models can respond
+differently on each run. Both answering and judging can incur charges.
 
-- **Answer Relevancy** measures whether the response actually addresses what was asked
-- **Faithfulness** checks whether claims in the response are supported by the provided context
-- **Hallucination** detects fabricated facts, entities, or citations that do not exist in the source material
-- **Bias** identifies unfair or prejudiced content across demographic dimensions
-- **Toxicity** flags harmful, offensive, or inappropriate language
+## Read the Quality view
 
-Each metric is preconfigured with a judge prompt and scoring rubric. You can use them out of the box or as starting points for custom scorers.
+| Column | What it tells you | What to do next |
+| --- | --- | --- |
+| On datasets | Latest run, coverage, score, minimum and change against the baseline where available | Select **See why** to inspect the changed rows or open the run to diagnose failures. |
+| On live traffic | How many sampled answers were scored or flagged during the selected period | Open the flagged trace, adjust the rule or send the affected answers to review. |
+| By people | How often human grades agreed with the same scorer on the same answer | Continue a [review](/getting-started/evaluations/annotations) or inspect disagreements. |
 
-## Evaluations vs monitoring
+Use **Needs you** to focus on failed or incomplete results, missed minimums,
+regressions, flagged traffic and pending reviews. The time window applies to
+live scores and completed reviews. Pending work remains visible. A missing
+score and a score of zero have different meanings. If an evidence source is
+unavailable, check its connection and permissions before drawing conclusions.
 
-Monitoring tells you whether your system is up and performing within latency and error-rate bounds. Evaluations tell you whether the content your system produces is actually good.
+## Improve a result
 
-Use monitoring for operational health. Use evaluations for output quality. In practice, you want both: monitoring catches outages and performance regressions, while evaluations catch quality regressions that would otherwise slip through unnoticed.
+Select **Improve in Playground** from a comparison. Try a change on the exact
+rows that got worse, inspect a random sample, then run the full set. Save the
+prompt as a new version when it is ready for others to use. See
+[Prompts and Playground](/getting-started/evaluations/playground) for the full loop.
 
-## Where evaluations fit
+For recurring checks, add a schedule or run the saved evaluation in CI. Use
+[live traffic](/getting-started/evaluations/live-traffic) for production
+answers that already exist. A change to a Playground draft does not change a
+deployed prompt.
 
-Evaluations connect to several other parts of Everstack:
-
-- **Datasets** hold the test cases you score against
-- **Scorers** define how each output gets graded
-- **Eval runs** execute a scorer across a dataset and produce results
-- **Scheduling** lets you run evals on a cron so regressions surface automatically
-- **CI/CD integration** blocks deploys when quality drops below a threshold
-- **Annotation queues** bring humans into the loop for edge cases
-- **Sampling** runs scorers on a fraction of production traffic in real time
-
-## How evaluations work in practice
-
-A typical evaluation workflow follows this sequence:
-
-1. **Define your dataset.** Collect input-output pairs that represent the scenarios you care about. Import from CSV, JSON, or create them in the UI.
-2. **Choose your scorers.** Start with built-in metrics, then add custom LLM-judge or code scorers for domain-specific criteria.
-3. **Run the evaluation.** Execute scorers against the dataset. Review per-item scores and aggregate results.
-4. **Set a baseline.** When you are satisfied with the scores, promote the run as your quality baseline.
-5. **Automate.** Schedule recurring runs and wire the CLI into your CI/CD pipeline so regressions are caught before they ship.
-6. **Review edge cases.** Route ambiguous or high-stakes items to annotation queues for human review.
-
-Each step builds on the previous one. You can start with just step 1 and 2, then layer on automation as your evaluation practice matures.
-
-## Use cases
-
-### Pre-deploy quality gates
-
-Run your eval suite in CI before every deploy. If scores drop below a threshold or regress compared to the baseline, the pipeline fails and the deploy is blocked.
-
-### Prompt iteration
-
-When refining prompts, run the same dataset through each version and compare scores side by side. This replaces anecdotal testing with measurable improvement.
-
-### Model migration
-
-Switching from one model to another (or upgrading versions) is risky without evaluation. Run your existing eval suite against the new model and compare results to your baseline before cutting over.
-
-### Production quality monitoring
-
-Sample a percentage of live traffic and score it continuously. This catches quality degradation from model drift, upstream data changes, or prompt regressions that only appear at scale.
-
-### Compliance and safety audits
-
-Use the Bias and Toxicity metrics, combined with custom scorers, to demonstrate that your AI outputs meet safety and fairness standards. Annotation queues provide a human review layer for audit trails.
-
-### RAG pipeline validation
-
-For retrieval-augmented generation systems, combine Faithfulness and Hallucination scorers to verify that responses stay grounded in retrieved context. Add Answer Relevancy to confirm the retrieval step is surfacing the right documents.
-
-## Pro tier requirement
-
-Evaluations are available on the Pro tier. This includes all built-in metrics, custom scorers, datasets, eval runs, scheduling, regression detection, CI/CD integration, and annotation queues.
-
-## Next steps
-
-- Create test cases with [Datasets](/getting-started/evaluations/datasets)
-- Configure scoring criteria with [Scorers](/getting-started/evaluations/scorers)
-- Execute and schedule runs with [Running Evaluations](/getting-started/evaluations/running-evals)
-- Add human review with [Annotations](/getting-started/evaluations/annotations)
-- Automate with the [Evaluations API](/getting-started/evaluations/overview)
+Access depends on your deployment, plan and workspace role. A model run or a
+model-based judge uses the configured gateway and can incur inference charges.

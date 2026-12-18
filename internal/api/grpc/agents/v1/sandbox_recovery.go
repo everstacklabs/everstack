@@ -242,7 +242,10 @@ func (s *Server) EstimateSandboxRecoveryCost(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, err
 	}
-	tier := s.sandboxMgr.RecoveryTier(scope.TenantID)
+	tier, err := s.sandboxMgr.RecoveryEstimateTier(ctx, scope)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("sandbox recovery estimate unavailable"))
+	}
 	allowance, err := recovery.ProposedAllowance(tier)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)

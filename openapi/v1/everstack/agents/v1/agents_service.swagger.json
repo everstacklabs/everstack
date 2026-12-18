@@ -2829,6 +2829,44 @@
         ]
       }
     },
+    "/v1/sandbox/instances/{sandboxId}/access": {
+      "post": {
+        "operationId": "AgentsService_UpdateSandboxAccess",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1UpdateSandboxAccessResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sandboxId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceUpdateSandboxAccessBody"
+            }
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
     "/v1/sandbox/instances/{sandboxId}/auto-intervals": {
       "post": {
         "operationId": "AgentsService_UpdateSandboxAutoIntervals",
@@ -2902,7 +2940,7 @@
         "operationId": "AgentsService_ComputerUse",
         "responses": {
           "200": {
-            "description": "Computer Use op (screenshot, mouse/keyboard, recording)",
+            "description": "Open, view or control a sandbox desktop",
             "schema": {
               "$ref": "#/definitions/v1ComputerUseResponse"
             }
@@ -2923,7 +2961,7 @@
           },
           {
             "name": "op",
-            "description": "screenshot | displays | mouse/click | mouse/move | mouse/scroll |\nmouse/drag | keyboard/type | keyboard/key | recording/start | recording/stop",
+            "description": "desktop/status | desktop/start | control/acquire | control/renew | control/release |\nscreenshot | displays | mouse/click | mouse/move | mouse/scroll |\nmouse/drag | keyboard/type | keyboard/key | recording/start | recording/stop",
             "in": "path",
             "required": true,
             "type": "string",
@@ -3183,7 +3221,7 @@
         "operationId": "AgentsService_ResizeSandbox",
         "responses": {
           "200": {
-            "description": "Dynamically resize a sandbox's CPU/memory allocation",
+            "description": "Select CPU and memory for the next wake of a saved sandbox",
             "schema": {
               "$ref": "#/definitions/v1ResizeSandboxResponse"
             }
@@ -3274,6 +3312,291 @@
             "in": "query",
             "required": false,
             "type": "string"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/projects": {
+      "get": {
+        "operationId": "AgentsService_ListSandboxProjects",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListSandboxProjectsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "AgentsService"
+        ]
+      },
+      "post": {
+        "operationId": "AgentsService_SaveSandboxProject",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxProject"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1SaveSandboxProjectRequest"
+            }
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/projects/{projectId}": {
+      "get": {
+        "operationId": "AgentsService_GetSandboxProject",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxProject"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      },
+      "delete": {
+        "operationId": "AgentsService_DeleteSandboxProject",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DeleteSandboxProjectResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "head",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/projects/{projectId}/tasks": {
+      "get": {
+        "operationId": "AgentsService_ListSandboxCodingTasks",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListSandboxCodingTasksResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      },
+      "post": {
+        "operationId": "AgentsService_StartSandboxCodingTask",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxCodingTask"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceStartSandboxCodingTaskBody"
+            }
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/projects/{projectId}/tasks/{taskId}": {
+      "get": {
+        "operationId": "AgentsService_GetSandboxCodingTask",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxCodingTask"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "afterSequence",
+            "description": "Replay only newer events. Receipt is always returned.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/projects/{projectId}/tasks/{taskId}/control": {
+      "post": {
+        "operationId": "AgentsService_ControlSandboxCodingTask",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1SandboxCodingTask"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentsServiceControlSandboxCodingTaskBody"
+            }
           }
         ],
         "tags": [
@@ -3417,6 +3740,90 @@
             "required": false,
             "type": "integer",
             "format": "int32"
+          }
+        ],
+        "tags": [
+          "AgentsService"
+        ]
+      }
+    },
+    "/v1/sandbox/usage": {
+      "get": {
+        "summary": "Includes billed windows for deleted sandboxes. Never accepts a tenant override.",
+        "operationId": "AgentsService_ListSandboxUsage",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListSandboxUsageResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "month",
+            "description": "YYYY-MM in UTC. Empty means this month. \"all\" means lifetime.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "sort",
+            "description": "cost_desc (default), cost_asc, seconds_desc, seconds_asc, name_asc, name_desc",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "asOf",
+            "description": "Reuse the first page's timestamp on subsequent pages.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "revision",
+            "description": "Abort if the dataset changed while exporting.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "startTime",
+            "description": "Custom range instead of month.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "endTime",
+            "description": "Exclusive.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
           }
         ],
         "tags": [
@@ -5256,9 +5663,13 @@
         "recordingId": {
           "type": "string",
           "title": "recording/stop"
+        },
+        "controlToken": {
+          "type": "string",
+          "description": "Opaque from control/acquire. Only the holder may send input until release\nor expiration. Never put this in a preview URL or a persistent log."
         }
       },
-      "description": "Computer Use (#300): screenshot, mouse/keyboard control, screen recording.\nA single op-multiplexed RPC mirroring the original handler; fields are\nper-op and optional. screenshot returns image bytes (base64 over REST)."
+      "description": "Computer Use: view or control the current desktop without a public port.\nA single op-multiplexed RPC mirroring the original handler; fields are\nper-op and optional. screenshot returns image bytes (base64 over REST)."
     },
     "AgentsServiceContentSearchBody": {
       "type": "object",
@@ -5273,6 +5684,26 @@
         }
       },
       "description": "ContentSearch greps file contents inside a sandbox (POR-?? / #290)."
+    },
+    "AgentsServiceControlSandboxCodingTaskBody": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "title": "steer, cancel or accept"
+        },
+        "message": {
+          "type": "string",
+          "title": "steer only"
+        },
+        "proposedDigest": {
+          "type": "string",
+          "title": "required to accept the reviewed diff"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      }
     },
     "AgentsServiceCreateAgentLinkBody": {
       "type": "object",
@@ -5610,7 +6041,7 @@
         "cpuMillicores": {
           "type": "string",
           "format": "int64",
-          "description": "New CPU allocation in millicores (e.g. 1000 = 1 vCPU). 0 = unchanged. Max 4000."
+          "description": "CPU in millicores (1000 = 1 vCPU). Zero keeps the stored value."
         },
         "memoryMb": {
           "type": "string",
@@ -5620,10 +6051,14 @@
         "diskMb": {
           "type": "string",
           "format": "int64",
-          "description": "New disk in MB. Any change requires the sandbox to be stopped first."
+          "description": "Disk changes are unsupported. Leave this field unset."
+        },
+        "expectedRevision": {
+          "type": "string",
+          "description": "Echo resize_revision from the instance to reject a stale selection."
         }
       },
-      "description": "ResizeSandboxRequest dynamically updates a sandbox's resource allocation (POR-83)."
+      "description": "ResizeSandboxRequest selects a plan size for the next wake of a saved workspace."
     },
     "AgentsServiceRestoreSandboxCheckpointBody": {
       "type": "object",
@@ -5699,6 +6134,33 @@
       "properties": {
         "tenantId": {
           "type": "string"
+        }
+      }
+    },
+    "AgentsServiceStartSandboxCodingTaskBody": {
+      "type": "object",
+      "properties": {
+        "baseVersion": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "format": "int32",
+          "title": "1 to 3, defaults to 1"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "testOnly": {
+          "type": "boolean",
+          "description": "Run the pinned test entry once offline. Omit model and prompt."
         }
       }
     },
@@ -5984,6 +6446,20 @@
         }
       },
       "title": "Update Deployment"
+    },
+    "AgentsServiceUpdateSandboxAccessBody": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "description": "desktop/enable, desktop/disable, tailscale/status, tailscale/join,\ntailscale/leave, tailscale/ssh/enable or tailscale/ssh/disable."
+        },
+        "tailscaleAuthKey": {
+          "type": "string",
+          "description": "Used once for tailscale/join. Never returned or saved for future boots."
+        }
+      },
+      "description": "Change one managed sandbox setting without replacing the guest."
     },
     "AgentsServiceUpdateSandboxAutoIntervalsBody": {
       "type": "object",
@@ -6848,14 +7324,21 @@
           "type": "boolean"
         },
         "gitRepoUrl": {
-          "type": "string"
+          "type": "string",
+          "description": "Omit to keep the current value on update; an empty string removes the\nrepository, together with its branch and GitHub installation."
         },
         "gitBranch": {
-          "type": "string"
+          "type": "string",
+          "description": "Omit to keep the current value on update; an empty string uses the default branch."
         },
         "linkedSessionId": {
           "type": "string",
           "description": "When set, links the agent to an existing sandbox instead of creating a new one."
+        },
+        "gitInstallationId": {
+          "type": "string",
+          "format": "int64",
+          "description": "Tenant-owned GitHub installation. Omit to keep the current value on update; zero clears it."
         }
       },
       "description": "AgentSandboxConfig holds sandbox resource configuration for persistent agents."
@@ -6980,6 +7463,10 @@
         "timeline": {
           "type": "string",
           "description": "JSON-encoded ordered turn timeline: interleaved assistant text, tool\ncalls, and HITL exchanges in true execution order. Empty for turns\nrecorded before this field existed (UI falls back to the flat fields)."
+        },
+        "inference": {
+          "$ref": "#/definitions/v1InferenceReceipt",
+          "description": "Captured at execution. Absent on older rows without provider evidence."
         }
       },
       "description": "AgentSessionTurn is a single conversation turn within a session."
@@ -7290,6 +7777,15 @@
         "file": {
           "type": "string",
           "title": "recording/start"
+        },
+        "controlToken": {
+          "type": "string",
+          "title": "control/acquire only"
+        },
+        "controlExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "title": "control/acquire or control/renew"
         }
       }
     },
@@ -7612,7 +8108,7 @@
         },
         "computerUse": {
           "type": "boolean",
-          "description": "Computer Use: enable Xvfb + XFCE4 desktop at boot (POR-91).\nWhen true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*\nendpoints (screenshot, mouse/keyboard, screen recording) become available."
+          "description": "Allow desktop operations. Managed guests launch a display on demand.\nWhen true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*\nendpoints (screenshot, mouse/keyboard, screen recording) become available."
         },
         "autoStopInterval": {
           "type": "integer",
@@ -7635,6 +8131,10 @@
         "requestId": {
           "type": "string",
           "description": "UUID for retrying a create on a reconciled gateway. Omit session_id when set."
+        },
+        "codingAgent": {
+          "type": "string",
+          "description": "Optional coding agent ID from ListSandboxTemplatesResponse.coding_agents\n(for example \"claude\" or \"codex\"). The sandbox's first interactive shell\nstarts that preinstalled CLI. Unknown IDs are rejected."
         }
       }
     },
@@ -7702,7 +8202,7 @@
         "sizeGb": {
           "type": "string",
           "format": "int64",
-          "description": "Optional capacity quota in GiB (0 = unlimited). Volumes are usage-billed\nregardless of quota; this only caps how large the volume may grow."
+          "description": "Optional volume size in GiB (0 = unspecified). The gateway samples\nstored bytes independently. These estimates do not debit Cloud credits."
         }
       }
     },
@@ -7929,6 +8429,9 @@
       }
     },
     "v1DeleteSandboxCheckpointResponse": {
+      "type": "object"
+    },
+    "v1DeleteSandboxProjectResponse": {
       "type": "object"
     },
     "v1DeleteSandboxVolumeResponse": {
@@ -8528,6 +9031,57 @@
         }
       }
     },
+    "v1InferenceReceipt": {
+      "type": "object",
+      "properties": {
+        "estimatedUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "knownSubtotalUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "unpricedCalls": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheReadTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWriteTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWrite1hTokens": {
+          "type": "integer",
+          "format": "int32",
+          "description": "A subset of cache_write_tokens."
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ModelCallUsage"
+          }
+        },
+        "callCount": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Totals remain available when transport limits omit the call details."
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "An immutable provider estimate before any wallet markup, allowances or\nrefunds. A missing estimate means the full cost is unknown. A gateway\ncache hit has an explicit zero estimate."
+    },
     "v1LSPLanguageInfo": {
       "type": "object",
       "properties": {
@@ -8806,6 +9360,22 @@
         }
       }
     },
+    "v1ListSandboxCodingTasksResponse": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxCodingTask"
+          },
+          "description": "Most recent first. Summaries omit events, attempts, instructions and diffs."
+        },
+        "hasMore": {
+          "type": "boolean"
+        }
+      }
+    },
     "v1ListSandboxEventsResponse": {
       "type": "object",
       "properties": {
@@ -8867,6 +9437,18 @@
         }
       }
     },
+    "v1ListSandboxProjectsResponse": {
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxProject"
+          }
+        }
+      }
+    },
     "v1ListSandboxSSHTokensResponse": {
       "type": "object",
       "properties": {
@@ -8888,6 +9470,77 @@
             "type": "object",
             "$ref": "#/definitions/v1SandboxTemplate"
           }
+        },
+        "codingAgents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxCodingAgent"
+          },
+          "description": "Coding-agent CLIs preinstalled in every sandbox. Pass an id as\nCreateSandboxRequest.coding_agent to start it in the first shell."
+        }
+      }
+    },
+    "v1ListSandboxUsageResponse": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxUsageRow"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "computeSeconds": {
+          "type": "string",
+          "format": "int64"
+        },
+        "runs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "settledUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "estimatedUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "totalUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "deletedUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "startTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "asOf": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "estimatedCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "deletedCount": {
+          "type": "integer",
+          "format": "int32"
         }
       }
     },
@@ -9060,6 +9713,63 @@
       },
       "description": "Sandbox resource metrics time-series (#292)."
     },
+    "v1ModelCallUsage": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "pricedModel": {
+          "type": "string"
+        },
+        "rateVersion": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "internal": {
+          "type": "boolean"
+        },
+        "usageEstimated": {
+          "type": "boolean"
+        },
+        "inputTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "outputTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheReadTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWriteTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cacheWrite1hTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "estimatedUsd": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "description": "One dispatch or gateway cache hit. No prompt, response, key or user data."
+    },
     "v1PendingToolCall": {
       "type": "object",
       "properties": {
@@ -9137,7 +9847,7 @@
         },
         "effectiveAt": {
           "type": "string",
-          "description": "\"immediately\" or \"on next start\"."
+          "description": "\"on next start\". Resizing never starts the sandbox."
         },
         "updatedAt": {
           "type": "string",
@@ -9345,6 +10055,224 @@
           "format": "date-time"
         }
       }
+    },
+    "v1SandboxCodingAgent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "description": "Binary started in the first shell, e.g. \"claude\"."
+        },
+        "icon": {
+          "type": "string"
+        },
+        "loginHint": {
+          "type": "string",
+          "description": "How to authenticate inside the sandbox."
+        },
+        "apiKeyEnv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Environment variables the CLI reads an API key from."
+        },
+        "docsUrl": {
+          "type": "string"
+        },
+        "recommendedMemoryMb": {
+          "type": "string",
+          "format": "int64",
+          "description": "Smallest sandbox memory the agent runs comfortably in. Advisory."
+        }
+      },
+      "description": "SandboxCodingAgent is a coding-agent CLI preinstalled in the sandbox image."
+    },
+    "v1SandboxCodingAttempt": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "sandboxId": {
+          "type": "string"
+        },
+        "firstCommandMs": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "workloadReadyMs": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "output": {
+          "type": "string"
+        },
+        "inputTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "outputTokens": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "modelEstimateUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "settledComputeUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "computeStatus": {
+          "type": "string"
+        },
+        "computeSeconds": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "provider": {
+          "type": "string"
+        }
+      }
+    },
+    "v1SandboxCodingEvent": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "v1SandboxCodingTask": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "baseVersion": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "status": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxCodingEvent"
+          }
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxCodingAttempt"
+          }
+        },
+        "diff": {
+          "type": "string"
+        },
+        "proposedDigest": {
+          "type": "string"
+        },
+        "acceptedVersion": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "cursor": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "canSteer": {
+          "type": "boolean"
+        },
+        "testOnly": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1SandboxContinuity": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "title": "workspace"
+        },
+        "saveState": {
+          "type": "string",
+          "title": "none, saving, retrying, verified, local, unverified, too_large, restore_failed, unavailable"
+        },
+        "lastVerifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "savedBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "limitBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "stopReason": {
+          "type": "string",
+          "title": "idle_timeout, requested, app_policy, or absent for unknown"
+        },
+        "durableStorage": {
+          "type": "boolean"
+        }
+      },
+      "description": "Evidence for a sleep archive, independent of named filesystem checkpoints.\nKeys, digests, host paths and internal errors never cross this boundary."
     },
     "v1SandboxCron": {
       "type": "object",
@@ -9664,6 +10592,30 @@
           "type": "string",
           "format": "date-time",
           "description": "First backend-confirmed end of this window. When present, compute has\nstopped accruing even if the ledger close is still being finalized."
+        },
+        "autoStopConfigured": {
+          "type": "boolean",
+          "description": "Distinguishes an explicit zero (disabled) from the plan default in JSON."
+        },
+        "runtimeState": {
+          "type": "string",
+          "description": "Observed runtime state for status displays. Unlike the compatibility\nfields above, this distinguishes sleeping (workspace saved, no running\ncompute) from stopped, and idle (running, no active agent turn) from\nrunning. Transitions use the lifecycle_state vocabulary. Never a target."
+        },
+        "lastComputeCostUsd": {
+          "type": "number",
+          "format": "double",
+          "description": "Cost of the most recently completed compute window, when no current\nwindow is open. A recorded zero is distinct from missing usage history."
+        },
+        "continuity": {
+          "$ref": "#/definitions/v1SandboxContinuity"
+        },
+        "resizeRevision": {
+          "type": "string",
+          "description": "Opaque revision for changing a saved managed machine size. Absent when\nthe workspace or lifecycle does not permit a size change."
+        },
+        "currentComputeUnavailable": {
+          "type": "boolean",
+          "description": "A current window exists but its price or resources could not be read."
         }
       },
       "description": "SandboxInstance represents a running sandbox environment."
@@ -9849,7 +10801,7 @@
         "lifetimeCostUsd": {
           "type": "number",
           "format": "double",
-          "description": "Lifetime billing aggregates from sandbox_usage_records — the\nimmutable ledger that's also pushed to Stripe meters. These are\nmonotonically increasing across the tenant's whole history; they\nnever rewind when a sandbox is terminated. The \"Cost so far\" tile\nin the admin overview should read these instead of recomputing\nfrom the (filtered, paginated) in-memory instance list."
+          "description": "Gross compute at the recorded rates, before wallet allowances.\nIncludes both closed runs and the open allocation values below."
         },
         "lifetimeComputeSeconds": {
           "type": "string",
@@ -9863,6 +10815,10 @@
         "activeCostUsd": {
           "type": "number",
           "format": "double"
+        },
+        "computeUnavailable": {
+          "type": "boolean",
+          "description": "If true, the four compute fields above could not be measured."
         }
       },
       "description": "SandboxOverview provides a summary of the sandbox subsystem."
@@ -9898,6 +10854,58 @@
           "format": "date-time"
         }
       }
+    },
+    "v1SandboxProject": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "head": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "version": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "runner": {
+          "type": "string",
+          "title": "python or node"
+        },
+        "testPath": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxProjectFile"
+          }
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "v1SandboxProjectFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "description": "Version numbers are contiguous within one instance-owned project. List\nresults omit file contents. Get returns the head or the requested revision."
     },
     "v1SandboxRecoveryOperation": {
       "type": "object",
@@ -10131,6 +11139,46 @@
         }
       }
     },
+    "v1SandboxUsageRow": {
+      "type": "object",
+      "properties": {
+        "sandboxId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "shortCode": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "computeSeconds": {
+          "type": "string",
+          "format": "int64"
+        },
+        "runs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "settledUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "estimatedUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "totalUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "hasEstimate": {
+          "type": "boolean"
+        }
+      }
+    },
     "v1SandboxVolume": {
       "type": "object",
       "properties": {
@@ -10146,7 +11194,7 @@
         "sizeBytes": {
           "type": "string",
           "format": "int64",
-          "description": "Optional capacity quota in bytes (0 = unlimited)."
+          "description": "Configured volume size in bytes (0 = unspecified)."
         },
         "usedBytes": {
           "type": "string",
@@ -10238,6 +11286,38 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        }
+      }
+    },
+    "v1SaveSandboxProjectRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "description": "Omit the ID on creation. Subsequent saves require the current head."
+        },
+        "baseVersion": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "name": {
+          "type": "string"
+        },
+        "runner": {
+          "type": "string"
+        },
+        "testPath": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SandboxProjectFile"
+          }
+        },
+        "requestId": {
+          "type": "string"
         }
       }
     },
@@ -10854,6 +11934,20 @@
       "properties": {
         "deployment": {
           "$ref": "#/definitions/v1AgentDeployment"
+        }
+      }
+    },
+    "v1UpdateSandboxAccessResponse": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "tailscaleIp": {
+          "type": "string"
+        },
+        "tailscaleSsh": {
+          "type": "boolean"
         }
       }
     },

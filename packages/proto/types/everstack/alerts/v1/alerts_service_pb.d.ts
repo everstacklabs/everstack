@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { AcknowledgeAlertRequestSchema, AcknowledgeAlertResponseSchema, CreateAlertRuleRequestSchema, CreateAlertRuleResponseSchema, CreateNotificationTargetRequestSchema, CreateNotificationTargetResponseSchema, DeleteAlertRuleRequestSchema, DeleteAlertRuleResponseSchema, DeleteNotificationTargetRequestSchema, DeleteNotificationTargetResponseSchema, GetAlertRuleRequestSchema, GetAlertRuleResponseSchema, GetAlertsSummaryRequestSchema, GetAlertsSummaryResponseSchema, GetNotificationTargetRequestSchema, GetNotificationTargetResponseSchema, ListAlertEventsRequestSchema, ListAlertEventsResponseSchema, ListAlertRulesRequestSchema, ListAlertRulesResponseSchema, ListNotificationTargetsRequestSchema, ListNotificationTargetsResponseSchema, ResolveAlertRequestSchema, ResolveAlertResponseSchema, SeedBuiltinRulesRequestSchema, SeedBuiltinRulesResponseSchema, TestNotificationTargetRequestSchema, TestNotificationTargetResponseSchema, UpdateAlertRuleRequestSchema, UpdateAlertRuleResponseSchema, UpdateNotificationTargetRequestSchema, UpdateNotificationTargetResponseSchema } from "./alerts_pb.js";
+import type { AcknowledgeAlertRequestSchema, AcknowledgeAlertResponseSchema, CreateAlertRuleRequestSchema, CreateAlertRuleResponseSchema, CreateNotificationTargetRequestSchema, CreateNotificationTargetResponseSchema, DeleteAlertRuleRequestSchema, DeleteAlertRuleResponseSchema, DeleteNotificationTargetRequestSchema, DeleteNotificationTargetResponseSchema, GetAlertRuleRequestSchema, GetAlertRuleResponseSchema, GetAlertsSummaryRequestSchema, GetAlertsSummaryResponseSchema, GetNotificationTargetRequestSchema, GetNotificationTargetResponseSchema, GetSlackDestinationAuthorizationRequestSchema, GetSlackDestinationAuthorizationResponseSchema, ListAlertEventsRequestSchema, ListAlertEventsResponseSchema, ListAlertRulesRequestSchema, ListAlertRulesResponseSchema, ListAlertScoreNamesRequestSchema, ListAlertScoreNamesResponseSchema, ListBuiltinRulesRequestSchema, ListBuiltinRulesResponseSchema, ListNotificationTargetsRequestSchema, ListNotificationTargetsResponseSchema, ResolveAlertRequestSchema, ResolveAlertResponseSchema, SeedBuiltinRulesRequestSchema, SeedBuiltinRulesResponseSchema, TestNotificationTargetRequestSchema, TestNotificationTargetResponseSchema, UpdateAlertRuleRequestSchema, UpdateAlertRuleResponseSchema, UpdateNotificationTargetRequestSchema, UpdateNotificationTargetResponseSchema } from "./alerts_pb.js";
 
 /**
  * Describes the file everstack/alerts/v1/alerts_service.proto.
@@ -55,6 +55,14 @@ export declare const AlertsService: GenService<{
     methodKind: "unary";
     input: typeof ListAlertRulesRequestSchema;
     output: typeof ListAlertRulesResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.alerts.v1.AlertsService.GetSlackDestinationAuthorization
+   */
+  getSlackDestinationAuthorization: {
+    methodKind: "unary";
+    input: typeof GetSlackDestinationAuthorizationRequestSchema;
+    output: typeof GetSlackDestinationAuthorizationResponseSchema;
   },
   /**
    * NotificationTarget CRUD
@@ -141,6 +149,22 @@ export declare const AlertsService: GenService<{
     methodKind: "unary";
     input: typeof SeedBuiltinRulesRequestSchema;
     output: typeof SeedBuiltinRulesResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.alerts.v1.AlertsService.ListBuiltinRules
+   */
+  listBuiltinRules: {
+    methodKind: "unary";
+    input: typeof ListBuiltinRulesRequestSchema;
+    output: typeof ListBuiltinRulesResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.alerts.v1.AlertsService.ListAlertScoreNames
+   */
+  listAlertScoreNames: {
+    methodKind: "unary";
+    input: typeof ListAlertScoreNamesRequestSchema;
+    output: typeof ListAlertScoreNamesResponseSchema;
   },
   /**
    * @generated from rpc everstack.alerts.v1.AlertsService.GetAlertsSummary

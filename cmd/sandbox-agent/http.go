@@ -37,6 +37,7 @@ func startHTTPServer(ctx context.Context) *http.Server {
 	// the endpoint; fcagent flips its dialer over to it in Phase 5b.
 	// See cmd/sandbox-agent/shell_ws.go for the protocol contract.
 	mux.HandleFunc("/shell", handleShellWS)
+	mux.HandleFunc("GET /forward", handleForward(ctx, func() string { return interfaceIPv4("eth0") }, make(chan struct{}, maxForwards)))
 	// /lsp/{lang}/{op} — Language Server Protocol endpoints.
 	// Starts a language server (pylsp, typescript-language-server) on demand
 	// and proxies LSP JSON-RPC requests over HTTP.

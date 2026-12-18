@@ -2,9 +2,24 @@
  * Cell values, formatting and sorting for metric tables. A metric absent from
  * a row means the group had no samples for it: an empty cell, never 0.
  */
+import type { CostCoverage } from './buckets'
 import { METRICS, type MetricId } from './catalog'
 import { deltaBadge, type DeltaBadge } from './delta'
 import { formatByUnit } from './format'
+
+export type PriceComparison = {
+  costCoverage?: CostCoverage
+  previousCostCoverage?: CostCoverage
+}
+
+export function comparableCosts(row: PriceComparison) {
+  const current = row.costCoverage
+  const previous = row.previousCostCoverage
+  // Older servers and non-monetary metrics supply no coverage.
+  if (!current && !previous) return true
+  return !!current && !!previous && current.pricedSpanCount > 0 && previous.pricedSpanCount > 0 &&
+    current.unpricedSpanCount === 0n && previous.unpricedSpanCount === 0n
+}
 
 export type TableSort = { by: MetricId; ascending: boolean }
 
@@ -22,9 +37,12 @@ export function cellValue(
 export function formatCell(
   values: Readonly<Record<string, number>> | undefined,
   metric: MetricId,
+  coverage?: CostCoverage,
 ): string {
   const v = cellValue(values, metric)
-  return v === null ? '' : formatByUnit(METRICS[metric].unit, v)
+  if (v === null) return ''
+  const partial = metric === 'total_cost' && coverage && coverage.unpricedSpanCount > 0
+  return formatByUnit(METRICS[metric].unit, v) + (partial ? ' (partial)' : '')
 }
 
 /**
@@ -35,7 +53,9 @@ export function cellDelta(
   values: Readonly<Record<string, number>> | undefined,
   previous: Readonly<Record<string, number>> | undefined,
   metric: MetricId,
+  row?: PriceComparison,
 ): Extract<DeltaBadge, { kind: 'change' }> | null {
+  if (METRICS[metric].unit === 'usd' && row && !comparableCosts(row)) return null
   const badge = deltaBadge(cellValue(values, metric), cellValue(previous, metric), METRICS[metric].lowerIsBetter)
   return badge?.kind === 'change' ? badge : null
 }

@@ -1,0 +1,18 @@
+{
+  "siteId": "site-a",
+  "slug": "demo",
+  "version": 1,
+  "status": "active",
+  "moderationGeneration": 2,
+  "spaFallback": true,
+  "access": "noindex",
+  "noindex": true,
+  "files": {
+    "/index.html": {
+      "key": "sites/demo/v1/index.html",
+      "size": 5,
+      "contentType": "text/html",
+      "cacheControl": "public, max-age=60"
+    }
+  }
+}

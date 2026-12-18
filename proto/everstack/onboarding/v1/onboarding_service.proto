@@ -10,6 +10,10 @@ option go_package = "github.com/everstacklabs/everstack/pkg/grpc/everstack/onboa
 // survives a cleared browser cache or a fresh device. Connect-only: the admin
 // SPA talks to it over ConnectRPC, so no grpc-gateway REST mapping is wired.
 service OnboardingService {
+  // GetOnboardingProgress returns latched milestones and edition-specific steps.
+  rpc GetOnboardingProgress(GetOnboardingProgressRequest) returns (GetOnboardingProgressResponse) {}
+  // MarkOnboardingEvent accepts the trace_opened console event.
+  rpc MarkOnboardingEvent(MarkOnboardingEventRequest) returns (MarkOnboardingEventResponse) {}
   // GetOnboardingState returns the stored state for the caller's tenant, or a
   // zero-value state if nothing has been persisted yet.
   rpc GetOnboardingState(GetOnboardingStateRequest) returns (GetOnboardingStateResponse) {}

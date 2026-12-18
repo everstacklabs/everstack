@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/cmd/config/gateway/validator"
-	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
@@ -150,16 +149,7 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 			return err
 		},
 	}})
-	// Wallet-debit settlement and function cleanup do not depend on each
-	// other, so they run together. One after the other, a cleanup that uses
-	// its whole budget would push settlement past the pod's termination grace
-	// period, and the debits still queued would be lost to SIGKILL.
-	// ShutdownAll drains on its own detached budget (see billingmeter), so it
-	// is not given one here.
-	afterDrain := []shutdownStep{{name: "billing settlement", run: func(ctx context.Context) error {
-		billingmeter.ShutdownAll(ctx)
-		return nil
-	}}}
+	var afterDrain []shutdownStep
 	if globalFunctionsShutdown != nil {
 		afterDrain = append(afterDrain, shutdownStep{name: "function environments", budget: functionsShutdownTimeout, run: globalFunctionsShutdown})
 	}
@@ -175,6 +165,20 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 			}
 			return nil
 		}})
+	}
+	if globalHostingBucketsShutdown != nil {
+		flushes = append(flushes, shutdownStep{name: "hosting buckets", budget: hostingBucketsShutdownTimeout, run: globalHostingBucketsShutdown})
+	}
+	if globalSandboxLogsShutdown != nil {
+		flushes = append(flushes, shutdownStep{name: "sandbox log history", budget: eventsDrainTimeout, run: globalSandboxLogsShutdown})
+	}
+	if globalHostingScopesShutdown != nil {
+		flushes = append(flushes, shutdownStep{name: "hosting scopes", budget: hostingScopesShutdownTimeout, run: globalHostingScopesShutdown})
+	}
+	// Usage proofs come from settlement and the sandbox writers, so the
+	// ledger drains only after they have stopped.
+	if globalHostingUsageShutdown != nil {
+		flushes = append(flushes, shutdownStep{name: "hosting usage", budget: hostingUsageShutdownTimeout, run: globalHostingUsageShutdown})
 	}
 	if len(flushes) > 0 {
 		phases = append(phases, flushes)

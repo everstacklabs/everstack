@@ -37,7 +37,7 @@ func newLogoutCmd() *cobra.Command {
 					if err := oauthflow.Revoke(cmd.Context(), resolved.APIURL, tok.RefreshToken, nil); err != nil {
 						return fmt.Errorf("revoke OAuth credentials: %w", err)
 					}
-				} else {
+				} else if tok.CheckEndpoint(cfg.ActiveCtx().APIURL, resolved.APIURL) == nil {
 					f := client.New(client.Options{
 						APIURL:      resolved.APIURL,
 						AccessToken: tok.AccessToken,

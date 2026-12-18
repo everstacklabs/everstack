@@ -120,6 +120,19 @@ var EnvVarRegistry = []EnvVar{
 		Description: "ClickHouse connection DSN (e.g., clickhouse://user:pass@host:9000/dbname)",
 	},
 
+	{
+		ConfigKey:    "features.sandbox.log_history.enabled",
+		EnvName:      "EVS_FEATURES_SANDBOX_LOG_HISTORY_ENABLED",
+		Description:  "Capture sandbox command output and lifecycle events to ClickHouse",
+		DefaultValue: "false",
+	},
+	{
+		ConfigKey:    "features.sandbox.log_history.enterprise_retention_days",
+		EnvName:      "EVS_FEATURES_SANDBOX_LOG_HISTORY_ENTERPRISE_RETENTION_DAYS",
+		Description:  "Override the Enterprise sandbox log retention window in days",
+		DefaultValue: "90",
+	},
+
 	// ==========================================================================
 	// Server Configuration
 	// ==========================================================================
@@ -438,12 +451,6 @@ var EnvVarRegistry = []EnvVar{
 	// Cloud Services (Everstack Platform)
 	// ==========================================================================
 	{
-		ConfigKey:    "services.license.url",
-		EnvName:      "EVS_SERVICES_LICENSE_URL",
-		Description:  "License service URL (default: https://license.everstack.ai)",
-		DefaultValue: "https://license.everstack.ai",
-	},
-	{
 		ConfigKey:    "services.auth.url",
 		EnvName:      "EVS_SERVICES_AUTH_URL",
 		Description:  "Auth service URL (future)",
@@ -460,20 +467,6 @@ var EnvVarRegistry = []EnvVar{
 		EnvName:      "EVS_SERVICES_PROMPTS_URL",
 		Description:  "Prompts service URL (future)",
 		DefaultValue: "https://prompts.everstack.ai",
-	},
-
-	// ==========================================================================
-	// License / Activation
-	// ==========================================================================
-	{
-		ConfigKey:   "activation.platform_url",
-		EnvName:     "EVS_SERVICES_ACTIVATION_PLATFORM_URL",
-		Description: "Legacy: License service URL for activation (use EVS_SERVICES_LICENSE_URL instead)",
-	},
-	{
-		ConfigKey:   "license.activation_token",
-		EnvName:     "EVS_ACTIVATION_TOKEN",
-		Description: "License activation token for gateway",
 	},
 
 	// ==========================================================================

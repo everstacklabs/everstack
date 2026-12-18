@@ -391,3 +391,81 @@ def test_list_trigger_history(sync_client, httpx_mock):
     assert request.url.raw_path.decode() == path
     assert request.content == b""
     assert result == response
+
+
+async def test_evaluation_checks_and_evidence(client, httpx_mock):
+    cases = [
+        (
+            client.evaluations.save,
+            ({"name": "Travel", "revision": 3},),
+            {},
+            "POST",
+            "/v1/evaluations",
+            {"evaluation": {"name": "Travel", "revision": 3}},
+        ),
+        (
+            client.evaluations.start_check,
+            ("eval",),
+            {"name": "build-1"},
+            "POST",
+            "/v1/evaluations/eval/checks",
+            {"name": "build-1"},
+        ),
+        (
+            client.evaluations.get_check,
+            ("eval", "check"),
+            {},
+            "GET",
+            "/v1/evaluations/eval/checks/check",
+            None,
+        ),
+        (
+            client.evaluations.comparison_rows,
+            ("diff",),
+            {"change": "worse"},
+            "GET",
+            "/v1/comparisons/diff/rows?change=worse",
+            None,
+        ),
+        (
+            client.evaluations.dataset_quality,
+            (),
+            {"evaluation_id": "eval"},
+            "POST",
+            "/v1/evaluations/quality/datasets",
+            {"evaluation_id": "eval"},
+        ),
+        (
+            client.datasets.create_version,
+            ("questions",),
+            {"label": "Original"},
+            "POST",
+            "/v1/datasets/questions/versions",
+            {"label": "Original"},
+        ),
+    ]
+    for method, args, kwargs, verb, path, payload in cases:
+        httpx_mock.add_response(method=verb, url="https://instance.test" + path, json={"ok": True})
+        assert await call(method, *args, **kwargs) == {"ok": True}
+        request = httpx_mock.get_requests()[-1]
+        assert request.headers["x-evs-api-key"] == "pk_test"
+        if payload is not None:
+            assert json.loads(request.content) == payload
+
+
+async def test_live_rule_revision_preserves_zero_and_empty_link(client, httpx_mock):
+    httpx_mock.add_response(json={"rule": {"id": "live"}})
+    await call(
+        client.evaluations.sampling_rules.update,
+        "live",
+        expected_revision=2,
+        evaluation_id="",
+        interval_seconds=0,
+        enabled=False,
+    )
+    assert json.loads(httpx_mock.get_request().content) == {
+        "expected_revision": 2,
+        "evaluation_id": "",
+        "interval_seconds": 0,
+        "enabled": False,
+    }
