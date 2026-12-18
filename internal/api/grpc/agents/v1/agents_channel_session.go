@@ -395,6 +395,23 @@ func (s *Server) buildChannelSessionLoop(
 	{
 		interceptor = agenttools.NewToolInterceptor(s.sessionMgr.GetToolLoop())
 
+		// Runtime tools are offered by default, as in console chat: the agent's
+		// own tools list holds explicit opt-ins only, and the console saves it
+		// without runtime tool names. Each enabled handler is registered and
+		// listed together, because the interceptor offers the model only the
+		// names on loopInput.Tools. A tool the agent switched off is neither
+		// offered nor callable.
+		disabledRuntimeTools := agenttools.DisabledRuntimeToolSet(agentConfig)
+		registerRuntimeTools := func(handlers ...agenttools.SyntheticToolHandler) {
+			for _, h := range handlers {
+				if _, disabled := disabledRuntimeTools[h.Name()]; disabled {
+					continue
+				}
+				interceptor.RegisterHandler(h)
+				loopInput.Tools = appendUnique(loopInput.Tools, h.Name())
+			}
+		}
+
 		if spawnConfig.Enabled {
 			spawnTracker := agenttools.NewSpawnTracker(sessionID, spawnConfig)
 			spawnHandler := &agenttools.SpawnAgentHandler{
@@ -452,9 +469,7 @@ func (s *Server) buildChannelSessionLoop(
 				PortExposureListenPort:  s.portExposureListenPort,
 				AgentID:                 agent.ID,
 			}
-			for _, h := range agenttools.NewSandboxHandlers(sandboxCtx) {
-				interceptor.RegisterHandler(h)
-			}
+			registerRuntimeTools(agenttools.NewSandboxHandlers(sandboxCtx)...)
 			// Persistent child routing — see agents.go for rationale.
 			if existing, ok := interceptor.Handlers["spawn_agent"].(*agenttools.SpawnAgentHandler); ok {
 				existing.ParentSandboxCtx = sandboxCtx
@@ -468,10 +483,7 @@ func (s *Server) buildChannelSessionLoop(
 					Config:     browserCfg,
 					Pool:       s.browserPool,
 				}
-				for _, h := range agenttools.NewBrowserHandlers(browserCtx) {
-					interceptor.RegisterHandler(h)
-				}
-				loopInput.Tools = appendUnique(loopInput.Tools, agenttools.BrowserToolNames()...)
+				registerRuntimeTools(agenttools.NewBrowserHandlers(browserCtx)...)
 			}
 		}
 
@@ -487,18 +499,20 @@ func (s *Server) buildChannelSessionLoop(
 		}
 
 		if hasMemory {
-			interceptor.RegisterHandler(&agenttools.MemoryStoreHandler{
-				Store:                     s.memoryStore,
-				Embedder:                  s.memoryEmbedder,
-				TenantID:                  tenantID,
-				DefaultEmbeddingModel:     s.memoryEmbeddingModel,
-				DefaultEmbeddingDimension: s.memoryEmbeddingDimension,
-			})
-			interceptor.RegisterHandler(&agenttools.MemoryQueryHandler{
-				Store:    s.memoryStore,
-				Embedder: s.memoryEmbedder,
-				TenantID: tenantID,
-			})
+			registerRuntimeTools(
+				&agenttools.MemoryStoreHandler{
+					Store:                     s.memoryStore,
+					Embedder:                  s.memoryEmbedder,
+					TenantID:                  tenantID,
+					DefaultEmbeddingModel:     s.memoryEmbeddingModel,
+					DefaultEmbeddingDimension: s.memoryEmbeddingDimension,
+				},
+				&agenttools.MemoryQueryHandler{
+					Store:    s.memoryStore,
+					Embedder: s.memoryEmbedder,
+					TenantID: tenantID,
+				},
+			)
 		}
 
 		// Wire skills: user-installed + built-in defaults for enabled tools
