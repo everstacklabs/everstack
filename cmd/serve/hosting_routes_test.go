@@ -97,8 +97,10 @@ func TestHostingRouteBindings(t *testing.T) {
 			handler = (*agents.Server).HandleHostingUsage
 		case deploymentsTemplate(route.Template):
 			handler = (*agents.Server).HandleHostingDeployments
-		case strings.HasPrefix(route.Template, "/v1/hosting/scopes/"):
+		case route.Template == "/v1/hosting/scopes/resolve":
 			handler = (*agents.Server).HandleHostingScopes
+		case strings.HasPrefix(route.Template, "/v1/hosting/scopes/"):
+			handler = (*agents.Server).HandleHostingScopeReads
 		case strings.HasPrefix(route.Template, "/v1/sandbox/"):
 			handler = (*agents.Server).HandleSandboxApp
 		}

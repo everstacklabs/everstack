@@ -272,3 +272,59 @@ func TestHostingScopesOffStillSweeps(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, standby, "standby and recovery gateways run nothing")
 }
+
+// The Phase 2 read routes follow the same switch: off, every new path
+// answers as a path that was never registered; on, an instance outside the
+// list gets that same 404 before any handler runs (unauthenticated callers
+// name no instance, so they get 401 either way once the route exists).
+func TestHostingScopeReadsOffMatchesMaster(t *testing.T) {
+	off := productionHostingRouter(nil)
+	on := productionHostingRouter(projects.Instances{"one": {}})
+	paths := []string{"logs/list", "logs/count", "logs/stream", "instance-logs/list", "instance-logs/count",
+		"activity/list", "metrics/series", "usage/list"}
+	callers := map[string]func(tenant string) context.Context{
+		"unauthenticated": func(string) context.Context { return t.Context() },
+	}
+	for _, c := range hostingCallers {
+		callers[c.name] = func(tenant string) context.Context { return c.context(t.Context(), tenant) }
+	}
+	differs := 0
+	for name, ctxFor := range callers {
+		for _, tenant := range []string{"one", "two", "unlisted"} {
+			ctx := ctxFor(tenant)
+			for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+				master := answer(off, ctx, method, hostingRoot+"/scopes/never-registered")
+				for _, p := range paths {
+					path := hostingRoot + "/scopes/" + p
+					require.Equal(t, master, answer(off, ctx, method, path), "%s %s %s %s", name, tenant, method, p)
+					got := answer(on, ctx, method, path)
+					if name != "unauthenticated" && tenant != "one" && method == http.MethodPost {
+						require.Equal(t, master.Code, got.Code, "%s %s %s", name, tenant, p)
+						require.Equal(t, master.Body, got.Body, "%s %s %s", name, tenant, p)
+					}
+					if got != master {
+						differs++
+					}
+				}
+			}
+		}
+	}
+	require.Positive(t, differs, "the harness tells a registered route apart")
+}
+
+// Scoped page tokens are signed with a key derived from the API key hash
+// secret, bound to its purpose, and never from a placeholder or short value.
+func TestHostingScopeTokenKey(t *testing.T) {
+	for _, weak := range []string{"", "short", "change-me-change-me-change-me-change-me", "${EVS_API_KEY_HASH_SECRET}-padding-padding-padding"} {
+		require.Nil(t, hostingScopeTokenKey(weak), weak)
+	}
+	secret := "s3cr3t-s3cr3t-s3cr3t-s3cr3t-s3cr3t-s3cr3t-"
+	key := hostingScopeTokenKey(secret)
+	require.Len(t, key, 32)
+	require.Equal(t, key, hostingScopeTokenKey(secret), "every replica derives the same key")
+	require.NotEqual(t, key, hostingScopeTokenKey(secret+"x"))
+	preview, err := publicPreviewSigningKey(nil, secret)
+	require.NoError(t, err)
+	require.NotEqual(t, preview, key, "purpose-bound: not the preview key")
+	require.NotContains(t, string(key), secret)
+}

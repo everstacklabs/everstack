@@ -148,7 +148,7 @@ func recentActivity(ctx context.Context, q sqlx.QueryerContext, tenant string, e
 }
 
 func (s *Store) nameActors(ctx context.Context, org string, rows []activityRow) []Activity {
-	return s.nameActorsN(ctx, org, rows, 5)
+	return s.nameActorsN(ctx, org, rows, 100)
 }
 
 // nameActorsN names at most limit distinct actors.

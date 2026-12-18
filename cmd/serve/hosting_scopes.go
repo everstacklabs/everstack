@@ -2,6 +2,8 @@ package serve
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	agents "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/scopes"
+	apikeylib "github.com/everstacklabs/everstack/internal/lib/apikey"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	sandboxapps "github.com/everstacklabs/everstack/internal/sandbox/apps"
 )
@@ -102,6 +105,11 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 		service.EnableDeployments(deployments.instances, deployments.rulesLive)
 		service.SetMachines(app)
 		server.SetHostingScopes(service)
+		if key := hostingScopeTokenKey(apikeylib.GetSecret()); key != nil {
+			server.SetHostingScopeTokenKey(key)
+		} else {
+			logger.Warn("hosting: EVS_API_KEY_HASH_SECRET is not an independent secret of at least 32 bytes; scoped log page tokens use a per-process key and do not carry across gateway replicas")
+		}
 	case app != nil && app.DB != nil:
 		if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
 			return nil, nil
@@ -125,4 +133,18 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 	return func(shutdown context.Context) error {
 		return bounded(shutdown, stop)
 	}, nil
+}
+
+// hostingScopeTokenKey is the key scoped log page and resume tokens are
+// signed with, derived from the API key hash secret as the public preview
+// key is (publicPreviewSigningKey): purpose-bound, so it never doubles as
+// that secret, and never derived from a placeholder or short value. nil
+// leaves the gateway's per-process random key in place.
+func hostingScopeTokenKey(hashSecret string) []byte {
+	if weakPreviewSecret(hashSecret) {
+		return nil
+	}
+	mac := hmac.New(sha256.New, []byte(hashSecret))
+	mac.Write([]byte("everstack/hosting-scope-token/v1"))
+	return mac.Sum(nil)
 }

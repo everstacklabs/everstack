@@ -79,6 +79,14 @@ POST /v1/hosting/projects sandboxes.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets storage.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements sandboxes.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements/{component_id}/move sandboxes.write
+POST /v1/hosting/scopes/activity/list sandboxes.read
+POST /v1/hosting/scopes/instance-logs/count observability.read
+POST /v1/hosting/scopes/instance-logs/list observability.read
+POST /v1/hosting/scopes/logs/count observability.read
+POST /v1/hosting/scopes/logs/list observability.read
+POST /v1/hosting/scopes/logs/stream observability.read
+POST /v1/hosting/scopes/metrics/series sandboxes.read
+POST /v1/hosting/scopes/usage/list sandboxes.read
 POST /v1/images/build sandboxes.write
 POST /v1/sandbox-webhooks sandboxes.write
 POST /v1/sandbox-webhooks/{webhook_id}/test sandboxes.write

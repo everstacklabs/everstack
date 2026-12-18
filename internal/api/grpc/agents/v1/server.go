@@ -103,6 +103,7 @@ type Server struct {
 	HostingPrices          *pricing.Cache
 	hostingUsage           hostingUsageReader
 	hostingScopes          *scopes.Service
+	hostingScopeReads      *scopeReadState
 	sandboxApps            *apps.Service
 	portExposureBaseDomain string               // Base domain for sandbox port URLs (e.g., "sandbox.run")
 	portExposureTLSEnabled bool                 // Whether port exposure proxy uses TLS

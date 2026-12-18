@@ -110,6 +110,7 @@ func registerHostingRoutes(
 		server.RegisterHostingProductCapabilitiesFor(sets["sites"])
 		server.RegisterHostingBucketCapabilitiesFor(sets["buckets"])
 		server.RegisterHostingDeploymentsCapabilityFor(sets["deployments"])
+		server.RegisterHostingScopeCapabilitiesFor(sets["scopes"])
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {
 			wrap := rawTenantVerified
