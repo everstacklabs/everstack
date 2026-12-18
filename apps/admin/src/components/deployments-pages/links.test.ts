@@ -39,7 +39,7 @@ const EXITS = [
   '`/deployments/sandboxes/${enc(f.sandboxId)}/deployments/domain`',
   '`/deployments/sandboxes/${enc(f.sandboxId)}/network`',
   '`/deployments/sandboxes/${enc(f.sandboxId)}/automations`',
-  '`/hosting/apps/${enc(f.sandboxId)}/releases/${enc(f.release.id)}`', // until release pages move (3b)
+  '`/hosting/apps/${enc(f.sandboxId)}/releases/${enc(release.id)}`', // until release pages move (3b)
   '`/deployments/projects/${segment(project)}/${segment(env)}`', // the scope prefix itself
   '`/deployments/unplaced/${segment(kind)}/${segment(id)}`', // the scope prefix itself
 ]

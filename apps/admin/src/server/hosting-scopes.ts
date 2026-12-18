@@ -81,7 +81,8 @@ export class ScopeMismatchError extends Error {
 }
 
 export class ScopeReadError extends Error {
-  constructor(readonly status: number) {
+  /** `retryAfter` is how long a busy gateway asked to be left alone, in ms. */
+  constructor(readonly status: number, readonly retryAfter?: number) {
     super(status === 403 ? 'You can’t read this here.' : 'Couldn’t load this.')
   }
 }
@@ -102,7 +103,8 @@ async function failure(response: Response): Promise<Error> {
     const body: unknown = await response.json().catch(() => undefined)
     return body && typeof body === 'object' && 'error' in body ? new ScopeNotFoundError() : new NewerGatewayError()
   }
-  return new ScopeReadError(response.status)
+  const seconds = Number(response.headers.get('Retry-After'))
+  return new ScopeReadError(response.status, seconds > 0 ? Math.min(seconds, 60) * 1000 : undefined)
 }
 
 async function send(signal: AbortSignal, path: string, init: { method: 'GET' } | { method: 'POST'; body: unknown }) {
@@ -307,6 +309,9 @@ const metrics = z.object({
 export type ScopeMetrics = z.infer<typeof metrics>
 export type MetricsRange = '24h' | '7d'
 
+/** Metrics, with a number for each copy that it keeps while this page has the reading. */
+export type NumberedMetrics = ScopeMetrics & { copies: Record<string, number> }
+
 export async function scopeMetrics(signal: AbortSignal, scope: NarrowScope, expect: ScopeEcho, range: MetricsRange = '24h') {
   const raw = await send(signal, '/v1/hosting/scopes/metrics/series', { method: 'POST', body: { ...body(scope), ...(range === '24h' ? {} : { range }) } })
   return checked(metrics, raw, expect)
@@ -326,6 +331,8 @@ const usage = z.object({
   available: z.boolean(),
   usage: z.object({
     month: z.string(),
+    /** Why a reading or a price is missing. */
+    gaps: z.array(z.string()).nullish().transform((codes) => codes ?? []),
     totals: z.object({
       metrics: z.array(usageLine),
       sandbox_charge_micros: z.string().nullable(),

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DeploymentsPages, DeploymentsSettled } from '@/lib/hosting-redesign'
+import routes from '../../routeTree.gen.ts?raw'
 import * as world from './test-world'
 
 const state = vi.hoisted(() => ({
@@ -122,24 +123,24 @@ function show(page: ReactNode, { on = true, settled = true } = {}) {
 
 const charts = (root: HTMLElement) => root.querySelectorAll('[data-testid="metrics-chart"]')
 
-/** Exactly the screens this build ships, each with the busiest sample. */
-const SCREENS: [string, () => ReactNode, string][] = [
-  ['project', () => <ProjectScopeRoute project="shop" env="production" />, 'project-page'],
-  ['project logs', () => <ProjectScopeRoute project="shop" env="production" feature="logs" />, 'project-feature'],
-  ['project metrics', () => <ProjectScopeRoute project="shop" env="production" feature="metrics" />, 'project-feature'],
-  ['app', () => <ThingScopeRoute project="shop" env="production" thing="storefront" />, 'thing-page'],
-  ['app logs', () => <ThingScopeRoute project="shop" env="production" thing="storefront" feature="logs" />, 'thing-page'],
-  ['app metrics', () => <ThingScopeRoute project="shop" env="production" thing="storefront" feature="metrics" />, 'thing-page'],
-  ['unplaced app', () => <UnplacedRoute kind="app" id="sb-loose" />, 'thing-page'],
+/** Exactly the screens this build ships, each with the busiest sample and its number of charts. */
+const SCREENS: [string, () => ReactNode, string, number][] = [
+  ['project', () => <ProjectScopeRoute project="shop" env="production" />, 'project-page', 0],
+  ['project logs', () => <ProjectScopeRoute project="shop" env="production" feature="logs" />, 'project-feature', 0],
+  ['project metrics', () => <ProjectScopeRoute project="shop" env="production" feature="metrics" />, 'project-feature', 1],
+  ['app', () => <ThingScopeRoute project="shop" env="production" thing="storefront" />, 'thing-page', 1],
+  ['app logs', () => <ThingScopeRoute project="shop" env="production" thing="storefront" feature="logs" />, 'thing-page', 0],
+  ['app metrics', () => <ThingScopeRoute project="shop" env="production" thing="storefront" feature="metrics" />, 'thing-page', 1],
+  ['unplaced app', () => <UnplacedRoute kind="app" id="sb-loose" />, 'thing-page', 0],
 ]
 
 describe('one chart per screen', () => {
-  it.each(SCREENS)('%s mounts at most one MetricsChart and none inside a card', async (_, page, testId) => {
+  it.each(SCREENS)('%s draws its one chart or none, and none inside a card', async (_, page, testId, count) => {
     const { container } = show(page())
     await screen.findByTestId(testId)
     // Let every slice settle before counting.
     await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).toBeNull())
-    expect(charts(container).length).toBeLessThanOrEqual(1)
+    expect(charts(container)).toHaveLength(count)
     for (const card of container.querySelectorAll('[data-testid="deploy-card"]')) expect(charts(card as HTMLElement)).toHaveLength(0)
   })
 
@@ -426,7 +427,18 @@ const EXITS = [
   /^https:\/\//, // Open: the app's own public address
 ]
 
+/** Whether a path opens a page of this app: the generated route list is the truth. */
+const ROUTES = [...routes.matchAll(/^ {6}fullPath: '([^']+)'$/gm)]
+  .map(([, path]) => new RegExp('^' + path.replace(/\/$/, '').replace(/[.*+?^()[\]{}|\\]/g, '\\$&').replace(/\$[A-Za-z]+/g, '[^/]+') + '/?$'))
+const opens = (href: string) => /^https:\/\//.test(href) || ROUTES.some((route) => route.test(href))
+
 describe('link guard (runtime)', () => {
+  it('knows a path with no page', () => {
+    expect(opens('/deployments/projects/shop/production/services/storefront')).toBe(true)
+    expect(opens('/deployments/projects/shop')).toBe(false)
+    expect(opens('/hosting/apps/sb-store/release/r1')).toBe(false)
+  })
+
   it.each([
     // Cards name the environment by id until the page moves to the slug path.
     ['project', () => <ProjectScopeRoute project="shop" env="production" />, '/deployments/projects/shop/'],
@@ -437,6 +449,7 @@ describe('link guard (runtime)', () => {
     const { container } = show(page())
     await screen.findByTestId(name === 'project' ? 'project-page' : 'thing-page')
     await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).toBeNull())
+    for (const a of container.querySelectorAll('a')) expect(opens(a.getAttribute('href')!), a.getAttribute('href')!).toBe(true)
     if (name === 'project') {
       // The board's cards link to the things in this project only.
       for (const a of container.querySelectorAll('[data-testid="deploy-card"] a')) {

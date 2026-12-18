@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { QuietCard } from '@/components/deployments-live/deployments-live'
-import { when } from '@/components/deployments-live/copy'
+import { liveRelease, when } from '@/components/deployments-live/copy'
 import { StartPalette } from '@/components/hosting/start-palette'
 import { productionQuery, useProjectCapabilities } from '@/components/hosting/use-projects'
 import { useHostingKey } from '@/components/layout/shell/hosting-scope'
@@ -74,10 +74,11 @@ export function LoneApp({ card, now, range, environment, address }: {
 }) {
   const size = useThingSize(card.thing.id)
   const copies = card.copies && card.copies > 1 ? `, ${card.copies} copies` : ''
+  const live = liveRelease(card)
   return (
     <QuietCard card={card} now={now} range={range} known={[
       ...(card.thing.kind === 'app' && environment ? [{ label: 'Address', value: address ?? 'None yet' }] : []),
-      ...(card.release ? [{ label: 'Live since', value: when(card.release.at, now) }] : []),
+      ...(live ? [{ label: 'Live since', value: when(live.at, now) }] : []),
       ...(size.words ? [{ label: 'Size', value: size.words + copies }] : []),
     ]} />
   )

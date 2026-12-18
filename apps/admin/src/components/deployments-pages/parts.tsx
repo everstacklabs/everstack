@@ -226,6 +226,9 @@ const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-di
  * The only chart component: requests (area) and failed requests (bars)
  * across the range, with release marks. One per screen, never on a card.
  */
+/** How long one point of the series covers. */
+export const bucketMs = (metrics: ScopeMetrics) => (metrics.range === '7d' ? 3_600_000 : 900_000)
+
 export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; lastVisit?: string | null }) {
   const from = Date.parse(metrics.from)
   const to = Date.parse(metrics.to)
@@ -233,17 +236,19 @@ export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; la
   const x = (ms: number) => ((ms - from) / span) * 100
   const requests = bucketsOf(metrics, 'requests')
   const failed = bucketsOf(metrics, 'failed_requests')
-  const step = metrics.range === '7d' ? 3_600_000 : 900_000
+  const step = bucketMs(metrics)
   const slots: { at: number; req: number; bad: number }[] = []
-  for (let at = from - (from % step); at < to; at += step) slots.push({ at, req: requests.get(at) ?? 0, bad: failed.get(at) ?? 0 })
-  const top = Math.max(1, ...slots.map((s) => s.req))
+  for (let at = from - (from % step); at < to; at += step) slots.push({ at, req: (requests.get(at) ?? 0) / (step / 60_000), bad: failed.get(at) ?? 0 })
+  // The last slot is still filling: drawn, every line would end in a dip.
+  const done = slots.filter((s) => s.at + step <= to)
+  const top = Math.max(1 / 60, ...done.map((s) => s.req))
   const y = (v: number) => H - (v / top) * (H - 6)
   // Failures on their own scale along the bottom: a few failed requests
   // among thousands must still show.
   const badTop = Math.max(1, ...slots.map((s) => s.bad))
   const badY = (v: number) => H - (v / badTop) * H * 0.45
-  const pts = slots.map((s) => `${x(s.at + step / 2).toFixed(3)},${y(s.req).toFixed(2)}`)
-  const area = pts.length ? `M0,${H}L${pts.join('L')}L100,${y(slots[slots.length - 1].req).toFixed(2)}L100,${H}Z` : ''
+  const pts = done.map((s) => `${x(s.at + step / 2).toFixed(3)},${y(s.req).toFixed(2)}`)
+  const area = pts.length ? `M0,${H}L${pts.join('L')}L100,${y(done[done.length - 1].req).toFixed(2)}L100,${H}Z` : ''
   const ticks: number[] = []
   const tickStep = metrics.range === '7d' ? 86_400_000 : 3 * 3_600_000
   for (let at = from - (from % tickStep) + tickStep; at < to - tickStep / 3; at += tickStep) ticks.push(at)

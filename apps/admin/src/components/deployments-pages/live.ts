@@ -8,12 +8,16 @@ export type LiveProblem = 'busy' | 'off'
 const KEEP = 1_000
 const FIRST_WAIT = 1_000
 const LONGEST_WAIT = 30_000
+const BUSY_WAIT = 15_000
+const BUSY_TRIES = 2
 
 /**
  * New lines at a scope, newest first, while `on`. History is read beside
  * the stream, not from it: the gateway replays the last moments before a
  * stream opens, so the two overlap and lines are joined by id. A hidden tab
- * holds no stream; it resumes, or reads history again, when shown.
+ * holds no stream; it resumes, or reads history again, when shown. A new
+ * person, organization, scope or filter is a new `id`: its stream closes and
+ * none of its lines carry over.
  */
 export function useLiveLines(scope: ScopeEcho | undefined, { on, id, search, errorsOnly, resync, onFollowing }: {
   /** 0 is off; each new number is a new try. */
@@ -38,16 +42,20 @@ export function useLiveLines(scope: ScopeEcho | undefined, { on, id, search, err
     let resume: string | undefined
     let wait = FIRST_WAIT
     let over = false
+    let refusals = 0
 
     const again = () => {
       onFollowing(false)
       timer = setTimeout(follow, wait)
       wait = Math.min(wait * 2, LONGEST_WAIT)
     }
-    const finish = (problem: LiveProblem) => {
-      over = true
+    const say = (problem: LiveProblem) => {
       onFollowing(false)
       setState((now) => ({ id, lines: now.id === id ? now.lines : [], problem }))
+    }
+    const finish = (problem: LiveProblem) => {
+      over = true
+      say(problem)
     }
     const follow = async () => {
       const mine = new AbortController()
@@ -58,10 +66,10 @@ export function useLiveLines(scope: ScopeEcho | undefined, { on, id, search, err
           if (mine.signal.aborted) return
           resume = next
           wait = FIRST_WAIT
+          refusals = 0
           onFollowing(true)
-          if (!batch.length) return
           const fresh = batch.map(rawLine).reverse()
-          setState((now) => ({ id, lines: [...fresh, ...(now.id === id ? now.lines : [])].slice(0, KEEP) }))
+          setState((now) => (!fresh.length && now.id === id && !now.problem ? now : { id, lines: [...fresh, ...(now.id === id ? now.lines : [])].slice(0, KEEP) }))
         })
         if (mine.signal.aborted) return
         if (end === 'access_lost') {
@@ -74,7 +82,13 @@ export function useLiveLines(scope: ScopeEcho | undefined, { on, id, search, err
         again()
       } catch (error) {
         if (mine.signal.aborted) return
-        if (error instanceof ScopeReadError && error.status === 429) return finish('busy')
+        if (error instanceof ScopeReadError && error.status === 429) {
+          if (++refusals > BUSY_TRIES) return finish('busy')
+          // Another tab may close: ask again when the gateway says to.
+          say('busy')
+          timer = setTimeout(follow, error.retryAfter ?? BUSY_WAIT)
+          return
+        }
         if (error instanceof ScopeNotFoundError || error instanceof NewerGatewayError || (error instanceof ScopeReadError && error.status === 403)) return finish('off')
         resume = undefined
         again()

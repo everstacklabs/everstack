@@ -17,7 +17,10 @@ export type SetupFacts = {
   sandboxId: string
   /** "Medium, 1 vCPU, 1 GB" or undefined until read. */
   size?: string
+  /** The release serving it, with when it went live. */
   release?: { id: string; at: string }
+  /** The newest release, when it failed and never went live. */
+  failed?: { id: string; at: string }
   address?: string
   openSize: () => void
 }
@@ -39,7 +42,9 @@ function appSetup(f: SetupFacts): SetupRow[] {
   // Source, Variables and Scale need the build settings routes, which are
   // not on this gateway yet: those rows are hidden, not shown empty.
   const rows: SetupRow[] = []
-  if (f.release) rows.push({ key: 'release', label: 'Release', value: releaseWords(f.release.at), to: `/hosting/apps/${enc(f.sandboxId)}/releases/${enc(f.release.id)}` })
+  const page = (release: { id: string }) => `/hosting/apps/${enc(f.sandboxId)}/releases/${enc(release.id)}`
+  if (f.failed) rows.push({ key: 'failed', label: 'Release', value: `Failed ${when(f.failed.at, new Date())}`, to: page(f.failed) })
+  if (f.release) rows.push({ key: 'release', label: f.failed ? 'Still serving' : 'Release', value: releaseWords(f.release.at), to: page(f.release) })
   rows.push({ key: 'address', label: 'Address', value: f.address ?? 'None yet', to: `/deployments/sandboxes/${enc(f.sandboxId)}/deployments/domain` })
   rows.push({ key: 'size', label: 'Size', value: f.size ?? 'Checking', onOpen: f.openSize })
   return rows

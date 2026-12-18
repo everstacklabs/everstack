@@ -6,11 +6,12 @@ import {
 import { SkelLine } from '@everstack/ui/rows'
 import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
-import { metricName, usageDollars } from '@/components/hosting/usage-format'
+import { metricName, money } from '@/components/hosting/usage-format'
 import { NewerGatewayError, ScopeReadError, type ScopeMetrics, type ScopeUsage } from '@/server/hosting-scopes'
-import { useLogTrail, useScopeActivity, useScopeLogs, useScopeMetrics, useScopeUsage, type ActivityRow, type LogRow } from './adapters'
-import { CountTrail, Figures, MetricsChart, Pick, Slice, type TrailLabel } from './parts'
-import { LOG_RANGES, featureHref, logRange, scopeName, type LogRange, type Scope } from './scope'
+import { useLogTrail, useScopeActivity, useScopeLogs, useScopeMetrics, useScopeUsage, type ActivityRow, type LogRow, type TrailStep } from './adapters'
+import { CountTrail, Figures, MetricsChart, Pick, Slice, bucketMs, type TrailLabel } from './parts'
+import { refused } from './reads'
+import { LOG_RANGES, featureHref, logRange, type LogRange, type Scope } from './scope'
 
 const numbers = new Intl.NumberFormat('en-US')
 const clock = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -34,7 +35,8 @@ function Waiting({ rows = 3 }: { rows?: number }) {
   return <div className="dp-wait" aria-busy="true">{Array.from({ length: rows }, (_, i) => <SkelLine key={i} />)}</div>
 }
 
-function Failed({ error, what }: { error: Error | null; what: string }) {
+function Failed({ error, what, feature = what }: { error: Error | null; what: string; feature?: string }) {
+  if (refused(error)) return <p className="dp-empty">You can’t read {feature} here.</p>
   if (error instanceof NewerGatewayError) return <p className="dp-empty">This page needs a newer gateway.</p>
   return <p className="dp-empty">Couldn’t load {what}.</p>
 }
@@ -50,12 +52,16 @@ function trailLabels(names: TrailNames, scope: Scope, range: LogRange): TrailLab
 }
 
 /** "3,906 of 20,004 lines in acme, last hour": this scope's share of the instance. */
-function logsMeta(steps: { level: string; count: number | null }[] | undefined, instance: string) {
-  if (!steps?.length) return 'Last hour'
-  const all = steps.find((s) => s.level === 'instance')?.count
-  const here = steps[steps.length - 1]?.count
-  if (here === null || here === undefined) return 'Last hour'
-  return all ? `${numbers.format(here)} of ${numbers.format(all)} lines in ${instance}, last hour` : `${numbers.format(here)} lines, last hour`
+function logsMeta(steps: TrailStep[] | undefined, instance: string) {
+  const all = steps?.find((s) => s.level === 'instance')
+  const here = steps?.[steps.length - 1]
+  if (!here || here.count === null) return 'Last hour'
+  return all?.count ? `${lineCount(here)} of ${lineCount(all)} lines in ${instance}, last hour` : `${lineCount(here)} lines, last hour`
+}
+
+/** "3,906", or "about 3,906" where the gateway did not count them all. */
+export function lineCount(step: TrailStep) {
+  return `${step.about ? 'about ' : ''}${numbers.format(step.count ?? 0)}`
 }
 
 /** The last hour is the default and stays out of the address. */
@@ -109,7 +115,7 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   const logs = useScopeLogs(scope, full ? { range, live: follows ? live : 0, search, errorsOnly, names: machineNames } : { limit: 6, names: machineNames })
   const following = live > 0 && !logs.problem
   const trail = useLogTrail(scope, range)
-  if (!logs.available) return null
+  if (!logs.available || (logs.refused && !full)) return null
   const words = rangeWords(range, logs.retention)
   const filtered = full && (!!search || errorsOnly)
   const ranges = LOG_RANGES.filter((r) => r.value === range || !logs.retention || rangeDays(r.value) <= logs.retention)
@@ -117,7 +123,7 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   const wider = ranges.find((r) => (range === '24h' ? r.value === '7d' : range !== '7d' && r.value === '24h'))
   const tooLarge = logs.error instanceof ScopeReadError && logs.error.status === 422
   const body = logs.isPending ? <Waiting rows={full ? 8 : 4} />
-    : logs.isError ? (tooLarge ? <p className="dp-empty">There are too many lines in this range. Pick a shorter one.</p> : <Failed error={logs.error} what="lines" />)
+    : logs.isError ? (tooLarge ? <p className="dp-empty">There are too many lines in this range. Pick a shorter one.</p> : <Failed error={logs.error} what="lines" feature="logs" />)
       : !logs.data?.length ? (
         <p className="dp-empty">
           {filtered ? `No lines match ${words}.` : `No lines ${words}.`}
@@ -127,20 +133,20 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
         </p>
       )
         : (
-          <>
+          <div className={cn('contents', logs.holding && 'dp-holding')} aria-busy={logs.holding || undefined}>
             <Lines rows={logs.data} wide={!(scope.level === 'narrow' && scope.resolved.resource) && scope.level !== 'thing'} />
             {full && logs.older && (
               <button type="button" className="dp-quiet dp-older" disabled={logs.older.loading} onClick={logs.older.load}>
-                {logs.older.loading ? 'Loading older lines' : 'Show older lines'}
+                {logs.older.loading ? 'Loading older lines' : logs.older.failed ? 'Couldn’t load older lines. Try again' : 'Show older lines'}
               </button>
             )}
-          </>
+          </div>
         )
   const actions = full ? (
     <>
       {logs.problem && <span className="dp-meta dp-hide-s" role="status">{logs.problem === 'busy' ? 'Too many live logs are open. Close one and try again.' : 'New lines can’t be followed here.'}</span>}
       <Pick label="Time range" value={range} options={ranges} onPick={pickRange} />
-      {follows && (
+      {follows && !logs.refused && (
         <button type="button" className={cn('dp-select', following && 'dp-pressed')} aria-pressed={following}
           onClick={() => setLive(following ? 0 : live + 1)}>
           <Play aria-hidden size={12} />Live
@@ -150,10 +156,10 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   ) : undefined
   const filters = full ? (
     <>
-      {/* The placeholder names the scope, so replay records none of this box. */}
+      {/* Fixed words: replay records a placeholder as it is. */}
       <label className="dp-search" {...replayBlock}>
         <Search aria-hidden size={14} />
-        <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={`Search ${scopeName(scope)} lines`} />
+        <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Search lines" />
       </label>
       <Pick label="Level" value={errorsOnly ? 'errors' : 'any'} options={LEVELS} onPick={(level) => setErrorsOnly(level === 'errors')} />
     </>
@@ -210,11 +216,11 @@ function ago(ts: string) {
 
 export function ActivityFeature({ scope, full = false, back, own }: { scope: Scope; full?: boolean; back?: { to: string; label: string }; own: string }) {
   const activity = useScopeActivity(scope, full ? 100 : 4)
-  if (!activity.available) return null
+  if (!activity.available || (activity.refused && !full)) return null
   const body = activity.isPending ? <Waiting />
     : activity.isError ? <Failed error={activity.error} what="activity" />
       : !activity.data?.length ? <p className="dp-empty">Nothing has happened here yet.</p>
-        : <Feed rows={activity.data} />
+        : <><Feed rows={activity.data} />{full && activity.more && <p className="dp-empty">Showing the latest {numbers.format(activity.data.length)}.</p>}</>
   return (
     <Slice icon={<History size={full ? 17 : 15} />} title="Activity" meta={full ? undefined : `${own} only`} grow={featureHref(scope, 'activity')}
       full={full} back={back} testId="slice-activity">
@@ -223,15 +229,27 @@ export function ActivityFeature({ scope, full = false, back, own }: { scope: Sco
   )
 }
 
+const MINUTE = 60_000
+
+/**
+ * Requests a minute over the last hour of finished buckets. The bucket
+ * still filling is left out: counted whole, it would read as a drop.
+ */
 function perMinute(metrics: ScopeMetrics) {
-  // The last full hour of requests, as a rate.
+  const step = bucketMs(metrics)
   const to = Date.parse(metrics.to)
+  const end = to - (to % step)
+  const minutes = 60
   let sum = 0
   for (const s of metrics.series) {
     if (s.metric !== 'requests') continue
-    for (const p of s.points) if (Date.parse(p.bucket) >= to - 3_600_000) sum += p.value
+    for (const p of s.points) {
+      const at = Date.parse(p.bucket)
+      if (at >= end - minutes * MINUTE && at < end) sum += p.value
+    }
   }
-  return Math.round(sum / 60)
+  const rate = sum / minutes
+  return sum > 0 && rate < 1 ? 'under 1 a minute' : `${numbers.format(Math.round(rate))} a minute`
 }
 
 function failedTotal(metrics: ScopeMetrics) {
@@ -242,8 +260,11 @@ function failedTotal(metrics: ScopeMetrics) {
 
 const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`
 
+/** Readings come every 30 seconds; an older one is from before it slept or stopped. */
+const FRESH = 3 * MINUTE
+
 function machineFigures(metrics: ScopeMetrics) {
-  const live = metrics.machines
+  const live = metrics.machines.filter((m) => Date.parse(metrics.to) - Date.parse(m.at) <= FRESH)
   if (!live.length) return []
   const cpu = live.map((m) => `${Math.round(m.cpu_percent)}%`)
   const used = live.reduce((n, m) => n + m.memory_usage, 0)
@@ -267,13 +288,13 @@ export function MetricsFeature({ scope, chart, full = false, back, lastVisit, co
   copies?: number
 }) {
   const metrics = useScopeMetrics(scope)
-  if (!metrics.available) return null
+  if (!metrics.available || (metrics.refused && !full)) return null
   const data = metrics.data
   const who = copies && copies > 1 ? (copies === 2 ? 'both copies' : `all ${copies} copies`) : undefined
   const meta = chart ? ['Requests a minute, last 24 hours', who].filter(Boolean).join(', ') : 'Now'
   const figures = data ? [
     ...(chart ? [
-      { label: 'Requests', value: `${numbers.format(perMinute(data))} a minute` },
+      { label: 'Requests', value: perMinute(data) },
       { label: 'Failed, last 24 hours', value: numbers.format(failedTotal(data)), tone: failedTotal(data) > 0 ? 'bad' as const : undefined },
     ] : []),
     ...machineFigures(data),
@@ -294,43 +315,76 @@ export function MetricsFeature({ scope, chart, full = false, back, lastVisit, co
   )
 }
 
-export function usageAmounts(usage: ScopeUsage['usage']) {
-  if (!usage) return undefined
-  const { totals } = usage
-  const total = totals.estimate_micros !== null && totals.estimate_quality !== 'unavailable' ? usageDollars(totals.estimate_micros)
-    : totals.sandbox_charge_micros !== null && totals.sandbox_quality !== 'unavailable' ? usageDollars(totals.sandbox_charge_micros) : undefined
-  const parts = totals.metrics
-    .filter((line) => line.estimate_micros !== null && line.quality !== 'unavailable' && line.metric !== 'compute.sandbox_charge')
-    .sort((a, b) => (BigInt(b.estimate_micros!) > BigInt(a.estimate_micros!) ? 1 : -1))
-    .slice(0, 3)
-    .map((line) => ({ label: metricName[line.metric as keyof typeof metricName] ?? line.metric, amount: usageDollars(line.estimate_micros!) }))
-  return { total, parts }
+type Usage = ScopeUsage['usage']
+
+/**
+ * What the ledger says of this month. The sandbox charge is what is
+ * charged; the other price is a tentative estimate and is never shown as
+ * one. Nothing is called unbilled unless that is known: an unread or
+ * hidden price is "no price yet".
+ */
+export function usageAmounts(usage: Usage) {
+  // The gateway answers with no usage when the ledger holds nothing here.
+  if (!usage) return { state: 'nothing' as const, parts: [] }
+  const { totals, gaps } = usage
+  const charge = money(totals.sandbox_charge_micros, totals.sandbox_quality)
+  const zero = totals.sandbox_charge_micros === '0' && totals.sandbox_quality !== 'partial'
+  const unused = !totals.metrics.length && !gaps.length
+  const nonzero = totals.estimate_micros !== null && totals.estimate_micros !== '0'
+  const estimate = nonzero ? money(totals.estimate_micros, totals.estimate_quality) : undefined
+  return {
+    state: charge && !zero ? 'charged' as const : charge || unused ? 'nothing' as const : 'unpriced' as const,
+    charge: zero ? undefined : charge,
+    partial: totals.sandbox_quality === 'partial',
+    estimate,
+    partialEstimate: totals.estimate_quality === 'partial',
+    parts: estimate ? totals.metrics
+      .filter((line) => line.estimate_micros !== null && line.estimate_micros !== '0' && line.quality !== 'unavailable' && line.metric !== 'compute.sandbox_charge')
+      .sort((a, b) => (BigInt(b.estimate_micros!) > BigInt(a.estimate_micros!) ? 1 : -1))
+      .slice(0, 3)
+      .map((line) => ({ label: metricName[line.metric as keyof typeof metricName] ?? line.metric, amount: money(line.estimate_micros, line.quality)! })) : [],
+  }
 }
 
-/** Usage: a total and up to three amounts, with no bar. */
+/** The month in a few words: "$3.00 so far", "About $7.60, an estimate", "No price yet". */
+export function usageWords(usage: Usage) {
+  const { state, charge, estimate } = usageAmounts(usage)
+  if (charge) return `${charge} so far`
+  if (estimate) return `About ${estimate}, an estimate`
+  return state === 'nothing' ? 'Nothing billed' : 'No price yet'
+}
+
+/** Usage: what is charged, then what is only an estimate, with no bar. */
 export function UsageFeature({ scope, full = false, back }: { scope: Scope; full?: boolean; back?: { to: string; label: string } }) {
   const usage = useScopeUsage(scope)
-  if (!usage.available) return null
+  if (!usage.available || (usage.refused && !full)) return null
   // The gateway says when it keeps no usage for this instance: hide, never draw empty.
   if (usage.data && !usage.data.available) return null
-  const amounts = usageAmounts(usage.data?.usage)
   const month = usage.data?.usage?.month
   const monthName = month ? new Date(month + '-01T00:00:00Z').toLocaleDateString([], { month: 'long', timeZone: 'UTC' }) : 'This month'
   const body = usage.isPending ? <Waiting rows={2} />
-    : usage.isError ? <Failed error={usage.error} what="usage" />
-      : !amounts?.total ? <p className="dp-empty">Nothing billed here this month.</p>
-        : (
-          <div className="dp-usage">
-            <div className="dp-usage-total"><b>{amounts.total}</b><span className="dp-meta">so far</span></div>
-            {amounts.parts.map((part) => (
-              <div key={part.label} className="dp-usage-row"><span className="flex-1 truncate">{part.label}</span><span className="dp-meta">{part.amount}</span></div>
-            ))}
-          </div>
-        )
+    : usage.isError || !usage.data ? <Failed error={usage.error} what="usage" />
+      : <UsageBody usage={usage.data.usage} />
   return (
     <Slice icon={<ChartNoAxesCombined size={full ? 17 : 15} />} title="Usage" meta={full ? undefined : monthName} grow={featureHref(scope, 'usage')}
       full={full} back={back} testId="slice-usage">
       {body}
     </Slice>
+  )
+}
+
+function UsageBody({ usage }: { usage: Usage }) {
+  const { state, charge, partial, estimate, partialEstimate, parts } = usageAmounts(usage)
+  return (
+    <div className="dp-usage">
+      {charge ? <div className="dp-usage-total"><b>{charge}</b><span className="dp-meta">{partial ? 'charged so far, with some still to come' : 'charged so far'}</span></div>
+        : <p className="dp-empty">{state === 'nothing' ? 'Nothing billed here this month.' : 'No price yet.'}</p>}
+      {estimate && (
+        <div className="dp-usage-row"><span className="flex-1 truncate">{partialEstimate ? 'Partial estimate, not charged' : 'Estimate, not charged'}</span><span>{estimate}</span></div>
+      )}
+      {parts.map((part, i) => (
+        <div key={i} className="dp-usage-row dp-usage-part"><span className="flex-1 truncate">{part.label}</span><span>{part.amount}</span></div>
+      ))}
+    </div>
   )
 }

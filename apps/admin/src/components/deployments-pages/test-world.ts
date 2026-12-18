@@ -111,7 +111,9 @@ export function metrics(world: World, scope: ScopeEcho) {
   return {
     scope, range: '24h' as const, from: new Date(from).toISOString(), to: NOW.toISOString(), series,
     releases: world === 'lone' ? [] : [{ kind: 'app', resource_id: THINGS.storefront.id, release_id: 'r10', at: ago(42) }],
-    machines: [{ kind: 'app', resource_id: THINGS.storefront.id, sandbox_id: 'sb-store', cpu_percent: world === 'lone' ? 1 : 38, memory_usage: 700 * 2 ** 20, memory_limit: 2048 * 2 ** 20, at: NOW.toISOString() }],
+    machines: (world === 'lone' ? ['sb-store'] : ['sb-store', 'sb-store-2']).map((id, i) => ({
+      kind: 'app', resource_id: THINGS.storefront.id, sandbox_id: id, cpu_percent: world === 'lone' ? 1 : 38 - i * 8, memory_usage: 700 * 2 ** 20, memory_limit: 2048 * 2 ** 20, at: NOW.toISOString(),
+    })),
     truncated: false,
   }
 }
@@ -120,14 +122,14 @@ export function usage(world: World, scope: ScopeEcho) {
   return {
     scope, available: true,
     usage: {
-      month: '2026-12',
+      month: '2026-12', gaps: [] as string[],
       totals: {
         metrics: world === 'lone' ? [] : [
           { metric: 'compute.cpu', quantity: '1', quality: 'estimated' as const, unit: 'h', estimate_micros: '4900000' },
           { metric: 'gateway.cost', quantity: '1', quality: 'measured' as const, unit: 'usd', estimate_micros: '1900000' },
         ],
-        sandbox_charge_micros: null, sandbox_quality: 'unavailable' as const,
-        estimate_micros: world === 'lone' ? '410000' : '7600000', estimate_quality: 'estimated' as const,
+        sandbox_charge_micros: null as string | null, sandbox_quality: 'unavailable' as 'measured' | 'estimated' | 'partial' | 'unavailable',
+        estimate_micros: (world === 'lone' ? '410000' : '7600000') as string | null, estimate_quality: 'estimated' as 'measured' | 'estimated' | 'partial' | 'unavailable',
       },
     },
   }

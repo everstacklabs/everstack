@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Globe } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { ThingMark } from '@/components/deployments-live/deployments-live'
-import { links as cardLinks, number, sentence, when } from '@/components/deployments-live/copy'
+import { links as cardLinks, liveRelease, number, sentence, when } from '@/components/deployments-live/copy'
 import { useDeployments } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useSession } from '@/hooks/auth/use-auth'
@@ -52,12 +52,14 @@ export function thingNames(cards: DeploymentCard[] | undefined) {
 
 export type ThingIdentity = { kind: ThingKind; id: string; name: string }
 
-/** "Release live, 2 copies" for an app; the status word for anything else. */
+/** "Live since 13:38, 2 copies" or "Release failed 13:45" for an app; the status word for anything else. */
 function statusLine(card: DeploymentCard | undefined, kind: ThingKind, now: Date) {
   if (!card) return undefined
-  if ((kind === 'app' || kind === 'worker') && card.release) {
+  const live = liveRelease(card)
+  if (card.rule === 'release_failed') return card.release ? `Release failed ${when(card.release.at, now)}` : 'Release failed'
+  if ((kind === 'app' || kind === 'worker') && live) {
     const copies = card.copies && card.copies > 1 ? `, ${card.copies} copies` : ''
-    return `Live since ${when(card.release.at, now)}${copies}`
+    return `Live since ${when(live.at, now)}${copies}`
   }
   if (card.asleep) return 'Asleep'
   return card.status ? card.status.charAt(0).toUpperCase() + card.status.slice(1) : undefined
@@ -87,8 +89,8 @@ export function ThingHeader({ thing, card, slim, actions, address }: {
 }) {
   const now = new Date()
   const status = statusLine(card, thing.kind, now)
-  // The dot says whether it runs; what is wrong is the banner's job.
-  const tone = card?.asleep || card?.status === 'stopped' ? 'idle' : 'ok'
+  // The dot goes with the words beside it; what else is wrong is the banner's job.
+  const tone = card?.rule === 'release_failed' ? 'bad' : card?.asleep || card?.status === 'stopped' ? 'idle' : 'ok'
   const mark = card ? <ThingMark card={card} size={slim ? 22 : 34} /> : <span className="dp-mark-blank" style={{ width: slim ? 22 : 34, height: slim ? 22 : 34 }} />
   const meta = (
     <>
@@ -170,6 +172,11 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
   const app = thing.kind === 'app' || thing.kind === 'worker'
   const deployments = useDeployments(app ? thing.id : '')
   const address = app ? (deployments.app?.domain || hostOf(deployments.app?.url)) : undefined
+  // After a failed release the card names that one. What still serves is
+  // shown only if the app's own history says which, and since when.
+  const failed = card?.rule === 'release_failed' ? card.release : undefined
+  const active = failed && deployments.app?.history?.find((release) => release.id === deployments.app?.active_release)
+  const serving = active?.live_at ? { id: active.id, at: active.live_at } : card && liveRelease(card)
   const size = useThingSize(thing.id)
   const [sheet, setSheet] = useState(false)
   const openSize = useCallback(() => setSheet(true), [])
@@ -210,7 +217,7 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
       <div className="dp-hub">
         <div className="dp-hub-main">{page.main.map((key) => slice(key))}</div>
         <div className="dp-hub-side">
-          <SetupPanel rows={page.setup({ sandboxId: thing.id, size: size.words, release: card?.release, address, openSize })} />
+          <SetupPanel rows={page.setup({ sandboxId: thing.id, size: size.words, release: serving, failed, address, openSize })} />
           {page.side.map((key) => slice(key))}
         </div>
       </div>

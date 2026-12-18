@@ -4,12 +4,14 @@ import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useActivityEvents, isFailure, eventLabel } from '@/components/deployments/sandbox/events-list'
 import { fetchSandboxLogHistory } from '@/hooks/deployments/use-sandbox-log-history'
 import {
-  ScopeReadError, scopeActivity, scopeLogCounts, scopeLogs, scopeMetrics, scopeUsage,
-  type MetricsRange, type ScopeActivity, type ScopeMetrics, type ScopeUsage,
+  scopeActivity, scopeLogCounts, scopeLogs, scopeMetrics, scopeUsage,
+  type MetricsRange, type NumberedMetrics, type ScopeActivity, type ScopeUsage,
 } from '@/server/hosting-scopes'
+import type { SandboxLogFilter } from '@/utils/esql/sandbox-logs'
 import type { LogRange, Scope } from './scope'
 import { lineLevel, mergeLines, rawLine, type LogRow, type RawLine } from './lines'
 import { useLiveLines, type LiveProblem } from './live'
+import { every, patient, settle, useGoneCheck, type Read } from './reads'
 
 // One adapter per scope level for each shared feature. Narrow scopes read
 // the scoped routes; a thing in no project reads today's per-machine
@@ -19,8 +21,6 @@ import { useLiveLines, type LiveProblem } from './live'
 export type { LogRow }
 /** `action` is the gateway's word for what happened; absent for a machine's own events. */
 export type ActivityRow = { id: string; at: string; text: string; tone: 'bad' | 'plain'; action?: string }
-
-type Read<T> = { available: boolean; data?: T; isPending: boolean; isError: boolean; error: Error | null; refetch: () => void }
 
 const off = <T,>(): Read<T> => ({ available: false, isPending: false, isError: false, error: null, refetch: () => {} })
 
@@ -32,14 +32,17 @@ function keyOf(scope: Scope) {
 
 /**
  * Who wrote a line. On a thing's own page, which copy ("storefront-1"),
- * numbered by machine id; wider, the thing's name; else a short machine id.
+ * by the number its machine was given with the metrics; wider, the thing's
+ * name; else a short machine id.
  */
-function whoOf(rows: RawLine[], scope: Scope, names: Map<string, string>): LogRow[] {
+function whoOf(rows: RawLine[], scope: Scope, names: Map<string, string>, copies: Record<string, number> | undefined): LogRow[] {
   const own = scope.level === 'narrow' ? scope.resolved.resource : undefined
-  const copies = own ? [...new Set(rows.map((row) => row.machine))].sort() : []
+  const several = !!copies && Object.keys(copies).length > 1
   return rows.map(({ machine, resource, source, ...row }) => {
     if (source !== undefined) return { ...row, who: source }
-    if (own) return { ...row, who: copies.length > 1 ? `${own.name.toLowerCase()}-${copies.indexOf(machine) + 1}` : own.name }
+    // A copy that is gone has no number: its id, never another copy's name.
+    if (own && several) return { ...row, who: copies[machine] ? `${own.name.toLowerCase()}-${copies[machine]}` : machine.slice(0, 8) }
+    if (own) return { ...row, who: own.name }
     return { ...row, who: names.get(resource ?? '') ?? names.get(machine) ?? machine.slice(0, 8) }
   })
 }
@@ -55,18 +58,23 @@ function rangeStart(range: LogRange) {
   return new Date(Math.floor((Date.now() - RANGE_MS[range]) / 60_000) * 60_000).toISOString()
 }
 
-/** The history reader serves one query at a time: wait for a turn, twice. */
-const whenBusy = {
-  retry: (count: number, error: Error) => count < 2 && error instanceof ScopeReadError && error.status === 429,
-  retryDelay: 2_000,
-}
+type LogsPage = { rows: RawLine[]; from: string; to?: string; before?: string; retention?: number }
 
-type LogsPage = { rows: RawLine[]; from: string; before?: string; retention?: number }
+/** A loose thing's history is searched by the gateway too, not only in the page held here. */
+function historyFilter(search: string, errorsOnly: boolean): SandboxLogFilter {
+  const terms: SandboxLogFilter[number] = [
+    ...(search ? [{ field: 'text', op: 'contains' as const, value: search }] : []),
+    ...(errorsOnly ? [{ field: 'level', op: '=' as const, value: 'error' }] : []),
+  ]
+  return terms.length ? [terms] : []
+}
 
 export type LogsRead = Read<LogRow[]> & {
   /** How many days of lines the gateway keeps, once read. */
   retention?: number
-  older?: { load: () => void; loading: boolean }
+  older?: { load: () => void; loading: boolean; failed: boolean }
+  /** The rows are the last answer's, held while a new search or range loads. */
+  holding?: boolean
   /** Why new lines do not follow although Live is on. */
   problem?: LiveProblem
 }
@@ -78,17 +86,20 @@ export function useScopeLogs(scope: Scope, { limit, range = '1h', live = 0, sear
   const narrow = scope.level === 'narrow' ? scope : undefined
   const thing = scope.level === 'thing' ? scope : undefined
   const enabled = !!identity?.[2] && (!!narrow || !!thing)
-  const key = [...(identity ?? []), ...keyOf(scope), search, errorsOnly]
+  const where = ['scope-logs', ...(identity ?? []), ...keyOf(scope)]
   const [following, setFollowing] = useState(false)
   const query = useInfiniteQuery({
-    queryKey: ['scope-logs', ...key, range],
+    queryKey: [...where, search, errorsOnly, range],
     enabled,
     staleTime: 10_000,
+    ...patient,
     // A live stream brings new lines itself; older pages hold still.
-    refetchInterval: (q) => (following || (q.state.data?.pages.length ?? 0) > 1 ? false : 15_000),
-    ...whenBusy,
-    initialPageParam: undefined as { from: string; before: string } | undefined,
-    getNextPageParam: (last: LogsPage) => (last.before ? { from: last.from, before: last.before } : undefined),
+    refetchInterval: (q) => (following || (q.state.data?.pages.length ?? 0) > 1 ? false : every(15_000)(q)),
+    // A new search or range keeps the last lines while it loads, but only
+    // ever this person's lines of this same scope.
+    placeholderData: (last, from) => (JSON.stringify(from?.queryKey.slice(0, where.length)) === JSON.stringify(where) ? last : undefined),
+    initialPageParam: undefined as { from: string; to?: string; before: string } | undefined,
+    getNextPageParam: (last: LogsPage) => (last.before ? { from: last.from, to: last.to, before: last.before } : undefined),
     queryFn: async ({ signal, pageParam }): Promise<LogsPage> => {
       const from = pageParam?.from ?? rangeStart(range)
       if (narrow) {
@@ -97,24 +108,38 @@ export function useScopeLogs(scope: Scope, { limit, range = '1h', live = 0, sear
         })
         return { rows: page.rows.map(rawLine), from, before: page.before, retention: page.retention_days }
       }
-      const page = await fetchSandboxLogHistory(thing!.sandboxId, { from: new Date(from), to: new Date(), limit: 200 }, signal)
-      const rows = (page.rows ?? []).slice().reverse()
+      // A page token belongs to one exact range, so older pages repeat it.
+      const to = pageParam?.to ?? new Date().toISOString()
+      const page = await fetchSandboxLogHistory(thing!.sandboxId, {
+        from: new Date(from), to: new Date(to), cursor: pageParam?.before, limit: 200, filter: historyFilter(search, errorsOnly),
+      }, signal)
+      // Newest first, as the gateway sends them. A match returns its whole
+      // block, so the lines are matched here as well.
+      const rows = (page.rows ?? [])
         .filter((row) => (!errorsOnly || lineLevel(row.level, row.stream) === 'error') && (!search || row.line.toLowerCase().includes(search.toLowerCase())))
         .map((row) => ({ id: `${row.block_id}:${row.seq}`, ts: row.ts, machine: thing!.sandboxId, source: row.source, level: lineLevel(row.level, row.stream), line: row.line }))
-      return { rows, from, retention: page.retention_days }
+      return { rows, from, to, before: page.has_more ? page.next_cursor : undefined, retention: page.retention_days }
     },
   })
+  useGoneCheck(query.error)
+  // Which copy is which comes with the metrics; only a thing's own lines need it.
+  const copies = useScopeMetrics(narrow?.resolved.resource ? scope : { level: 'instance' }).data?.copies
   const { refetch } = query
   const resync = useCallback(() => void refetch({ cancelRefetch: false }), [refetch])
-  const stream = useLiveLines(narrow?.resolved.scope, { on: enabled ? live : 0, id: JSON.stringify(key), search, errorsOnly, resync, onFollowing: setFollowing })
+  const read = settle(query, query.data?.pages.flatMap((page) => page.rows))
+  const stream = useLiveLines(narrow?.resolved.scope, {
+    on: enabled && !read.refused ? live : 0, id: JSON.stringify([...where, search, errorsOnly]), search, errorsOnly, resync, onFollowing: setFollowing,
+  })
   if (scope.level === 'instance') return off()
-  // Names are applied here, not in the read: the overview may land after it.
-  const rows = query.data && mergeLines(stream.lines, query.data.pages.flatMap((page) => page.rows))
+  const holding = query.isPlaceholderData
+  const rows = read.data && (holding ? read.data : mergeLines(stream.lines, read.data))
   return {
-    available: true, data: rows && whoOf(rows, scope, names).slice(0, limit), isPending: query.isPending,
-    isError: query.isError && !query.data, error: query.error, refetch: query.refetch,
-    retention: query.data?.pages[0]?.retention, problem: stream.problem,
-    older: query.hasNextPage ? { load: () => void query.fetchNextPage(), loading: query.isFetchingNextPage } : undefined,
+    ...read,
+    // Names are applied here, not in the read: the overview may land after it.
+    data: rows && whoOf(rows, scope, names, copies).slice(0, limit),
+    holding, retention: query.data?.pages[0]?.retention, problem: stream.problem,
+    older: query.hasNextPage && !holding
+      ? { load: () => void query.fetchNextPage(), loading: query.isFetchingNextPage, failed: query.isFetchNextPageError } : undefined,
   }
 }
 
@@ -128,8 +153,8 @@ export function useLogTrail(scope: Scope, range: LogRange = '1h'): Read<TrailSte
     queryKey: ['scope-log-counts', ...(identity ?? []), ...keyOf(scope), range],
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 30_000,
-    refetchInterval: 60_000,
-    ...whenBusy,
+    ...patient,
+    refetchInterval: every(60_000),
     queryFn: async ({ signal }) => {
       const { counts } = await scopeLogCounts(signal, narrow!.ref, narrow!.resolved.scope, { from: rangeStart(range) })
       const order = ['instance', 'project', 'environment', 'resource'] as const
@@ -139,8 +164,8 @@ export function useLogTrail(scope: Scope, range: LogRange = '1h'): Read<TrailSte
       })
     },
   })
-  if (!narrow) return off()
-  return { available: true, data: query.data, isPending: query.isPending, isError: query.isError, error: query.error, refetch: query.refetch }
+  useGoneCheck(query.error)
+  return narrow ? settle(query, query.data) : off()
 }
 
 const verbs: Record<string, string> = {
@@ -156,45 +181,59 @@ export function activityText(row: ScopeActivity): string {
   return `${actor} ${verb} ${row.component_name}`.trim()
 }
 
-export function useScopeActivity(scope: Scope, limit = 4): Read<ActivityRow[]> {
+/** `more`: there is older activity than the rows given. */
+export function useScopeActivity(scope: Scope, limit = 4): Read<ActivityRow[]> & { more?: boolean } {
   const identity = useHostingIdentity()
   const narrow = scope.level === 'narrow' ? scope : undefined
   const query = useQuery({
     queryKey: ['scope-activity', ...(identity ?? []), ...keyOf(scope)],
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 15_000,
-    refetchInterval: 30_000,
-    retry: false,
-    queryFn: async ({ signal }): Promise<ActivityRow[]> => {
+    ...patient,
+    refetchInterval: every(30_000),
+    queryFn: async ({ signal }): Promise<{ rows: ActivityRow[]; more: boolean }> => {
       const page = await scopeActivity(signal, narrow!.ref, narrow!.resolved.scope)
-      return page.rows.map((row) => ({ id: row.id, at: row.occurred_at, text: activityText(row), tone: row.action === 'release_failed' ? 'bad' : 'plain', action: row.action }))
+      const rows = page.rows.map((row) => ({ id: row.id, at: row.occurred_at, text: activityText(row), tone: row.action === 'release_failed' ? 'bad' as const : 'plain' as const, action: row.action }))
+      return { rows, more: !!page.before }
     },
   })
+  useGoneCheck(query.error)
   // A thing in no project: today's per-machine event history.
   const events = useActivityEvents(scope.level === 'thing' ? scope.sandboxId : undefined)
   if (scope.level === 'thing') {
     const data = events.events.slice(0, limit).map((event): ActivityRow => ({
       id: event.id, at: event.timestamp, text: eventLabel(event), tone: isFailure(event) ? 'bad' : 'plain',
     }))
-    return { available: true, data: events.isLoading ? undefined : data, isPending: events.isLoading, isError: !!events.error, error: events.error, refetch: () => {} }
+    return { available: true, data: events.isLoading ? undefined : data, isPending: events.isLoading, isError: !!events.error && !data.length, error: events.error, refetch: () => {}, more: events.total > limit }
   }
   if (!narrow) return off()
-  return { available: true, data: query.data?.slice(0, limit), isPending: query.isPending, isError: query.isError, error: query.error, refetch: query.refetch }
+  return { ...settle(query, query.data?.rows.slice(0, limit)), more: !!query.data && (query.data.more || query.data.rows.length > limit) }
 }
 
-export function useScopeMetrics(scope: Scope, range: MetricsRange = '24h'): Read<ScopeMetrics> {
+/** Numbers copies by machine id the first time, and gives each new one the next number. */
+function numberCopies(machines: { sandbox_id: string }[], before: Record<string, number> = {}) {
+  const copies = { ...before }
+  let next = Math.max(0, ...Object.values(copies)) + 1
+  for (const id of machines.map((m) => m.sandbox_id).sort()) copies[id] ??= next++
+  return copies
+}
+
+export function useScopeMetrics(scope: Scope, range: MetricsRange = '24h'): Read<NumberedMetrics> {
   const identity = useHostingIdentity()
   const narrow = scope.level === 'narrow' ? scope : undefined
   const query = useQuery({
     queryKey: ['scope-metrics', ...(identity ?? []), ...keyOf(scope), range],
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 30_000,
-    refetchInterval: 60_000,
-    retry: false,
-    queryFn: ({ signal }) => scopeMetrics(signal, narrow!.ref, narrow!.resolved.scope, range),
+    ...patient,
+    refetchInterval: every(60_000),
+    queryFn: async ({ signal, client, queryKey }): Promise<NumberedMetrics> => {
+      const metrics = await scopeMetrics(signal, narrow!.ref, narrow!.resolved.scope, range)
+      return { ...metrics, copies: numberCopies(metrics.machines, client.getQueryData<NumberedMetrics>(queryKey)?.copies) }
+    },
   })
-  if (!narrow) return off()
-  return { available: true, data: query.data, isPending: query.isPending, isError: query.isError, error: query.error, refetch: query.refetch }
+  useGoneCheck(query.error)
+  return narrow ? settle(query, query.data) : off()
 }
 
 export function useScopeUsage(scope: Scope): Read<ScopeUsage> {
@@ -204,9 +243,9 @@ export function useScopeUsage(scope: Scope): Read<ScopeUsage> {
     queryKey: ['scope-usage', ...(identity ?? []), ...keyOf(scope)],
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 60_000,
-    retry: false,
+    ...patient,
     queryFn: ({ signal }) => scopeUsage(signal, narrow!.ref, narrow!.resolved.scope),
   })
-  if (!narrow) return off()
-  return { available: true, data: query.data, isPending: query.isPending, isError: query.isError, error: query.error, refetch: query.refetch }
+  useGoneCheck(query.error)
+  return narrow ? settle(query, query.data) : off()
 }

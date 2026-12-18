@@ -1,11 +1,12 @@
 import { useEffect, type ReactNode } from 'react'
 import { DefaultGlobalNotFound, Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { ChartNoAxesCombined, History, ScrollText, type LucideIcon } from 'lucide-react'
 import { useProjectCapabilities } from '@/components/hosting/use-projects'
 import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
 import { Retry } from '@/components/hosting/detail-parts'
 import { Board, BoardInProject, Skeleton as BoardSkeleton, ThingMark } from '@/components/deployments-live/deployments-live'
+import { Undecided } from '@/components/deployments-live/undecided'
 import { grouped, n, plural, summary } from '@/components/deployments-live/copy'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsPages, useDeploymentsSettled } from '@/lib/hosting-redesign'
@@ -13,13 +14,14 @@ import { replayMask } from '@/lib/replay-privacy'
 import {
   NewerGatewayError, ScopeNotFoundError, narrowScope, resolveScope, type NarrowScope, type ResolvedScope,
 } from '@/server/hosting-scopes'
-import type { DeploymentCard } from '@/server/hosting-deployments'
+import type { DeploymentCard, DeploymentsOverview } from '@/server/hosting-deployments'
 import { useLogTrail, useScopeActivity, useScopeUsage } from './adapters'
 import { ProjectMark, useCrumbs } from './crumbs'
 import { kindPage, kindHasFeature } from './kinds'
 import { PageNotice } from './parts'
 import { AddButton, LoneApp, addressesOf, useProjectEnvironment } from './project-environment'
-import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, usageAmounts, type TrailNames } from './slices'
+import { gone, refused } from './reads'
+import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, lineCount, usageAmounts, usageWords, type TrailNames } from './slices'
 import { featureHref, isFeature, unplacedBase, type Feature, type Scope, type ThingKind } from './scope'
 import { ThingPage, thingNames, useInstanceLabel, useOverviewCards } from './thing-page'
 import '@/components/hosting/hosting-page.css'
@@ -47,30 +49,50 @@ function Waiting() {
 function Gate({ children }: { children: ReactNode }) {
   const on = useDeploymentsPages()
   const settled = useDeploymentsSettled()
-  if (!on) return settled ? <DefaultGlobalNotFound /> : <Waiting />
+  if (!on) return settled ? <DefaultGlobalNotFound /> : <Undecided />
   return <>{children}</>
 }
 
 type Resolution = { ref: NarrowScope; resolved: ResolvedScope }
 
+type Place = { project: string; env: string; thing?: string; kind?: string }
+
+/** The kind of a thing the path names by id, where the overview already says it. */
+function kindInView(client: QueryClient, identity: readonly unknown[], id: string) {
+  for (const [, data] of client.getQueriesData<DeploymentsOverview>({ queryKey: ['deployments-overview', ...identity] })) {
+    const found = data?.cards.find((card) => card.thing.id === id && isPageKind(card.thing.kind))
+    if (found) return found.thing.kind
+  }
+  return undefined
+}
+
 /**
  * Resolves the scope the path names. A bare thing slug carries no kind, so
- * each kind with a page is tried in turn; every miss is the same 404.
+ * each kind with a page is tried in turn, the likely one first; every miss
+ * is the same 404.
  */
-function useResolution(refs: (NarrowScope | undefined)[]) {
+function useResolution(place: Place | undefined) {
   const identity = useHostingIdentity()
-  const valid = refs.filter((ref): ref is NarrowScope => !!ref)
+  const keyOf = (p: Place) => ['scope-resolve', ...(identity ?? []), p.project, p.env, p.thing ?? '', p.kind ?? '']
   return useQuery({
-    queryKey: ['scope-resolve', ...(identity ?? []), ...valid.map((ref) => [ref.project, ref.env ?? '', ref.kind ?? '', ref.id ?? ''].join('/'))],
-    enabled: !!identity?.[2] && valid.length > 0,
+    queryKey: keyOf(place ?? { project: '', env: '' }),
+    enabled: !!identity?.[2] && !!place,
     staleTime: 30_000,
     retry: false,
-    queryFn: async ({ signal }): Promise<Resolution> => {
-      for (const [i, ref] of valid.entries()) {
+    queryFn: async ({ signal, client }): Promise<Resolution> => {
+      const { project, env, thing, kind } = place!
+      const likely = thing ? kind ?? kindInView(client, identity!, thing) : undefined
+      const refs = (thing ? [...PAGE_KINDS].sort((a, b) => Number(b === likely) - Number(a === likely)).map((k) => narrowScope({ project, env, kind: k, id: thing }))
+        : [narrowScope({ project, env })]).filter((ref): ref is NarrowScope => !!ref)
+      for (const ref of refs) {
         try {
-          return { ref, resolved: await resolveScope(signal, ref) }
+          const found = { ref, resolved: await resolveScope(signal, ref) }
+          const { project: p, environment: e, resource: r } = found.resolved
+          // The address is about to move to these names: it has its answer.
+          if (e) client.setQueryData(keyOf({ project: p.slug, env: e.slug, thing: r?.slug, kind }), found)
+          return found
         } catch (error) {
-          if (!(error instanceof ScopeNotFoundError) || i === valid.length - 1) throw error
+          if (!(error instanceof ScopeNotFoundError)) throw error
         }
       }
       throw new ScopeNotFoundError()
@@ -90,9 +112,11 @@ function useCanonical(path: string | undefined) {
 
 function Resolving({ query, children }: { query: ReturnType<typeof useResolution>; children: (r: Resolution) => ReactNode }) {
   if (query.isPending && query.fetchStatus !== 'idle') return <Waiting />
-  if (query.isError) {
+  // A page already shown stays through a failed look-up. It goes only when
+  // the gateway says this caller no longer has it.
+  if (query.isError && (!query.data || gone(query.error) || refused(query.error) || query.error instanceof NewerGatewayError)) {
     if (query.error instanceof NewerGatewayError) return <div className="hosting-page dp-page"><PageNotice title="This page needs a newer gateway">Update the gateway to see this page.</PageNotice></div>
-    if (query.error instanceof ScopeNotFoundError) return <DefaultGlobalNotFound />
+    if (gone(query.error)) return <DefaultGlobalNotFound />
     return <div className="hosting-page"><Retry onRetry={() => void query.refetch()}>Couldn’t load this page.</Retry></div>
   }
   if (!query.data) return <DefaultGlobalNotFound />
@@ -135,12 +159,14 @@ function FeatureRow({ scope, where }: { scope: Scope; where: string }) {
   const usage = useScopeUsage(scope)
   const activity = useScopeActivity(scope, 50)
   const lines = trail.data?.find((step) => step.level === 'environment')
-  const total = usage.data?.available ? usageAmounts(usage.data.usage)?.total : undefined
+  const bill = usage.data?.available ? usageAmounts(usage.data.usage) : undefined
   const today = activity.data?.filter((row) => new Date(row.at).toDateString() === new Date().toDateString()).length
+  // All of the rows given are today's, and there are more: so may those be.
+  const most = !!activity.more && today === activity.data?.length
   const items: { feature: 'logs' | 'usage' | 'activity'; count?: string }[] = [
-    ...(trail.available ? [{ feature: 'logs' as const, count: lines?.count != null ? `${plural(lines.count, 'line')} last hour` : undefined }] : []),
-    ...(usage.available && usage.data?.available !== false ? [{ feature: 'usage' as const, count: total }] : []),
-    ...(activity.available ? [{ feature: 'activity' as const, count: today !== undefined ? `${n(today)} today` : undefined }] : []),
+    ...(trail.available && !trail.refused ? [{ feature: 'logs' as const, count: lines?.count != null ? `${lineCount(lines)} ${lines.count === 1 ? 'line' : 'lines'} last hour` : undefined }] : []),
+    ...(usage.available && !usage.refused && usage.data?.available !== false ? [{ feature: 'usage' as const, count: bill?.charge ?? (bill?.estimate && `est. ${bill.estimate}`) }] : []),
+    ...(activity.available && !activity.refused ? [{ feature: 'activity' as const, count: today !== undefined ? `${n(today)}${most ? '+' : ''} today` : undefined }] : []),
   ]
   if (!items.length) return null
   return (
@@ -164,15 +190,14 @@ function domainWords(domains: string[]) {
   return domains.length > 2 ? `${domains.slice(0, 2).join(', ')} and ${n(domains.length - 2)} more` : domains.join(', ')
 }
 
-/** Which environment this is, where it answers, and what the project costs this month so far. */
+/** Which environment this is, where it answers, and what this month is charged so far. */
 function ProjectLine({ r, scope, domains }: { r: ResolvedScope; scope: Scope; domains: string[] }) {
   const usage = useScopeUsage(scope)
-  const total = usage.data?.available ? usageAmounts(usage.data.usage)?.total : undefined
   return (
     <div className="dp-pline">
       <div><span className="dp-meta">Environment</span><span {...replayMask}>{r.environment?.name}</span></div>
       {!!domains.length && <div><span className="dp-meta">Domains</span><span className="min-w-0 truncate" {...replayMask}>{domainWords(domains)}</span></div>}
-      {total && <div><span className="dp-meta">This month</span><span>{total} so far</span></div>}
+      {usage.data?.available && <div><span className="dp-meta">This month</span><span>{usageWords(usage.data.usage)}</span></div>}
     </div>
   )
 }
@@ -231,7 +256,7 @@ function ProjectPage({ r: res }: { r: Resolution }) {
       <ProjectLine r={r} scope={scope} domains={[...new Set(addresses.values())]} />
       <FeatureRow scope={scope} where={where} />
       {cards.isPending ? <BoardSkeleton />
-        : cards.isError ? <Retry onRetry={() => void cards.refetch()}>Couldn’t load what runs here.</Retry>
+        : !cards.data ? <Retry onRetry={() => void cards.refetch()}>Couldn’t load what runs here.</Retry>
           : mine.length === 0 ? <p className="dp-say">Nothing runs in {r.environment?.name ?? 'this environment'} yet.</p>
             : (
               <>
@@ -240,6 +265,7 @@ function ProjectPage({ r: res }: { r: Resolution }) {
                   lone={(props) => <LoneApp {...props} environment={environment} address={addresses.get(props.card.thing.id)} />} /></BoardInProject>
               </>
             )}
+      {cards.data?.truncated && <p className="dp-empty">This instance has more things than this page can look through, so some may be missing.</p>}
     </div>
   )
 }
@@ -269,7 +295,7 @@ export function ProjectScopeRoute({ project, env, feature }: { project: string; 
 
 function ProjectScope({ project, env, feature }: { project: string; env: string; feature?: string }) {
   const known = feature === undefined || (isFeature(feature) && LIVE_FEATURES.includes(feature))
-  const query = useResolution(known ? [narrowScope({ project, env })] : [])
+  const query = useResolution(known ? { project, env } : undefined)
   useCanonical(query.data ? query.data.resolved.path + (feature ? `/${feature}` : '') : undefined)
   if (!known) return <DefaultGlobalNotFound />
   return (
@@ -288,8 +314,7 @@ export function ThingScopeRoute(props: { project: string; env: string; thing: st
 
 function ThingScope({ project, env, thing, feature, kind }: { project: string; env: string; thing: string; feature?: string; kind?: string }) {
   const instance = useInstanceLabel()
-  const order = isPageKind(kind) ? [kind, ...PAGE_KINDS.filter((k) => k !== kind)] : [...PAGE_KINDS]
-  const query = useResolution(order.map((k) => narrowScope({ project, env, kind: k, id: thing })))
+  const query = useResolution({ project, env, thing, kind: isPageKind(kind) ? kind : undefined })
   const resource = query.data?.resolved.resource
   const known = feature === undefined || (isFeature(feature) && (!resource || kindHasFeature(resource.kind, feature)))
   useCanonical(query.data && known ? query.data.resolved.path + (feature ? `/${feature}` : '') : undefined)
@@ -335,10 +360,15 @@ function Unplaced({ kind, id, feature }: { kind: string; id: string; feature?: s
   const caps = useProjectCapabilities(true)
   if (!isPageKind(kind) || (feature !== undefined && !(isFeature(feature) && kindHasFeature(kind, feature)))) return <DefaultGlobalNotFound />
   if (cards.isPending) return <Waiting />
-  if (cards.isError) return <div className="hosting-page"><Retry onRetry={() => void cards.refetch()}>Couldn’t load this page.</Retry></div>
+  if (!cards.data) return <div className="hosting-page"><Retry onRetry={() => void cards.refetch()}>Couldn’t load this page.</Retry></div>
   // Only a thing the overview shows this caller, in no project, readable.
   const card = cards.data.cards.find((c) => c.thing.kind === kind && c.thing.id === id && !c.thing.project && !c.restricted)
-  if (!card) return <DefaultGlobalNotFound />
+  if (!card) {
+    // Past the list's limit, "not found" would be a guess.
+    return cards.data.truncated
+      ? <div className="hosting-page dp-page"><PageNotice title="This page can’t be opened from here">This instance has more things than this page can look through.</PageNotice></div>
+      : <DefaultGlobalNotFound />
+  }
   const base = unplacedBase(kind, id)
   const scope: Scope = { level: 'thing', kind, sandboxId: id, name: card.thing.name, base }
   return (

@@ -1,5 +1,5 @@
 import type { DeploymentCard } from '@/server/hosting-deployments'
-import { chip } from './copy'
+import { chip, liveRelease } from './copy'
 
 const needsAttention = (card: DeploymentCard) => card.group === 'needs_you' || chip(card)?.tone === 'bad'
 
@@ -14,7 +14,7 @@ export function projectFace(cards: DeploymentCard[]): DeploymentCard | undefined
   const byId = [...cards].sort((a, b) => (a.thing.id < b.thing.id ? -1 : a.thing.id > b.thing.id ? 1 : 0))
   const apps = byId.filter((card) => card.thing.kind === 'app')
   return apps.find(needsAttention)
-    ?? apps.find((card) => card.release)
+    ?? apps.find(liveRelease)
     ?? byId.find((card) => card.thing.kind === 'app' || card.thing.kind === 'worker')
     ?? byId[0]
 }

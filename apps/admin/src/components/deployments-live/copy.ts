@@ -121,6 +121,14 @@ function traffic(hour: RequestCount | undefined, day: RequestCount | undefined, 
   return `No requests ${within(range)}`
 }
 
+/**
+ * The release serving a thing. A card for a failed release carries that
+ * failed one instead, which never went live, so there it is unknown.
+ */
+export function liveRelease(card: DeploymentCard) {
+  return card.rule === 'release_failed' ? undefined : card.release
+}
+
 /** The one number that matters, in words, over the page's range. */
 export function number(card: DeploymentCard, now: Date, range: DeploymentsRange = DEFAULT_RANGE): string {
   const { kind } = card.thing

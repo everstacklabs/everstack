@@ -161,6 +161,9 @@ a.dp-trail-step:hover { background: var(--es-hover); color: var(--dp-ink); }
 .dp-usage-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .dp-usage-total b { font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--dp-ink); }
 .dp-usage-row { display: flex; gap: 8px; font-size: 13px; color: var(--dp-text); }
+.dp-usage-part { padding-left: 12px; color: var(--dp-meta); }
+.dp-usage .dp-empty { padding: 0; }
+.dp-holding .dp-lines { opacity: .6; }
 
 /* Setup rows. */
 .dp-kv { display: grid; padding-bottom: 6px; }
