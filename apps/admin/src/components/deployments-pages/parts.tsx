@@ -262,9 +262,13 @@ export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; la
         <svg viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" aria-hidden>
           {area && <path className="dp-chart-area" d={area} />}
           {pts.length > 0 && <path className="dp-chart-line" d={`M${pts.join('L')}`} />}
-          {slots.map((s) => s.bad > 0 && (
-            <rect key={s.at} className="dp-chart-bad" x={x(s.at)} width={Math.max(0.3, (step / span) * 100 * 0.8)} y={badY(s.bad)} height={H - badY(s.bad)} />
-          ))}
+          {slots.map((s) => {
+            if (!s.bad) return null
+            // The first and last slots reach past the plot: draw what is inside it.
+            const left = Math.max(0, x(s.at))
+            const right = Math.min(100, x(s.at + step * 0.8))
+            return <rect key={s.at} className="dp-chart-bad" x={Math.min(left, 99.7)} width={Math.max(0.3, right - left)} y={badY(s.bad)} height={H - badY(s.bad)} />
+          })}
         </svg>
         {ticks.map((at) => <span key={at} className="dp-chart-tick" style={{ left: `${x(at)}%` }} />)}
         {metrics.releases.map((r) => (

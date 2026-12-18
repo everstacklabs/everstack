@@ -364,6 +364,26 @@ describe('metrics', () => {
   })
 })
 
+describe('the chart', () => {
+  it('keeps every failed bar inside the plot', async () => {
+    on(`${SCOPES}/metrics/series`, ({ body }) => {
+      const page = world.metrics('busy', echoOf(body))
+      const step = 900_000
+      const first = Date.parse(page.from) - (Date.parse(page.from) % step)
+      const last = Date.parse(page.to) - (Date.parse(page.to) % step)
+      const points = [first, last].map((at) => ({ bucket: new Date(at).toISOString(), value: 3 }))
+      return { ...page, series: [{ kind: 'app', resource_id: 'sb-store', metric: 'failed_requests' as const, points }] }
+    })
+    const { container } = show(app())
+    await waitFor(() => expect(container.querySelectorAll('.dp-chart-bad')).toHaveLength(2))
+    for (const bar of container.querySelectorAll('.dp-chart-bad')) {
+      const [x, width] = ['x', 'width'].map((name) => Number(bar.getAttribute(name)))
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(x + width).toBeLessThanOrEqual(100.0001)
+    }
+  })
+})
+
 describe('limits are said', () => {
   it('a count the gateway calls approximate is drawn as one', async () => {
     on(`${SCOPES}/logs/count`, ({ body }) => { const c = world.counts('busy', echoOf(body)); return { ...c, counts: c.counts.map((x) => ({ ...x, about: true })) } })
