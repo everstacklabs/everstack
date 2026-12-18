@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DeploymentsPersonal } from '@/lib/hosting-redesign'
+import { DeploymentsPersonal, DeploymentsSettled } from '@/lib/hosting-redesign'
 import type { ServerPlaces } from '@/server/hosting-deployments'
 
 const identity = ['https://gw.test', 'org-1', 'user-1'] as const
@@ -27,8 +27,10 @@ const SHAPE = 'deployments-places-shape:' + JSON.stringify(identity)
 
 let storage: Map<string, string>
 let client: QueryClient
-const wrap = (personal: boolean) => ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={client}><DeploymentsPersonal value={personal}>{children}</DeploymentsPersonal></QueryClientProvider>
+const wrap = (personal: boolean, settled = true) => ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={client}>
+    <DeploymentsSettled value={settled}><DeploymentsPersonal value={personal}>{children}</DeploymentsPersonal></DeploymentsSettled>
+  </QueryClientProvider>
 )
 
 beforeEach(() => {
@@ -134,6 +136,27 @@ describe('server lists', () => {
     expect(result.current.pins).toMatchObject([{ kind: 'project', name: 'Shop', to: '/hosting/shop/production', mark: { framework: 'next' } }])
     expect(result.current.recents).toMatchObject([{ id: 'sf', name: 'Storefront', to: '/hosting/apps/sf', suffix: 'Logs' }, { id: 'evil', suffix: undefined }])
     await waitFor(() => expect(JSON.parse(storage.get(SHAPE)!)).toEqual({ pins: 1, recents: 2 }))
+  })
+
+  it('holds the last server height before the capability is known, and drops it once confirmed off', async () => {
+    storage.set(SHAPE, JSON.stringify({ pins: 2, recents: 1 }))
+    const waiting = renderHook(() => usePlaces(), { wrapper: wrap(false, false) })
+    expect(waiting.result.current).toMatchObject({ ready: true, hold: { pins: 2, recents: 1 }, pins: [], recents: [] })
+    waiting.unmount()
+    expect(storage.has(SHAPE)).toBe(true)
+    seedLocal()
+    const off = renderHook(() => usePlaces(), { wrapper: wrap(false) })
+    expect(off.result.current.hold).toBeUndefined()
+    expect(off.result.current.pins.map((p) => p.id)).toEqual(['p-shop', 'box'])
+    await waitFor(() => expect(storage.has(SHAPE)).toBe(false))
+    expect(api.places).not.toHaveBeenCalled()
+  })
+
+  it('draws this browser at once before the capability is known, when it never drew the server', () => {
+    seedLocal()
+    const { result } = renderHook(() => usePlaces(), { wrapper: wrap(false, false) })
+    expect(result.current.hold).toBeUndefined()
+    expect(result.current.pins.map((p) => p.id)).toEqual(['p-shop', 'box'])
   })
 
   it('falls back to this browser when the server read fails', async () => {

@@ -22,7 +22,9 @@ import {
   buildProducts,
   holdFrom,
   isStudioEditor,
-  rememberedNav,
+  rememberedSlot,
+  slotValue,
+  type NavSlot,
   productForPath,
   type Product,
 } from './products'
@@ -97,36 +99,38 @@ function hideUnviewable<T extends { products: Product[]; settings: Product }>(
 }
 
 /**
- * The Deployments nav for drawing the product list. Until this mount's
- * first capability read finishes, the answer this browser last confirmed
- * for the same person stands in, so the list does not swap its rows (and
- * move every row under them) on each load. Only the drawing uses it: the
- * routes still wait for the confirmed answer. undefined means this browser
- * has never had an answer for the person: the rows that depend on it are
- * held until the read finishes (the very first load).
+ * What fills the products' swap slot, for drawing the product list. Until
+ * this mount's first capability read finishes, the answer this browser last
+ * confirmed for the same person stands in, so the list does not swap its
+ * rows (and move every row under them) on each load. Only the drawing uses
+ * it: the routes still wait for the confirmed answer. undefined means this
+ * browser has never had an answer for the person: the rows that depend on
+ * it are held until the read finishes (the very first load).
  */
-function useSteadyDeploymentsNav(): boolean | undefined {
+function useSteadySlot(): NavSlot | undefined {
   const on = useDeploymentsNav()
+  const redesign = useHostingRedesign()
   const settled = useDeploymentsSettled()
   const identity = useHostingIdentity()
   const key = identity?.[2] ? 'deployments-nav-seen:' + JSON.stringify(identity) : ''
+  const answer: NavSlot = on ? 'deployments' : redesign ? 'hosting' : 'none'
   const remembered = useMemo(() => {
     try {
-      return rememberedNav(key ? localStorage.getItem(key) : '0')
+      return rememberedSlot(key ? localStorage.getItem(key) : '0')
     } catch {
       // Without storage nothing is ever remembered: draw master's list.
-      return false
+      return 'none' as const
     }
   }, [key])
   useEffect(() => {
     if (!settled || !key) return
     try {
-      localStorage.setItem(key, on ? '1' : '0')
+      localStorage.setItem(key, slotValue(answer))
     } catch {
       /* Browsers can disable site storage. */
     }
-  }, [settled, on, key])
-  return settled ? on : remembered
+  }, [settled, answer, key])
+  return settled ? answer : remembered
 }
 
 /** Products, the one open, its tab, and the page kinds the shell treats differently. */
@@ -139,9 +143,11 @@ export function useConsoleNav() {
   const canManageBilling = can('org:manage_billing')
 
   const { data: access } = useMyAccess()
-  const hostingRedesign = useHostingRedesign()
-  const steady = useSteadyDeploymentsNav()
-  const deploymentsNav = steady === true
+  const slot = useSteadySlot()
+  const deploymentsNav = slot === 'deployments'
+  // Not known yet: draw the longest list, whose rows from the slot on are
+  // held, so the hold is never shorter than what replaces it.
+  const hostingRedesign = slot !== 'none'
   const { products, settings } = useMemo(
     () =>
       hideUnviewable(access, buildProducts({
@@ -173,7 +179,9 @@ export function useConsoleNav() {
     pathname,
     products,
     /** Index of the first held product, while the nav is not yet known. */
-    hold: holdFrom(products, steady),
+    hold: holdFrom(products, slot),
+    /** Pinned and Recent belong under the products drawn (the steady nav). */
+    places: slot === 'deployments',
     settings,
     current,
     page,

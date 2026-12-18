@@ -506,17 +506,28 @@ export function sandboxInPath(pathname: string): string | null {
 const HELD = new Set<string>(['deployments', 'hosting', 'sandboxes', 'functions'])
 
 /**
- * Where the product list stops drawing while the Deployments nav is not
- * known (undefined): the first product it would replace. Rows above it
- * never depend on the answer; rows from it on are held, then drawn once.
+ * What fills the products' swap slot: the Deployments nav, the redesign's
+ * Hosting row (with Sandboxes and Functions), or master's list without it.
  */
-export function holdFrom(products: Pick<Product, 'id'>[], nav: boolean | undefined): number | undefined {
-  if (nav !== undefined) return undefined
+export type NavSlot = 'deployments' | 'hosting' | 'none'
+
+/**
+ * Where the product list stops drawing while the slot is not known
+ * (undefined): the first product it would replace. Rows above it never
+ * depend on the answer; rows from it on are held, then drawn once.
+ */
+export function holdFrom(products: Pick<Product, 'id'>[], slot: NavSlot | undefined): number | undefined {
+  if (slot !== undefined) return undefined
   const i = products.findIndex((p) => HELD.has(p.id))
   return i >= 0 ? i : undefined
 }
 
-/** This browser's last confirmed Deployments nav answer; undefined if none. */
-export function rememberedNav(seen: string | null): boolean | undefined {
-  return seen === '1' ? true : seen === '0' ? false : undefined
+/** This browser's last confirmed slot answer; undefined if none. */
+export function rememberedSlot(seen: string | null): NavSlot | undefined {
+  return seen === '1' ? 'deployments' : seen === 'h' ? 'hosting' : seen === '0' ? 'none' : undefined
+}
+
+/** How a slot answer is kept; '1' and '0' are the values master stored. */
+export function slotValue(slot: NavSlot): string {
+  return slot === 'deployments' ? '1' : slot === 'hosting' ? 'h' : '0'
 }

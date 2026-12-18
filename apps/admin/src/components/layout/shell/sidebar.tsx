@@ -620,8 +620,9 @@ function PlaceHold({ rows, empty }: { rows: number; empty: string }) {
  * Pinned and Recent, under Products (plan 9.1). They read this browser's
  * storage, so they draw with the first paint and never push Products.
  */
-function PlacesSection({ onNavigate }: { onNavigate?: () => void }) {
-  return useDeploymentsNav() ? <Places onNavigate={onNavigate} /> : null
+function PlacesSection({ onNavigate, steady }: { onNavigate?: () => void; steady?: boolean }) {
+  // The remembered nav draws them as early as the products it sits under.
+  return useDeploymentsNav() || steady ? <Places onNavigate={onNavigate} /> : null
 }
 
 const PINS_EMPTY = 'Star a project to keep it here'
@@ -654,8 +655,8 @@ function Places({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 /** Pinned and Recent on the rail, in the same place: after Products. */
-function RailPlaces() {
-  return useDeploymentsNav() ? <RailPlaceLinks /> : null
+function RailPlaces({ steady }: { steady?: boolean }) {
+  return useDeploymentsNav() || steady ? <RailPlaceLinks /> : null
 }
 
 function RailPlaceLinks() {
@@ -938,7 +939,7 @@ function MainLinks({ nav, touch, onNavigate }: {
             {nav.hold !== undefined && nav.products.slice(nav.hold).map((p, i) => <HoldRow key={p.id} i={i} />)}
           </div>
         </section>
-        <PlacesSection onNavigate={onNavigate} />
+        <PlacesSection onNavigate={onNavigate} steady={nav.places} />
         {nav.inChat ? (
           <section aria-label="Chats" {...replayMask}>
             <ChatSessionsList />
@@ -1238,7 +1239,7 @@ function MainRailLinks({ nav }: { nav: ConsoleNav }) {
             <span className="size-[18px] rounded-[5px] bg-[var(--es-skel)]" />
           </span>
         ))}
-        <RailPlaces />
+        <RailPlaces steady={nav.places} />
         <RailStack nav={nav} />
       </div>
       <RailAssistant />

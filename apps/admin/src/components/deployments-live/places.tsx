@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
-import { useDeploymentsPersonal } from '@/lib/hosting-redesign'
+import { useDeploymentsPersonal, useDeploymentsSettled } from '@/lib/hosting-redesign'
 import {
   deploymentsPlaces, writePlace,
   type DeploymentCard, type DeploymentKind, type DeploymentsOverview, type ServerPlace, type ServerPlaces,
@@ -274,6 +274,14 @@ function shapeKey(identity: readonly unknown[]) {
   return 'deployments-places-shape:' + JSON.stringify(identity)
 }
 
+function hasShape(store: string): boolean {
+  try {
+    return !!store && localStorage.getItem(store) !== null
+  } catch {
+    return false
+  }
+}
+
 function readShape(identity: readonly unknown[]): { pins: number; recents: number } {
   try {
     const raw = JSON.parse(localStorage.getItem(shapeKey(identity)) || '{}') as { pins?: unknown; recents?: unknown }
@@ -413,9 +421,21 @@ function toneOf(place: Place, cards: DeploymentCard[]): Tone {
  */
 export function usePlaces(): { ready: boolean; hold?: { pins: number; recents: number }; pins: ShownPlace[]; recents: ShownPlace[] } {
   const personal = useDeploymentsPersonal()
+  const settled = useDeploymentsSettled()
+  const identity = useHostingIdentity()
   const local = useLocalPlaces()
   const server = useServerShown()
   const cards = useCachedOverview()?.cards ?? []
+  const shapeStore = identity?.[2] ? shapeKey(identity) : ''
+  // A shape is only kept while the lists live on the server: once the
+  // capability is confirmed off, drop it so a later load draws at once.
+  useEffect(() => {
+    if (!settled || personal || !shapeStore) return
+    try { localStorage.removeItem(shapeStore) } catch { /* Nothing to drop. */ }
+  }, [settled, personal, shapeStore])
+  // Before the capability is known, a browser that last drew the server's
+  // lists holds their height instead of drawing nothing, then the lists.
+  if (!personal && !settled && hasShape(shapeStore)) return { ready: true, hold: server.hold, pins: [], recents: [] }
   // A failed read shows what this browser still has (nothing once imported).
   if (!personal || server.failed) return local
   if (server.loading) return { ready: true, hold: server.hold, pins: [], recents: [] }
