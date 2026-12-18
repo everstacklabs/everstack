@@ -34,9 +34,9 @@ export function useMyAccess() {
  * lacks view on the page's resource. Unknown, loading and failed all show
  * the page, so navigation never waits on this.
  */
-export function canViewPath(access: MyAccess | undefined, pathname: string): boolean {
+export function canViewPath(access: MyAccess | undefined, pathname: string, deployments = false): boolean {
   if (!access?.enforced) return true
-  const resource = pageResource(pathname)
+  const resource = pageResource(pathname, deployments)
   if (resource === null || resource === 'unclassified') return true
   if (resource === 'hosting') {
     return ['sandboxes', 'sites', 'agents', 'storage'].some((key) => access.permissions.includes(`${key}.view`))

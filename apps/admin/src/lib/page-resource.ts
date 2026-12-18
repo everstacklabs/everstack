@@ -52,7 +52,11 @@ const sectionResources: Record<string, string> = {
   'vault/llm-providers': 'providers',
 }
 
-export function pageResource(pathname: string): string | null {
+/**
+ * `deployments` is the Deployments nav switch. Off, `/deployments` is still
+ * master's redirect to Studio and classifies as workflows.
+ */
+export function pageResource(pathname: string, deployments = false): string | null {
   const [section, page, child] = pathname.split('/').filter(Boolean)
   // Home, account settings and onboarding operate on the signed-in person.
   if (!section || section === 'start' || (section === 'account' && page === 'profile') ||
@@ -61,12 +65,13 @@ export function pageResource(pathname: string): string | null {
   if (section === 'sites') return 'sites'
   if (section === 'hosting' && !page) return 'hosting'
   // The Deployments entry and its project list read what Hosting reads.
-  if (section === 'deployments' && (!page || (page === 'projects' && !child))) return 'hosting'
+  if (deployments && section === 'deployments' && (!page || (page === 'projects' && !child))) return 'hosting'
   if (section === 'hosting' && (child === 'production' || child === 'usage')) return 'sandboxes'
   if (!page) {
     if (section === 'evaluations') return 'evals'
     if (section === 'observability') return 'observability'
     if (section === 'gateway') return 'settings'
+    if (section === 'deployments') return 'workflows'
   }
   // The router resolves named libraries before /evaluations/$evaluationId.
   // Older schedules can have text IDs, so mirror that order here.

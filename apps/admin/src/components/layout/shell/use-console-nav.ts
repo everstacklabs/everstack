@@ -79,11 +79,12 @@ function useLicenseRefresh() {
 function hideUnviewable<T extends { products: Product[]; settings: Product }>(
   access: MyAccess | undefined,
   nav: T,
+  deployments = false,
 ): T {
   if (!access?.enforced) return nav
   const keep = (p: Product): Product => ({
     ...p,
-    pages: p.pages.filter((page) => canViewPath(access, page.href)),
+    pages: p.pages.filter((page) => canViewPath(access, page.href, deployments)),
   })
   return {
     ...nav,
@@ -124,7 +125,7 @@ export function useConsoleNav() {
           team: badge(FeatureKey.TEAM_MANAGEMENT, 'Basic'),
           auditLogs: badge(FeatureKey.AUDIT_LOGS, 'Pro'),
         },
-      })),
+      }), deploymentsNav),
     [featureSet, canManageBilling, badge, access, hostingRedesign, deploymentsNav],
   )
 
