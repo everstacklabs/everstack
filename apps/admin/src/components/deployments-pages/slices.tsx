@@ -329,9 +329,9 @@ export function usageAmounts(usage: Usage) {
   const { totals, gaps } = usage
   const charge = money(totals.sandbox_charge_micros, totals.sandbox_quality)
   const zero = totals.sandbox_charge_micros === '0' && totals.sandbox_quality !== 'partial'
-  const unused = !totals.metrics.length && !gaps.length
   const nonzero = totals.estimate_micros !== null && totals.estimate_micros !== '0'
   const estimate = nonzero ? money(totals.estimate_micros, totals.estimate_quality) : undefined
+  const unused = !totals.metrics.length && !gaps.length && !estimate
   return {
     state: charge && !zero ? 'charged' as const : charge || unused ? 'nothing' as const : 'unpriced' as const,
     charge: zero ? undefined : charge,

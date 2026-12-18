@@ -239,6 +239,14 @@ describe('usage', () => {
     expect(screen.queryByText('No price yet.')).toBeNull()
   })
 
+  it('never says nothing was billed beside an estimate', async () => {
+    bill({ ...none, estimate_micros: '410000', estimate_quality: 'estimated' })
+    show(app('usage'))
+    expect(await screen.findByText('No price yet.')).toBeTruthy()
+    expect(screen.getByText('$0.41').parentElement!.textContent).toMatch(/Estimate, not charged/)
+    expect(screen.queryByText(/Nothing billed/)).toBeNull()
+  })
+
   it('the project line never shows an estimate as the cost', async () => {
     const { container } = show(project())
     await settled(container)
