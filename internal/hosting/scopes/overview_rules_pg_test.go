@@ -250,6 +250,43 @@ func TestOverviewPrivateLoneApp(t *testing.T) {
 	require.Equal(t, 1, nav.NeedsYou)
 }
 
+// With the project and thing pages on, a card names its environment so it
+// can open its page. A hidden machine's card names neither the project nor
+// the environment, so the switch tells a caller nothing new about it.
+func TestOverviewPrivatePlacedAppHasNoEnvironment(t *testing.T) {
+	e := newOverviewEnv(t, true)
+	x := e.a[:4]
+	ctx := WithBucketCell(e.ownerA, e.cell)
+	e.svc.EnablePages(projects.Instances{e.a: {}})
+	thing := func() map[string]any {
+		for _, c := range e.overview(ctx).Cards {
+			if c.Thing.Kind != "app" || c.Thing.ID != "o-"+x {
+				continue
+			}
+			raw, err := json.Marshal(c.Thing)
+			require.NoError(t, err)
+			var out map[string]any
+			require.NoError(t, json.Unmarshal(raw, &out))
+			return out
+		}
+		t.Fatal("the placed app has no card")
+		return nil
+	}
+	e.svc.SetMachines(allMachines(false))
+	require.Equal(t, "prod-"+x, thing()["environment_id"])
+
+	e.marker("o-"+x, e.a)
+	for name, machines := range map[string]Machines{"unset": nil, "viewer": allMachines(false)} {
+		e.svc.SetMachines(machines)
+		hidden := thing()
+		require.NotContains(t, hidden, "environment_id", name)
+		require.NotContains(t, hidden, "environment", name)
+		require.NotContains(t, hidden, "project", name)
+	}
+	e.svc.SetMachines(allMachines(true))
+	require.Equal(t, "prod-"+x, thing()["environment_id"], "the private right sees it")
+}
+
 // RL1 (plan R5): a placed app whose serving release has a copy on a private
 // machine shows no copy count to a caller without the private right.
 func TestOverviewPrivatePoolHidesCopies(t *testing.T) {
