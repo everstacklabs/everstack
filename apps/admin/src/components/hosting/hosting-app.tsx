@@ -186,7 +186,7 @@ function ServiceAction({ detail }: { detail: AppDetail }) {
   )
   const host = node.verified && node.domain || node.host
   const link = host && !node.worker && node.status === 'Live' && publicAddress('https://' + host)
-  return link ? <a href={link.href} className="hosting-control" rel="noreferrer" target="_blank">Open</a> : null
+  return link ? <a {...replayBlock} href={link.href} className="hosting-control" rel="noreferrer" target="_blank">Open</a> : null
 }
 
 function AppTabs({ detail, search, service }: { detail: AppDetail; search: AppSearch; service?: ProjectService }) {

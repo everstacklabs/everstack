@@ -303,9 +303,6 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	if err != nil {
 		return nil, err
 	}
-	if err != nil {
-		return nil, err
-	}
 
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}

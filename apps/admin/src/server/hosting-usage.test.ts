@@ -96,7 +96,7 @@ it('keeps missing coverage empty, strips both amounts and all charge rows when p
   expect(report.pricing).toBeNull()
   expect(report.rows).toEqual([{ ...project.rows[0], estimate_micros: null, pricing: null }])
   expect(grid.projects[0].totals).toEqual(report.totals)
-  expect(JSON.stringify(report)).not.toMatch(/sandbox_charge"|24775200|10000000/)
+  expect(JSON.stringify(report)).not.toMatch(/sandbox_charge"|14765200|3210000/)
   expect(report.totals.sandbox_charge_micros).toBeNull()
   expect(report.totals.estimate_micros).toBeNull()
 })

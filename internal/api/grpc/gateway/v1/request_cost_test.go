@@ -157,6 +157,7 @@ func TestEmbeddingReportsMeasuredAttemptsOnce(t *testing.T) {
 				s := routeServer(t, fb)
 				register := func(p gw.Provider) {
 					if billed {
+						p = billing.Wrap(p, billing.Config{Meter: sink, Provenance: meteredTestSource, KeyID: "k", CatalogCache: cat})
 					}
 					s.defaultBundle.Load().reg.Register(p)
 				}

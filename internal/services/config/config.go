@@ -27,6 +27,7 @@ type SecurityConfig struct {
 	M2M    M2MConfig      `mapstructure:"m2m" yaml:"m2m"`
 }
 
+// M2MConfig holds configuration for M2M (machine-to-machine) authentication.
 type M2MConfig struct {
 	// Enabled controls whether M2M validation is active
 	Enabled bool `mapstructure:"enabled" yaml:"enabled"`
@@ -59,14 +60,20 @@ type Services struct {
 	Auth     AuthConfig     `mapstructure:"auth" yaml:"auth"`
 }
 
+// ServicesConfig is the root configuration structure
 type ServicesConfig struct {
-
 	// Root-level configs (new format)
 	Security SecurityConfig `mapstructure:"security" yaml:"security"`
-
-	Services Services `mapstructure:"services" yaml:"services"`
+	Services Services       `mapstructure:"services" yaml:"services"`
 }
 
+// Load loads services configuration with the following priority (highest to lowest):
+// 1. Environment variables (EVS_SERVICES_* prefix)
+// 2. config/local.yaml (if exists, for dev overrides)
+// 3. External config file (if specified)
+// 4. Embedded defaults (config/default.yaml, baked into binary)
+// NOTE: This function also merges the loaded config into the global Viper instance
+// so that policy.FromGlobal() can access it for API key bypass rules.
 func Load(path string) (*ServicesConfig, error) {
 	vp := viper.New()
 	vp.SetConfigType("yaml")

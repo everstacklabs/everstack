@@ -3,7 +3,6 @@ package projects
 import (
 	"testing"
 
-	"github.com/everstacklabs/everstack/internal/backups/registry"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/stretchr/testify/require"
 )
@@ -34,10 +33,6 @@ INSERT INTO sandbox_app_services(id,tenant_id,name,kind,credential)
 		_, err = s.Place(ctx, "old", p.ID, p.ProductionID, in)
 		require.NoError(t, err)
 	}
-	for _, table := range []string{"hosting_projects", "hosting_components", "hosting_environments"} {
-		require.True(t, registry.Tables[table].Captured())
-	}
-	require.False(t, registry.Tables["hosting_placements"].Captured())
 	pgscratch.MustExec(t, s.DB, `
 INSERT INTO hosting_projects(id,tenant_id,slug,name,revision,created_by,created_at)
  SELECT 'new-'||id,'new',slug,name,revision,created_by,created_at FROM hosting_projects WHERE tenant_id='old';

@@ -43,7 +43,7 @@ export function ServiceSettings({ sections }: { sections: Section[] }) {
               {detail}{notice}
               {rule && <span className="service-rule"><ShieldCheck size={13} aria-hidden />{rule}</span>}
             </>}>
-              {soon ? <button type="button" className="hosting-control" aria-label={label + ', Coming soon'} disabled>Coming soon</button> : field}
+              {soon ? <button type="button" className="hosting-control" {...replayBlock} aria-label={label + ', Coming soon'} disabled>Coming soon</button> : field}
             </Setting>
           ))}
           {footer}

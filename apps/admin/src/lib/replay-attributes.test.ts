@@ -18,6 +18,12 @@ const NUMBERS = 'numbers and product text only'
 const PROVIDER = 'provider id from the model catalog'
 
 const ALLOWED: Allowed[] = [
+  { file: 'components/hosting/bucket-uploads.tsx', attribute: 'aria-label', expression: "'File name ' + (i + 1)", reason: NUMBERS },
+  { file: 'components/hosting/hosting-app.tsx', attribute: 'title', expression: '!detail.edit ? ownerOnly : undefined', reason: PRODUCT_LABEL },
+  { file: 'components/hosting/service-settings.tsx', attribute: 'title', expression: '!allowed ? ownerOnly : undefined', reason: PRODUCT_LABEL },
+  { file: 'components/hosting/service-settings.tsx', attribute: 'title', expression: "!edit ? ownerOnly : !available ? 'Requires a managed release' : undefined", reason: PRODUCT_LABEL },
+  { file: 'components/layout/shell/sidebar.tsx', attribute: 'aria-label', expression: 'name || undefined', reason: 'fixed group headings from hostingGroups' },
+  { file: 'components/layout/shell/sidebar.tsx', attribute: 'title', expression: "label + ' for this instance'", reason: 'fixed instance tool names from hostingGroups' },
   { file: 'components/deployments/sandbox/deployments/database-controls.tsx', attribute: 'aria-label', expression: 'engines[engine].name', reason: 'fixed engine names Postgres and Redis' },
   { file: 'components/deployments/sandbox/deployments/database-services.tsx', attribute: 'title', expression: 'new Date(purge).toLocaleString()', reason: 'retention deadline timestamp' },
   { file: 'routes/storage/overview.tsx', attribute: 'aria-label', expression: 'label', reason: 'loading label supplied as a literal' },
@@ -124,6 +130,8 @@ const ALLOWED: Allowed[] = [
   // Shell controls' `label` props (rendered as aria-label) fed by product text.
   { file: 'components/evaluations/score-config-editor.tsx', attribute: 'label', expression: 'saveLabel', reason: PRODUCT_LABEL },
   { file: 'components/layout/topbar/action-components/button-action.tsx', attribute: 'label', expression: 'action.label', reason: PRODUCT_LABEL },
+  // Links: same-origin paths, ids and product URLs only. Anything built from
+  // customer data is wrapped in replayBlock instead.
   { file: 'routes/deployments/sandboxes/index.tsx', attribute: 'href', expression: 'SANDBOX_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },

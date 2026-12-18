@@ -314,8 +314,6 @@ func (s *EmailService) SendWelcome(ctx context.Context, to, userName string) err
 	return err
 }
 
-const ()
-
 // logoDarkURL is the light wordmark that replaces the logo in dark mode. A
 // configured LogoDarkURL wins; the built-in logo has a built-in light
 // variant; a custom logo without one gets none (it keeps its light chip in

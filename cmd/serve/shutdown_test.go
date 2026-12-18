@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -143,14 +144,29 @@ func TestGatewayShutdownSettlesAlongsideFunctionCleanup(t *testing.T) {
 	t.Cleanup(func() { globalFunctionsShutdown = oldFns })
 	globalFunctionsShutdown = func(context.Context) error { return nil }
 
+	marker, err := os.ReadFile("../../.github/PUBLIC_PROJECTION")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err == nil && string(marker) != "everstack-public-projection-v1\n" {
+		t.Fatal("unknown source layout")
+	}
+	wantSettlement := os.IsNotExist(err)
+	foundCleanup := false
 	for _, phase := range gatewayShutdownPhases(&http.Server{}, time.Second) {
 		names := map[string]bool{}
 		for _, s := range phase {
 			names[s.name] = true
 		}
 		if names["billing settlement"] || names["function environments"] {
-			return
+			if names["billing settlement"] != wantSettlement || !names["function environments"] {
+				t.Fatalf("unexpected function cleanup phase: %v", names)
+			}
+			foundCleanup = true
 		}
+	}
+	if !foundCleanup {
+		t.Fatal("no function cleanup phase")
 	}
 }
 

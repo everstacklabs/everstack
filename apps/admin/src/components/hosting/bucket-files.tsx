@@ -177,7 +177,7 @@ export function BucketFiles({ view, change, input, canUpload }: FileProps) {
       {deleting.map((entry) => <div className="bucket-note" role="status" key={entry.id}>
         <span className="min-w-0 flex-1">Deletion pending for <bdi className="font-mono wrap-anywhere whitespace-pre-wrap">{entry.key}</bdi>.</span>
         <button className="hosting-control" type="button" disabled={busy}
-          aria-label={'Retry deletion of ' + entry.key} onClick={() => remove(entry)}>Retry deletion</button>
+          {...replayBlock} aria-label={'Retry deletion of ' + entry.key} onClick={() => remove(entry)}>Retry deletion</button>
       </div>)}
       {notice && <p role="status" className="hd-meta">{notice}</p>}
       {error && !selected && <Retry onRetry={reload}>{error.message}</Retry>}
@@ -198,11 +198,11 @@ export function BucketFiles({ view, change, input, canUpload }: FileProps) {
                 <td>{bucketSize(entry.size_bytes)}</td>
                 <td><time dateTime={entry.changed_at}>{date.format(new Date(entry.changed_at))}</time></td>
                 <td><div className="flex justify-end gap-1">
-                  <button className="hd-icon" type="button" aria-label={'Download ' + entry.key} title="Download"
+                  <button className="hd-icon" type="button" {...replayBlock} aria-label={'Download ' + entry.key} title="Download"
                     disabled={busy || pending.has(entry.id)} onClick={() => download(entry)}>
                     <Download size={15} aria-hidden />
                   </button>
-                  {(access.deleteFiles || view.member) && <button className="hd-icon" type="button" aria-label={'Delete ' + entry.key} title="Delete"
+                  {(access.deleteFiles || view.member) && <button className="hd-icon" type="button" {...replayBlock} aria-label={'Delete ' + entry.key} title="Delete"
                     disabled={busy || !access.deleteFiles || pending.has(entry.id)} onClick={(event) => {
                       clear()
                       setNotice('')

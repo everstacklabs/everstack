@@ -1185,9 +1185,6 @@ it('allows project creation but blocks Production setup for a member without pla
   expect(bodies).toEqual([])
 })
 
-
-
-
 it.each([false, true])('leaves sandbox creation independent of a missing quote (visibility %s)', async (visible) => {
   const { calls, bodies } = setup(<HostingRedesign value={true}><ProductionPage slug={project.slug} /></HostingRedesign>, {
     capabilities: () => json({ ...caps, show_prices: visible }),

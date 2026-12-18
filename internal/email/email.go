@@ -25,8 +25,6 @@ type (
 	AlertField  = service.AlertField
 )
 
-type ()
-
 // Sender is the public interface other services depend on for sending email.
 // Add methods here as needed; the underlying implementation lives in internal/service.
 type Sender interface {

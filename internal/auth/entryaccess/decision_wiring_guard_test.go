@@ -21,9 +21,6 @@ const entryaccessImportPath = "github.com/everstacklabs/everstack/internal/auth/
 // it cannot. Everything else that calls Decide* must also call WithDecision.
 // An entry that is no longer needed fails the test, so the list cannot rot.
 var decisionNotAttached = map[string]string{
-	// A push worker has no login. Its fresh decision belongs only to a
-	// single release phase and must never appear on a request context.
-	"internal/hosting/pushauth/authority.go": "standing approval is scoped to the release job",
 	// Background recovery of a durable run. There is no request and so no
 	// context a handler will read; recovery keeps its role matrix (design 3.8).
 	"internal/agents/openaiapi/recovery_auth.go": "background recovery has no request context",
@@ -45,12 +42,21 @@ var decisionNotAttached = map[string]string{
 	"internal/ssh/keys.go": "returned to callers that have no request context",
 }
 
+// These files recheck membership under an existing authorization. Replacing
+// the initiating decision with a recheck would lose the original constraints.
+// Pin the kind and count of lookups so a new entry site still needs review.
+var membershipRechecks = map[string]int{
+	"internal/hosting/authority/authority.go": 1, // standing approval for one worker action
+	"internal/hosting/buckets/store.go":       1, // injects the post-I/O membership lookup
+	"internal/hosting/projects/products.go":   2, // request recheck and its retry
+}
+
 // Every entry site outside this package must use Decide* and carry the
 // decision to the handler (design 3.1, 3.3). This walks the repository and
 // fails when a file, test files included, reaches an Allowed* function of
 // this package: a bare bool cannot be carried, so a new Allowed* caller is a
 // path with no decision. It also fails when a non-test file calls Decide*
-// and never calls WithDecision, unless decisionNotAttached says why.
+// and never calls WithDecision, except for the documented cases above.
 //
 // Not covered: a file that calls both but on different paths (the wiring
 // tests in each entry package prove the paths), a function value passed
@@ -116,7 +122,7 @@ func TestEntrySitesCarryTheDecision(t *testing.T) {
 			return nil
 		}
 		importers++
-		decides, attaches := false, false
+		decides, memberships, attaches := 0, 0, false
 		ast.Inspect(file, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok {
@@ -130,13 +136,23 @@ func TestEntrySitesCarryTheDecision(t *testing.T) {
 			case strings.HasPrefix(name, "Allowed"):
 				allowedCallers = append(allowedCallers, rel+":"+strconv.Itoa(fset.Position(sel.Pos()).Line)+" "+name)
 			case strings.HasPrefix(name, "Decide"):
-				decides = true
+				decides++
+				if name == "DecideMembership" {
+					memberships++
+				}
 			case name == "WithDecision":
 				attaches = true
 			}
 			return true
 		})
-		if strings.HasSuffix(rel, "_test.go") || !decides || attaches {
+		if want, ok := membershipRechecks[rel]; ok {
+			if decides != want || memberships != want || attaches {
+				t.Errorf("%s must only recheck membership (%d lookups) and preserve the initiating decision", rel, want)
+			}
+			exempted[rel] = true
+			return nil
+		}
+		if strings.HasSuffix(rel, "_test.go") || decides == 0 || attaches {
 			return nil
 		}
 		if _, ok := decisionNotAttached[rel]; ok {
@@ -160,6 +176,11 @@ func TestEntrySitesCarryTheDecision(t *testing.T) {
 	}
 	if len(notAttached) > 0 {
 		t.Errorf("these files call Decide* and never WithDecision; attach the decision where the handler's context is built, or add the file to decisionNotAttached with the reason it cannot: %v", notAttached)
+	}
+	for rel := range membershipRechecks {
+		if !exempted[rel] {
+			t.Errorf("stale membership recheck entry: %s", rel)
+		}
 	}
 	var stale []string
 	for rel := range decisionNotAttached {

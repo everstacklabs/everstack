@@ -45,3 +45,8 @@ func TestShouldStartSelfHostedCloudLicensingMatchesBuildEdition(t *testing.T) {
 		t.Fatalf("shouldStartSelfHostedCloudLicensing(false) = %t, want %t for %s edition", got, want, enterprise.Edition())
 	}
 }
+
+// The inference usage reporter must post request/token totals to billing's
+// usage snapshot endpoint, not the sandbox heartbeat endpoint the sandbox
+// reporter is configured with: the sandbox handler decodes no token fields,
+// so totals posted there are silently dropped (it returns 200).

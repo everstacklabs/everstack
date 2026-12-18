@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useId, useState } from 'react'
 import { Check, ChevronDown, Lock } from 'lucide-react'
 import ubuntu from '@/assets/logos/ubuntu.svg'
@@ -97,7 +98,7 @@ export function DatabaseFields({ engine, map, selected, onSelect, allowed }: {
           const taken = app.databases.find((db) => db.kind === engine)
           return (
             <label className="start-toggle py-1" key={app.id}>
-              <input type="checkbox" aria-label={'Connect ' + app.name} checked={selected.has(app.id)}
+              <input type="checkbox" {...replayBlock} aria-label={'Connect ' + app.name} checked={selected.has(app.id)}
                 disabled={!allowed || !!taken || busy} onChange={(event) => {
                   const ids = new Set(selected)
                   if (event.target.checked) ids.add(app.id)
