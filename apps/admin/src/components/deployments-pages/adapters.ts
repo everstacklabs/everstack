@@ -32,9 +32,20 @@ function lineLevel(level: string, stream: string): LogRow['level'] {
   return 'info'
 }
 
-/** The machine a line came from, short: "storefront-1" for copy 1. */
-function machineName(sandboxId: string, names: Map<string, string>) {
-  return names.get(sandboxId) ?? sandboxId.slice(0, 8)
+type RawLine = Omit<LogRow, 'who'> & { machine: string; resource?: string; source?: string }
+
+/**
+ * Who wrote a line. On a thing's own page, which copy ("storefront-1"),
+ * numbered by machine id; wider, the thing's name; else a short machine id.
+ */
+function whoOf(rows: RawLine[], scope: Scope, names: Map<string, string>): LogRow[] {
+  const own = scope.level === 'narrow' ? scope.resolved.resource : undefined
+  const copies = own ? [...new Set(rows.map((row) => row.machine))].sort() : []
+  return rows.map(({ machine, resource, source, ...row }) => {
+    if (source !== undefined) return { ...row, who: source }
+    if (own) return { ...row, who: copies.length > 1 ? `${own.name.toLowerCase()}-${copies.indexOf(machine) + 1}` : own.name }
+    return { ...row, who: names.get(resource ?? '') ?? names.get(machine) ?? machine.slice(0, 8) }
+  })
 }
 
 const HOUR = 3_600_000
@@ -49,20 +60,22 @@ export function useScopeLogs(scope: Scope, { limit = 6, search = '', errorsOnly 
     staleTime: 10_000,
     refetchInterval: 15_000,
     retry: false,
-    queryFn: async ({ signal }): Promise<LogRow[]> => {
+    queryFn: async ({ signal }): Promise<RawLine[]> => {
       if (narrow) {
         const page = await scopeLogs(signal, narrow.ref, narrow.resolved.scope, { search: search || undefined, errors_only: errorsOnly || undefined })
-        return page.rows.map((row) => ({ id: row.id, ts: row.ts, who: machineName(row.sandbox_id, names), level: lineLevel(row.level, row.stream), line: row.line }))
+        return page.rows.map((row) => ({ id: row.id, ts: row.ts, machine: row.sandbox_id, resource: row.resource_id, level: lineLevel(row.level, row.stream), line: row.line }))
       }
       const to = new Date()
       const page = await fetchSandboxLogHistory(thing!.sandboxId, { from: new Date(to.getTime() - HOUR), to, limit: 200 }, signal)
       return (page.rows ?? []).slice().reverse()
         .filter((row) => (!errorsOnly || lineLevel(row.level, row.stream) === 'error') && (!search || row.line.toLowerCase().includes(search.toLowerCase())))
-        .map((row) => ({ id: `${row.block_id}:${row.seq}`, ts: row.ts, who: row.source, level: lineLevel(row.level, row.stream), line: row.line }))
+        .map((row) => ({ id: `${row.block_id}:${row.seq}`, ts: row.ts, machine: thing!.sandboxId, source: row.source, level: lineLevel(row.level, row.stream), line: row.line }))
     },
   })
   if (scope.level === 'instance') return off()
-  return { available: true, data: query.data?.slice(0, limit), isPending: query.isPending, isError: query.isError, error: query.error, refetch: query.refetch }
+  // Names are applied here, not in the read: the overview may land after it.
+  const data = query.data ? whoOf(query.data, scope, names).slice(0, limit) : undefined
+  return { available: true, data, isPending: query.isPending, isError: query.isError, error: query.error, refetch: query.refetch }
 }
 
 export type TrailStep = { level: 'instance' | 'project' | 'environment' | 'resource'; count: number | null; about: boolean }

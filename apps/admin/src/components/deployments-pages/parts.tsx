@@ -207,14 +207,21 @@ export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; la
   const step = metrics.range === '7d' ? 3_600_000 : 900_000
   const slots: { at: number; req: number; bad: number }[] = []
   for (let at = from - (from % step); at < to; at += step) slots.push({ at, req: requests.get(at) ?? 0, bad: failed.get(at) ?? 0 })
-  const top = Math.max(1, ...slots.map((s) => s.req), ...slots.map((s) => s.bad))
+  const top = Math.max(1, ...slots.map((s) => s.req))
   const y = (v: number) => H - (v / top) * (H - 6)
+  // Failures on their own scale along the bottom: a few failed requests
+  // among thousands must still show.
+  const badTop = Math.max(1, ...slots.map((s) => s.bad))
+  const badY = (v: number) => H - (v / badTop) * H * 0.45
   const pts = slots.map((s) => `${x(s.at + step / 2).toFixed(3)},${y(s.req).toFixed(2)}`)
   const area = pts.length ? `M0,${H}L${pts.join('L')}L100,${y(slots[slots.length - 1].req).toFixed(2)}L100,${H}Z` : ''
   const ticks: number[] = []
   const tickStep = metrics.range === '7d' ? 86_400_000 : 3 * 3_600_000
   for (let at = from - (from % tickStep) + tickStep; at < to - tickStep / 3; at += tickStep) ticks.push(at)
   const visit = lastVisit ? Date.parse(lastVisit) : NaN
+  const showVisit = visit > from && visit < to
+  // A tick label gives way to "Your last visit" and to "Now".
+  const crowded = (at: number) => x(at) < 4 || x(at) > 92 || (showVisit && Math.abs(x(at) - x(visit)) < 9)
   return (
     <div className="dp-chart" data-testid="metrics-chart">
       <div className="dp-chart-plot">
@@ -222,22 +229,23 @@ export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; la
           {area && <path className="dp-chart-area" d={area} />}
           {pts.length > 0 && <path className="dp-chart-line" d={`M${pts.join('L')}`} />}
           {slots.map((s) => s.bad > 0 && (
-            <rect key={s.at} className="dp-chart-bad" x={x(s.at)} width={Math.max(0.3, (step / span) * 100 * 0.8)} y={y(s.bad)} height={H - y(s.bad)} />
+            <rect key={s.at} className="dp-chart-bad" x={x(s.at)} width={Math.max(0.3, (step / span) * 100 * 0.8)} y={badY(s.bad)} height={H - badY(s.bad)} />
           ))}
         </svg>
         {ticks.map((at) => <span key={at} className="dp-chart-tick" style={{ left: `${x(at)}%` }} />)}
         {metrics.releases.map((r) => (
           <span key={r.release_id} className="dp-chart-mark" style={{ left: `${x(Date.parse(r.at))}%` }} />
         ))}
-        {visit > from && visit < to && <span className="dp-chart-visit" style={{ left: `${x(visit)}%` }} />}
+        {slots.every((s) => s.req === 0) && <span className="dp-chart-none">No requests in this range</span>}
+        {showVisit && <span className="dp-chart-visit" style={{ left: `${x(visit)}%` }} />}
       </div>
       <div className="dp-chart-axis" aria-hidden>
-        {ticks.map((at, i) => (
+        {ticks.map((at, i) => !crowded(at) && (
           <span key={at} className={cn(i % 2 === 1 && 'dp-hide-s')} style={{ left: `${x(at)}%` }}>
             {metrics.range === '7d' ? new Date(at).toLocaleDateString([], { weekday: 'short' }) : timeOf(at)}
           </span>
         ))}
-        {visit > from && visit < to && <span className="dp-chart-visit-label" style={{ left: `${x(visit)}%` }}>Your last visit</span>}
+        {showVisit && <span className="dp-chart-visit-label" style={{ left: `${x(visit)}%` }}>Your last visit</span>}
         <span className="dp-chart-now">Now</span>
       </div>
     </div>

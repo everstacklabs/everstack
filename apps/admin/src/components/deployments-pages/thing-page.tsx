@@ -1,8 +1,8 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, Globe } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { ThingMark } from '@/components/deployments-live/deployments-live'
-import { number, sentence, when } from '@/components/deployments-live/copy'
+import { links as cardLinks, number, sentence, when } from '@/components/deployments-live/copy'
 import { useDeployments } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { sandboxSpec, sizeName, specWords } from '@/components/deployments/sandbox/sandbox-model'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
@@ -46,6 +46,11 @@ function hostOf(url?: string) {
   }
 }
 
+/** Each thing's name by its id, for the "who" column of log lines. */
+export function thingNames(cards: DeploymentCard[] | undefined) {
+  return new Map((cards ?? []).filter((card) => !card.restricted).map((card) => [card.thing.id, card.thing.name]))
+}
+
 export type ThingIdentity = { kind: ThingKind; id: string; name: string }
 
 /** "Release live, 2 copies" for an app; the status word for anything else. */
@@ -63,8 +68,13 @@ function Banner({ card, scope, now }: { card?: DeploymentCard; scope: Scope; now
   if (!card || card.group === 'quiet') return null
   const say = sentence(card, now)
   if (card.group === 'needs_you') {
-    const links = [{ label: 'Logs', to: featureHref(scope, 'logs') }]
-    return <IncidentBanner lead={number(card, now)} rest={say} links={links} />
+    // The card's own words: its first sentence leads, the rest follows.
+    const cut = say.search(/\.\s/)
+    const lead = cut > 0 ? say.slice(0, cut + 1) : say || number(card, now)
+    const rest = cut > 0 ? say.slice(cut + 2) : undefined
+    const release = cardLinks(card).find((link) => link.label !== 'Logs')
+    const links = [{ label: 'Logs', to: featureHref(scope, 'logs') }, ...(release ? [release] : [])]
+    return <IncidentBanner lead={lead} rest={rest} links={links} />
   }
   return say ? <IncidentBanner quiet lead={say} /> : null
 }
@@ -78,13 +88,14 @@ export function ThingHeader({ thing, card, slim, actions, address }: {
 }) {
   const now = new Date()
   const status = statusLine(card, thing.kind, now)
-  const tone = card?.group === 'needs_you' ? 'bad' : card?.asleep ? 'idle' : 'ok'
+  // The dot says whether it runs; what is wrong is the banner's job.
+  const tone = card?.asleep || card?.status === 'stopped' ? 'idle' : 'ok'
   const mark = card ? <ThingMark card={card} size={slim ? 22 : 34} /> : <span className="dp-mark-blank" style={{ width: slim ? 22 : 34, height: slim ? 22 : 34 }} />
   const meta = (
     <>
       {status && <span className="dp-hst"><span className={cn('dp-dot', `dp-dot-${tone}`)} aria-hidden />{status}</span>}
       {!status && <span className="dp-hst">{kindWord[thing.kind]}</span>}
-      {address && <span className="dp-hst dp-hide-s" {...replayMask}><ArrowUpRight aria-hidden size={13} />{address}</span>}
+      {address && <span className="dp-hst dp-hide-s" {...replayMask}><Globe aria-hidden size={13} />{address}</span>}
     </>
   )
   if (slim) {
@@ -174,7 +185,7 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
   const slice = (key: SliceKey, full = false) => {
     switch (key) {
       case 'metrics': return <MetricsFeature key={key} scope={scope} chart={page.chart} full={full} back={back} lastVisit={lastVisit} copies={card?.copies} />
-      case 'logs': return <LogsFeature key={key} scope={scope} full={full} back={back} names={names} />
+      case 'logs': return <LogsFeature key={key} scope={scope} full={full} back={back} names={names} machineNames={thingNames(cards.data?.cards)} />
       case 'activity': return <ActivityFeature key={key} scope={scope} full={full} back={back} own={thing.name} />
       case 'usage': return <UsageFeature key={key} scope={scope} full={full} back={back} />
     }

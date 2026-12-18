@@ -13,9 +13,9 @@ const numbers = new Intl.NumberFormat('en-US')
 const clock = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 
 /** Time, the copy or source a line came from, and the line. */
-function Lines({ rows }: { rows: LogRow[] }) {
+function Lines({ rows, wide = false }: { rows: LogRow[]; wide?: boolean }) {
   return (
-    <div className="dp-lines" {...replayMask}>
+    <div className={cn('dp-lines', wide && 'dp-lines-wide')} {...replayMask}>
       {rows.map((row) => (
         <div key={row.id} className={cn('dp-line', row.level === 'error' && 'dp-line-bad', row.level === 'warn' && 'dp-line-warn')}>
           <span className="dp-line-at">{clock(row.ts)}</span>
@@ -70,7 +70,7 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   const body = logs.isPending ? <Waiting rows={full ? 8 : 4} />
     : logs.isError ? <Failed error={logs.error} what="lines" />
       : !logs.data?.length ? <p className="dp-empty">No lines in the last hour.</p>
-        : <Lines rows={logs.data} />
+        : <Lines rows={logs.data} wide={!(scope.level === 'narrow' && scope.resolved.resource) && scope.level !== 'thing'} />
   const filters = full ? (
     <>
       <label className="dp-search">
@@ -164,7 +164,7 @@ function machineFigures(metrics: ScopeMetrics) {
   const limit = live.reduce((n, m) => n + m.memory_limit, 0)
   return [
     { label: 'CPU', value: cpu.length > 2 ? `${cpu.slice(0, 2).join(', ')} and more` : cpu.join(' and ') },
-    { label: 'Memory', value: limit ? `${mb(used)} of ${mb(limit)}` : mb(used) },
+    { label: 'Memory', value: limit ? `${numbers.format(Math.round(used / 2 ** 20))} of ${mb(limit)}` : mb(used) },
   ]
 }
 

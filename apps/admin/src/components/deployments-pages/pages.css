@@ -40,6 +40,13 @@ a.dp-head-name:hover { background: var(--es-hover); }
 .dp-dot-bad { background: var(--es-bad); }
 .dp-dot-idle { background: var(--dp-faint); }
 
+/* The project line: environment and this month. */
+.dp-pline {
+  display: flex; flex-wrap: wrap; gap: 6px 36px; padding: 10px 0; font-size: 13px; color: var(--dp-text);
+  border-top: var(--dp-hair); border-bottom: var(--dp-hair);
+}
+.dp-pline > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
 /* The feature row on a project page. */
 .dp-frow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .dp-frow > .dp-meta { margin-right: 4px; }
@@ -122,9 +129,10 @@ a.dp-trail-step:hover { background: var(--es-hover); color: var(--dp-ink); }
 /* Log lines: time, who, line. */
 .dp-lines { display: grid; }
 .dp-line {
-  display: grid; grid-template-columns: 62px 200px minmax(0, 1fr); align-items: center; gap: 12px;
+  display: grid; grid-template-columns: 62px 92px minmax(0, 1fr); align-items: center; gap: 12px;
   height: 26px; padding: 0 6px; border-radius: 5px; font-size: 12px; color: var(--dp-soft);
 }
+.dp-lines-wide .dp-line { grid-template-columns: 62px 112px minmax(0, 1fr); }
 .dp-full .dp-line { height: 28px; }
 .dp-line:hover { background: var(--es-hover); }
 .dp-line-at { font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--dp-meta); }
@@ -169,7 +177,7 @@ div.dp-kv-row .dp-kv-chev { visibility: hidden; }
 .dp-figures b.dp-bad { color: var(--es-bad); }
 .dp-figures b.dp-warn { color: var(--es-warn); }
 .dp-chart { display: grid; gap: 4px; }
-.dp-chart-plot { position: relative; height: 110px; border-radius: 4px 4px 0 0; border-bottom: var(--dp-hair); }
+.dp-chart-plot { position: relative; height: 110px; border-radius: 4px 4px 0 0; background: var(--es-hover); }
 .dp-chart-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .dp-chart-area { fill: var(--hosting-chart); opacity: 0.16; }
 .dp-chart-line { fill: none; stroke: var(--hosting-chart); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
@@ -178,18 +186,24 @@ div.dp-kv-row .dp-kv-chev { visibility: hidden; }
 .dp-chart-mark { position: absolute; top: -2px; bottom: 0; width: 0; border-left: 1px solid var(--dp-soft); }
 .dp-chart-mark::before { content: ''; position: absolute; top: 0; left: -3.5px; width: 6px; height: 6px; border-radius: 6px; background: var(--dp-soft); }
 .dp-chart-visit { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--dp-meta); }
+.dp-chart-none { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: var(--dp-meta); }
 .dp-chart-axis { position: relative; height: 16px; font-size: 11px; color: var(--dp-meta); }
 .dp-chart-axis > span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
-.dp-chart-axis > .dp-chart-visit-label { transform: translateX(-100%); padding-right: 4px; color: var(--dp-soft); }
+.dp-chart-axis > .dp-chart-visit-label { transform: translateX(-50%); color: var(--dp-soft); }
 .dp-chart-axis > .dp-chart-now { right: 0; left: auto; transform: none; }
 
 /* Settings over the page. */
-.dp-scrim { position: fixed; inset: 0; z-index: 40; background: rgb(var(--hosting-scrim) / 0.5); cursor: default; }
-.dp-sheet {
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; display: flex; flex-direction: column; gap: 12px;
-  width: 440px; max-width: 100%; padding: 6px 16px 16px; overflow: auto;
-  background: var(--es-raised-bg); box-shadow: var(--es-shadow-floating); border-radius: 10px 0 0 10px;
+/* Over the page, under the top bar: the crumbs stay readable. */
+.dp-scrim {
+  position: fixed; inset: var(--es-shell-topbar-height, 52px) 0 0 0; z-index: 40;
+  background: rgb(var(--hosting-scrim) / 0.5); cursor: default;
 }
+.dp-sheet {
+  position: fixed; top: var(--es-shell-topbar-height, 52px); right: 6px; bottom: 6px; z-index: 41; display: flex; flex-direction: column; gap: 12px;
+  width: 440px; max-width: calc(100% - 12px); padding: 6px 16px 16px; overflow: auto;
+  background: var(--es-raised-bg); box-shadow: var(--es-shadow-floating); border-radius: 10px;
+}
+.dp-sheet .dp-seg { align-self: stretch; }
 .dp-sheet-head { padding: 0; }
 .dp-sheet-h { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 -6px; font-size: 12px; font-weight: 500; color: var(--dp-meta); }
 .dp-sheet-foot { display: flex; justify-content: flex-start; margin-top: 4px; }
@@ -214,6 +228,8 @@ div.dp-kv-row .dp-kv-chev { visibility: hidden; }
   .dp-head-slim .dp-hst:nth-of-type(n + 2) { display: none; }
   .dp-say { margin-top: 12px; font-size: 14px; line-height: 21px; }
   .dp-banner { padding: 10px 12px; }
+  .dp-pline { gap: 6px 16px; }
+  .dp-pline > div { flex-basis: 100%; }
   .dp-full { min-height: 0; }
   .dp-full > .dp-panel-head { padding: 0 8px 0 12px; }
   .dp-trail-row, .dp-filters { padding-left: 12px; padding-right: 12px; }
@@ -222,5 +238,5 @@ div.dp-kv-row .dp-kv-chev { visibility: hidden; }
   .dp-line { grid-template-columns: 56px minmax(0, 1fr); }
   .dp-line-who { display: none; }
   .dp-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dp-sheet { border-radius: 10px 10px 0 0; top: auto; max-height: 85dvh; width: 100%; }
+  .dp-sheet { left: 6px; right: 6px; width: auto; max-width: none; }
 }

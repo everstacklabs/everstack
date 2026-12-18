@@ -7,6 +7,7 @@ import { useTabControlsFit } from './use-tab-controls-fit'
  * alongside the tabs or claim a separate toolbar.
  */
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -44,7 +45,7 @@ import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
 import { RecentRecorder } from '@/components/deployments-live/places'
 import { useDeploymentsNav } from '@/lib/hosting-redesign'
-import { HostingScope, useHostingInfo } from './hosting-scope'
+import { HostingScope, useHostingInfo, useScopeCrumbs, type ScopeCrumb } from './hosting-scope'
 import { BAR_TRIGGER, BarSwitcher, MENU_ITEM, NavigationAction, NavigationOpener } from './bar-menu'
 import { AskPalette } from './ask-palette'
 import { SidebarResizer } from './sidebar-resizer'
@@ -297,7 +298,8 @@ function WhereYouAre({ nav }: { nav: ConsoleNav }) {
  * switchers available in the navigation drawer at that size. */
 function ProjectCrumbs({ drawer = false }: { drawer?: boolean }) {
   const info = useHostingInfo()
-  if (!info?.project && !info?.pendingProject) return null
+  const crumbs = useScopeCrumbs()
+  if (!info?.project && !info?.pendingProject) return crumbs?.length ? <ScopeCrumbs crumbs={crumbs} drawer={drawer} /> : null
   return (
     <div className={cn('flex min-w-0 items-center gap-2', drawer ? 'flex-wrap px-2.5 pb-1 md:hidden' : 'ml-2 max-md:hidden')} {...replayMask}>
       {!drawer && <Slash />}
@@ -313,6 +315,22 @@ function ProjectCrumbs({ drawer = false }: { drawer?: boolean }) {
           </span>
         </>
       )}
+    </div>
+  )
+}
+
+/** A scoped Deployments page: its project, environment and thing, each a link but the last. */
+function ScopeCrumbs({ crumbs, drawer }: { crumbs: ScopeCrumb[]; drawer: boolean }) {
+  return (
+    <div className={cn('flex min-w-0 items-center gap-2', drawer ? 'flex-wrap px-2.5 pb-1 md:hidden' : 'ml-2 max-md:hidden')} {...replayMask}>
+      {crumbs.map((crumb, i) => (
+        <Fragment key={i}>
+          {(i > 0 || !drawer) && <Slash />}
+          {i === crumbs.length - 1
+            ? <span className="truncate px-1.5 text-sm font-medium text-brand-main-50">{crumb.label}</span>
+            : <Link to={crumb.to as never} className={BAR_TRIGGER}><span className="truncate">{crumb.label}</span></Link>}
+        </Fragment>
+      ))}
     </div>
   )
 }

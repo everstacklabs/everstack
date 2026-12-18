@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Box, ChevronRight, Cog, FolderGit2, FolderOpen, Globe, Plus } from 'lucide-react'
 import ubuntu from '@/assets/logos/ubuntu.svg'
@@ -17,7 +17,7 @@ import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { DEFAULT_RANGE, type DeploymentCard, type DeploymentsOverview, type DeploymentsRange } from '@/server/hosting-deployments'
 import { releaseImageUrl } from '@/server/sandbox-app'
 import {
-  asleepTitle, changedTitle, chip, copies, grouped, links, number, overviewRange, quietNote, quietOrder, RANGES, sentence, subline,
+  asleepTitle, changedTitle, chip, copies, grouped, kindLabel, links, number, overviewRange, quietNote, quietOrder, RANGES, sentence, subline,
   summary, target, when, where, type ChangedTitle, type Grouped,
 } from './copy'
 import { useDeploymentsPages } from '@/lib/hosting-redesign'
@@ -31,6 +31,13 @@ const closed: ProjectCapabilities = { redesign: false, enabled: false, write: fa
  * A thing's real logo: the app's own icon from its release when it stored
  * one, else the framework or image it runs, or its service.
  */
+/** Inside one project's page the cards drop "in shop": the page already says where. */
+export const BoardInProject = createContext(false)
+
+function useWhere(card: DeploymentCard) {
+  return useContext(BoardInProject) && card.thing.project ? kindLabel(card.thing.kind) : where(card)
+}
+
 export function ThingMark({ card, size = 20 }: { card: DeploymentCard; size?: number }) {
   const fallback = <BaseMark card={card} size={size} />
   const iconUrl = card.icon_release && (card.thing.kind === 'app' || card.thing.kind === 'worker')
@@ -105,7 +112,7 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
           <Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link>
           {needs && card.new && <span className="dl-new">New</span>}
         </span>
-        <span className="dl-meta">{where(card)}</span>
+        <span className="dl-meta">{useWhere(card)}</span>
       </div>
       {!needs && preview && <Preview card={card} size="thumb" />}
       {status && <span className={cn('dl-chip', status.tone && `es-tone-${status.tone}`)} data-tone={status.tone}>{status.label}</span>}
@@ -153,7 +160,7 @@ function QuietCard({ card, now, range }: { card: DeploymentCard; now: Date; rang
         <ThingMark card={card} />
         <div className="dl-name">
           <span className="dl-title"><Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link></span>
-          <span className="dl-meta">{where(card)}</span>
+          <span className="dl-meta">{useWhere(card)}</span>
         </div>
         <span className="dl-figure">{number(card, now, range)}</span>
       </header>
