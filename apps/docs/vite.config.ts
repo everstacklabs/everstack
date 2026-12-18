@@ -38,7 +38,9 @@ export default defineConfig({
       projects: ["./tsconfig.json"],
     }),
     tanstackStart({
-      pages: docsPages().map(({ url }) => ({ path: url })),
+      pages: docsPages().map(({ url }) => ({
+        path: url === "/" ? url : `${url}/`,
+      })),
       prerender: {
         enabled: true,
         crawlLinks: false,

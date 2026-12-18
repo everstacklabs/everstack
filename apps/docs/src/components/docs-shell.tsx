@@ -66,28 +66,34 @@ const mdxComponents = {
 function pageComponents(page: NonNullable<ReturnType<typeof source.getPage>>) {
   function resolve(href?: string) {
     if (!href) return href;
-    if (href.startsWith("./") && page.url.startsWith("/api-reference/")) {
+    // Resolve the pathname independently so a query or hash survives the alias.
+    const [pathname] = href.split(/[?#]/, 1);
+    const suffix = href.slice(pathname.length);
+    if (pathname.startsWith("./") && page.url.startsWith("/api-reference/")) {
       // The endpoint paths in older API indexes are relative to the MDX
       // file, not to the trailing-slash URL served for that file.
-      const file = href.replace(/^(\.\/[\w/-]+)(?=#|$)/, "$1.mdx");
+      const file = pathname.replace(/^(\.\/[\w/-]+)$/, "$1.mdx");
       const target = source.resolveHref(file, page);
-      return target === file ? href : target;
+      return target === file ? href : target + suffix;
     }
-    const path = href.replace(
-      /^\/docs\/getting-started\//,
-      "/getting-started/",
+    const unprefixed = pathname.replace(
+      /^\/docs(?=\/(?:api-reference|getting-started|deployment|cli|sdks)(?:\/|$)|\/?$)/,
+      "",
     );
+    const path = unprefixed.replace(/\/$/, "");
+    const match = /^\/getting-started\/([^/]+)$/.exec(path);
+    if (match) {
+      const first = match[1] === "vault" ? "api-keys" : "overview";
+      const target = source.getPage(["getting-started", match[1], first]);
+      if (target) return target.url + suffix;
+    }
     switch (path) {
-      case "/getting-started/mcp":
-      case "/getting-started/sandboxes":
-      case "/getting-started/storage":
-        return `${path}/overview`;
       case "/sdks/client-libraries/typescript":
-        return "/sdks/typescript";
+        return `/sdks/typescript${suffix}`;
       case "/api-reference/sandbox/sandbox":
-        return "/api-reference/sandbox";
+        return `/api-reference/sandbox${suffix}`;
       default:
-        return path;
+        return unprefixed !== pathname ? (unprefixed || "/") + suffix : href;
     }
   }
   return {

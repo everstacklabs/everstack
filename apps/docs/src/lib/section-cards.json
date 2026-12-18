@@ -1,0 +1,74 @@
+{
+  "docs": {
+    "title": "Everstack documentation",
+    "path": "/",
+    "art": "platform-wide",
+    "tone": "violet"
+  },
+  "getting-started": {
+    "title": "Get started with Everstack",
+    "path": "/getting-started",
+    "art": "build",
+    "tone": "green"
+  },
+  "architecture": {
+    "title": "Platform architecture",
+    "path": "/getting-started/architecture",
+    "art": "platform-wide",
+    "tone": "ink"
+  },
+  "deployment": {
+    "title": "Deploy Everstack",
+    "path": "/deployment",
+    "art": "deploy-self",
+    "tone": "orange"
+  },
+  "api-reference": {
+    "title": "API reference",
+    "path": "/api-reference",
+    "art": "connect",
+    "tone": "ink"
+  },
+  "auth": {
+    "title": "Authentication and sessions",
+    "path": "/api-reference/auth",
+    "art": "guard-sso",
+    "tone": "violet"
+  },
+  "api-keys": {
+    "title": "API keys and permissions",
+    "path": "/getting-started/vault",
+    "art": "guard-keys",
+    "tone": "green"
+  },
+  "config": {
+    "title": "Gateway configuration",
+    "path": "/getting-started/configuration",
+    "art": "operate",
+    "tone": "ink"
+  },
+  "functions": {
+    "title": "Functions for agents and workflows",
+    "path": "/getting-started/functions",
+    "art": "functions",
+    "tone": "violet"
+  },
+  "memory": {
+    "title": "Vector memory and search",
+    "path": "/getting-started/memory",
+    "art": "memory",
+    "tone": "violet"
+  },
+  "storage": {
+    "title": "Object storage",
+    "path": "/getting-started/storage",
+    "art": "deploy-cloud",
+    "tone": "orange"
+  },
+  "voice": {
+    "title": "Voice and speech APIs",
+    "path": "/getting-started/voice",
+    "art": "channels",
+    "tone": "green"
+  }
+}

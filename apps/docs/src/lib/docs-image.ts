@@ -1,5 +1,7 @@
-// Reuse the public cards from the landing site so artwork updates reach docs too.
-function cardFor(section: string | undefined) {
+import docsCards from "./section-cards.json";
+
+// Reuse the landing site's artwork for sections with a product page.
+function productCard(section: string) {
   switch (section) {
     case "mcp":
     case "integrations":
@@ -38,17 +40,41 @@ function cardFor(section: string | undefined) {
         "evaluations",
         "Evaluations that catch a regression before release",
       ];
-    default:
-      return ["home", "Stop stitching your AI stack together."];
   }
 }
 
-export function docsImageMeta([root, topic]: readonly string[]) {
+function docsCard(section: string): keyof typeof docsCards {
+  switch (section) {
+    case "installation":
+    case "quickstart":
+      return "getting-started";
+    case "authentication":
+      return "auth";
+    case "configuration":
+      return "config";
+    case "vault":
+      return "api-keys";
+    default:
+      return Object.hasOwn(docsCards, section)
+        ? (section as keyof typeof docsCards)
+        : "docs";
+  }
+}
+
+export function docsImageMeta([root = "docs", topic]: readonly string[]) {
   const section =
-    root === "getting-started" || root === "api-reference" ? topic : root;
-  const [card, caption] = cardFor(section);
-  const url = `https://everstack.ai/og/${card}.jpg`;
-  const alt = `Everstack, ${caption}`;
+    root === "getting-started" || root === "api-reference"
+      ? (topic ?? root)
+      : root;
+  const product = productCard(section);
+  const card = docsCard(section);
+  const url = product
+    ? `https://everstack.ai/og/${product[0]}.jpg`
+    : `https://docs.everstack.ai/og/${card}.jpg`;
+  const caption = product?.[1] ?? docsCards[card].title;
+  const alt = caption.startsWith("Everstack ")
+    ? caption
+    : `Everstack, ${caption}`;
 
   return [
     { property: "og:image", content: url },
