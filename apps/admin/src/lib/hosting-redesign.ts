@@ -14,7 +14,8 @@ export function useDeploymentsNav() {
   return useContext(DeploymentsNav)
 }
 
-// Whether the first capability read after mount has finished.
+// Whether the gateway has answered the capability read since mount. A failed
+// read is no answer: nothing may treat it as off.
 export const DeploymentsSettled = createContext(true)
 
 export function useDeploymentsSettled() {

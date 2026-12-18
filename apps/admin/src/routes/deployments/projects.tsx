@@ -1,6 +1,7 @@
 import { createFileRoute, DefaultGlobalNotFound } from '@tanstack/react-router'
 import { z } from 'zod'
 import { ProjectList } from '@/components/hosting/project-list'
+import { Undecided } from '@/components/deployments-live/undecided'
 import { useProjectCapabilities } from '@/components/hosting/use-projects'
 import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
 import { Retry } from '@/components/hosting/detail-parts'
@@ -24,7 +25,7 @@ function DeploymentsProjects() {
     (!access.data.enforced || access.data.permissions.includes('sandboxes.read'))
   const caps = useProjectCapabilities(on && canRead)
   const onPage = (next: number) => void navigate({ search: { page: next ? next + 1 : undefined } })
-  if (!on) return settled ? <DefaultGlobalNotFound /> : <div className="hosting-page"><HostingSkeleton /></div>
+  if (!on) return settled ? <DefaultGlobalNotFound /> : <Undecided />
   if (access.isPending || (canRead && caps.isPending)) return <div className="hosting-page"><HostingSkeleton /></div>
   if (canRead && caps.isLoadingError) return <div className="hosting-page"><Retry onRetry={caps.refetch}>Couldn’t check project access.</Retry></div>
   if (canRead && caps.data?.redesign && caps.data.enabled) return <ProjectList caps={caps.data} page={page - 1} onPage={onPage} />

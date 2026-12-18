@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { isRedirect } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DeploymentsNav, DeploymentsSettled } from '@/lib/hosting-redesign'
 
@@ -17,19 +18,25 @@ vi.mock('@/lib/active-org', async (original) => ({
 
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
+  Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
   Navigate: ({ to }: { to: string }) => <p data-testid="navigate">{to}</p>,
 }))
 vi.mock('@/components/deployments-live/deployments-live', () => ({ DeploymentsLive: () => <h1>Deployments entry</h1> }))
 vi.mock('@/components/hosting/hosting-skeleton', () => ({ HostingSkeleton: () => <p data-testid="waiting" /> }))
 
 const { Route } = await import('./index')
+const { getApiBaseUrl } = await import('@/lib/api-url')
 
 beforeAll(async () => { await Route.options.component?.preload?.() }, 30_000)
 afterEach(cleanup)
 
 function open(on: boolean, settled: boolean) {
   const Page = Route.options.component!
-  render(<DeploymentsNav value={on}><DeploymentsSettled value={settled}><Page /></DeploymentsSettled></DeploymentsNav>)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DeploymentsNav value={on}><DeploymentsSettled value={settled}><Page /></DeploymentsSettled></DeploymentsNav>
+    </QueryClientProvider>,
+  )
 }
 
 it('sends every instance without the capability to Studio, as before', () => {
@@ -43,13 +50,15 @@ it('waits for the first capability answer instead of guessing', () => {
   expect(screen.queryByTestId('navigate')).toBeNull()
 })
 
-it('goes to Studio when the first answer is slow', () => {
+it('offers both ways on when no answer comes, and never leaves by itself', () => {
   vi.useFakeTimers()
   try {
     open(false, false)
     expect(screen.getByTestId('waiting')).toBeTruthy()
-    act(() => { vi.advanceTimersByTime(2000) })
-    expect(screen.getByTestId('navigate').textContent).toBe('/deployments/studio')
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(screen.queryByTestId('navigate')).toBeNull()
+    expect(screen.getByRole('button', { name: /try again/i })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Go to Studio' }).getAttribute('href')).toBe('/deployments/studio')
   } finally {
     vi.useRealTimers()
   }
@@ -89,21 +98,35 @@ describe('deciding before the page renders', () => {
     expect(await outcome(client())).toBe('entry')
   })
 
-  it('sends a failed read to Studio', async () => {
-    caps.read = async () => { throw new Error('down') }
-    expect(await outcome(client())).toBe('/deployments/studio')
-  })
-
-  it('sends a slow read to Studio after two seconds', async () => {
+  // Only a successful read that says off redirects. What the layout already
+  // confirmed for this person stands through a blip.
+  const failing = async () => { throw new Error('down') }
+  const hanging = () => new Promise(() => {})
+  async function after(read: () => Promise<unknown>, cached?: boolean, age = 60_000) {
     vi.useFakeTimers()
     try {
-      caps.read = () => new Promise(() => {})
-      const result = outcome(client())
+      caps.read = read
+      const c = client()
+      if (cached !== undefined) c.setQueryData(['hosting-capabilities', getApiBaseUrl(), 'org', 'u'], flags(cached), { updatedAt: Date.now() - age })
+      const result = outcome(c)
       await vi.advanceTimersByTimeAsync(2000)
-      expect(await result).toBe('/deployments/studio')
+      return await result
     } finally {
       vi.useRealTimers()
     }
+  }
+
+  it.each([['failed', failing], ['slow', hanging]])('a %s read never redirects, with or without a confirmed answer', async (_, read) => {
+    expect(await after(read)).toBe('entry')
+    expect(await after(read, true)).toBe('entry')
+    expect(await after(read, false)).toBe('entry')
+  })
+
+  it('a confirmed capability opens at once, without waiting for a read', async () => {
+    caps.read = hanging
+    const c = client()
+    c.setQueryData(['hosting-capabilities', getApiBaseUrl(), 'org', 'u'], flags(true), { updatedAt: Date.now() - 60_000 })
+    expect(await outcome(c)).toBe('entry')
   })
 
   it('leaves an unknown session to the page, which waits', async () => {
