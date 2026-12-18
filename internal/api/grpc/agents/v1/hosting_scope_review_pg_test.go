@@ -221,19 +221,27 @@ func TestHostingScopeLogsStreamCaps(t *testing.T) {
 		got := r.stop()
 		require.Contains(t, got, "event: checkpoint\n", got)
 	}
+	// A refusal answers at once; a stream that was let through ends after
+	// five seconds with 200 and fails the check.
+	refused := func(ctx context.Context, want int) string {
+		t.Helper()
+		run, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		return s.post(t, valueCtx{run, ctx}, scopeLogsStreamPath, `{"project":"shop"}`, want)
+	}
 	one := s.startStream(t, s.owner, `{"project":"shop"}`)
 	two := s.startStream(t, s.owner, `{"project":"shop"}`)
 	time.Sleep(1500 * time.Millisecond)
-	got := s.post(t, s.owner, scopeLogsStreamPath, `{"project":"shop"}`, http.StatusTooManyRequests)
+	got := refused(s.owner, http.StatusTooManyRequests)
 	require.Contains(t, got, "Too many live log streams are open.")
 	// A refused caller takes no slot: the reader check runs first.
 	s.blocked.Store(true)
-	s.post(t, s.owner, scopeLogsStreamPath, `{"project":"shop"}`, http.StatusForbidden)
+	refused(s.owner, http.StatusForbidden)
 	s.blocked.Store(false)
 	running(one)
 	three := s.startStream(t, s.owner, `{"project":"shop"}`)
 	time.Sleep(1500 * time.Millisecond)
-	s.post(t, s.owner, scopeLogsStreamPath, `{"project":"shop"}`, http.StatusTooManyRequests)
+	refused(s.owner, http.StatusTooManyRequests)
 	running(two)
 	running(three)
 
@@ -241,7 +249,7 @@ func TestHostingScopeLogsStreamCaps(t *testing.T) {
 	scopeStreamsPerUser, scopeStreamsPerTenant = 10, 1
 	four := s.startStream(t, s.owner, `{"project":"shop"}`)
 	time.Sleep(1500 * time.Millisecond)
-	s.post(t, s.owner, scopeLogsStreamPath, `{"project":"shop"}`, http.StatusTooManyRequests)
+	refused(s.owner, http.StatusTooManyRequests)
 	other := s.startStream(t, s.login(s.pf.Login(t, s.b)), `{"project":"shop"}`)
 	time.Sleep(1500 * time.Millisecond)
 	running(other)

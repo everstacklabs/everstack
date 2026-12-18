@@ -141,6 +141,12 @@ func (s *scopeHTTP) lines(t *testing.T, lines ...logtest.Line) {
 
 func (s *scopeHTTP) post(t *testing.T, ctx context.Context, path, body string, want int, headers ...string) string {
 	t.Helper()
+	if path == scopeLogsStreamPath {
+		// A stream let through by mistake ends instead of hanging the test.
+		run, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		ctx = valueCtx{run, ctx}
+	}
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	for i := 0; i+1 < len(headers); i += 2 {
