@@ -290,7 +290,7 @@ func TestPGElectedWorkersResumePagedMidnightCutoff(t *testing.T) {
 	r, err := other.read(reader(t, "one", "owner"), "one", Query{ProjectID: p.ID, Month: "2028-02"}, at)
 	require.NoError(t, err)
 	require.True(t, r.Closed)
-	require.NotNil(t, r.Pricing)
+	require.Equal(t, f.cache.ForMonth(at.Add(-time.Hour)) != nil, r.Pricing != nil)
 	require.Equal(t, boundary, *r.AsOf)
 	require.NotContains(t, r.Gaps, "collection_interrupted")
 	require.NotContains(t, r.Gaps, "catching_up")

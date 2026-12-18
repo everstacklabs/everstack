@@ -103,7 +103,7 @@ export function BuildBanner({ build }: { build: Build }) {
           : state === 'failed' ? detail || 'Review the release output before trying again.'
             : serving ? 'The previous release is still serving.' : 'Follow the build output below.'}</span>
       </div>
-      {state === 'live' && address && <a href={address.href} target="_blank" rel="noreferrer" className="hosting-control">
+      {state === 'live' && address && <a {...replayBlock} href={address.href} target="_blank" rel="noreferrer" className="hosting-control">
         Open <ArrowUpRight size={14} aria-hidden />
       </a>}
       <Link to="/hosting/apps/$sandboxId/releases/$releaseId" state={{ hostingProject: project }}

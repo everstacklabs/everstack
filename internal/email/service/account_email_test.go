@@ -11,6 +11,11 @@ import (
 
 func renderAccount(t *testing.T, typ types.EmailType, data map[string]interface{}) (string, string) {
 	t.Helper()
+	rendered, err := RenderPreview(config.DefaultConfig(), Preview{Type: typ, Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rendered.Subject, rendered.HTML
 }
 
 func TestAuthEmailsNameTheAccountTimeAndExpiry(t *testing.T) {

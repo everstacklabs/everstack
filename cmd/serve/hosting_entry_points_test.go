@@ -6,6 +6,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -233,13 +234,11 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 	}
 	// Count each forwarding site, including non-HTTP calls named Handle.
 	// A new computed path, even with the same expression, changes this set.
-	require.ElementsMatch(t, []string{
+	wantForwarded := []string{
 		"proxy.go wireReverseProxies registerProxy(s.prefix)",
 		"proxy.go registerProxy apis.RegisterHandlerPrefixes(prefix)",
 		"start_api.go startAPI apis.RegisterHandlerPrefixes(\"/api/model-metrics/v1\")",
 		"start_api.go startAPI apis.RegisterHandlerOnPrefix(path)",
-		"start_api.go startAPI apis.RegisterHandlerPrefixes(prefix)",
-		"start_api.go startAPI apis.RegisterHandlerPrefixes(billingPrefix)",
 		"start_api.go startAPI apis.RegisterHandlerPrefixes(\"/everstack.auth.v1.AuthService/\")",
 		"api.go NewAPI api.RegisterHandlerOnPrefix(\"/debug\")",
 		"api.go NewAPI api.RegisterHandlerPrefixes(\"/v1\")",
@@ -262,9 +261,24 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 		"start_api.go registerMachineRoutes registerRaw(path)",
 		"start_api.go startAPI router.Handle(path)",
 		"start_api.go startAPI router.Handle(rt.Path)",
-		"tenant_readiness_ee.go registerTenantReadiness router.HandleFunc(controlplane.TenantReadinessPath)",
 		"server.go resolveAPIKeyContext apikeyq.NewApiKeyByHashQueryHandler(s.db).Handle(ctx)",
-	}, forwarded, "unreviewed dynamic path or route forwarding site")
+	}
+	// The inventory scans source files regardless of build tags. Only the
+	// public export omits hosted tenant readiness and service proxies.
+	marker, err := os.ReadFile("../../.github/PUBLIC_PROJECTION")
+	if os.IsNotExist(err) {
+		wantForwarded = append(wantForwarded,
+			"tenant_readiness_ee.go registerTenantReadiness router.HandleFunc(controlplane.TenantReadinessPath)",
+			"start_api.go startAPI apis.RegisterHandlerPrefixes(prefix)",
+			"start_api.go startAPI apis.RegisterHandlerPrefixes(billingPrefix)",
+		)
+	} else {
+		require.NoError(t, err)
+		require.Equal(t, "everstack-public-projection-v1", strings.TrimSpace(string(marker)))
+		_, err = os.Lstat("tenant_readiness_ee.go")
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	require.ElementsMatch(t, wantForwarded, forwarded, "unreviewed dynamic path or route forwarding site")
 	sort.Strings(routes)
 	require.Equal(t, otherSandboxRoutes, strings.Join(routes, "\n"))
 	require.ElementsMatch(t, []string{"WS serveDatabaseClient", "WS openBrowserStreamWebSocket", "WS openShellWebSocket",

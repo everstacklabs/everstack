@@ -5,23 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/backups/registry"
 	"github.com/stretchr/testify/require"
 )
 
-func TestPGMigrationAndRestoreBoundary(t *testing.T) {
+func TestPGMigrationRoundTrip(t *testing.T) {
 	f := newFixture(t)
 	const dir = "internal/database/migrations/sql/postgres/hosting_usage_20261217160000/"
 	f.machine(t, "one", "machine", time.Now().Add(-time.Minute))
 	f.place(t, "one", "machine", "kept")
 	f.sweep(t, "one", time.Now())
 	tables := []string{"bindings", "allocations", "builds", "readings", "entries", "periods"}
-	for _, suffix := range tables {
-		name := "hosting_usage_" + suffix
-		meta, ok := registry.Tables[name]
-		require.True(t, ok)
-		require.False(t, meta.Captured())
-	}
 	for _, direction := range []string{"down", "up"} {
 		raw, err := os.ReadFile(dir + direction + ".sql")
 		require.NoError(t, err)

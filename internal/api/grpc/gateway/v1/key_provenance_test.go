@@ -1,10 +1,7 @@
 package v1
 
 import (
-	"context"
 	"testing"
-
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"

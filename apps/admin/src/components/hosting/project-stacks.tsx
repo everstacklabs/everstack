@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useMediaQuery } from '@everstack/ui'
@@ -31,7 +32,7 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
   const head = databases[0] ?? model.sandboxes[0]
   const bucket = model.buckets[0]
   const storage = bucket && <Link {...bucketTarget(project.slug, bucket.id)}
-    className={row || head ? 'mini-plate mini-bucket' : 'mini-head mini-bucket'} aria-label={'Open ' + bucket.name}>
+    className={row || head ? 'mini-plate mini-bucket' : 'mini-head mini-bucket'} {...replayBlock} aria-label={'Open ' + bucket.name}>
     <ResourceMark kind="bucket" className={row || head ? 'size-3' : 'size-[22px]'} />
     <span className="max-w-full truncate">{bucket.name}</span>
     {model.buckets.length > 1 && <span>+{model.buckets.length - 1}</span>}
@@ -51,12 +52,12 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
       <div className="mini-grid" style={{ gridTemplateColumns: columns === 1 ? 'minmax(0, 58%)' : 'repeat(' + columns + ', minmax(0, 1fr))' }}>
         {row.apps.map((app, col) => (
           <Link key={app.id} to="/hosting/apps/$sandboxId" params={{ sandboxId: app.id }} state={state}
-            aria-label={'Open ' + app.name} className="mini-app" data-docked={row.next[col] > 3}>
+            {...replayBlock} aria-label={'Open ' + app.name} className="mini-app" data-docked={row.next[col] > 3}>
             <span aria-hidden><AppCover app={app} /></span>
           </Link>
         ))}
         {row.sites.map((item) => (
-          <Link key={'site/' + item.id} {...siteTarget(project.slug, item.id)} aria-label={'Open ' + item.name}
+          <Link key={'site/' + item.id} {...siteTarget(project.slug, item.id)} {...replayBlock} aria-label={'Open ' + item.name}
             className="mini-app grid place-content-center justify-items-center gap-1 px-1" title={siteStatus(item.product)}>
             <Globe size={18} aria-hidden />
             <bdi className="max-w-full truncate text-[11px]">{item.name}</bdi>
@@ -68,7 +69,7 @@ export function MiniStacks({ model, project }: { model: ProjectMap; project: Pro
           const { database } = cell
           return (
             <Link key={i} style={style} to="/hosting/databases/$databaseId" params={{ databaseId: database.id }}
-              state={state} className="mini-plate" aria-label={'Open ' + database.name}>
+              state={state} className="mini-plate" {...replayBlock} aria-label={'Open ' + database.name}>
               {cell.kind === 'reference' ? <Chain size={10} aria-hidden /> : <DatabaseLogo kind={database.kind} className="size-[11px]" />}
               <span className="truncate">{database.name}</span>
             </Link>

@@ -906,9 +906,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	if managedGateway {
-	}
-
 	// Initialize CQRS system and inject into context for downstream services/middleware
 	if initRes != nil && initRes.Primary != nil {
 		var sys *cqrs.System
@@ -1050,6 +1047,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					guarded.ServeHTTP(w, r.WithContext(cqrs.WithSystem(r.Context(), sys)))
 				})
 			})
+		}
+
+		if !managedGateway && !shouldStartSelfHostedCloudLicensing(managedGateway) {
+			logger.Info("community edition: cloud license, trial, activation, and usage sync disabled")
 		}
 
 	}
@@ -1663,8 +1664,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register ApiKey gRPC service with same context (for CQRS access)
 	apikeyServer := api_key.CreateServerWithContext(ctx)
-	if managedGateway {
-	}
 	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
 		return nil, err
 	}
@@ -2133,13 +2132,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				return organization.Tier
 			})
 
-			if managedGateway {
-				if browserPool != nil {
-				}
-
-				if cookieSessionAuthDB != nil {
-				}
-			}
 		}
 		agentsServer.SetSandboxManager(sandboxMgr)
 		workflowsServer.SetSandboxManager(sandboxMgr)
@@ -4113,9 +4105,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Ensure reflection is enabled even if no defaults.server proxy config was provided
 	if !reflectionEnabled {
 		apis.EnableServerReflection()
-	}
-
-	if managedGateway {
 	}
 
 	// Auth Service proxy for managed (cloud) instances.

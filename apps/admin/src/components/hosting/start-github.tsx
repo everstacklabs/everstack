@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { SiDocker, SiGo, SiJavascript, SiTypescript } from '@everstack/ui/icons'
@@ -133,7 +134,7 @@ export function GitHubChoices({ query, database, next, focus }: {
           onChange={(event) => { setSelected(Number(event.target.value)); setPage(1) }}>
           {accounts.map((row) => <option key={row.installationId} value={row.installationId}>{row.accountLogin}</option>)}
         </select> : <span className="truncate">{account.accountLogin}</span>}
-        <a className="ml-auto hover:underline" href={installationSettingsUrl(account)} target="_blank" rel="noreferrer">
+        <a className="ml-auto hover:underline" {...replayBlock} href={installationSettingsUrl(account)} target="_blank" rel="noreferrer">
           Change what Everstack can see
         </a>
       </div>

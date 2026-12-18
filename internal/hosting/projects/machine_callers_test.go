@@ -30,6 +30,26 @@ type sourcePackage struct {
 func TestReviewedMachineCallers(t *testing.T) {
 	got := map[string][]string{}
 	scanned := map[string]bool{}
+	// Both trees must match the full inventory. The public tree contains
+	// the default and CE builds and deliberately omits the enterprise code.
+	variants := []string{"", "enterprise"}
+	marker, err := os.ReadFile("../../../.github/PUBLIC_PROJECTION")
+	if err == nil {
+		if strings.TrimSpace(string(marker)) != "everstack-public-projection-v1" {
+			t.Fatal("unrecognized public projection marker")
+		}
+		variants = []string{"", "ce"}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, tags := range variants {
+		for site, targets := range machineCallSites(t, tags, scanned) {
+			if old, ok := got[site]; ok && strings.Join(old, ",") != strings.Join(targets, ",") {
+				t.Fatalf("different machine calls across build tags in %s: %v and %v", site, old, targets)
+			}
+			got[site] = targets
+		}
+	}
 	for _, group := range []string{reviewedMachineAPI, reviewedMachineRuntime} {
 		for _, row := range strings.Split(strings.TrimSpace(group), "\n") {
 			if row == "" || strings.HasPrefix(row, "# ") {
