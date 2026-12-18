@@ -97,8 +97,8 @@ export function DeployCard({ card, now, solo = false }: { card: DeploymentCard; 
         <Preview card={card} size="face" />
         <div className="dl-facts">
           <span className="dl-number">{figure}</span>
-          {card.release && <span className="dl-meta">Live since {when(card.release.at, now)}</span>}
-          {card.thing.project && <span className="dl-meta">{card.thing.project.name}, {card.thing.environment}</span>}
+          {/* The header already names the project; a failing number already says when. */}
+          {card.release && card.rule !== 'failing' && <span className="dl-meta">Live since {when(card.release.at, now)}</span>}
         </div>
       </div>
     ) : <p className="dl-number dl-big">{figure}</p>

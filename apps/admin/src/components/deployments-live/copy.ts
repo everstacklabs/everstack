@@ -70,7 +70,7 @@ export function chip(card: DeploymentCard): { label: string; tone: Tone } | unde
   if (card.group === 'quiet') return undefined
   switch (card.rule) {
     case 'failing': return { label: 'Failing', tone: 'bad' }
-    case 'release_failed': return { label: 'Did not start', tone: 'bad' }
+    case 'release_failed': return { label: 'Release failed', tone: 'bad' }
     case 'shipped': return { label: 'Shipped', tone: undefined }
     case 'published': return { label: 'Published', tone: undefined }
     case 'variable_changed': return { label: 'Variable changed', tone: undefined }
@@ -105,7 +105,8 @@ export function number(card: DeploymentCard, now: Date): string {
     if (full.length <= COPY_BUDGET.number) return full
     return `${failed} since ${at.replace(/ at .*$/, '')}`
   }
-  if (card.rule === 'release_failed') return 'The newest release failed'
+  if (card.rule === 'release_failed')
+    return card.release ? `Started ${when(card.release.at, now).replace(' at ', ' ')}, never went live` : 'The newest release never went live'
   switch (kind) {
     case 'app':
     case 'worker':
@@ -137,7 +138,7 @@ export function sentence(card: DeploymentCard, now: Date): string {
       return (first + still).length <= budget ? first + still : first
     }
     case 'release_failed':
-      return card.at ? `The release started ${at} failed to go live.` : 'The newest release failed to go live.'
+      return 'It stopped before it was served, so nothing switched over.'
     case 'shipped':
       return who ? `${who} shipped a release ${at}.` : `A new release went live ${at}.`
     case 'variable_changed':

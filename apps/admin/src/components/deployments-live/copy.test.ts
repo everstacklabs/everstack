@@ -52,6 +52,14 @@ describe('card copy', () => {
     expect(number(card({ kind: 'sandbox', asleep: true }), now)).toBe('Asleep')
   })
 
+  it('writes the failed release card', () => {
+    const failed = card({ kind: 'worker', group: 'needs_you', rule: 'release_failed', release: { id: 'r4', at: at(13, 45) }, at: at(13, 45) })
+    expect(chip(failed)).toEqual({ label: 'Release failed', tone: 'bad' })
+    expect(number(failed, now)).toBe('Started 13:45, never went live')
+    expect(number({ ...failed, release: { id: 'r4', at: at(18, 40, 17) } }, now)).toBe('Started yesterday 18:40, never went live')
+    expect(sentence(failed, now)).toBe('It stopped before it was served, so nothing switched over.')
+  })
+
   it('keeps every number, sentence and link inside the copy budget', () => {
     const rules: DeploymentRule[] = ['failing', 'release_failed', 'shipped', 'variable_changed', 'added', 'linked', 'unlinked', 'published', 'created', '']
     const kinds: DeploymentKind[] = ['app', 'worker', 'sandbox', 'postgres', 'redis', 'site', 'bucket']

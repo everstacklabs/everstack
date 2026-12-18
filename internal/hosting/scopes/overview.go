@@ -282,7 +282,7 @@ func quietChange(t projects.Thing, since time.Time, authors map[string]string) (
 
 func (s *Service) card(t projects.Thing, traffic map[string]appTraffic, now time.Time) Card {
 	c := Card{Group: GroupQuiet, Status: t.Status, Asleep: asleep(t.Kind, t.Status), onset: t.CreatedAt,
-		Thing: ThingRef{Kind: t.Kind, ID: t.ID, Name: t.Name, Image: imageName(t.Image), Framework: t.Framework}}
+		Thing: ThingRef{Kind: t.Kind, ID: t.ID, Name: t.Name, Image: imageName(t.Image), Framework: frameworkName(t.Framework)}}
 	if t.ProjectID != "" {
 		c.Thing.Project = &Named{ID: t.ProjectID, Slug: t.ProjectSlug, Name: t.ProjectName}
 		c.Thing.Environment = t.EnvironmentName
@@ -356,6 +356,20 @@ func imageName(image string) string {
 		return ""
 	}
 	return image
+}
+
+// frameworkName passes a framework label (next, vite, node.js) only when it
+// is a short plain word; anything else in the free-form label is dropped.
+func frameworkName(label string) string {
+	if label == "" || len(label) > 24 {
+		return ""
+	}
+	for _, r := range label {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-') {
+			return ""
+		}
+	}
+	return strings.ToLower(label)
 }
 
 // shadow logs one R1 firing without tenant or resource ids: the owner
