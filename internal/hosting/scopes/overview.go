@@ -81,6 +81,9 @@ type Card struct {
 	// Status is the thing's own state: running, stopped, ready, active...
 	Status string `json:"status,omitempty"`
 	Asleep bool   `json:"asleep,omitempty"`
+	// Restricted is set on a private machine's card for a caller without the
+	// private right: only its name, kind and status are given.
+	Restricted bool `json:"restricted,omitempty"`
 	// At, Actor and Variable describe the event behind Rule.
 	At       *time.Time `json:"at,omitempty"`
 	Actor    string     `json:"actor,omitempty"`
@@ -176,7 +179,9 @@ type readSet struct {
 	private map[string]bool
 }
 
-func (s *Service) read(ctx context.Context, tenant, person string) (readSet, error) {
+// read takes the machine facts the caller needs; private is false only
+// where no card or badge depends on a private machine's facts.
+func (s *Service) read(ctx context.Context, tenant, person string, facts projects.ThingFacts, private bool) (readSet, error) {
 	if !s.DeploymentsFor(tenant) || s.store == nil || person == "" {
 		return readSet{}, ErrNotFound
 	}
@@ -189,11 +194,13 @@ func (s *Service) read(ctx context.Context, tenant, person string) (readSet, err
 		r.cell = bucketCell(ctx)
 	}
 	var err error
-	if r.things, err = s.store.DeploymentThings(ctx, tenant, r.cell, grant); err != nil {
+	if r.things, err = s.store.DeploymentThingsFor(ctx, tenant, r.cell, grant, facts); err != nil {
 		return readSet{}, err
 	}
-	if r.private, err = s.privateLone(ctx, tenant, r.things.Items); err != nil {
-		return readSet{}, err
+	if private {
+		if r.private, err = s.privateLone(ctx, tenant, r.things.Items); err != nil {
+			return readSet{}, err
+		}
 	}
 	return r, nil
 }
@@ -218,14 +225,14 @@ func (s *Service) privateLone(ctx context.Context, tenant string, things []proje
 
 // withheld keeps only what master's inventory shows for a private machine.
 func withheld(c Card) Card {
-	return Card{Group: GroupQuiet, Status: c.Status, Asleep: c.Asleep, nav: c.nav, onset: c.onset,
+	return Card{Group: GroupQuiet, Status: c.Status, Asleep: c.Asleep, Restricted: true, nav: c.nav, onset: c.onset,
 		Thing: ThingRef{Kind: c.Thing.Kind, ID: c.Thing.ID, Name: c.Thing.Name}}
 }
 
 func needsYou(c Card) bool { return c.Rule == RuleFailing || c.Rule == RuleReleaseFailed }
 
 func (s *Service) overview(ctx context.Context, tenant, person string, logShadow bool) (Overview, error) {
-	r, err := s.read(ctx, tenant, person)
+	r, err := s.read(ctx, tenant, person, projects.FactsCards, true)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -674,11 +681,17 @@ func (s *Service) traffic(ctx context.Context, tenant string, things []projects.
 }
 
 // NavCounts are the counts per Deployments item and the Needs you badges.
-// They follow the entry's cards for the same caller, but read only things
-// and, while R1 is live, traffic: never the last visit, activity or names,
-// which change no count. Nothing is kept between calls or callers.
+// They follow the entry's cards for the same caller, but read only what a
+// count needs: in shadow, things without any release fact (Needs you is
+// empty); live, what R1 reads, the private check and traffic. Never the last
+// visit, activity, names, pictures or copies. Nothing is kept between calls
+// or callers.
 func (s *Service) NavCounts(ctx context.Context, tenant, person string) (Nav, error) {
-	r, err := s.read(ctx, tenant, person)
+	facts := projects.FactsCount
+	if s.rulesLive {
+		facts = projects.FactsRules
+	}
+	r, err := s.read(ctx, tenant, person, facts, s.rulesLive)
 	if err != nil {
 		return Nav{}, err
 	}

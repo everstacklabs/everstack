@@ -63,22 +63,44 @@ type Things struct {
 	Truncated bool
 }
 
-// machineFacts are the app and release columns for a machine row s with its
+// ThingFacts says how much a Deployments read needs about each machine.
+type ThingFacts int
+
+const (
+	// FactsCards is everything a card shows: releases, pictures, copies.
+	FactsCards ThingFacts = iota
+	// FactsRules is what R1 reads: the serving and newest release only.
+	FactsRules
+	// FactsCount is kinds only, for counts: no release is read at all.
+	FactsCount
+)
+
+// releaseFacts are the app and release columns for a machine row s with its
 // app a. Release state is not secret; release detail and spec are not read.
-const machineFacts = `COALESCE(a.label,'') AS label,
+const releaseFacts = `COALESCE(a.label,'') AS label,
  COALESCE(live.id,'') AS serving_release, COALESCE(live.live_at,live.finished_at,live.created_at) AS serving_since,
  COALESCE(latest.id,'') AS latest_release, COALESCE(latest.state,'') AS latest_state,
- COALESCE(latest.finished_at,latest.created_at) AS latest_at, COALESCE(latest.created_by,'') AS latest_actor,
+ COALESCE(latest.finished_at,latest.created_at) AS latest_at, COALESCE(latest.created_by,'') AS latest_actor`
+
+const pictureFacts = `
  EXISTS (SELECT 1 FROM sandbox_app_previews v WHERE v.tenant_id=a.tenant_id AND v.sandbox_id=s.id
   AND v.incarnation=s.workspace_incarnation AND v.release_id=live.id AND v.screenshot IS NOT NULL) AS preview,
  EXISTS (SELECT 1 FROM sandbox_app_previews v WHERE v.tenant_id=a.tenant_id AND v.sandbox_id=s.id
   AND v.incarnation=s.workspace_incarnation AND v.release_id=live.id AND v.icon IS NOT NULL) AS icon,
  (SELECT count(*)::int FROM sandbox_app_targets t WHERE t.release_id=live.id AND t.wanted) AS copies`
 
-// machineJoins mirror environment.sql: publication decides which release
+const noPictureFacts = `false AS preview, false AS icon, 0 AS copies`
+
+const noReleaseFacts = `COALESCE(a.label,'') AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
+ '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor`
+
+// appJoin is enough for the machine's kind.
+const appJoin = `
+ LEFT JOIN sandbox_apps a ON ` + originApp
+
+// releaseJoins mirror environment.sql: publication decides which release
 // serves, never whether the app exists.
-const machineJoins = `
- LEFT JOIN sandbox_apps a ON ` + originApp + `
+const releaseJoins = `
  LEFT JOIN sandbox_app_releases live ON live.app_label=a.label AND live.id=COALESCE(a.active_release,a.port_release)
   AND live.state='live' AND a.published AND s.desired_state='running'
  LEFT JOIN LATERAL (
@@ -86,7 +108,21 @@ const machineJoins = `
   WHERE r.app_label=a.label ORDER BY r.created_at DESC,r.id DESC LIMIT 1
  ) latest ON true`
 
-const placedMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, c.name,
+// machineParts gives the fact columns and joins for one ThingFacts level.
+func machineParts(f ThingFacts) (facts, joins string) {
+	switch f {
+	case FactsCount:
+		return noReleaseFacts + ",\n " + noPictureFacts, appJoin
+	case FactsRules:
+		return releaseFacts + ",\n " + noPictureFacts, appJoin + releaseJoins
+	default:
+		return releaseFacts + "," + pictureFacts, appJoin + releaseJoins
+	}
+}
+
+func placedMachinesSQL(f ThingFacts) string {
+	machineFacts, machineJoins := machineParts(f)
+	return `SELECT ` + machineKind + ` AS kind, s.id, c.name,
  p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.id AS environment_id, e.kind AS environment_kind, e.name AS environment_name,
  c.id AS component_id, h.placement_id::text AS placement_id, left(s.lifecycle_state,32) AS status,
  left(COALESCE(s.image,''),128) AS image, left(COALESCE(s.labels->>'framework',''),40) AS framework, s.created_at, s.last_used_at, ` + machineFacts + `,
@@ -96,9 +132,10 @@ const placedMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, c.name,
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id
  JOIN hosting_components c ON c.tenant_id=h.tenant_id AND c.project_id=h.project_id AND c.id=h.component_id
  JOIN sandbox_instances s ON s.id=h.sandbox_id AND s.workspace_incarnation=h.incarnation AND ` + ownedMachine +
-	machineJoins + `
+		machineJoins + `
  WHERE h.tenant_id=$1 AND h.sandbox_id IS NOT NULL
  ORDER BY p.slug,c.slug,s.id LIMIT $2`
+}
 
 const placedServicesSQL = `SELECT d.kind, d.id, c.name,
  p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.id AS environment_id, e.kind AS environment_kind, e.name AS environment_name,
@@ -116,7 +153,9 @@ const placedServicesSQL = `SELECT d.kind, d.id, c.name,
 
 // The same machine set as the unplaced inventory: owned, not a replica,
 // not placed at its current incarnation.
-const loneMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,96) AS name,
+func loneMachinesSQL(f ThingFacts) string {
+	machineFacts, machineJoins := machineParts(f)
+	return `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,96) AS name,
  '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_id, '' AS environment_kind, '' AS environment_name,
  '' AS component_id, '' AS placement_id, left(s.lifecycle_state,32) AS status,
  left(COALESCE(s.image,''),128) AS image, left(COALESCE(s.labels->>'framework',''),40) AS framework, s.created_at, s.last_used_at, ` + machineFacts + `,
@@ -126,6 +165,7 @@ const loneMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,9
   AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1
    AND h.sandbox_id=s.id AND h.incarnation=s.workspace_incarnation)
  ORDER BY s.created_at DESC,s.id LIMIT $2`
+}
 
 const loneServicesSQL = `SELECT d.kind, d.id, d.name,
  '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_id, '' AS environment_kind, '' AS environment_name,
@@ -159,6 +199,12 @@ const bucketsSQL = `SELECT 'bucket' AS kind, b.id::text AS id, pp.name,
 // buckets need the dashboard's private cell (empty: none). Agents stay in
 // the Agents product and are not listed.
 func (s *Store) DeploymentThings(ctx context.Context, tenant, cell string, a ProductAccess) (Things, error) {
+	return s.DeploymentThingsFor(ctx, tenant, cell, a, FactsCards)
+}
+
+// DeploymentThingsFor is DeploymentThings reading only the machine facts f
+// needs. The rows, their kinds and every check are the same at each level.
+func (s *Store) DeploymentThingsFor(ctx context.Context, tenant, cell string, a ProductAccess, f ThingFacts) (Things, error) {
 	if s.For(tenant) == nil {
 		return Things{}, ErrNotFound
 	}
@@ -193,7 +239,7 @@ func (s *Store) DeploymentThings(ctx context.Context, tenant, cell string, a Pro
 		out.Items = append(out.Items, rows...)
 		return nil
 	}
-	for _, q := range []string{placedMachinesSQL, placedServicesSQL, loneMachinesSQL, loneServicesSQL} {
+	for _, q := range []string{placedMachinesSQL(f), placedServicesSQL, loneMachinesSQL(f), loneServicesSQL} {
 		if err := part(q); err != nil {
 			return Things{}, err
 		}

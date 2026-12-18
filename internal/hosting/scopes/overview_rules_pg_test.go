@@ -167,19 +167,21 @@ func TestNavCountsIsBounded(t *testing.T) {
 		require.NoError(t, err)
 		statements := log.take()
 		for _, q := range statements {
-			for _, table := range []string{"hosting_activity", "hosting_user_visits"} {
+			for _, table := range []string{"hosting_activity", "hosting_user_visits", "sandbox_app_previews", "sandbox_app_targets t WHERE t.release_id=live.id"} {
 				require.NotContains(t, q, table, "live=%v", live)
 			}
 			if !live {
-				require.NotContains(t, q, "hosting_request_minutes", "shadow mode needs no traffic for counts")
+				for _, table := range []string{"hosting_request_minutes", "hosting_resource_series", "LEFT JOIN sandbox_app_releases live", ") latest ON true", "sandbox_app_private_machines"} {
+					require.NotContains(t, q, table, "shadow counts read no release, traffic or private check")
+				}
 			}
 		}
 		// One snapshot of things (begin, the project count, four machine and
-		// service parts, one per product source, commit), the private check,
-		// and only while R1 is live the two traffic reads R1 needs.
-		bound := 9
+		// service parts, one per product source, commit); only while R1 is
+		// live, the private check and the two traffic reads R1 needs.
+		bound := 8
 		if live {
-			bound += 2
+			bound += 3
 		}
 		require.LessOrEqual(t, len(statements), bound, "live=%v: %v", live, statements)
 		_, err = svc.Overview(ctx, e.a, e.person)
@@ -225,7 +227,7 @@ func TestOverviewPrivateLoneApp(t *testing.T) {
 		require.NotNil(t, app, name)
 		got := *app
 		got.nav, got.onset = "", time.Time{}
-		require.Equal(t, Card{Group: GroupQuiet, Status: "running",
+		require.Equal(t, Card{Group: GroupQuiet, Status: "running", Restricted: true,
 			Thing: ThingRef{Kind: "app", ID: "pa-" + x, Name: "quiet-app"}}, got, name)
 		raw, err := json.Marshal(app)
 		require.NoError(t, err)
