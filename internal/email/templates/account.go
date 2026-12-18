@@ -97,7 +97,17 @@ var accountTemplates = map[types.EmailType]*EmailTemplate{
 		HTMLTemplate: noticeLayout(notice{
 			Title:   "Welcome to Everstack",
 			Heading: "Hi {{if .user_name}}{{.user_name}}{{else}}there{{end}}, welcome to Everstack",
-			Button:  primaryButton("{{.cloud_url}}", "Open Everstack"),
+			Body: para(`Thanks for signing up. I'm Arnab, founder of Everstack, and I'm genuinely glad you're here.`) +
+				para(`Everstack runs AI agents in isolated, observable sandboxes. Bring your own LLM provider, deploy agents in seconds, and see exactly what they did and what it cost.`) +
+				`
+    <p style="color: #18181b; font-size: 15px; line-height: 24px; margin: 8px 0 12px; font-weight: 600;">Getting started takes about five minutes</p>
+    <table cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 24px; width: 100%;">
+      ` + welcomeStep("1", "Connect a provider.", "Add your OpenAI, Anthropic or any compatible API key. Everstack proxies, logs and meters every call.") + `
+      ` + welcomeStep("2", "Start your first agent.", "Pick a template or define your own. It runs in its own isolated sandbox, ready in seconds.") + `
+      ` + welcomeStep("3", "Bring your team.", "Invite teammates to your organization, share agents, and see usage rolled up in one place.") + `
+    </table>
+`,
+			Button: primaryButton("{{.cloud_url}}", "Open Everstack"),
 			Extra: `
     <p style="color: #18181b; font-size: 15px; line-height: 24px; margin: 28px 0 12px;">
       <strong>Stuck on something? Just reply.</strong> This email comes straight to me, and I read and answer every one. The docs are at <a href="{{.docs_url}}" style="color: #6366f1; text-decoration: none;">{{.docs_url}}</a> if you want to dig deeper first.{{if .booking_url}} If you'd rather talk it through, <a href="{{.booking_url}}" style="color: #6366f1; text-decoration: none;">grab 20 minutes with me</a>.{{end}}

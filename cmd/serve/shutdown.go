@@ -149,6 +149,7 @@ func gatewayShutdownPhases(server *http.Server, drainTimeout time.Duration) [][]
 			return err
 		},
 	}})
+	var afterDrain []shutdownStep
 	if globalFunctionsShutdown != nil {
 		afterDrain = append(afterDrain, shutdownStep{name: "function environments", budget: functionsShutdownTimeout, run: globalFunctionsShutdown})
 	}

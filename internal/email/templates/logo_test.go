@@ -31,10 +31,16 @@ func TestEveryTemplateUsesTheAdaptiveLogo(t *testing.T) {
 }
 
 func TestLogoBlockRendersBothVariants(t *testing.T) {
+	tmpl, err := GetTemplate("alert")
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := func(dark string) map[string]interface{} {
+		return map[string]interface{}{
+			"logo_url": config.DefaultLogoURL, "logo_dark_url": dark,
+			"subject_line": "Alert", "alert_name": "Availability", "severity": "Warning",
+			"console_url": "https://gateway.example.org",
+		}
 	}
 	_, html, err := tmpl.Render(data(config.DefaultLogoDarkURL))
 	if err != nil {

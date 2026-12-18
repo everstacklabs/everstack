@@ -38,5 +38,8 @@ func TestLocalSpendNeverReplacesCloudMeter(t *testing.T) {
 	enterprise.SetManagedGateway(true)
 	t.Cleanup(func() { enterprise.SetManagedGateway(false) })
 	managed := &Server{ctx: ctx}
+	managedSink, managedProvenance := managed.providerSpendConfig(nil)
+	require.Nil(t, managedSink)
+	require.Empty(t, managedProvenance)
 	require.Nil(t, managed.localKeyMeter)
 }

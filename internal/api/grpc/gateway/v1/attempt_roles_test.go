@@ -67,15 +67,15 @@ func (s *attemptSink) Settle(_ context.Context, u billingmeter.SettleUnit) {
 func (s *attemptSink) CountUsage(string, billingmeter.UsageDelta) {}
 func (s *attemptSink) ShadowAdmit(billingmeter.AdmissionRequest)  {}
 
-// byModel lists (role, charged) per served model name, sorted.
+// byModel lists (role, priced) per served model name, sorted.
 func (s *attemptSink) byModel() map[string][]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string][]string{}
 	for _, u := range s.units {
 		tag := u.Attempt.Role
-		if u.Micros > 0 {
-			tag += "+charged"
+		if meteredTestCost(u) > 0 {
+			tag += "+priced"
 		}
 		out[u.Attempt.Model] = append(out[u.Attempt.Model], tag)
 	}
@@ -165,6 +165,7 @@ func attemptServer(t *testing.T, sink *attemptSink, factors []validator.Fallback
 	s := CreateServerWithContext(context.Background(), cfg, &validator.FeaturesConfig{})
 	s.feat.Gateway.EnableStreaming = true
 	for _, p := range providers {
+		s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: meteredTestSource, KeyID: "k", CatalogCache: cat}))
 	}
 	return s
 }
@@ -207,6 +208,9 @@ func TestHandlerRecordsRaceAndFailedPrimary(t *testing.T) {
 	got := sink.byModel()
 	if want := []string{billingmeter.RoleFailedFallback}; !equalStrings(got["m-primary"], want) {
 		t.Fatalf("primary = %v, want %v", got["m-primary"], want)
+	}
+	if want := []string{billingmeter.RoleServed + "+priced"}; !equalStrings(got["m-a"], want) {
+		t.Fatalf("winner = %v, want %v", got["m-a"], want)
 	}
 	// Cancelled before it returned anything: a race loser, uncharged.
 	if want := []string{billingmeter.RoleRaceLoser}; !equalStrings(got["m-b"], want) {
@@ -251,6 +255,9 @@ func TestHandlerRecordsStreamFallbackAndRetry(t *testing.T) {
 	if want := []string{billingmeter.RoleFailedFallback, billingmeter.RoleRetry}; !equalStrings(got["m-b"], want) {
 		t.Fatalf("retried target = %v, want %v", got["m-b"], want)
 	}
+	if want := []string{billingmeter.RoleServed + "+priced"}; !equalStrings(got["m-c"], want) {
+		t.Fatalf("served = %v, want %v", got["m-c"], want)
+	}
 }
 
 // A stream that breaks after content reached the client ends there, even
@@ -269,7 +276,7 @@ func TestHandlerStreamBrokenAfterContentEndsWithoutFallback(t *testing.T) {
 		t.Fatal("the broken stream must surface its error")
 	}
 	got := sink.byModel()
-	if p := got["m-primary"]; len(p) != 1 || !strings.HasSuffix(p[0], "+charged") {
+	if p := got["m-primary"]; len(p) != 1 || !strings.HasSuffix(p[0], "+priced") {
 		t.Fatalf("primary = %v, want one charged attempt", p)
 	}
 	if fallback.calls != 0 || len(got["m-b"]) != 0 {
@@ -299,5 +306,8 @@ func TestHandlerRecordsInterruptedStreamWithoutFallback(t *testing.T) {
 	ctx := contextkeys.WithTenantID(context.Background(), "tenant-1")
 	if err := processChatCompletion(ctx, s, chatReq("m-primary", true), func(*pb.ChatCompletionResponse) error { return nil }); err == nil {
 		t.Fatal("the broken stream must surface its error")
+	}
+	if got, want := sink.byModel()["m-primary"], []string{billingmeter.RoleInterrupted + "+priced"}; !equalStrings(got, want) {
+		t.Fatalf("primary = %v, want %v", got, want)
 	}
 }

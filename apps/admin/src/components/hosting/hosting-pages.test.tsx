@@ -1151,8 +1151,3 @@ it('explains why a database still in use cannot be deleted', async () => {
   expect(document.body.textContent).not.toMatch(/[€$£]|Monthly estimate/)
 })
 
-
-
-
-
-

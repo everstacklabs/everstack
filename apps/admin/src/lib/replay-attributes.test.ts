@@ -122,6 +122,8 @@ const ALLOWED: Allowed[] = [
   // Shell controls' `label` props (rendered as aria-label) fed by product text.
   { file: 'components/evaluations/score-config-editor.tsx', attribute: 'label', expression: 'saveLabel', reason: PRODUCT_LABEL },
   { file: 'components/layout/topbar/action-components/button-action.tsx', attribute: 'label', expression: 'action.label', reason: PRODUCT_LABEL },
+  // Links: same-origin paths, ids and product URLs only. Anything built from
+  // customer data is wrapped in replayBlock instead.
   { file: 'routes/deployments/sandboxes/index.tsx', attribute: 'href', expression: 'SANDBOX_DOCS_URL', reason: 'docs URL constant' },
   { file: 'components/ee/feature-gate-banner.tsx', attribute: 'href', expression: 'upgradeUrl', reason: 'plan upgrade URL from the feature gate response' },
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },

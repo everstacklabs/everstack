@@ -450,7 +450,6 @@ var EnvVarRegistry = []EnvVar{
 	// ==========================================================================
 	// Cloud Services (Everstack Platform)
 	// ==========================================================================
-	{},
 	{
 		ConfigKey:    "services.auth.url",
 		EnvName:      "EVS_SERVICES_AUTH_URL",
@@ -469,9 +468,6 @@ var EnvVarRegistry = []EnvVar{
 		Description:  "Prompts service URL (future)",
 		DefaultValue: "https://prompts.everstack.ai",
 	},
-
-	{},
-	{},
 
 	// ==========================================================================
 	// Authentication Configuration

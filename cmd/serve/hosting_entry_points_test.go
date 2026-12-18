@@ -239,8 +239,6 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 		"proxy.go registerProxy apis.RegisterHandlerPrefixes(prefix)",
 		"start_api.go startAPI apis.RegisterHandlerPrefixes(\"/api/model-metrics/v1\")",
 		"start_api.go startAPI apis.RegisterHandlerOnPrefix(path)",
-		"start_api.go startAPI apis.RegisterHandlerPrefixes(prefix)",
-		"start_api.go startAPI apis.RegisterHandlerPrefixes(billingPrefix)",
 		"start_api.go startAPI apis.RegisterHandlerPrefixes(\"/everstack.auth.v1.AuthService/\")",
 		"api.go NewAPI api.RegisterHandlerOnPrefix(\"/debug\")",
 		"api.go NewAPI api.RegisterHandlerPrefixes(\"/v1\")",
@@ -266,9 +264,14 @@ func TestOtherMachineEntryPoints(t *testing.T) {
 		"server.go resolveAPIKeyContext apikeyq.NewApiKeyByHashQueryHandler(s.db).Handle(ctx)",
 	}
 	// The inventory scans source files regardless of build tags. Only the
-	// public export omits the hosted tenant readiness handler.
+	// public export omits hosted tenant readiness and service proxies.
 	marker, err := os.ReadFile("../../.github/PUBLIC_PROJECTION")
 	if os.IsNotExist(err) {
+		wantForwarded = append(wantForwarded,
+			"tenant_readiness_ee.go registerTenantReadiness router.HandleFunc(controlplane.TenantReadinessPath)",
+			"start_api.go startAPI apis.RegisterHandlerPrefixes(prefix)",
+			"start_api.go startAPI apis.RegisterHandlerPrefixes(billingPrefix)",
+		)
 	} else {
 		require.NoError(t, err)
 		require.Equal(t, "everstack-public-projection-v1", strings.TrimSpace(string(marker)))

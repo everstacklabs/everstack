@@ -205,6 +205,7 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 	sink := newAttemptSink()
 	ctx := context.WithValue(context.Background(), contextkeys.LicenseMonitor, enterprise.LicenseMonitor(mon))
 	s := CreateServerWithContext(ctx, &validator.GatewayConfig{}, &validator.FeaturesConfig{})
+	s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: meteredTestSource, KeyID: "k", CatalogCache: cat}))
 
 	path, handler := gatewayconnect.NewGatewayServiceHandler(s)
 	mux := http.NewServeMux()
@@ -565,6 +566,9 @@ func TestResponsesFallbackStreamsDeltasBeforeUpstreamCompletes(t *testing.T) {
 	}
 	h.sink.waitUnits(1)
 	u := onlyUnitOf(t, h.sink)
+	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleServed || u.Attempt.InputTokens != 7 || u.Attempt.OutputTokens != 3 || u.Attempt.Estimated || meteredTestCost(u) <= 0 {
+		t.Fatalf("settle unit: %+v attempt %+v", u, u.Attempt)
+	}
 	h.inflight.Wait()
 	recs := h.mon.records()
 	if len(recs) != 1 || recs[0].InputTokens != 7 || recs[0].OutputTokens != 3 || recs[0].EstimatedCost != u.Attempt.Pricing.CatalogUSD {
@@ -716,7 +720,7 @@ func TestResponsesFallbackStreamDisconnectCancelsUpstream(t *testing.T) {
 func assertAbortedTurnRecordedOnce(t *testing.T, h *streamHarness) {
 	t.Helper()
 	u := onlyUnitOf(t, h.sink)
-	if u.Attempt == nil || !u.Attempt.Estimated || u.Attempt.OutputTokens <= 0 || u.Micros <= 0 {
+	if u.Attempt == nil || !u.Attempt.Estimated || u.Attempt.OutputTokens <= 0 || meteredTestCost(u) <= 0 {
 		t.Fatalf("aborted attempt: %+v attempt %+v", u, u.Attempt)
 	}
 	recs := h.mon.records()
@@ -756,6 +760,9 @@ func TestResponsesFallbackStreamDisconnectBeforeFirstToken(t *testing.T) {
 	h.sink.waitUnits(1)
 	h.inflight.Wait()
 	u := onlyUnitOf(t, h.sink)
+	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleServed || u.Attempt.InputTokens != 0 || u.Attempt.OutputTokens != 0 || meteredTestCost(u) != 0 {
+		t.Fatalf("attempt before the first token: %+v attempt %+v", u, u.Attempt)
+	}
 	if recs := h.mon.records(); len(recs) != 0 {
 		t.Fatalf("usage records = %+v, want none", recs)
 	}
@@ -774,6 +781,9 @@ func TestResponsesFallbackUnaryFailureRecordsAttempt(t *testing.T) {
 	_ = resp.Body.Close()
 	h.sink.waitUnits(1)
 	u := onlyUnitOf(t, h.sink)
+	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleInterrupted || meteredTestCost(u) != 0 {
+		t.Fatalf("failed unary attempt: %+v attempt %+v", u, u.Attempt)
+	}
 }
 
 // An upstream error after some text ends the stream with response.failed.

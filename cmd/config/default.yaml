@@ -1,0 +1,21 @@
+# Bootstrap requests served before local authentication is configured.
+services:
+  security:
+    policy:
+      bypass_services:
+        - "everstack.health.v1.HealthService"
+      bypass_prefixes:
+        - "/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus"
+        - "/everstack.gateway.v1.GatewayService/GetTrialStatus"
+
+security:
+  m2m:
+    enabled: true
+    provider: simple
+    simple:
+      signing_key: ""
+      issuer: everstack
+      audience: everstack-services
+      token_ttl: 5m
+    policy:
+      allow_all_authenticated: false
