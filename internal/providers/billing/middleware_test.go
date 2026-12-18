@@ -190,6 +190,10 @@ func (p *noUsageChatStream) ChatStream(ctx context.Context, req gw.ChatCompletio
 	return onChunk(gw.ChatResponseChunk{Model: req.Model, Choices: []gw.ChoiceDelta{{Delta: msg}}})
 }
 
+// A platform stream that ends cleanly without a usage chunk is not free: it
+// is settled on a character estimate (prompt plus streamed output, ~4
+// characters per token), marked estimated, counted and logged. Streams that
+// end abnormally after content are covered in aborted_stream_test.go.
 func counterValue(c interface{ Write(*dto.Metric) error }) float64 {
 	m := &dto.Metric{}
 	if err := c.Write(m); err != nil {
@@ -277,4 +281,14 @@ func TestStreamWithoutUsageCountsRequest(t *testing.T) {
 	if len(chargedUnits(sink.settled())) != 0 {
 		t.Fatal("no tokens, no debit")
 	}
+}
+
+func chargedUnits(units []billingmeter.SettleUnit) []billingmeter.SettleUnit {
+	var out []billingmeter.SettleUnit
+	for _, u := range units {
+		if u.Micros > 0 {
+			out = append(out, u)
+		}
+	}
+	return out
 }

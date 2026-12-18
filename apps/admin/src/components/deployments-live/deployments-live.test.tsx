@@ -176,7 +176,7 @@ describe('Deployments entry page', () => {
     expect(screen.getByText(/2 changed since your last visit/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeTruthy()
     expect(charts(container).length).toBeLessThanOrEqual(1)
-    expect(container.textContent).not.toMatch(/Hosting|everstack|\u2014/)
+    expect(container.textContent).not.toMatch(/Hosting|Mid[\s_-]*Fusion|\u2014/i)
   })
 
   it('changes the range for the whole page from one neutral control', () => {

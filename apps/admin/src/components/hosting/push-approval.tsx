@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useEffect, useId, useState } from 'react'
 import { RepositoryPickerView } from '@/components/github/repository-picker'
 import { portProblem, suggestPort } from '@/components/deployments/sandbox/deployments/release-model'
@@ -95,7 +96,7 @@ function ChooseSource({ settings, privateRepos, select }: SourceChoice & { setti
         <>
           <p role="status">Grant access to {name} before turning this on.</p>
           <div className="flex flex-wrap items-center gap-3">
-            {account ? <a className="underline" href={installationSettingsUrl(account)} target="_blank" rel="noreferrer">
+            {account ? <a className="underline" {...replayBlock} href={installationSettingsUrl(account)} target="_blank" rel="noreferrer">
               Manage GitHub access
             </a> : canConnect && <button type="button" className="hosting-control"
               onClick={() => startGitHubInstall(tenant ?? undefined)}>Connect GitHub</button>}

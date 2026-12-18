@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Switch } from '@everstack/ui/components'
@@ -116,7 +117,7 @@ export function usePushDeployRow(service: ProjectService, detail: AppDetail): Ro
     notice: <>
       <span className="block">
         {approver && <>{settings.enabled ? 'Approved by ' : 'Last approved by '}{approver.you ? 'you' : excerpt(approver.name)} · </>}
-        {settings.enabled_at && <time dateTime={settings.enabled_at} title={new Date(settings.enabled_at).toLocaleString()}>
+        {settings.enabled_at && <time dateTime={settings.enabled_at} {...replayBlock} title={new Date(settings.enabled_at).toLocaleString()}>
           {releaseAge(settings.enabled_at)} · </time>}
         <span className="sr-only">Last outcome · </span>{outcome(settings)}
       </span>

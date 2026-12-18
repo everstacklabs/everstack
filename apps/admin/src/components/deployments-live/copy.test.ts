@@ -80,7 +80,7 @@ describe('card copy', () => {
           expect(say.length, `${kind}/${rule}/${group}: ${say}`).toBeLessThanOrEqual(budget)
           expect(links(c).length).toBeLessThanOrEqual(2)
           for (const text of [figure, say, where(c), chip(c)?.label ?? '']) {
-            expect(text).not.toMatch(/\u2014|Hosting|everstack/i)
+            expect(text).not.toMatch(/\u2014|Hosting|Mid[\s_-]*Fusion/i)
           }
         }
       }

@@ -45,7 +45,9 @@ func (g *accessGuest) Exec(_ context.Context, id string, req sandbox.ExecRequest
 	case "tailscale/leave":
 		return &sandbox.ExecResult{Stdout: "disconnected"}, nil
 	case "tailscale/ssh/enable":
+		return &sandbox.ExecResult{Stdout: "connected 100.64.0.1 ssh"}, nil
 	case "tailscale/ssh/disable", "tailscale/join", "tailscale/status":
+		return &sandbox.ExecResult{Stdout: "connected 100.64.0.1 private"}, nil
 	}
 	return &sandbox.ExecResult{ExitCode: 1}, nil
 }
