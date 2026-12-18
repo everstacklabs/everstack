@@ -60,7 +60,16 @@ type rawPermissionKey struct{}
 type rawPermission struct {
 	identifier, permission    string
 	hostingOnly, capabilities bool
-	instances                 projects.Instances
+	// newPath routes answer an unlisted instance exactly as an unknown
+	// path, headers included; they say no-store only past that gate.
+	newPath   bool
+	instances projects.Instances
+}
+
+// newHostingPath is a route behind the scopes or Deployments switch: a path
+// master never had. registerHostingRoutes checks every such route is here.
+func newHostingPath(template string) bool {
+	return strings.HasPrefix(template, "/v1/hosting/scopes/") || template == "/v1/hosting/me/visit"
 }
 
 // Apply the same rollout boundary to credentials verified before dispatch
@@ -68,9 +77,14 @@ type rawPermission struct {
 func (rule rawPermission) permit(w http.ResponseWriter, r *http.Request, db *sqlx.DB) bool {
 	ctx := r.Context()
 	if rule.hostingOnly && contextkeys.HasVerifiedTenantPrincipal(ctx) && !rule.instances.Contains(contextkeys.GetTenantID(ctx)) {
-		w.Header().Set("Cache-Control", "no-store")
+		if !rule.newPath {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		http.NotFound(w, r)
 		return false
+	}
+	if rule.newPath {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	if rule.capabilities && contextkeys.IsDashboardUser(ctx) {
 		// This endpoint projects the verified permission itself. A missing
@@ -87,8 +101,9 @@ func withRawPermission(db *sqlx.DB, template, permission string, next http.Handl
 func withRawInstancePermission(db *sqlx.DB, template, permission string, next http.Handler, instances projects.Instances) http.Handler {
 	const capabilities = "/v1/hosting/capabilities"
 	hostingOnly := hostingOnlyRoute(template) && template != capabilities
+	newPath := newHostingPath(template)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(template, "/v1/hosting/") {
+		if strings.HasPrefix(template, "/v1/hosting/") && !newPath {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		method := r.Method
@@ -99,7 +114,7 @@ func withRawInstancePermission(db *sqlx.DB, template, permission string, next ht
 		}
 		rule := rawPermission{identifier: method + " " + template, permission: permission, instances: instances,
 			hostingOnly:  hostingOnly || (template == "/v1/sandbox/app-services" && method == "GET" && r.URL.Query().Get("connections") == "1"),
-			capabilities: template == capabilities && method == "GET"}
+			capabilities: template == capabilities && method == "GET", newPath: newPath}
 		if rule.permit(w, r, db) {
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), rawPermissionKey{}, rule)))
 		}

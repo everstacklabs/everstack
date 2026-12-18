@@ -96,6 +96,9 @@ func registerHostingRoutes(
 		// registered at all, so every method and every caller, signed in or
 		// not, gets exactly the router's answer for an unknown path, as on
 		// master.
+		if (route.Instances == "scopes" || route.Instances == "deployments") != newHostingPath(route.Template) {
+			panic("Hosting route behind the scopes switch is not a new path: " + route.Template)
+		}
 		if (route.Instances == "scopes" || route.Instances == "deployments") && len(instances) == 0 {
 			continue
 		}

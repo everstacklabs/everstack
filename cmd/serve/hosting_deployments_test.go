@@ -106,8 +106,8 @@ func TestHostingDeploymentsGateOffMatchesMaster(t *testing.T) {
 				require.Equal(t, master, answer(off, ctx, route.method, route.path), route.path)
 				require.Equal(t, master, answer(scopedOnly, ctx, route.method, route.path), route.path)
 				if tenant != "one" {
-					got := on.call(t, ctx, route.method, route.path, "", http.StatusNotFound)
-					require.Equal(t, master.Body, got, route.path)
+					// Status, body and every header, as for the gates above.
+					require.Equal(t, master, answer(on, ctx, route.method, route.path), "%s caller=%d tenant=%s", route.path, caller, tenant)
 				}
 			}
 			for _, h := range []*hostingHTTP{off, scopedOnly} {
@@ -210,4 +210,42 @@ func TestHostingDeploymentsRoutes(t *testing.T) {
 	var visits int
 	require.NoError(t, h.store.DB.GetContext(t.Context(), &visits, `SELECT count(*) FROM hosting_user_visits WHERE tenant_id='one'`))
 	require.Equal(t, 2, visits)
+}
+
+// N2: the visit is a cookie-authenticated POST, so it carries the console's
+// cross-site write guard. A refused request writes no visit.
+func TestHostingDeploymentsVisitRefusesCrossSite(t *testing.T) {
+	h := deploymentsFixture(t, projects.Instances{"one": {}}, hostingDeployments{instances: projects.Instances{"one": {}}})
+	owner := deploymentsLogin(t, 0, "one", "person")
+	post := func(header map[string]string, body string) (int, string) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(owner, http.MethodPost, deploymentsVisit, strings.NewReader(body))
+		if body == "" {
+			r.Body, r.ContentLength = http.NoBody, 0
+		}
+		r.Header.Set("Cookie", "session=s")
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	for name, c := range map[string]struct {
+		header map[string]string
+		want   int
+	}{
+		"foreign origin":      {map[string]string{"Origin": "https://evil.example", "Content-Type": "application/json"}, http.StatusForbidden},
+		"cross-site fetch":    {map[string]string{"Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"}, http.StatusForbidden},
+		"same-site fetch":     {map[string]string{"Sec-Fetch-Site": "same-site", "Content-Type": "application/json"}, http.StatusForbidden},
+		"form post":           {map[string]string{"Origin": "http://example.com", "Content-Type": "application/x-www-form-urlencoded"}, http.StatusUnsupportedMediaType},
+		"simple request type": {map[string]string{"Content-Type": "text/plain"}, http.StatusUnsupportedMediaType},
+	} {
+		code, body := post(c.header, "")
+		require.Equal(t, c.want, code, "%s: %s", name, body)
+	}
+	// The console's own request: same origin, JSON. No refused request
+	// above moved the visit, so this is still the first.
+	code, body := post(map[string]string{"Origin": "http://example.com", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"}, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.JSONEq(t, `{"last_visit":null}`, body)
 }

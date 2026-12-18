@@ -10,6 +10,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/scopes"
+	"github.com/everstacklabs/everstack/internal/lib/httpcors"
 )
 
 const (
@@ -63,9 +64,10 @@ type deploymentsVisit struct {
 }
 
 // HandleHostingDeployments serves the visit, the entry cards and the nav
-// counts for one person. Responses are per caller and never cached.
+// counts for one person. Responses are per caller and never cached. An
+// instance outside the set gets master's unregistered-route 404, headers
+// included, so no-store is set only after that gate.
 func (s *Server) HandleHostingDeployments(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
@@ -76,6 +78,13 @@ func (s *Server) HandleHostingDeployments(w http.ResponseWriter, r *http.Request
 	svc := s.hostingScopesFor(tenant)
 	if svc == nil || !svc.DeploymentsFor(tenant) {
 		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	// The visit is a cookie-authenticated write like every console POST:
+	// a cross-site page may not move a person's last visit.
+	if status, msg := hostingOrigins.CookieWriteRejection(r, httpcors.WriteGuardOptions{RequireJSON: true}); status != 0 {
+		writeJSONError(w, status, msg)
 		return
 	}
 	if !hostingScopeReader(ctx, tenant) {

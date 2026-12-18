@@ -89,9 +89,10 @@ func TestHostingScopesGateOffMatchesMaster(t *testing.T) {
 				for _, path := range paths {
 					// Off, the route is not registered: master's answer, headers included.
 					require.Equal(t, master, answer(off, ctx, http.MethodGet, path), path)
-					// On, an unlisted instance gets the same 404 before dispatch.
+					// On, an unlisted instance gets the same 404 before dispatch,
+					// headers included.
 					if tenant != "one" {
-						require.Equal(t, master.Body, on.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound))
+						require.Equal(t, master, answer(on, ctx, http.MethodGet, path), path)
 					}
 				}
 			})
