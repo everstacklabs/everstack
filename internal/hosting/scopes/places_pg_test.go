@@ -362,14 +362,15 @@ func TestPlacesLookupFailureIsNotGone(t *testing.T) {
 			require.NotErrorIs(t, err, ErrNotFound, "%s %v", name, ref)
 		}
 	}
-	_, err := e.svc.Places(e.ownerA, e.a, e.person)
-	require.Error(t, err, "a list with a site in it cannot be answered now")
-	require.NotErrorIs(t, err, ErrNotFound)
+	p, _ := e.places(t, e.a, e.person)
+	require.Empty(t, p.Pins, "only the pin that could not be checked is left out")
+	require.Equal(t, []string{"function", "site"}, p.Unchecked)
+	require.Equal(t, 1, e.stored("hosting_user_pins", e.a, e.person))
 	// Machines do not depend on that lookup.
 	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "lone-" + x}))
 	require.ErrorIs(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "missing"}), ErrNotFound)
 	e.pf.Down.Store(false)
-	p, _ := e.places(t, e.a, e.person)
+	p, _ = e.places(t, e.a, e.person)
 	require.Equal(t, []string{"site/" + site.ID, "sandbox/lone-" + x}, refs(p.Pins))
 
 	// Without the right the answer is the uniform one, as before.
@@ -443,9 +444,67 @@ func TestPlacesBucketLookupFailure(t *testing.T) {
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ErrNotFound)
 	}
-	_, err := e.svc.Places(down, e.a, e.person)
-	require.Error(t, err)
-	p, _ := e.places(t, e.a, e.person)
+	p, err := e.svc.Places(down, e.a, e.person)
+	require.NoError(t, err)
+	require.Equal(t, []string{"bucket"}, p.Unchecked)
+	p, raw := e.places(t, e.a, e.person)
 	require.Empty(t, p.Pins, "refused is not unknown: dropped, and kept in storage")
+	require.NotContains(t, raw, "unchecked")
 	require.Equal(t, 1, e.stored("hosting_user_pins", e.a, e.person))
+}
+
+// One pin whose access check keeps failing, as a drained bucket's does,
+// never takes the rest of the list with it. It is left out without its name
+// or id, its row stays, and the answer says which kinds were not checked.
+func TestPlacesUncheckedPinLeavesTheRest(t *testing.T) {
+	e := newPlacesEnv(t)
+	x := e.a[:4]
+	up, down := WithBucketCell(e.ownerA, e.cell), WithBucketUnknown(e.ownerA)
+	project := PlaceRef{Kind: "project", ID: "p-" + x}
+	bucket := PlaceRef{Kind: "bucket", ID: e.bucket}
+	lone := PlaceRef{Kind: "sandbox", ID: "lone-" + x}
+	web := PlaceRef{Kind: "app", ID: "o-" + x}
+	for _, ref := range []PlaceRef{project, bucket, lone, web} {
+		require.NoError(t, e.svc.Pin(up, e.a, e.person, ref))
+		require.NoError(t, e.svc.Recent(up, e.a, e.person, ref))
+	}
+	whole, err := e.svc.Places(up, e.a, e.person)
+	require.NoError(t, err)
+	require.Len(t, whole.Pins, 4)
+	require.Empty(t, whole.Unchecked)
+	var name string
+	for _, p := range whole.Pins {
+		if p.Kind == "bucket" {
+			name = p.Name
+		}
+	}
+	require.NotEmpty(t, name)
+
+	// A machine that is really gone is still cleaned up meanwhile.
+	e.exec(`UPDATE sandbox_instances SET destroyed_at=now() WHERE id=$1`, lone.ID)
+	for range 3 {
+		p, err := e.svc.Places(down, e.a, e.person)
+		require.NoError(t, err)
+		require.Equal(t, []string{"project/p-" + x, "app/o-" + x}, refs(p.Pins))
+		require.Equal(t, []string{"app/o-" + x, "project/p-" + x}, refs(p.Recents))
+		require.Equal(t, []string{"bucket"}, p.Unchecked)
+		raw, err := json.Marshal(p)
+		require.NoError(t, err)
+		require.Contains(t, string(raw), `"unchecked":["bucket"]`)
+		require.NotContains(t, string(raw), e.bucket)
+		require.NotContains(t, string(raw), `"`+name+`"`)
+	}
+	require.Equal(t, 3, e.stored("hosting_user_pins", e.a, e.person))
+	require.Equal(t, 3, e.stored("hosting_user_recents", e.a, e.person))
+	// The writes still say that the check failed, never that it is gone.
+	for _, write := range []func(PlaceRef) error{
+		func(r PlaceRef) error { return e.svc.Pin(down, e.a, e.person, r) },
+		func(r PlaceRef) error { return e.svc.Recent(down, e.a, e.person, r) },
+		func(r PlaceRef) error { return e.svc.OlderRecent(down, e.a, e.person, r) },
+	} {
+		require.ErrorIs(t, write(bucket), errPlacesUnknown)
+	}
+	back, err := e.svc.Places(up, e.a, e.person)
+	require.NoError(t, err)
+	require.Equal(t, []string{"project/p-" + x, "bucket/" + e.bucket, "app/o-" + x}, refs(back.Pins), "back in its place")
 }

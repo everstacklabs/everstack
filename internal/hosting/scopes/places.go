@@ -94,6 +94,10 @@ type Place struct {
 type Places struct {
 	Pins    []Place `json:"pins"`
 	Recents []Place `json:"recents"`
+	// Unchecked names the kinds whose access check failed for this answer.
+	// A pin or recent of such a kind is left out and kept: the console must
+	// not take its absence for a removal.
+	Unchecked []string `json:"unchecked,omitempty"`
 }
 
 // PersonalFor is the Deployments personal-state set: inside the nav set.
@@ -227,9 +231,10 @@ const placesLock = `SELECT pg_advisory_xact_lock(hashtextextended('hosting-place
 
 // Places serves one person's Pinned and Recent. A reference the caller
 // cannot read now is left out; one that no longer exists in the tenant is
-// deleted. A list naming a kind whose access could not be checked is an
-// error, so the console keeps what it shows instead of dropping rows. The
-// person is the verified platform user id, never request data.
+// deleted. One whose access could not be checked is left out and kept, with
+// its kind in Unchecked, so a check that keeps failing never takes the rest
+// of the list with it. The person is the verified platform user id, never
+// request data.
 func (s *Service) Places(ctx context.Context, tenant, person string) (Places, error) {
 	if !s.PersonalFor(tenant) || person == "" {
 		return Places{}, ErrNotFound
@@ -250,16 +255,21 @@ func (s *Service) Places(ctx context.Context, tenant, person string) (Places, er
 	if err != nil {
 		return Places{}, err
 	}
-	for _, ref := range all {
-		if slices.Contains(c.unknown, ref.Kind) {
-			return Places{}, errPlacesUnknown
+	out := Places{Pins: []Place{}, Recents: []Place{}}
+	// Every failed kind, whether or not this person has one: it says nothing
+	// about their rows, and stops the console from offering one it kept.
+	for _, kind := range placeKinds {
+		if slices.Contains(c.unknown, kind) {
+			out.Unchecked = append(out.Unchecked, kind)
 		}
 	}
-	out := Places{Pins: []Place{}, Recents: []Place{}}
 	var gone []PlaceRef
 	resolve := func(refs []PlaceRef, into *[]Place) {
 		seen := map[string]bool{}
 		for _, ref := range refs {
+			if slices.Contains(c.unknown, ref.Kind) {
+				continue
+			}
 			if p, ok := c.find(ref); ok {
 				// Two references to one machine (pinned as a sandbox, now an
 				// app) show once, under its current kind.
