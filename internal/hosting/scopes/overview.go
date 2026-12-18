@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/lib/pq"
 )
 
@@ -92,11 +93,16 @@ type Card struct {
 	Day      *Requests `json:"day,omitempty"`
 	// PreviewRelease names the release whose stored screenshot the console
 	// may fetch from the sandbox-owned preview route.
-	PreviewRelease string     `json:"preview_release,omitempty"`
-	Bytes          *int64     `json:"bytes,omitempty"`
-	Objects        *int64     `json:"objects,omitempty"`
-	Files          *int32     `json:"files,omitempty"`
-	PublishedAt    *time.Time `json:"published_at,omitempty"`
+	PreviewRelease string `json:"preview_release,omitempty"`
+	// IconRelease names the release whose stored app icon the console may
+	// fetch the same way; without it the card shows the framework logo.
+	IconRelease string `json:"icon_release,omitempty"`
+	// Copies is how many machines the serving release asks to serve it.
+	Copies      int        `json:"copies,omitempty"`
+	Bytes       *int64     `json:"bytes,omitempty"`
+	Objects     *int64     `json:"objects,omitempty"`
+	Files       *int32     `json:"files,omitempty"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
 
 	nav   string
 	onset time.Time
@@ -144,25 +150,82 @@ func asleep(kind, status string) bool {
 		slices.Contains([]string{"stopped", "stopping", "sleeping", "suspended"}, status)
 }
 
+// Machines tells whether the caller holds the tenant-wide right to private
+// machines (CanAccessMachine's grant). The sandbox apps service provides it.
+type Machines interface {
+	AllMachines(ctx context.Context, tenant string) bool
+}
+
+// SetMachines installs the private machine check. Without it every private
+// machine outside a project is withheld, which fails closed.
+func (s *Service) SetMachines(m Machines) { s.machines = m }
+
 // Overview builds the cards for one verified person. It reads the stored
 // last visit and never moves it; POST /v1/hosting/me/visit does.
 func (s *Service) Overview(ctx context.Context, tenant, person string) (Overview, error) {
 	return s.overview(ctx, tenant, person, true)
 }
 
-func (s *Service) overview(ctx context.Context, tenant, person string, logShadow bool) (Overview, error) {
+// readSet is what both the entry and the nav counts read: the caller's
+// kinds and things, and which lone machines are private to them.
+type readSet struct {
+	kinds   []string
+	cell    string
+	grant   projects.ProductAccess
+	things  projects.Things
+	private map[string]bool
+}
+
+func (s *Service) read(ctx context.Context, tenant, person string) (readSet, error) {
 	if !s.DeploymentsFor(tenant) || s.store == nil || person == "" {
-		return Overview{}, ErrNotFound
+		return readSet{}, ErrNotFound
 	}
 	kinds, can, grant := s.readableAccess(ctx, tenant)
 	if !can.Read {
-		return Overview{}, ErrNotFound
+		return readSet{}, ErrNotFound
 	}
-	cell := ""
+	r := readSet{kinds: kinds, grant: grant}
 	if slices.Contains(kinds, "bucket") {
-		cell = bucketCell(ctx)
+		r.cell = bucketCell(ctx)
 	}
-	things, err := s.store.DeploymentThings(ctx, tenant, cell, grant)
+	var err error
+	if r.things, err = s.store.DeploymentThings(ctx, tenant, r.cell, grant); err != nil {
+		return readSet{}, err
+	}
+	if r.private, err = s.privateLone(ctx, tenant, r.things.Items); err != nil {
+		return readSet{}, err
+	}
+	return r, nil
+}
+
+// privateLone finds the machines outside any project whose current
+// incarnation is private, for a caller without the private right. Master's
+// per-machine routes answer 404 for them and its inventory gives only the
+// name, kind and status; their cards say no more. Placed machines follow
+// the environment overview, which shows their facts to every reader.
+func (s *Service) privateLone(ctx context.Context, tenant string, things []projects.Thing) (map[string]bool, error) {
+	if s.machines != nil && s.machines.AllMachines(ctx, tenant) {
+		return nil, nil
+	}
+	var ids []string
+	for _, t := range things {
+		if t.ProjectID == "" && (t.Kind == "app" || t.Kind == "worker" || t.Kind == "sandbox") {
+			ids = append(ids, t.ID)
+		}
+	}
+	return sandbox.PrivateMachines(ctx, s.db, ids)
+}
+
+// withheld keeps only what master's inventory shows for a private machine.
+func withheld(c Card) Card {
+	return Card{Group: GroupQuiet, Status: c.Status, Asleep: c.Asleep, nav: c.nav, onset: c.onset,
+		Thing: ThingRef{Kind: c.Thing.Kind, ID: c.Thing.ID, Name: c.Thing.Name}}
+}
+
+func needsYou(c Card) bool { return c.Rule == RuleFailing || c.Rule == RuleReleaseFailed }
+
+func (s *Service) overview(ctx context.Context, tenant, person string, logShadow bool) (Overview, error) {
+	r, err := s.read(ctx, tenant, person)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -171,42 +234,57 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 		return Overview{}, err
 	}
 	now := time.Now().UTC()
-	out := Overview{Now: now, LastVisit: previous, Since: now.Add(-window), Truncated: things.Truncated,
-		projects: things.Projects, kinds: kinds, Cards: []Card{}}
+	out := Overview{Now: now, LastVisit: previous, Since: now.Add(-window), Truncated: r.things.Truncated,
+		projects: r.things.Projects, kinds: r.kinds, Cards: []Card{}}
 	if previous != nil {
 		out.Since = previous.UTC()
 	}
-	events, err := s.store.DeploymentEvents(ctx, tenant, out.Since, cell, grant)
+	events, err := s.store.DeploymentEvents(ctx, tenant, out.Since, r.cell, r.grant)
 	if err != nil {
 		return Overview{}, err
 	}
-	traffic, err := s.traffic(ctx, tenant, things.Items, now)
+	traffic, err := s.traffic(ctx, tenant, r.things.Items, now, true)
 	if err != nil {
 		return Overview{}, err
 	}
 	authors := map[string]string{}
-	for _, t := range things.Items {
-		if t.LatestActor != "" {
+	for _, t := range r.things.Items {
+		if t.LatestActor != "" && !r.private[t.ID] {
 			authors[t.LatestActor] = ""
 		}
 	}
 	if len(authors) > 0 {
 		authors = s.store.ActorNames(ctx, tenant, slices.Collect(maps.Keys(authors)))
 	}
-	// The newest event per placed thing, by project and component.
+	// The newest change per placed thing, by project, environment and
+	// component: a preview's change is never Production's. Events that are
+	// not changes (a removal) never hide an older change.
 	latest := map[string]projects.DeploymentEvent{}
 	for _, e := range events {
-		key := e.ProjectID + "/" + e.ComponentID
+		if !changedAction(e.Action) {
+			continue
+		}
+		key := e.ProjectID + "/" + e.EnvironmentID + "/" + e.ComponentID
 		if _, seen := latest[key]; !seen {
 			latest[key] = e
 		}
 	}
-	for _, t := range things.Items {
-		if !slices.Contains(kinds, t.Kind) {
+	// In shadow a failed release sits under Changed, so only one that
+	// failed since the last visit; live, it stays until a newer release.
+	failedFrom := time.Time{}
+	if !s.rulesLive {
+		failedFrom = out.Since
+	}
+	for _, t := range r.things.Items {
+		if !slices.Contains(r.kinds, t.Kind) {
 			continue
 		}
-		c := s.card(t, traffic, now)
-		if c.Rule == RuleFailing || c.Rule == RuleReleaseFailed {
+		c := s.card(t, traffic, now, failedFrom)
+		if r.private[t.ID] {
+			out.Cards = append(out.Cards, withheld(c))
+			continue
+		}
+		if needsYou(c) {
 			if logShadow {
 				s.shadow(tenant, t, c, now)
 			}
@@ -216,14 +294,14 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 			} else {
 				c.Group = GroupChanged
 			}
-		} else if e, ok := latest[t.ProjectID+"/"+t.ComponentID]; ok && t.ComponentID != "" && changedAction(e.Action) {
+		} else if e, ok := latest[t.ProjectID+"/"+t.EnvironmentID+"/"+t.ComponentID]; ok && t.ComponentID != "" {
 			at := e.OccurredAt
-			c.Group, c.Rule, c.At, c.Actor, c.Variable, c.onset = GroupChanged, changedRule(e.Action), &at, e.ActorName, e.VariableName, at
+			c.Group, c.Rule, c.At, c.Actor, c.Variable, c.onset = GroupChanged, changedRule(e.Action), &at, actorName(e.ActorName), e.VariableName, at
 			if e.Action == "release_served" && e.ReleaseID != "" {
 				c.Release = &Release{ID: e.ReleaseID, At: at}
 			}
 		} else if rule, at, actor := quietChange(t, out.Since, authors); rule != "" {
-			c.Group, c.Rule, c.At, c.Actor, c.onset = GroupChanged, rule, &at, actor, at
+			c.Group, c.Rule, c.At, c.Actor, c.onset = GroupChanged, rule, &at, actorName(actor), at
 		}
 		out.Cards = append(out.Cards, c)
 	}
@@ -238,6 +316,15 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 		return b.onset.Compare(a.onset)
 	})
 	return out, nil
+}
+
+// actorName drops the placeholder the activity reader gives an actor it
+// cannot name, so the card says what happened instead of "Unknown shipped".
+func actorName(name string) string {
+	if name == "Unknown" {
+		return ""
+	}
+	return name
 }
 
 func changedAction(action string) bool {
@@ -280,9 +367,14 @@ func quietChange(t projects.Thing, since time.Time, authors map[string]string) (
 	return "", time.Time{}, ""
 }
 
-func (s *Service) card(t projects.Thing, traffic map[string]appTraffic, now time.Time) Card {
+// card builds one thing's card and runs R1. failedFrom bounds how old a
+// failed release may be to count (zero: any age).
+func (s *Service) card(t projects.Thing, traffic map[string]appTraffic, now, failedFrom time.Time) Card {
 	c := Card{Group: GroupQuiet, Status: t.Status, Asleep: asleep(t.Kind, t.Status), onset: t.CreatedAt,
 		Thing: ThingRef{Kind: t.Kind, ID: t.ID, Name: t.Name, Image: imageName(t.Image), Framework: frameworkName(t.Framework)}}
+	if t.Copies > 0 {
+		c.Copies = t.Copies
+	}
 	if t.ProjectID != "" {
 		c.Thing.Project = &Named{ID: t.ProjectID, Slug: t.ProjectSlug, Name: t.ProjectName}
 		c.Thing.Environment = t.EnvironmentName
@@ -311,24 +403,24 @@ func (s *Service) card(t projects.Thing, traffic map[string]appTraffic, now time
 			if t.Preview {
 				c.PreviewRelease = t.ServingRelease
 			}
+			if t.Icon {
+				c.IconRelease = t.ServingRelease
+			}
 		}
 		tr, ok := traffic[t.ID]
 		if ok {
 			c.LastHour, c.Day = &tr.lastHour, &tr.day
 		}
 		// R1, newest release failed: a newer live release ends it.
-		if t.LatestState == "failed" && t.LatestRelease != t.ServingRelease && t.LatestAt != nil {
+		if t.LatestState == "failed" && t.LatestRelease != t.ServingRelease && t.LatestAt != nil && t.LatestAt.After(failedFrom) {
 			at := t.LatestAt.UTC()
 			c.Rule, c.At, c.onset = RuleReleaseFailed, &at, at
 			c.Release = &Release{ID: t.LatestRelease, At: at}
-			c.PreviewRelease = ""
+			c.PreviewRelease, c.Copies = "", 0
 			return c
 		}
 		// R1, requests failing since the serving release went live.
-		if ok && c.Release != nil && now.Sub(c.Release.At) <= window && tr.sinceRelease.Failed >= failingFloor &&
-			float64(tr.sinceRelease.Failed) >= failingFraction*float64(tr.sinceRelease.Requests) &&
-			(now.Sub(c.Release.At) < failingCalm ||
-				float64(tr.lastHour.Failed) >= failingFraction*float64(tr.lastHour.Requests) && tr.lastHour.Failed > 0) {
+		if ok && c.Release != nil && now.Sub(c.Release.At) <= window && tr.failing(now, c.Release.At) {
 			since := tr.sinceRelease
 			c.Rule, c.SinceRelease, c.onset = RuleFailing, &since, c.Release.At
 			at := c.Release.At
@@ -404,28 +496,75 @@ func (s *Service) shadow(tenant string, t projects.Thing, c Card, now time.Time)
 
 type appTraffic struct {
 	lastHour, day, sinceRelease Requests
+	// precise is true when request minutes cover the whole release span.
+	precise bool
+	// minutes is true when the thing has a placement, so minutes exist.
+	minutes bool
+	// fired is the first minute the release's running failures reached the
+	// floor and the fraction; bad is the newest minute at or over the
+	// fraction. Both are minutes since the release went live.
+	fired, bad *time.Time
+}
+
+// failing is R1's request rule with its own exit: it fires when failures
+// since the release reach 20 and 2% of requests, and leaves only after 60
+// minutes under 2%. Without minute data (a machine outside any project) the
+// counts since the release decide, in its first hour only.
+func (tr appTraffic) failing(now, release time.Time) bool {
+	calm := func(last time.Time) bool { return now.Sub(last.Add(time.Minute)) >= failingCalm }
+	if tr.precise {
+		if tr.fired == nil {
+			return false
+		}
+		last := *tr.fired
+		if tr.bad != nil && tr.bad.After(last) {
+			last = *tr.bad
+		}
+		return !calm(last)
+	}
+	since := tr.sinceRelease
+	if since.Failed < failingFloor || float64(since.Failed) < failingFraction*float64(since.Requests) {
+		return false
+	}
+	if tr.minutes {
+		return tr.bad != nil && !calm(*tr.bad)
+	}
+	return now.Sub(release) < failingCalm
+}
+
+// bucketCeil is the first series bucket that starts at or after t, so a
+// bucket that straddles a release start never counts for it.
+func bucketCeil(t time.Time) time.Time {
+	b := t.Truncate(seriesBucket)
+	if b.Before(t) {
+		b = b.Add(seriesBucket)
+	}
+	return b
 }
 
 // traffic counts requests per app or worker machine. Minute precision comes
 // from request minutes, which are kept two hours; older spans come from the
-// 15 minute series. Counts are not private (plan 5.2): the project
-// overview shows them to every reader today.
-func (s *Service) traffic(ctx context.Context, tenant string, things []projects.Thing, now time.Time) (map[string]appTraffic, error) {
-	var ids, placements []string
+// 15 minute series, counted from the first whole bucket after the release.
+// Counts are not private (plan 5.2): the project overview shows them to
+// every reader today.
+// The day's counts are read only for the entry (day true); the nav needs
+// only what R1 reads.
+func (s *Service) traffic(ctx context.Context, tenant string, things []projects.Thing, now time.Time, day bool) (map[string]appTraffic, error) {
+	var ids []string
 	var dayFrom, releaseFrom []time.Time
-	var placementIDs []string
+	var placementIDs, placements []string
 	var placementFrom []time.Time
 	for _, t := range things {
 		if t.Kind != "app" && t.Kind != "worker" {
 			continue
 		}
-		ids = append(ids, t.ID)
-		dayFrom = append(dayFrom, now.Add(-window))
 		from := now.Add(-window)
 		if t.ServingSince != nil && t.ServingSince.After(from) {
 			from = t.ServingSince.UTC()
 		}
-		releaseFrom = append(releaseFrom, from)
+		ids = append(ids, t.ID)
+		dayFrom = append(dayFrom, now.Add(-window))
+		releaseFrom = append(releaseFrom, bucketCeil(from))
 		if t.PlacementID != "" {
 			placementIDs = append(placementIDs, t.PlacementID)
 			placementFrom = append(placementFrom, from)
@@ -452,26 +591,16 @@ func (s *Service) traffic(ctx context.Context, tenant string, things []projects.
  GROUP BY x.id`, tenant, pq.Array(ids), pq.Array(from))
 		return rows, err
 	}
-	minutes := func(from []time.Time) ([]row, error) {
-		var rows []row
-		if len(placementIDs) == 0 {
-			return nil, nil
+	if day {
+		rows, err := series(dayFrom)
+		if err != nil {
+			return nil, err
 		}
-		err := s.db.SelectContext(ctx, &rows, `SELECT x.id::text AS id,COALESCE(sum(m.requests),0)::float8 AS requests,
- COALESCE(sum(m.failed_requests),0)::float8 AS failed
- FROM unnest($2::uuid[],$3::timestamptz[]) x(id,since)
- JOIN hosting_request_minutes m ON m.tenant_id=$1 AND m.placement_id=x.id AND m.minute>=date_trunc('minute',x.since)
- GROUP BY x.id`, tenant, pq.Array(placementIDs), pq.Array(from))
-		return rows, err
-	}
-	day, err := series(dayFrom)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range day {
-		tr := out[r.ID]
-		tr.day = Requests{int64(r.Requests), int64(r.Failed)}
-		out[r.ID] = tr
+		for _, r := range rows {
+			tr := out[r.ID]
+			tr.day = Requests{int64(r.Requests), int64(r.Failed)}
+			out[r.ID] = tr
+		}
 	}
 	sinceRelease, err := series(releaseFrom)
 	if err != nil {
@@ -482,65 +611,106 @@ func (s *Service) traffic(ctx context.Context, tenant string, things []projects.
 		tr.sinceRelease = Requests{int64(r.Requests), int64(r.Failed)}
 		out[r.ID] = tr
 	}
-	// Minute precision where it exists, for the release span inside two
-	// hours and for the last hour.
-	byPlacement := map[string]string{}
-	recentFrom := make([]time.Time, len(placementIDs))
-	hourFrom := make([]time.Time, len(placementIDs))
-	for i, p := range placementIDs {
-		byPlacement[p] = placements[i]
-		recentFrom[i] = placementFrom[i]
-		hourFrom[i] = now.Add(-time.Hour)
+	if len(placementIDs) == 0 {
+		return out, nil
 	}
-	recent, err := minutes(recentFrom)
+	// One pass over the minutes: the release span (from the release's own
+	// time, so the minute it went live inside is not counted), the last
+	// hour, and when R1 fired and last saw a bad minute.
+	var minutes []struct {
+		ID           string     `db:"id"`
+		Requests     float64    `db:"requests"`
+		Failed       float64    `db:"failed"`
+		HourRequests float64    `db:"hour_requests"`
+		HourFailed   float64    `db:"hour_failed"`
+		Fired        *time.Time `db:"fired"`
+		Bad          *time.Time `db:"bad"`
+	}
+	hourFrom := now.Add(-time.Hour).Truncate(time.Minute)
+	err = s.db.SelectContext(ctx, &minutes, `WITH m AS (
+ SELECT x.id,x.since,m.minute,sum(m.requests)::float8 AS r,sum(m.failed_requests)::float8 AS f
+ FROM unnest($2::uuid[],$3::timestamptz[]) x(id,since)
+ JOIN hosting_request_minutes m ON m.tenant_id=$1 AND m.placement_id=x.id AND m.minute>=LEAST(x.since,$4::timestamptz)
+ GROUP BY x.id,x.since,m.minute),
+ c AS (SELECT id,since,minute,r,f,
+  sum(r) FILTER (WHERE minute>=since) OVER w AS cr,
+  sum(f) FILTER (WHERE minute>=since) OVER w AS cf
+ FROM m WINDOW w AS (PARTITION BY id ORDER BY minute))
+ SELECT id::text AS id,
+ COALESCE(sum(r) FILTER (WHERE minute>=since),0) AS requests,
+ COALESCE(sum(f) FILTER (WHERE minute>=since),0) AS failed,
+ COALESCE(sum(r) FILTER (WHERE minute>=$4),0) AS hour_requests,
+ COALESCE(sum(f) FILTER (WHERE minute>=$4),0) AS hour_failed,
+ min(minute) FILTER (WHERE minute>=since AND cf>=$5 AND cf>=$6*cr) AS fired,
+ max(minute) FILTER (WHERE minute>=since AND f>0 AND f>=$6*r) AS bad
+ FROM c GROUP BY id`, tenant, pq.Array(placementIDs), pq.Array(placementFrom), hourFrom, failingFloor, failingFraction)
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range recent {
-		id := byPlacement[r.ID]
-		for i, p := range placementIDs {
-			if p == r.ID && now.Sub(placementFrom[i]) <= seriesWindow-seriesBucket {
-				tr := out[id]
-				tr.sinceRelease = Requests{int64(r.Requests), int64(r.Failed)}
-				out[id] = tr
+	found := make(map[string]int, len(minutes))
+	for i, m := range minutes {
+		found[m.ID] = i
+	}
+	for i, p := range placementIDs {
+		id := placements[i]
+		tr := out[id]
+		tr.minutes = true
+		// Minutes cover the release span: no rows means no requests.
+		tr.precise = now.Sub(placementFrom[i]) <= seriesWindow-seriesBucket
+		if tr.precise {
+			tr.sinceRelease = Requests{}
+		}
+		if j, ok := found[p]; ok {
+			m := minutes[j]
+			tr.lastHour = Requests{int64(m.HourRequests), int64(m.HourFailed)}
+			tr.fired, tr.bad = m.Fired, m.Bad
+			if tr.precise {
+				tr.sinceRelease = Requests{int64(m.Requests), int64(m.Failed)}
 			}
 		}
-	}
-	hour, err := minutes(hourFrom)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range hour {
-		id := byPlacement[r.ID]
-		tr := out[id]
-		tr.lastHour = Requests{int64(r.Requests), int64(r.Failed)}
 		out[id] = tr
 	}
 	return out, nil
 }
 
-// NavCounts are the counts per Deployments item and the Needs you badges,
-// from the same cards the entry shows.
+// NavCounts are the counts per Deployments item and the Needs you badges.
+// They follow the entry's cards for the same caller, but read only things
+// and, while R1 is live, traffic: never the last visit, activity or names,
+// which change no count. Nothing is kept between calls or callers.
 func (s *Service) NavCounts(ctx context.Context, tenant, person string) (Nav, error) {
-	o, err := s.overview(ctx, tenant, person, false)
+	r, err := s.read(ctx, tenant, person)
 	if err != nil {
 		return Nav{}, err
 	}
-	nav := Nav{Items: map[string]NavItem{"projects": {Count: o.projects}}}
+	now := time.Now().UTC()
+	var traffic map[string]appTraffic
+	if s.rulesLive {
+		if traffic, err = s.traffic(ctx, tenant, r.things.Items, now, false); err != nil {
+			return Nav{}, err
+		}
+	}
+	nav := Nav{Items: map[string]NavItem{"projects": {Count: r.things.Projects}}}
 	item := map[string]string{"sandbox": "sandboxes", "function": "functions", "site": "sites", "bucket": "storage"}
 	for kind, name := range item {
-		if slices.Contains(o.kinds, kind) {
+		if slices.Contains(r.kinds, kind) {
 			nav.Items[name] = NavItem{}
 		}
 	}
-	for _, c := range o.Cards {
-		if name, ok := item[c.Thing.Kind]; ok {
+	for _, t := range r.things.Items {
+		if !slices.Contains(r.kinds, t.Kind) {
+			continue
+		}
+		if name, ok := item[t.Kind]; ok {
 			if it, ok := nav.Items[name]; ok {
 				it.Count++
 				nav.Items[name] = it
 			}
 		}
-		if c.Group != GroupNeedsYou {
+		if !s.rulesLive || r.private[t.ID] {
+			continue
+		}
+		c := s.card(t, traffic, now, time.Time{})
+		if !needsYou(c) {
 			continue
 		}
 		nav.NeedsYou++

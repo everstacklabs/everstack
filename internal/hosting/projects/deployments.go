@@ -25,6 +25,7 @@ type Thing struct {
 	ProjectID       string `db:"project_id"`
 	ProjectSlug     string `db:"project_slug"`
 	ProjectName     string `db:"project_name"`
+	EnvironmentID   string `db:"environment_id"`
 	EnvironmentKind string `db:"environment_kind"`
 	EnvironmentName string `db:"environment_name"`
 	ComponentID     string `db:"component_id"`
@@ -44,6 +45,10 @@ type Thing struct {
 	LatestAt       *time.Time `db:"latest_at"`
 	LatestActor    string     `db:"latest_actor"`
 	Preview        bool       `db:"preview"`
+	// Icon is true when the serving release stored the app's own icon.
+	Icon bool `db:"icon"`
+	// Copies is how many machines the serving release asks to serve it.
+	Copies int `db:"copies"`
 	// Buckets only, from the bucket's own counters.
 	Bytes   int64 `db:"bytes"`
 	Objects int64 `db:"objects"`
@@ -65,7 +70,10 @@ const machineFacts = `COALESCE(a.label,'') AS label,
  COALESCE(latest.id,'') AS latest_release, COALESCE(latest.state,'') AS latest_state,
  COALESCE(latest.finished_at,latest.created_at) AS latest_at, COALESCE(latest.created_by,'') AS latest_actor,
  EXISTS (SELECT 1 FROM sandbox_app_previews v WHERE v.tenant_id=a.tenant_id AND v.sandbox_id=s.id
-  AND v.incarnation=s.workspace_incarnation AND v.release_id=live.id AND v.screenshot IS NOT NULL) AS preview`
+  AND v.incarnation=s.workspace_incarnation AND v.release_id=live.id AND v.screenshot IS NOT NULL) AS preview,
+ EXISTS (SELECT 1 FROM sandbox_app_previews v WHERE v.tenant_id=a.tenant_id AND v.sandbox_id=s.id
+  AND v.incarnation=s.workspace_incarnation AND v.release_id=live.id AND v.icon IS NOT NULL) AS icon,
+ (SELECT count(*)::int FROM sandbox_app_targets t WHERE t.release_id=live.id AND t.wanted) AS copies`
 
 // machineJoins mirror environment.sql: publication decides which release
 // serves, never whether the app exists.
@@ -79,7 +87,7 @@ const machineJoins = `
  ) latest ON true`
 
 const placedMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, c.name,
- p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.kind AS environment_kind, e.name AS environment_name,
+ p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.id AS environment_id, e.kind AS environment_kind, e.name AS environment_name,
  c.id AS component_id, h.placement_id::text AS placement_id, left(s.lifecycle_state,32) AS status,
  left(COALESCE(s.image,''),128) AS image, left(COALESCE(s.labels->>'framework',''),40) AS framework, s.created_at, s.last_used_at, ` + machineFacts + `,
  0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
@@ -93,11 +101,11 @@ const placedMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, c.name,
  ORDER BY p.slug,c.slug,s.id LIMIT $2`
 
 const placedServicesSQL = `SELECT d.kind, d.id, c.name,
- p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.kind AS environment_kind, e.name AS environment_name,
+ p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.id AS environment_id, e.kind AS environment_kind, e.name AS environment_name,
  c.id AS component_id, h.placement_id::text AS placement_id, left(d.status,32) AS status, '' AS image, '' AS framework,
  d.created_at, NULL::timestamptz AS last_used_at, '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
  '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview,
- 0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
+ false AS icon, 0 AS copies, 0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
  FROM hosting_placements h
  JOIN hosting_projects p ON p.tenant_id=h.tenant_id AND p.id=h.project_id
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id
@@ -109,7 +117,7 @@ const placedServicesSQL = `SELECT d.kind, d.id, c.name,
 // The same machine set as the unplaced inventory: owned, not a replica,
 // not placed at its current incarnation.
 const loneMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,96) AS name,
- '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_kind, '' AS environment_name,
+ '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_id, '' AS environment_kind, '' AS environment_name,
  '' AS component_id, '' AS placement_id, left(s.lifecycle_state,32) AS status,
  left(COALESCE(s.image,''),128) AS image, left(COALESCE(s.labels->>'framework',''),40) AS framework, s.created_at, s.last_used_at, ` + machineFacts + `,
  0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
@@ -120,11 +128,11 @@ const loneMachinesSQL = `SELECT ` + machineKind + ` AS kind, s.id, left(s.name,9
  ORDER BY s.created_at DESC,s.id LIMIT $2`
 
 const loneServicesSQL = `SELECT d.kind, d.id, d.name,
- '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_kind, '' AS environment_name,
+ '' AS project_id, '' AS project_slug, '' AS project_name, '' AS environment_id, '' AS environment_kind, '' AS environment_name,
  '' AS component_id, '' AS placement_id, left(d.status,32) AS status, '' AS image, '' AS framework,
  d.created_at, NULL::timestamptz AS last_used_at, '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
  '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview,
- 0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
+ false AS icon, 0 AS copies, 0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
  FROM sandbox_app_services d
  WHERE d.tenant_id=$1 AND d.purge_after IS NULL
   AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.service_id=d.id)
@@ -132,11 +140,11 @@ const loneServicesSQL = `SELECT d.kind, d.id, d.name,
 
 // Buckets are never unplaced. $3 is the server-supplied private cell.
 const bucketsSQL = `SELECT 'bucket' AS kind, b.id::text AS id, pp.name,
- p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.kind AS environment_kind, e.name AS environment_name,
+ p.id AS project_id, p.slug AS project_slug, p.name AS project_name, e.id AS environment_id, e.kind AS environment_kind, e.name AS environment_name,
  pp.component_id, pp.placement_id::text AS placement_id, '' AS status, '' AS image, '' AS framework,
  b.created_at, NULL::timestamptz AS last_used_at, '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since,
  '' AS latest_release, '' AS latest_state, NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview,
- b.bytes, b.objects, NULL::bytea AS summary
+ false AS icon, 0 AS copies, b.bytes, b.objects, NULL::bytea AS summary
  FROM hosting_product_placements pp
  JOIN hosting_projects p ON p.tenant_id=pp.tenant_id AND p.id=pp.project_id
  JOIN hosting_environments e ON e.tenant_id=pp.tenant_id AND e.project_id=pp.project_id AND e.id=pp.environment_id
@@ -202,12 +210,12 @@ func (s *Store) DeploymentThings(ctx context.Context, tenant, cell string, a Pro
 		// kind is one of the fixed productKinds, never request data.
 		q := `SELECT * FROM (SELECT '` + src.kind + `' AS kind, r.id::text AS id, COALESCE(pp.name,r.name) AS name,
  COALESCE(p.id,'') AS project_id, COALESCE(p.slug,'') AS project_slug, COALESCE(p.name,'') AS project_name,
- COALESCE(e.kind,'') AS environment_kind, COALESCE(e.name,'') AS environment_name,
+ COALESCE(e.id,'') AS environment_id, COALESCE(e.kind,'') AS environment_kind, COALESCE(e.name,'') AS environment_name,
  COALESCE(pp.component_id,'') AS component_id, COALESCE(pp.placement_id::text,'') AS placement_id,
  left(r.status,32) AS status, '' AS image, '' AS framework, r.created_at, NULL::timestamptz AS last_used_at,
  '' AS label, '' AS serving_release, NULL::timestamptz AS serving_since, '' AS latest_release, '' AS latest_state,
- NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview, 0::bigint AS bytes, 0::bigint AS objects,
- convert_to(r.summary::text,'UTF8') AS summary
+ NULL::timestamptz AS latest_at, '' AS latest_actor, false AS preview, false AS icon, 0 AS copies,
+ 0::bigint AS bytes, 0::bigint AS objects, convert_to(r.summary::text,'UTF8') AS summary
  FROM (` + src.rows + `) r
  LEFT JOIN hosting_product_placements pp ON pp.tenant_id=$1 AND pp.kind='` + src.kind + `'
   AND pp.resource_id=r.id AND pp.resource_created_at=r.created_at
@@ -253,7 +261,8 @@ func (s *Store) DeploymentThings(ctx context.Context, tenant, cell string, a Pro
 // readable sources, buckets only in the caller's cell.
 type DeploymentEvent struct {
 	Activity
-	ProjectID string `json:"project_id" db:"project_id"`
+	ProjectID     string `json:"project_id" db:"project_id"`
+	EnvironmentID string `json:"environment_id" db:"environment_id"`
 }
 
 const eventLimit = 200
@@ -286,10 +295,11 @@ func (s *Store) DeploymentEvents(ctx context.Context, tenant string, since time.
 	kinds += view.activity(&args)
 	var rows []struct {
 		activityRow
-		ProjectID string `db:"project_id"`
+		ProjectID     string `db:"project_id"`
+		EnvironmentID string `db:"environment_id"`
 	}
 	err := s.DB.SelectContext(ctx, &rows, `SELECT x.id::text,x.occurred_at,x.actor_id,x.action,x.component_id,
- x.component_name,x.resource_kind,x.project_id,COALESCE(s.id,'') AS sandbox_id,COALESCE(d.id,'') AS service_id,
+ x.component_name,x.resource_kind,x.project_id,x.environment_id,COALESCE(s.id,'') AS sandbox_id,COALESCE(d.id,'') AS service_id,
  COALESCE(r.id,'') AS release_id,COALESCE(x.variable_name,'') AS variable_name
  FROM hosting_activity x
  LEFT JOIN hosting_placements h ON h.tenant_id=$1 AND h.project_id=x.project_id AND h.environment_id=x.environment_id
@@ -319,7 +329,7 @@ func (s *Store) DeploymentEvents(ctx context.Context, tenant string, since time.
 	named := s.nameActorsN(names, d.OrgID, plain, len(plain))
 	out := make([]DeploymentEvent, len(named))
 	for i := range named {
-		out[i] = DeploymentEvent{Activity: named[i], ProjectID: rows[i].ProjectID}
+		out[i] = DeploymentEvent{Activity: named[i], ProjectID: rows[i].ProjectID, EnvironmentID: rows[i].EnvironmentID}
 	}
 	return out, nil
 }

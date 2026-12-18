@@ -49,6 +49,7 @@ type Service struct {
 	// entry instead of running in shadow. Set once before serving.
 	deployments projects.Instances
 	rulesLive   bool
+	machines    Machines
 
 	mu       sync.Mutex
 	cursors  map[string]cursor

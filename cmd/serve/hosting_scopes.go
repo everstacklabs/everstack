@@ -100,6 +100,7 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 		}
 		service = scopes.New(app.Projects.DB, instances, app.Projects)
 		service.EnableDeployments(deployments.instances, deployments.rulesLive)
+		service.SetMachines(app)
 		server.SetHostingScopes(service)
 	case app != nil && app.DB != nil:
 		if workers, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); !workers {
