@@ -784,15 +784,10 @@ function MainLinks({ nav, touch, onNavigate }: {
     items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
     <>
+      {/* Products come first so they never move: everything that grows,
+          shrinks or comes and goes (your stack, chats, the assistant) sits
+          below them. */}
       <div className={LINK_LIST}>
-        <AssistantSection touch={touch} onNavigate={onNavigate} />
-        {nav.inChat ? (
-          <section aria-label="Chats" {...replayMask}>
-            <ChatSessionsList />
-          </section>
-        ) : (
-          <StackSection nav={nav} touch={touch} onNavigate={onNavigate} />
-        )}
         <section aria-label="Products">
           <Label>Products</Label>
           <div className="flex flex-col gap-px">
@@ -808,7 +803,15 @@ function MainLinks({ nav, touch, onNavigate }: {
             ))}
           </div>
         </section>
+        {nav.inChat ? (
+          <section aria-label="Chats" {...replayMask}>
+            <ChatSessionsList />
+          </section>
+        ) : (
+          <StackSection nav={nav} touch={touch} onNavigate={onNavigate} />
+        )}
       </div>
+      <AssistantSection touch={touch} onNavigate={onNavigate} />
       <ProductRow
         product={nav.settings}
         nav={nav}
@@ -1084,10 +1087,7 @@ function MainRailLinks({ nav }: { nav: ConsoleNav }) {
     items.some((i) => i.kind === 'agent' && i.id === nav.agentId)
   return (
     <>
-      <RailAssistant />
-      <hr className="my-1 w-6 border-0 border-t border-[var(--es-edge)]" />
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
-        <RailStack nav={nav} />
         {nav.products.map((p) => (
           <RailProduct
             key={p.id}
@@ -1096,7 +1096,9 @@ function MainRailLinks({ nav }: { nav: ConsoleNav }) {
             dim={agentListed && p.id === 'agents'}
           />
         ))}
+        <RailStack nav={nav} />
       </div>
+      <RailAssistant />
       <RailProduct product={nav.settings} nav={nav} />
     </>
   )
