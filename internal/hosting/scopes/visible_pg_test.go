@@ -48,7 +48,7 @@ func TestWindowsPrivateMarker(t *testing.T) {
 	_, hidden := e.visible(t, ScopeRef{Project: "shop"}, false)
 	require.NotContains(t, machinesOf(hidden), "r-"+x)
 	require.Contains(t, machinesOf(hidden), "o-"+x)
-	require.NotEqual(t, before.Fence, hidden.Fence, "hiding a machine changes the fence")
+	require.NotEqual(t, before.Members, hidden.Members, "hiding a machine changes the fence")
 	_, shown := e.visible(t, ScopeRef{Project: "shop"}, true)
 	require.Contains(t, machinesOf(shown), "r-"+x)
 }
@@ -136,19 +136,35 @@ func TestWindowsUncertain(t *testing.T) {
 	require.True(t, uncertain)
 }
 
-// The fence does not move with the clock and does move when a member leaves.
+// The stream fence (Members) does not move with the clock and moves when a
+// member leaves. The bounded fence (Fence) is fixed for a fixed window, even
+// when a member closes after the window's end.
 func TestWindowsFence(t *testing.T) {
 	e := newResolveEnv(t)
 	x := e.a[:4]
 	_, one := e.visible(t, ScopeRef{Project: "shop"}, false)
 	time.Sleep(20 * time.Millisecond)
 	_, two := e.visible(t, ScopeRef{Project: "shop"}, false)
-	require.Equal(t, one.Fence, two.Fence)
+	require.Equal(t, one.Members, two.Members)
 	_, owner := e.visible(t, ScopeRef{Project: "shop"}, true)
+	require.NotEqual(t, one.Members, owner.Members, "the private right is part of the fence")
 	require.NotEqual(t, one.Fence, owner.Fence, "the private right is part of the fence")
+
+	from, end := time.Now().Add(-24*time.Hour), time.Now()
+	bounded := func() Visible {
+		got, err := e.svc.Resolve(e.ownerA, e.a, ScopeRef{Project: "shop"}, Window{From: from, To: end})
+		require.NoError(t, err)
+		v, err := e.svc.Windows(e.ownerA, e.a, got.Members, from, end, false, nil)
+		require.NoError(t, err)
+		return v
+	}
+	first := bounded()
+	time.Sleep(20 * time.Millisecond)
+	require.Equal(t, first.Fence, bounded().Fence, "a fixed window has a fixed fence")
 	e.unpublish("o-"+x, e.a)
+	require.Equal(t, first.Fence, bounded().Fence, "a member closing after the end changes nothing before it")
 	_, three := e.visible(t, ScopeRef{Project: "shop"}, false)
-	require.NotEqual(t, one.Fence, three.Fence)
+	require.NotEqual(t, one.Members, three.Members)
 }
 
 // Instance Logs holds every narrow scope's windows for the same caller, plus
@@ -173,7 +189,7 @@ func TestInstanceVisibleContainsNarrow(t *testing.T) {
 			require.NotEmpty(t, v.Windows)
 			narrow = append(narrow, v.Windows...)
 		}
-		inst, err := e.svc.InstanceVisible(e.ownerA, e.a, from, time.Now().Add(time.Minute), private)
+		inst, err := e.svc.InstanceVisible(e.ownerA, e.a, from, time.Now().Add(time.Minute), private, MaxWindows)
 		require.NoError(t, err)
 		for _, n := range narrow {
 			covered := false
@@ -226,6 +242,32 @@ func TestMetricsClipped(t *testing.T) {
 	require.Empty(t, got.Machines)
 }
 
+// A series cut by the row cap says so; an uncut read does not.
+func TestMetricsTruncated(t *testing.T) {
+	e := newResolveEnv(t)
+	base := time.Now().UTC().Truncate(15 * time.Minute)
+	for i := 1; i <= 4; i++ {
+		e.exec(`INSERT INTO hosting_resource_series(tenant_id,kind,resource_id,metric,bucket,value) VALUES($1,'app','m','requests',$2,1)`,
+			e.a, base.Add(-time.Duration(i)*15*time.Minute))
+	}
+	member := Member{Kind: "app", ResourceID: "m", SandboxID: "m", From: base.Add(-2 * time.Hour), Until: base}
+	from, to := base.Add(-2*time.Hour), base
+	got, err := e.svc.Metrics(e.ownerA, e.a, Resolved{Members: []Member{member}}, from, to, Visible{})
+	require.NoError(t, err)
+	require.False(t, got.Truncated)
+	require.Len(t, got.Series[0].Points, 4)
+
+	defer SetSeriesRowLimit(4)()
+	got, err = e.svc.Metrics(e.ownerA, e.a, Resolved{Members: []Member{member}}, from, to, Visible{})
+	require.NoError(t, err)
+	require.False(t, got.Truncated, "exactly the cap is not a cut")
+	SetSeriesRowLimit(3)
+	got, err = e.svc.Metrics(e.ownerA, e.a, Resolved{Members: []Member{member}}, from, to, Visible{})
+	require.NoError(t, err)
+	require.True(t, got.Truncated)
+	require.Len(t, got.Series[0].Points, 3)
+}
+
 // More windows than one read may carry is refused, not cut.
 func TestWindowsTooLarge(t *testing.T) {
 	e := newResolveEnv(t)
@@ -237,4 +279,26 @@ func TestWindowsTooLarge(t *testing.T) {
 	}
 	_, err := e.svc.Windows(e.ownerA, e.a, members, now.Add(-time.Hour), now, true, nil)
 	require.ErrorIs(t, err, ErrTooLarge)
+}
+
+// The cap counts query windows: a machine read through two members, or as a
+// placed and a current machine, is one window toward it, and attribution
+// keeps both members.
+func TestWindowsCapCountsMachinesOnce(t *testing.T) {
+	e := newResolveEnv(t)
+	now := time.Now()
+	var members []Member
+	for i := 0; i < MaxWindows; i++ {
+		id := "m" + time.Duration(i).String()
+		members = append(members,
+			Member{Kind: "app", ResourceID: id, SandboxID: id, MachineTenant: e.a, From: now.Add(-time.Hour), Until: now},
+			Member{SandboxID: id, MachineTenant: e.a, From: now.Add(-2 * time.Hour), Until: now, Open: true})
+	}
+	v, err := e.svc.Windows(e.ownerA, e.a, members, now.Add(-2*time.Hour), now, true, nil)
+	require.NoError(t, err)
+	require.Len(t, v.Windows, 2*MaxWindows, "both members stay for attribution")
+	require.Len(t, QueryWindows(v.Windows), MaxWindows)
+	for _, w := range QueryWindows(v.Windows) {
+		require.Equal(t, now.Add(-2*time.Hour), w.From)
+	}
 }

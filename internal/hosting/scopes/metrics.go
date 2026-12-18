@@ -45,18 +45,26 @@ type Metrics struct {
 	Series   []Series         `json:"series"`
 	Releases []ReleaseMark    `json:"releases"`
 	Machines []MachineNumbers `json:"machines"`
+	// Truncated is true when the series row cap cut the series: the last
+	// series, and every series after it in (kind, resource, metric) order,
+	// is partial or missing.
+	Truncated bool `json:"truncated"`
 }
+
+// seriesRowLimit caps the series rows of one read.
+var seriesRowLimit = 20000
 
 // seriesSQL reads the series of each member resource, only for buckets
 // that overlap one of that resource's own member intervals. The series is
 // keyed by resource, so without the clip a resource moved from A to B would
 // show A's requests under B. $1 tenant, $2..$5 parallel member arrays
-// (kind, resource, from, until), $6 from, $7 to.
+// (kind, resource, from, until), $6 from, $7 to, $8 the row limit; one row
+// past seriesRowLimit tells a cut series from a full one.
 const seriesSQL = `SELECT s.kind,s.resource_id,s.metric,s.bucket,s.value FROM hosting_resource_series s
  WHERE s.tenant_id=$1 AND s.bucket>=$6::timestamptz-interval '15 minutes' AND s.bucket<$7
  AND EXISTS (SELECT 1 FROM unnest($2::text[],$3::text[],$4::timestamptz[],$5::timestamptz[]) m(kind,resource_id,from_ts,until_ts)
   WHERE m.kind=s.kind AND m.resource_id=s.resource_id AND s.bucket+interval '15 minutes'>m.from_ts AND s.bucket<=m.until_ts)
- ORDER BY 1,2,3,4 LIMIT 20000`
+ ORDER BY 1,2,3,4 LIMIT $8`
 
 // releasesSQL reads releases of member apps and workers that went live
 // while the app was a member. The app is matched on its own tenant.
@@ -116,8 +124,11 @@ func (s *Service) Metrics(ctx context.Context, tenant string, r Resolved, from, 
 			Value      float64   `db:"value"`
 		}
 		if err := tx.SelectContext(ctx, &rows, seriesSQL, tenant, pq.Array(kinds), pq.Array(ids),
-			pq.Array(froms), pq.Array(untils), from, to); err != nil {
+			pq.Array(froms), pq.Array(untils), from, to, seriesRowLimit+1); err != nil {
 			return out, err
+		}
+		if len(rows) > seriesRowLimit {
+			rows, out.Truncated = rows[:seriesRowLimit], true
 		}
 		for _, row := range rows {
 			n := len(out.Series)

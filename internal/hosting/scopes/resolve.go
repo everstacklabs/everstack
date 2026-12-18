@@ -261,7 +261,9 @@ func notFound(err error) error {
 
 // membersSQL applies the reader rule to every interval of the scope:
 //   - closed: [valid_from, valid_until], zero length is empty;
-//   - open and still live: [valid_from, now];
+//   - open and still live: [valid_from, now], or [valid_from, $8] when the
+//     read names its end, so a bounded read sees the same Until on every
+//     call even if the interval closes after that end;
 //   - open and no longer live: [valid_from, verified_through].
 //
 // An app or worker also contributes each replica target of its origin,
@@ -279,7 +281,7 @@ var membersSQL = `WITH lp AS (
  SELECT i.kind,i.resource_id,i.environment_id,i.sandbox_id,i.incarnation,i.machine_tenant,i.restricted,i.uncertain,i.valid_from,
   i.valid_until IS NULL AND EXISTS (SELECT 1 FROM lp l WHERE ` + placementIdentity + `) AS live,
   CASE WHEN i.valid_until IS NOT NULL THEN i.valid_until
-   WHEN EXISTS (SELECT 1 FROM lp l WHERE ` + placementIdentity + `) THEN now()
+   WHEN EXISTS (SELECT 1 FROM lp l WHERE ` + placementIdentity + `) THEN COALESCE($8::timestamptz,now())
    ELSE i.verified_through END AS until_ts
  FROM hosting_placement_intervals i
  WHERE i.tenant_id=$1 AND ($2='' OR i.project_id=$2) AND ($3='' OR i.environment_id=$3)
@@ -292,7 +294,7 @@ var membersSQL = `WITH lp AS (
   i.uncertain,i.valid_from,
   i.valid_until IS NULL AND EXISTS (SELECT 1 FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND ` + targetIdentity + `) AS live,
   CASE WHEN i.valid_until IS NOT NULL THEN i.valid_until
-   WHEN EXISTS (SELECT 1 FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND ` + targetIdentity + `) THEN now()
+   WHEN EXISTS (SELECT 1 FROM (` + liveTargets + `) l WHERE l.tenant_id=$1 AND ` + targetIdentity + `) THEN COALESCE($8::timestamptz,now())
    ELSE i.verified_through END AS until_ts
  FROM hosting_app_target_intervals i
  WHERE i.tenant_id=$1 AND i.origin_sandbox_id IN (SELECT sandbox_id FROM p WHERE kind IN ('app','worker'))
