@@ -27,8 +27,11 @@ func TestPostgresRetentionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err != nil {
-		t.Fatal(err)
+	migrations := [][]byte{migration}
+	for _, ddl := range migrations {
+		if _, err := db.ExecContext(t.Context(), string(ddl)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err = db.ExecContext(t.Context(), `CREATE TABLE everstack.organization_members (organization_id UUID, user_id UUID, role TEXT, PRIMARY KEY(organization_id,user_id));
 	INSERT INTO everstack.organization_members VALUES
