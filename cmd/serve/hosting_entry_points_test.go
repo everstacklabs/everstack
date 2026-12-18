@@ -107,7 +107,8 @@ POST,OPTIONS /v1/deploy/{agent_id}/invoke direct
 POST,OPTIONS /v1/deploy/{agent_id}/stream direct
 PUT /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.write
 PUT /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files storage.write
-PUT /v1/hosting/scopes/places/pins/{kind}/{ref_id} sandboxes.read`
+PUT /v1/hosting/scopes/places/pins/{kind}/{ref_id} sandboxes.read
+PUT /v1/hosting/scopes/places/recents/{kind}/{ref_id} sandboxes.read`
 
 func TestOtherMachineEntryPoints(t *testing.T) {
 	var routes, channels, forwarded []string

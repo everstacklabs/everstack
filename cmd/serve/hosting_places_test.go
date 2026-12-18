@@ -3,13 +3,16 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	"github.com/everstacklabs/everstack/internal/hosting/scopes"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/stretchr/testify/require"
@@ -23,6 +26,7 @@ func placesRoutes(kind, id string) []struct{ method, path string } {
 		{http.MethodPut, placesRoot + "/pins/" + kind + "/" + id},
 		{http.MethodDelete, placesRoot + "/pins/" + kind + "/" + id},
 		{http.MethodPost, placesRoot + "/recents/" + kind + "/" + id},
+		{http.MethodPut, placesRoot + "/recents/" + kind + "/" + id},
 	}
 }
 
@@ -168,6 +172,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(other))
 	call(other, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNotFound)
 	call(other, http.MethodPost, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
+	call(other, http.MethodPut, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
 	call(other, http.MethodDelete, placesRoot+"/pins/project/"+p.ID, http.StatusNoContent)
 	call(owner, http.MethodPut, placesRoot+"/pins/project/"+foreign.ID, http.StatusNotFound)
 	require.Contains(t, list(owner), p.ID, "unpinning in another instance leaves mine")
@@ -181,8 +186,9 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	require.Equal(t, missing, unknown)
 	require.Equal(t, missing, foreignBody)
 
-	// A person who left the organization: the fresh decision refuses them
-	// or carries no role. Their rows stay, but nothing is served or written.
+	// A person who left the organization, once the entry decision follows
+	// (at most 30 seconds, as on the entry page): it refuses them or carries
+	// no role. Their rows stay, but nothing is served or written.
 	for name, ctx := range map[string]context.Context{
 		"refused": withDecision(t, owner, func(d *entryaccess.Decision) { d.Allowed, d.Perms = false, nil }),
 		"no role": withDecision(t, owner, func(d *entryaccess.Decision) { d.Role = "" }),
@@ -222,7 +228,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, placesRoot},
 		{http.MethodGet, placesRoot + "/pins/project/" + p.ID},
-		{http.MethodPut, placesRoot + "/recents/project/" + p.ID},
+		{http.MethodDelete, placesRoot + "/recents/project/" + p.ID},
 	} {
 		call(owner, tc.method, tc.path, http.StatusMethodNotAllowed)
 	}
@@ -278,4 +284,45 @@ func TestHostingPlacesRefuseCrossSite(t *testing.T) {
 		require.Equal(t, http.StatusNoContent, code, "%s %s: %s", route.method, route.path, body)
 	}
 	require.Equal(t, 1, count(), "the recent stays; the pin was added and removed")
+}
+
+type placesAnswer struct {
+	Status       int    `json:"status"`
+	ContentType  string `json:"contentType"`
+	CacheControl string `json:"cacheControl"`
+	Body         string `json:"body"`
+}
+
+// The console decides what happens to a person's browser copy from these
+// answers. Its tests replay this file, so it must be what the gateway says.
+func TestHostingPlacesAnswersMatchConsoleFixture(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/admin/src/components/deployments-live/places-answers.json")
+	require.NoError(t, err)
+	var want map[string]placesAnswer
+	require.NoError(t, json.Unmarshal(raw, &want))
+
+	both := projects.Instances{"one": {}, "two": {}}
+	h := deploymentsFixture(t, both, hostingDeployments{instances: both, personal: projects.Instances{"one": {}}})
+	p := h.create(t, "one")
+	q := h.create(t, "two")
+	owner := deploymentsLogin(t, 0, "one", "person")
+	put := func(ctx context.Context, path string) placesAnswer {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPut, placesRoot+path, nil))
+		return placesAnswer{w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"), w.Body.String()}
+	}
+	got := map[string]placesAnswer{"stored": put(owner, "/pins/project/"+p.ID), "gone": put(owner, "/pins/project/nope"),
+		"off": put(deploymentsLogin(t, 0, "two", "person"), "/pins/project/"+q.ID)}
+	require.Equal(t, got["gone"], put(owner, "/recents/project/nope"))
+	require.Equal(t, got["stored"], put(owner, "/recents/project/"+p.ID))
+	for i := range scopes.PinsMax {
+		id := fmt.Sprintf("extra-%d", i)
+		extra, err := h.store.Create(t.Context(), "one", "user", id, id)
+		require.NoError(t, err)
+		got["full"] = put(owner, "/pins/project/"+extra.ID)
+	}
+	_, err = h.store.DB.Exec(`ALTER TABLE hosting_user_pins RENAME TO hosting_user_pins_away`)
+	require.NoError(t, err)
+	got["unavailable"] = put(owner, "/pins/project/"+p.ID)
+	require.Equal(t, want, got)
 }

@@ -125,6 +125,20 @@ func bucketCell(ctx context.Context) string {
 // BucketCell is the cell WithBucketCell attached, or empty.
 func BucketCell(ctx context.Context) string { return bucketCell(ctx) }
 
+type bucketUnknownKey struct{}
+
+// WithBucketUnknown records that the bucket dashboard's check could not be
+// made. Scoped reads still treat buckets as not readable; Pinned and Recent
+// must not tell a person their bucket is gone because of it.
+func WithBucketUnknown(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bucketUnknownKey{}, true)
+}
+
+func bucketUnknown(ctx context.Context) bool {
+	unknown, _ := ctx.Value(bucketUnknownKey{}).(bool)
+	return unknown
+}
+
 // readable returns the kinds this caller may read in tenant, through
 // master's existing checks: sandboxes.read for machines and databases, the
 // store's product authorization for functions, sites and agents, and the
@@ -138,34 +152,47 @@ func (s *Service) readable(ctx context.Context, tenant string) ([]string, Can) {
 // readableAccess is readable plus the product grant it was decided from,
 // for reads that list products themselves.
 func (s *Service) readableAccess(ctx context.Context, tenant string) ([]string, Can, projects.ProductAccess) {
+	kinds, can, grant, _ := s.accessKinds(ctx, tenant)
+	return kinds, can, grant
+}
+
+// accessKinds is readableAccess plus the kinds whose check could not be
+// made: they are not in kinds, but that is not a decision against them.
+func (s *Service) accessKinds(ctx context.Context, tenant string) ([]string, Can, projects.ProductAccess, []string) {
 	var grant projects.ProductAccess
 	// projects.Access alone does not refuse agents. Scoped reads never
 	// serve an agent hop, an agent sandbox or an API key.
 	if !contextkeys.IsDashboardUser(ctx) || contextkeys.AgentHop(ctx) != 0 || sandbox.IsAgentSandbox(ctx) ||
 		contextkeys.GetTenantID(ctx) != tenant {
-		return nil, Can{}, grant
+		return nil, Can{}, grant, nil
 	}
 	access := projects.Access(ctx, tenant)
 	can := Can{Read: access.Read, Write: access.Write, Production: access.Production, Delete: access.Delete}
-	var kinds []string
+	var kinds, unknown []string
 	if !access.Read {
-		return nil, can, grant
+		return nil, can, grant, nil
 	}
 	kinds = append(kinds, machineKinds...)
 	if s.store != nil && s.store.Products != nil {
-		if a, err := s.store.Products.Authorize(ctx, tenant); err == nil {
+		a, err := s.store.Products.Authorize(ctx, tenant)
+		switch {
+		case err == nil:
 			grant = a
 			for _, k := range productKinds {
 				if a.Read(k) {
 					kinds = append(kinds, k)
 				}
 			}
+		case !errors.Is(err, projects.ErrForbidden) && !errors.Is(err, projects.ErrNotFound):
+			unknown = append(unknown, productKinds...)
 		}
 	}
 	if cell := bucketCell(ctx); cell != "" && s.store != nil && s.store.CheckBucketView(ctx, tenant, cell) == nil {
 		kinds = append(kinds, "bucket")
+	} else if bucketUnknown(ctx) {
+		unknown = append(unknown, "bucket")
 	}
-	return kinds, can, grant
+	return kinds, can, grant, unknown
 }
 
 // Resolve turns a scope into its ids, names and members for one verified

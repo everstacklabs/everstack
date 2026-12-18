@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/buckets"
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/scopes"
@@ -104,6 +105,9 @@ func (s *Server) scopeBucketCell(ctx context.Context, r *http.Request, tenant st
 		return ctx
 	}
 	bctx, grant, err := d.Authorize(ctx, tenant)
+	if err != nil && !errors.Is(err, buckets.ErrForbidden) && !errors.Is(err, buckets.ErrNotFound) {
+		return scopes.WithBucketUnknown(ctx)
+	}
 	if err != nil || !grant.Read || grant.Cell == "" {
 		return ctx
 	}

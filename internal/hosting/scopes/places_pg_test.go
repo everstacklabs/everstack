@@ -3,6 +3,8 @@ package scopes
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/hosting/producttest"
@@ -248,4 +250,202 @@ func TestPlacesCaps(t *testing.T) {
 	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "m-12"}))
 	p, _ = e.places(t, e.a, e.person)
 	require.Equal(t, "sandbox/m-12", refs(p.Pins)[PinsMax-1], "a new pin goes last")
+}
+
+// Twenty pins at once, each on its own connection, still stop at twelve.
+func TestPlacesCapUnderParallelPins(t *testing.T) {
+	e := newPlacesEnv(t)
+	const n = 20
+	for i := range n {
+		e.machine(fmt.Sprintf("par-%02d", i), e.a)
+	}
+	start := make(chan struct{})
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: fmt.Sprintf("par-%02d", i)})
+		}()
+	}
+	close(start)
+	wg.Wait()
+	full := 0
+	for _, err := range errs {
+		if err != nil {
+			require.ErrorIs(t, err, ErrPinsFull)
+			full++
+		}
+	}
+	require.Equal(t, n-PinsMax, full)
+	require.Equal(t, PinsMax, e.stored("hosting_user_pins", e.a, e.person))
+	positions := e.rows(`SELECT position::text FROM hosting_user_pins WHERE tenant_id=$1 ORDER BY position`, e.a)
+	require.Len(t, positions, PinsMax)
+	require.Len(t, slices.Compact(positions), PinsMax, "every pin has its own place in the order")
+}
+
+// A machine changes kind as it becomes an app. Pinning and unpinning match
+// the machine, not the kind it had when it was pinned.
+func TestPlacesUnpinByFamily(t *testing.T) {
+	e := newPlacesEnv(t)
+	x := e.a[:4]
+	e.exec(`INSERT INTO hosting_user_pins(tenant_id,platform_user_id,ref_kind,ref_id,position) VALUES($1,$2,'sandbox',$3,0)`,
+		e.a, e.person, "o-"+x)
+	web := PlaceRef{Kind: "app", ID: "o-" + x}
+	p, _ := e.places(t, e.a, e.person)
+	require.Equal(t, []string{"app/o-" + x}, refs(p.Pins))
+
+	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, web), "already pinned, under its old kind")
+	require.Equal(t, 1, e.stored("hosting_user_pins", e.a, e.person))
+	// Another family with the same id is another thing.
+	require.NoError(t, e.svc.Unpin(e.ownerA, e.a, e.person, PlaceRef{Kind: "project", ID: web.ID}))
+	require.Equal(t, 1, e.stored("hosting_user_pins", e.a, e.person))
+	require.NoError(t, e.svc.Unpin(e.ownerA, e.a, e.person, web))
+	require.Zero(t, e.stored("hosting_user_pins", e.a, e.person))
+
+	// A recent follows the machine too, and holds one row.
+	e.exec(`INSERT INTO hosting_user_recents(tenant_id,platform_user_id,ref_kind,ref_id,opened_at) VALUES($1,$2,'sandbox',$3,now()-interval '1 hour')`,
+		e.a, e.person, "o-"+x)
+	require.NoError(t, e.svc.Recent(e.ownerA, e.a, e.person, web))
+	require.Equal(t, []string{"app/o-" + x}, e.rows(`SELECT ref_kind||'/'||ref_id FROM hosting_user_recents WHERE tenant_id=$1`, e.a))
+}
+
+// Pins the person cannot see now never fill the cap, and come back whole.
+func TestPlacesHiddenPinsLeaveRoom(t *testing.T) {
+	e := newPlacesEnv(t)
+	pin := func(id string) error { return e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: id}) }
+	for i := range PinsMax + 4 {
+		e.machine(fmt.Sprintf("h-%02d", i), e.a)
+	}
+	for i := range PinsMax {
+		require.NoError(t, pin(fmt.Sprintf("h-%02d", i)))
+	}
+	require.ErrorIs(t, pin("h-12"), ErrPinsFull)
+	// Three turn private: kept, not served, not counted.
+	for i := range 3 {
+		e.marker(fmt.Sprintf("h-%02d", i), e.a)
+	}
+	for i := range 3 {
+		require.NoError(t, pin(fmt.Sprintf("h-%02d", PinsMax+i)))
+	}
+	require.ErrorIs(t, pin("h-15"), ErrPinsFull, "twelve are served again")
+	p, raw := e.places(t, e.a, e.person)
+	require.Len(t, p.Pins, PinsMax)
+	for i := range 3 {
+		require.NotContains(t, raw, fmt.Sprintf("h-%02d", i))
+	}
+	require.Equal(t, PinsMax+3, e.stored("hosting_user_pins", e.a, e.person))
+	// Readable again: nothing was lost, and all of them can be unpinned.
+	e.exec(`DELETE FROM sandbox_app_private_machines WHERE tenant_id=$1 AND sandbox_id LIKE 'h-%'`, e.a)
+	p, _ = e.places(t, e.a, e.person)
+	require.Len(t, p.Pins, PinsMax+3)
+	require.ErrorIs(t, pin("h-15"), ErrPinsFull)
+}
+
+// An access lookup that failed is not an answer about the thing: it is an
+// error for that kind alone, whatever the id, and nothing is dropped.
+func TestPlacesLookupFailureIsNotGone(t *testing.T) {
+	e := newPlacesEnv(t)
+	x := e.a[:4]
+	site := PlaceRef{Kind: "site", ID: cardFor(e.overview(e.ownerA), "site", "landing").Thing.ID}
+	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, site))
+	e.pf.Down.Store(true)
+	for _, ref := range []PlaceRef{site, {Kind: "site", ID: "missing"}} {
+		for name, write := range map[string]func(PlaceRef) error{
+			"pin":    func(r PlaceRef) error { return e.svc.Pin(e.ownerA, e.a, e.person, r) },
+			"recent": func(r PlaceRef) error { return e.svc.Recent(e.ownerA, e.a, e.person, r) },
+		} {
+			err := write(ref)
+			require.Error(t, err, "%s %v", name, ref)
+			require.NotErrorIs(t, err, ErrNotFound, "%s %v", name, ref)
+		}
+	}
+	_, err := e.svc.Places(e.ownerA, e.a, e.person)
+	require.Error(t, err, "a list with a site in it cannot be answered now")
+	require.NotErrorIs(t, err, ErrNotFound)
+	// Machines do not depend on that lookup.
+	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "lone-" + x}))
+	require.ErrorIs(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "missing"}), ErrNotFound)
+	e.pf.Down.Store(false)
+	p, _ := e.places(t, e.a, e.person)
+	require.Equal(t, []string{"site/" + site.ID, "sandbox/lone-" + x}, refs(p.Pins))
+
+	// Without the right the answer is the uniform one, as before.
+	restricted := producttest.Restrict(t, e.ownerA, "member", "sites.read")
+	require.ErrorIs(t, e.svc.Pin(restricted, e.a, e.person, site), ErrNotFound)
+}
+
+// A thing past the entry's listing limit can be pinned, opened and named.
+func TestPlacesPastTheListingLimit(t *testing.T) {
+	e := newPlacesEnv(t)
+	e.machine("oldest", e.a)
+	e.exec(`UPDATE sandbox_instances SET name='oldest',created_at=now()-interval '30 days' WHERE id='oldest'`)
+	e.exec(`INSERT INTO sandbox_instances(id,session_id,tenant_id,instance_id,backend,image,lifecycle_state,desired_state,workspace_incarnation)
+ SELECT 'bulk-'||n,'bulk-'||n,s.tenant_id,s.instance_id,s.backend,s.image,s.lifecycle_state,s.desired_state,'inc-1'
+ FROM sandbox_instances s, generate_series(1,520) n WHERE s.id='oldest'`)
+	ref := PlaceRef{Kind: "sandbox", ID: "oldest"}
+	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, ref))
+	require.NoError(t, e.svc.Recent(e.ownerA, e.a, e.person, ref))
+	p, _ := e.places(t, e.a, e.person)
+	require.Equal(t, []string{"sandbox/oldest"}, refs(p.Pins))
+	require.Equal(t, []string{"sandbox/oldest"}, refs(p.Recents))
+	e.marker("oldest", e.a)
+	require.ErrorIs(t, e.svc.Pin(e.ownerA, e.a, e.person, ref), ErrNotFound)
+	_, raw := e.places(t, e.a, e.person)
+	require.NotContains(t, raw, "oldest")
+}
+
+// A browser's kept recents go under the server's, in order, and never move
+// or evict one the person opened since.
+func TestPlacesOlderRecent(t *testing.T) {
+	e := newPlacesEnv(t)
+	ref := func(i int) PlaceRef { return PlaceRef{Kind: "sandbox", ID: fmt.Sprintf("old-%02d", i)} }
+	for i := range RecentsMax + 4 {
+		e.machine(ref(i).ID, e.a)
+	}
+	older := func(i int) { t.Helper(); require.NoError(t, e.svc.OlderRecent(e.ownerA, e.a, e.person, ref(i))) }
+	shown := func() []string { p, _ := e.places(t, e.a, e.person); return refs(p.Recents) }
+	// Newest first, each goes under the one before it.
+	older(0)
+	older(1)
+	require.Equal(t, []string{"sandbox/old-00", "sandbox/old-01"}, shown())
+	require.NoError(t, e.svc.Recent(e.ownerA, e.a, e.person, ref(2)))
+	older(3)
+	older(1) // already listed: stays where it is
+	older(2)
+	require.Equal(t, []string{"sandbox/old-02", "sandbox/old-00", "sandbox/old-01", "sandbox/old-03"}, shown())
+	for i := 4; i < RecentsMax+4; i++ {
+		older(i)
+	}
+	full := shown()
+	require.Len(t, full, RecentsMax)
+	require.Equal(t, "sandbox/old-02", full[0])
+	require.Equal(t, RecentsMax, e.stored("hosting_user_recents", e.a, e.person))
+	// The next page opened still goes first.
+	require.NoError(t, e.svc.Recent(e.ownerA, e.a, e.person, ref(11)))
+	require.Equal(t, "sandbox/old-11", shown()[0])
+	// The same one answer for a missing and a foreign thing.
+	require.ErrorIs(t, e.svc.OlderRecent(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "missing"}), ErrNotFound)
+	require.ErrorIs(t, e.svc.OlderRecent(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "lone-" + e.b[:4]}), ErrNotFound)
+	require.ErrorIs(t, e.svc.OlderRecent(e.ownerB, e.b, e.person, ref(0)), ErrNotFound)
+}
+
+// A failed bucket check is unknown for buckets, not a missing bucket.
+func TestPlacesBucketLookupFailure(t *testing.T) {
+	e := newPlacesEnv(t)
+	bucket := PlaceRef{Kind: "bucket", ID: e.bucket}
+	require.NoError(t, e.svc.Pin(WithBucketCell(e.ownerA, e.cell), e.a, e.person, bucket))
+	down := WithBucketUnknown(e.ownerA)
+	for _, ref := range []PlaceRef{bucket, {Kind: "bucket", ID: "missing"}} {
+		err := e.svc.Pin(down, e.a, e.person, ref)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, ErrNotFound)
+	}
+	_, err := e.svc.Places(down, e.a, e.person)
+	require.Error(t, err)
+	p, _ := e.places(t, e.a, e.person)
+	require.Empty(t, p.Pins, "refused is not unknown: dropped, and kept in storage")
+	require.Equal(t, 1, e.stored("hosting_user_pins", e.a, e.person))
 }

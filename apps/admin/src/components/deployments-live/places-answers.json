@@ -1,0 +1,7 @@
+{
+  "stored": { "status": 204, "contentType": "", "cacheControl": "no-store", "body": "" },
+  "gone": { "status": 404, "contentType": "application/json", "cacheControl": "no-store", "body": "{\"error\":\"resource not found\"}\n" },
+  "full": { "status": 409, "contentType": "application/json", "cacheControl": "no-store", "body": "{\"error\":\"pins are full\"}\n" },
+  "unavailable": { "status": 503, "contentType": "application/json", "cacheControl": "no-store", "body": "{\"error\":\"hosting unavailable\"}\n" },
+  "off": { "status": 404, "contentType": "text/plain; charset=utf-8", "cacheControl": "", "body": "404 page not found\n" }
+}
