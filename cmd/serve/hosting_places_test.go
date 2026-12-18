@@ -1,0 +1,281 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/stretchr/testify/require"
+)
+
+const placesRoot = hostingRoot + "/scopes/places"
+
+func placesRoutes(kind, id string) []struct{ method, path string } {
+	return []struct{ method, path string }{
+		{http.MethodGet, placesRoot},
+		{http.MethodPut, placesRoot + "/pins/" + kind + "/" + id},
+		{http.MethodDelete, placesRoot + "/pins/" + kind + "/" + id},
+		{http.MethodPost, placesRoot + "/recents/" + kind + "/" + id},
+	}
+}
+
+func TestHostingPersonalFromEnv(t *testing.T) {
+	nav := projects.Instances{"one": {}, "two": {}}
+	for _, tc := range []struct {
+		name, enabled, ids string
+		nav                projects.Instances
+		want               []string
+		err                bool
+	}{
+		{name: "unset", ids: "one", nav: nav},
+		{name: "off", enabled: "false", ids: "one", nav: nav},
+		{name: "nav off", enabled: "true", ids: "one"},
+		{name: "listed", enabled: "true", ids: "one", nav: nav, want: []string{"one"}},
+		{name: "outside nav ignored", enabled: "true", ids: "one,three", nav: nav, want: []string{"one"}},
+		{name: "only outside", enabled: "true", ids: "three", nav: nav},
+		{name: "empty", enabled: "true", nav: nav, err: true},
+		{name: "wildcard", enabled: "true", ids: "*", nav: nav, err: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_ENABLED", tc.enabled)
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_INSTANCES", tc.ids)
+			got, err := hostingPersonalFromEnv(tc.nav)
+			if tc.err {
+				require.ErrorIs(t, err, errHostingPersonalInstances)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.Empty(t, got)
+				return
+			}
+			require.Equal(t, tc.want, got.IDs())
+		})
+	}
+	// It reaches the gateway through the nav parse, narrowed to the nav set.
+	t.Setenv("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED", "true")
+	t.Setenv("EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES", "one")
+	t.Setenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_ENABLED", "true")
+	t.Setenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_INSTANCES", "one,two")
+	got, err := hostingDeploymentsFromEnv(nav)
+	require.NoError(t, err)
+	require.Equal(t, []string{"one"}, got.personal.IDs())
+}
+
+// With the personal switch off, and for every instance outside its list,
+// the routes answer exactly as a path that was never registered, and the
+// capability response has no deployments_personal key: the console keeps
+// browser storage.
+func TestHostingPlacesGateOffMatchesMaster(t *testing.T) {
+	both := projects.Instances{"one": {}, "two": {}}
+	off := deploymentsFixture(t, both, hostingDeployments{instances: both})
+	on := deploymentsFixture(t, both, hostingDeployments{instances: both, personal: projects.Instances{"one": {}}})
+	for _, h := range []*hostingHTTP{off, on} {
+		h.create(t, "one")
+		h.create(t, "two")
+	}
+	for _, caller := range []int{0, 3, 4} {
+		for _, tenant := range []string{"one", "two", "unlisted"} {
+			ctx := deploymentsLogin(t, caller, tenant, "person")
+			master := answer(off, ctx, http.MethodGet, hostingRoot+"/scopes/never-registered")
+			require.Equal(t, http.StatusNotFound, master.Code)
+			for _, route := range placesRoutes("project", "p") {
+				require.Equal(t, master, answer(off, ctx, route.method, route.path), route.path)
+				if tenant != "one" {
+					require.Equal(t, master, answer(on, ctx, route.method, route.path), "%s %s caller=%d tenant=%s", route.method, route.path, caller, tenant)
+				}
+			}
+			if caller != 4 && tenant != "unlisted" {
+				require.NotContains(t, off.call(t, ctx, http.MethodGet, hostingRoot+"/capabilities", "", http.StatusOK), "deployments_personal")
+			}
+		}
+	}
+	var flags map[string]bool
+	require.NoError(t, json.Unmarshal([]byte(on.call(t, deploymentsLogin(t, 0, "one", "person"), http.MethodGet,
+		hostingRoot+"/capabilities", "", http.StatusOK)), &flags))
+	require.True(t, flags["deployments_personal"])
+	require.True(t, flags["deployments_nav"])
+	require.NotContains(t, on.call(t, deploymentsLogin(t, 0, "two", "person"), http.MethodGet, hostingRoot+"/capabilities", "", http.StatusOK),
+		"deployments_personal")
+	require.NoError(t, json.Unmarshal([]byte(on.call(t, contextkeys.WithAgentHop(deploymentsLogin(t, 0, "one", "person"), 1),
+		http.MethodGet, hostingRoot+"/capabilities", "", http.StatusOK)), &flags))
+	require.False(t, flags["deployments_personal"], "an agent never gets it")
+	departed := withDecision(t, deploymentsLogin(t, 0, "one", "person"), func(d *entryaccess.Decision) { d.Role = "" })
+	require.NoError(t, json.Unmarshal([]byte(on.call(t, departed, http.MethodGet,
+		hostingRoot+"/capabilities", "", http.StatusOK)), &flags))
+	require.False(t, flags["deployments_personal"], "a person without a role in the organization never gets it")
+}
+
+func withDecision(t *testing.T, ctx context.Context, change func(*entryaccess.Decision)) context.Context {
+	t.Helper()
+	d, ok := entryaccess.RequestDecision(ctx)
+	require.True(t, ok)
+	change(&d)
+	return entryaccess.WithDecision(ctx, d)
+}
+
+func TestHostingPlacesRoutes(t *testing.T) {
+	both := projects.Instances{"one": {}, "two": {}}
+	h := deploymentsFixture(t, both, hostingDeployments{instances: both, personal: both})
+	p := h.create(t, "one")
+	h.place(t, "one", p)
+	foreign := h.create(t, "two")
+	h.place(t, "two", foreign)
+	owner := deploymentsLogin(t, 0, "one", "person")
+	call := func(ctx context.Context, method, path string, want int) (string, http.Header) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, method, path, nil))
+		require.Equal(t, want, w.Code, "%s %s: %s", method, path, w.Body.String())
+		return w.Body.String(), w.Header()
+	}
+	list := func(ctx context.Context) string {
+		t.Helper()
+		body, header := call(ctx, http.MethodGet, placesRoot, http.StatusOK)
+		require.Equal(t, "no-store", header.Get("Cache-Control"))
+		return body
+	}
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(owner))
+
+	_, header := call(owner, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNoContent)
+	require.Equal(t, "no-store", header.Get("Cache-Control"))
+	call(owner, http.MethodPost, placesRoot+"/recents/project/"+p.ID, http.StatusNoContent)
+	body := list(owner)
+	var got struct {
+		Pins []struct {
+			Kind, ID, Name string
+			Project        struct{ Slug string } `json:"project"`
+		} `json:"pins"`
+		Recents []struct{ Kind, ID string } `json:"recents"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	require.Len(t, got.Pins, 1)
+	require.Equal(t, p.ID, got.Pins[0].ID)
+	require.Equal(t, "Shop", got.Pins[0].Name)
+	require.Equal(t, "shop-one", got.Pins[0].Project.Slug)
+	require.Len(t, got.Recents, 1)
+
+	// The same person id in another instance sees and writes none of it,
+	// and cannot name the first instance's project.
+	other := deploymentsLogin(t, 0, "two", "person")
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(other))
+	call(other, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNotFound)
+	call(other, http.MethodPost, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
+	call(other, http.MethodDelete, placesRoot+"/pins/project/"+p.ID, http.StatusNoContent)
+	call(owner, http.MethodPut, placesRoot+"/pins/project/"+foreign.ID, http.StatusNotFound)
+	require.Contains(t, list(owner), p.ID, "unpinning in another instance leaves mine")
+	// Another person in the same instance starts empty.
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(deploymentsLogin(t, 0, "one", "someone-else")))
+
+	// A missing thing and an unknown kind are one 404 with one body.
+	missing, _ := call(owner, http.MethodPut, placesRoot+"/pins/project/nope", http.StatusNotFound)
+	unknown, _ := call(owner, http.MethodPut, placesRoot+"/pins/agent/"+p.ID, http.StatusNotFound)
+	foreignBody, _ := call(owner, http.MethodPut, placesRoot+"/pins/project/"+foreign.ID, http.StatusNotFound)
+	require.Equal(t, missing, unknown)
+	require.Equal(t, missing, foreignBody)
+
+	// A person who left the organization: the fresh decision refuses them
+	// or carries no role. Their rows stay, but nothing is served or written.
+	for name, ctx := range map[string]context.Context{
+		"refused": withDecision(t, owner, func(d *entryaccess.Decision) { d.Allowed, d.Perms = false, nil }),
+		"no role": withDecision(t, owner, func(d *entryaccess.Decision) { d.Role = "" }),
+	} {
+		for _, route := range placesRoutes("project", p.ID) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, route.method, route.path, nil))
+			require.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, w.Code, "%s %s %s", name, route.method, route.path)
+			require.NotContains(t, w.Body.String(), "Shop", name)
+			require.NotContains(t, w.Body.String(), p.ID, name)
+		}
+	}
+	var pins int
+	require.NoError(t, h.store.DB.Get(&pins, `SELECT count(*) FROM hosting_user_pins WHERE tenant_id='one' AND platform_user_id='person'`))
+	require.Equal(t, 1, pins, "a refused caller changed nothing")
+
+	// An API key, an agent hop, an agent sandbox and a session without a
+	// platform user are refused before any lookup.
+	for name, ctx := range map[string]context.Context{
+		"key":           hostingCallers[4].context(t.Context(), "one"),
+		"agent hop":     contextkeys.WithAgentHop(owner, 1),
+		"agent sandbox": sandbox.WithAgentSandbox(owner),
+		"no person":     hostingCallers[0].context(t.Context(), "one"),
+	} {
+		for _, route := range placesRoutes("project", p.ID) {
+			got, _ := call(ctx, route.method, route.path, http.StatusForbidden)
+			require.NotContains(t, got, "Shop", name)
+		}
+	}
+	// No request input but the path: not a body, not a query.
+	for _, route := range placesRoutes("project", p.ID) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(owner, route.method, route.path, strings.NewReader(`{"person":"x"}`)))
+		require.Equal(t, http.StatusBadRequest, w.Code, route.path)
+		call(owner, route.method, route.path+"?person=x", http.StatusBadRequest)
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, placesRoot},
+		{http.MethodGet, placesRoot + "/pins/project/" + p.ID},
+		{http.MethodPut, placesRoot + "/recents/project/" + p.ID},
+	} {
+		call(owner, tc.method, tc.path, http.StatusMethodNotAllowed)
+	}
+
+	// Unpin, then the list is empty of pins.
+	call(owner, http.MethodDelete, placesRoot+"/pins/project/"+p.ID, http.StatusNoContent)
+	require.NoError(t, json.Unmarshal([]byte(list(owner)), &got))
+	require.Empty(t, got.Pins)
+}
+
+// Every write is a cookie-authenticated request with the console's
+// cross-site guard. A refused request writes nothing.
+func TestHostingPlacesRefuseCrossSite(t *testing.T) {
+	one := projects.Instances{"one": {}}
+	h := deploymentsFixture(t, one, hostingDeployments{instances: one, personal: one})
+	p := h.create(t, "one")
+	owner := deploymentsLogin(t, 0, "one", "person")
+	send := func(method, path string, header map[string]string) (int, string) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(owner, method, path, http.NoBody)
+		r.Header.Set("Cookie", "session=s")
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	count := func() int {
+		var n int
+		require.NoError(t, h.store.DB.Get(&n, `SELECT (SELECT count(*) FROM hosting_user_pins)+(SELECT count(*) FROM hosting_user_recents)`))
+		return n
+	}
+	writes := placesRoutes("project", p.ID)[1:]
+	for _, route := range writes {
+		for name, c := range map[string]struct {
+			header map[string]string
+			want   int
+		}{
+			"foreign origin":      {map[string]string{"Origin": "https://evil.example", "Content-Type": "application/json"}, http.StatusForbidden},
+			"cross-site fetch":    {map[string]string{"Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"}, http.StatusForbidden},
+			"same-site fetch":     {map[string]string{"Sec-Fetch-Site": "same-site", "Content-Type": "application/json"}, http.StatusForbidden},
+			"form post":           {map[string]string{"Origin": "http://example.com", "Content-Type": "application/x-www-form-urlencoded"}, http.StatusUnsupportedMediaType},
+			"simple request type": {map[string]string{"Content-Type": "text/plain"}, http.StatusUnsupportedMediaType},
+		} {
+			code, body := send(route.method, route.path, c.header)
+			require.Equal(t, c.want, code, "%s %s %s: %s", name, route.method, route.path, body)
+		}
+	}
+	require.Zero(t, count(), "a refused request writes nothing")
+	console := map[string]string{"Origin": "http://example.com", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"}
+	for _, route := range writes {
+		code, body := send(route.method, route.path, console)
+		require.Equal(t, http.StatusNoContent, code, "%s %s: %s", route.method, route.path, body)
+	}
+	require.Equal(t, 1, count(), "the recent stays; the pin was added and removed")
+}

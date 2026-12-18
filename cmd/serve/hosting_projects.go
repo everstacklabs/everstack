@@ -46,7 +46,7 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-// "buckets", "sites", "scopes" and "deployments" start empty: startup fills
+// "buckets", "sites", "scopes", "deployments" and "personal" start empty: startup fills
 // them from their own switches, so an instance not listed there sees
 // exactly master.
 func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
@@ -58,7 +58,13 @@ func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]p
 		"sites":       nil,
 		"scopes":      nil,
 		"deployments": nil,
+		"personal":    nil,
 	}
+}
+
+// newHostingSet names the instance sets of routes master never had.
+func newHostingSet(name string) bool {
+	return name == "scopes" || name == "deployments" || name == "personal"
 }
 
 // Wire providers here before serving. Only registered keys are emitted.
@@ -96,10 +102,10 @@ func registerHostingRoutes(
 		// registered at all, so every method and every caller, signed in or
 		// not, gets exactly the router's answer for an unknown path, as on
 		// master.
-		if (route.Instances == "scopes" || route.Instances == "deployments") != newHostingPath(route.Template) {
+		if newHostingSet(route.Instances) != newHostingPath(route.Template) {
 			panic("Hosting route behind the scopes switch is not a new path: " + route.Template)
 		}
-		if (route.Instances == "scopes" || route.Instances == "deployments") && len(instances) == 0 {
+		if newHostingSet(route.Instances) && len(instances) == 0 {
 			continue
 		}
 		register(route.Template, route.Method, route.Permission, &handlers[i], instances)
@@ -110,6 +116,7 @@ func registerHostingRoutes(
 		server.RegisterHostingProductCapabilitiesFor(sets["sites"])
 		server.RegisterHostingBucketCapabilitiesFor(sets["buckets"])
 		server.RegisterHostingDeploymentsCapabilityFor(sets["deployments"])
+		server.RegisterHostingPlacesCapabilityFor(sets["personal"])
 		server.RegisterHostingScopeCapabilitiesFor(sets["scopes"])
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {

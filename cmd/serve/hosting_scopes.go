@@ -64,6 +64,9 @@ var errHostingDeploymentsInstances = errors.New("EVS_HOSTING_DEPLOYMENTS_NAV_ENA
 type hostingDeployments struct {
 	instances projects.Instances
 	rulesLive bool
+	// personal is the Pinned and Recent set, a subset of instances. Off,
+	// the console keeps them in browser storage as before.
+	personal projects.Instances
 }
 
 func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, error) {
@@ -86,7 +89,36 @@ func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, e
 	if len(set) == 0 {
 		return hostingDeployments{}, nil
 	}
-	return hostingDeployments{instances: set, rulesLive: live}, nil
+	personal, err := hostingPersonalFromEnv(set)
+	if err != nil {
+		return hostingDeployments{}, err
+	}
+	return hostingDeployments{instances: set, rulesLive: live, personal: personal}, nil
+}
+
+var errHostingPersonalInstances = errors.New("EVS_HOSTING_DEPLOYMENTS_PERSONAL_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_PERSONAL_INSTANCES of explicit comma-separated instance IDs")
+
+// hostingPersonalFromEnv is the server Pinned and Recent set, narrowed to
+// the effective nav set. Off, or an id outside the nav set, keeps browser
+// storage for that instance.
+func hostingPersonalFromEnv(nav projects.Instances) (projects.Instances, error) {
+	if enabled, _ := envBoolValue("EVS_HOSTING_DEPLOYMENTS_PERSONAL_ENABLED"); !enabled || len(nav) == 0 {
+		return nil, nil
+	}
+	listed, err := projects.ParseInstances(os.Getenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_INSTANCES"))
+	if err != nil {
+		return nil, errHostingPersonalInstances
+	}
+	set := projects.Instances{}
+	for id := range listed {
+		if nav.Contains(id) {
+			set[id] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return nil, nil
+	}
+	return set, nil
 }
 
 // installHostingScopes gives the resolver to the route and starts the
@@ -103,6 +135,7 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 		}
 		service = scopes.New(app.Projects.DB, instances, app.Projects)
 		service.EnableDeployments(deployments.instances, deployments.rulesLive)
+		service.EnablePersonal(deployments.personal)
 		service.SetMachines(app)
 		server.SetHostingScopes(service)
 		if key := hostingScopeTokenKey(apikeylib.GetSecret()); key != nil {
