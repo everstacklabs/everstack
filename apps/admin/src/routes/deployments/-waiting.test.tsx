@@ -205,6 +205,15 @@ describe.each(PAGES)('$path', ({ path, shown, without }) => {
       expect(storage.get(seen())).toBe(marker)
     })
 
+    it('a failed read followed by a good one opens by itself', async () => {
+      await open(path, FAILED[0][1])
+      await pass(2_000)
+      read = on
+      await pass(31_000)
+      expect(screen.getByText(shown)).toBeTruthy()
+      expect(screen.queryByText(NOTICE)).toBeNull()
+    })
+
     it('a held on counts without the marker', async () => {
       storage.clear()
       client.setQueryData(['hosting-capabilities', GATEWAY, 'first', 'member'], { redesign: true, enabled: true, feature: (name: string) => name === 'deployments_nav' })
