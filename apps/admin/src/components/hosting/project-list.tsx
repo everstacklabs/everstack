@@ -27,6 +27,7 @@ import { HomeUsageLink, HomeUsageNote, UsageAllowances } from './usage-summary'
 import { useHomeUsage } from './use-usage'
 import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
 import './project-home.css'
+import { notifyPlaces, setProjectPin } from '@/components/deployments-live/places'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const pageSize = 9
@@ -136,7 +137,7 @@ function LastChange({ entry }: { entry: Entry }) {
 }
 
 function ProjectRows({ entries, favourite, toggle, grid, usage }: {
-  entries: Entry[]; favourite: Set<string>; toggle: (id: string) => void; grid: boolean
+  entries: Entry[]; favourite: Set<string>; toggle: (project: Entry['project']) => void; grid: boolean
   usage?: UsageHome
 }) {
   const rows = entries.map((entry) => {
@@ -146,7 +147,7 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
     const month = usage && environment && <HomeUsageLink data={usage} project={project} />
     const app = model?.primary ?? model?.map.apps[0]
     const star = <button type="button" aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
-      onClick={() => toggle(id)}><Star size={15} aria-hidden /></button>
+      onClick={() => toggle(project)}><Star size={15} aria-hidden /></button>
     const link = <Link to="/hosting/$project/production" params={{ project: slug }} className="project-title">{name}</Link>
     if (!grid) return (
       <tr key={id}>
@@ -205,7 +206,8 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
 }
 
 function useFavourites() {
-  const storage = 'hosting-favourites:' + JSON.stringify(useHostingKey())
+  const key = useHostingKey()
+  const storage = 'hosting-favourites:' + JSON.stringify(key)
   // HostingScope remounts its children on gateway, organization or user change.
   const [favourite, set] = useState(() => {
     try {
@@ -214,11 +216,15 @@ function useFavourites() {
     } catch { /* Browsers can disable site storage. */ }
     return new Set<string>()
   })
-  function toggle(id: string) {
+  function toggle(project: { id: string; slug: string; name: string }) {
     const next = new Set(favourite)
-    if (!next.delete(id)) next.add(id)
+    const pinned = !next.delete(project.id)
+    if (pinned) next.add(project.id)
     set(next)
     try { localStorage.setItem(storage, JSON.stringify([...next])) } catch { /* Keep the session selection. */ }
+    // A starred project is Pinned in the sidebar, under its name.
+    if (key[2]) setProjectPin(key, project, pinned)
+    notifyPlaces()
   }
   return { favourite, toggle }
 }

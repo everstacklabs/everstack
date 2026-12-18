@@ -1,9 +1,27 @@
-import type { DeploymentCard, DeploymentKind, DeploymentsOverview, RequestCount } from '@/server/hosting-deployments'
+import { DEFAULT_RANGE, type DeploymentCard, type DeploymentKind, type DeploymentsOverview, type DeploymentsRange, type RequestCount } from '@/server/hosting-deployments'
 
 // Every word on a card comes from here, so the copy budget is tested in one
 // place: the number at most 40 characters, a Needs you sentence at most 110,
 // a Changed sentence at most 90.
 export const COPY_BUDGET = { number: 40, needs: 110, changed: 90 } as const
+
+/** The page's time ranges, in the order the control shows them. */
+export const RANGES: readonly { value: DeploymentsRange; label: RangeLabel }[] = [
+  { value: '6h', label: '6 hours' },
+  { value: '24h', label: '24 hours' },
+  { value: '7d', label: '7 days' },
+]
+
+export type RangeLabel = '6 hours' | '24 hours' | '7 days'
+
+export function rangeLabel(range: DeploymentsRange = DEFAULT_RANGE): RangeLabel {
+  return RANGES.find((r) => r.value === range)?.label ?? '24 hours'
+}
+
+/** The range the gateway counted; an older gateway counts 24 hours. */
+export function overviewRange(overview: DeploymentsOverview): DeploymentsRange {
+  return overview.window ?? DEFAULT_RANGE
+}
 
 const KIND: Record<DeploymentKind, string> = {
   app: 'App', worker: 'Worker', sandbox: 'Sandbox', postgres: 'Postgres', redis: 'Redis',
@@ -82,19 +100,28 @@ export function chip(card: DeploymentCard): { label: string; tone: Tone } | unde
   }
 }
 
-function traffic(hour?: RequestCount, day?: RequestCount) {
+/** "today" for the default range, else "in 6 hours", "in 7 days". */
+function within(range: DeploymentsRange) {
+  return range === DEFAULT_RANGE ? 'today' : `in ${rangeLabel(range)}`
+}
+
+function traffic(hour: RequestCount | undefined, day: RequestCount | undefined, range: DeploymentsRange) {
   if (hour?.requests) {
     const errors = hour.failed ? `, ${plural(hour.failed, 'error')}` : ', no errors'
     return hour.requests >= 60
       ? `${n(Math.round(hour.requests / 60))} requests a minute${errors}`
       : `${plural(hour.requests, 'request')} this hour${errors}`
   }
-  if (day?.requests) return `${plural(day.requests, 'request')} today, ${day.failed ? plural(day.failed, 'error') : 'no errors'}`
-  return 'No requests today'
+  if (day?.requests) {
+    const head = `${plural(day.requests, 'request')} ${within(range)}`
+    const full = `${head}, ${day.failed ? plural(day.failed, 'error') : 'no errors'}`
+    return full.length <= COPY_BUDGET.number ? full : `${head}, with errors`
+  }
+  return `No requests ${within(range)}`
 }
 
-/** The one number that matters, in words. */
-export function number(card: DeploymentCard, now: Date): string {
+/** The one number that matters, in words, over the page's range. */
+export function number(card: DeploymentCard, now: Date, range: DeploymentsRange = DEFAULT_RANGE): string {
   const { kind } = card.thing
   if (card.rule === 'failing' && card.since_release && card.release) {
     // The release can be from yesterday: say so, dropping the clock time
@@ -112,7 +139,7 @@ export function number(card: DeploymentCard, now: Date): string {
   switch (kind) {
     case 'app':
     case 'worker':
-      return traffic(card.last_hour, card.day)
+      return traffic(card.last_hour, card.day, range)
     case 'sandbox':
       return card.asleep ? 'Asleep' : 'Running'
     case 'bucket':
@@ -302,6 +329,32 @@ export function subline(overview: DeploymentsOverview, groups: Grouped, now: Dat
   const quiet = groups.quiet.length
   const visit = overview.last_visit
     ? `${n(changed)} changed since your last visit, ${when(overview.last_visit, now)}.`
-    : `${n(changed)} changed in the last 24 hours.`
+    : `${n(changed)} changed in the last ${rangeLabel(overviewRange(overview))}.`
   return `${visit} ${n(quiet)} running quietly.`
+}
+
+export type ChangedTitle = 'Changed since your last visit' | `Changed in the last ${RangeLabel}`
+
+/** The Changed group starts at the last visit, or on a first visit at the range. */
+export function changedTitle(overview: DeploymentsOverview): ChangedTitle {
+  return overview.last_visit ? 'Changed since your last visit' : `Changed in the last ${rangeLabel(overviewRange(overview))}`
+}
+
+const RANGE_MS: Record<DeploymentsRange, number> = { '6h': 6 * 3_600_000, '24h': 24 * 3_600_000, '7d': 7 * 24 * 3_600_000 }
+
+/**
+ * What Running quietly can truly say. Quiet means nothing changed since
+ * the Changed group starts. That covers the whole range only when the last
+ * visit is older than the range, or there is none.
+ */
+export function quietNote(overview: DeploymentsOverview, now: Date): `No changes in ${RangeLabel}.` | 'No changes since your last visit.' {
+  const range = overviewRange(overview)
+  const start = now.getTime() - RANGE_MS[range]
+  if (!overview.last_visit || new Date(overview.last_visit).getTime() <= start) return `No changes in ${rangeLabel(range)}.`
+  return 'No changes since your last visit.'
+}
+
+/** Running quietly by name: awake things first, then the sleeping ones, each keeping the server's order. */
+export function quietOrder(cards: DeploymentCard[]): DeploymentCard[] {
+  return [...cards.filter((card) => !card.asleep), ...cards.filter((card) => card.asleep)]
 }

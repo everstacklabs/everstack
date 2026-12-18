@@ -189,13 +189,39 @@ func TestHostingDeploymentsRoutes(t *testing.T) {
 			require.NotContains(t, got, "one-main", name)
 		}
 	}
-	// No request input is accepted: not a body, not a query.
+	// No request input is accepted: not a body, not a query, except the
+	// overview's time range, spelled exactly.
 	for _, route := range deploymentsRoutes {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(owner, route.method, route.path, strings.NewReader(`{"person":"x"}`)))
 		require.Equal(t, http.StatusBadRequest, w.Code, route.path)
 		call(owner, route.method, route.path+"?person=x", http.StatusBadRequest)
+		if route.path != deploymentsOverview {
+			for _, q := range []string{"window=6h", "window=24h", "window=7d"} {
+				call(owner, route.method, route.path+"?"+q, http.StatusBadRequest)
+			}
+		}
 	}
+	for _, q := range []string{"window=6h", "window=24h", "window=7d"} {
+		body, header := call(owner, http.MethodGet, deploymentsOverview+"?"+q, http.StatusOK)
+		require.Equal(t, "no-store", header.Get("Cache-Control"))
+		require.Contains(t, body, `"window":"`+strings.TrimPrefix(q, "window=")+`"`)
+		require.Contains(t, body, "one-main")
+		require.NotContains(t, body, "two-main")
+	}
+	body, _ = call(owner, http.MethodGet, deploymentsOverview, http.StatusOK)
+	require.Contains(t, body, `"window":"24h"`, "no query is the default range")
+	for _, q := range []string{
+		"window=", "window", "window=1h", "window=6H", "window=24", "window=7days", "window=30d",
+		"window=6h&window=7d", "window=6h&person=x", "person=x&window=6h", "window=6h&", "&window=6h",
+		"Window=6h", "window%3D6h", "%77indow=6h", "window=6%68", "window=6h;x", "window=6h%00", "window=+6h",
+	} {
+		call(owner, http.MethodGet, deploymentsOverview+"?"+q, http.StatusBadRequest)
+	}
+	// A body is refused with a valid range too.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(owner, http.MethodGet, deploymentsOverview+"?window=7d", strings.NewReader(`{}`)))
+	require.Equal(t, http.StatusBadRequest, w.Code)
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, deploymentsVisit},
 		{http.MethodPost, deploymentsOverview},

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { DeploymentCard, DeploymentKind, DeploymentRule } from '@/server/hosting-deployments'
-import { chip, COPY_BUDGET, grouped, links, number, sentence, subline, summary, target, when, where } from './copy'
+import type { DeploymentCard, DeploymentKind, DeploymentRule, DeploymentsOverview, DeploymentsRange } from '@/server/hosting-deployments'
+import { changedTitle, chip, COPY_BUDGET, grouped, links, number, quietNote, quietOrder, sentence, subline, summary, target, when, where } from './copy'
 
 const now = new Date('2026-12-18T14:20:00')
 const at = (h: number, m = 0, day = 18) => new Date(2026, 11, day, h, m).toISOString()
@@ -145,5 +145,58 @@ describe('grouping and summary', () => {
       .toBe('2 changed since your last visit, yesterday at 18:40. 1 running quietly.')
     expect(subline({ now: now.toISOString(), since: at(14, 20, 17), last_visit: null, cards: [] }, groups, now))
       .toBe('2 changed in the last 24 hours. 1 running quietly.')
+  })
+})
+
+describe('the time range', () => {
+  const overview = (over: Partial<DeploymentsOverview> = {}): DeploymentsOverview =>
+    ({ now: now.toISOString(), since: at(14, 20, 17), cards: [], ...over })
+
+  it('names the range in every request count', () => {
+    const day = (requests: number, failed: number) => card({ day: { requests, failed } })
+    expect(number(day(40, 0), now)).toBe('40 requests today, no errors')
+    expect(number(day(40, 0), now, '24h')).toBe('40 requests today, no errors')
+    expect(number(day(40, 2), now, '6h')).toBe('40 requests in 6 hours, 2 errors')
+    expect(number(day(2140, 0), now, '7d')).toBe('2,140 requests in 7 days, no errors')
+    expect(number(card(), now, '6h')).toBe('No requests in 6 hours')
+    expect(number(card(), now, '7d')).toBe('No requests in 7 days')
+    // The last hour is a rate: the range never changes it.
+    expect(number(card({ last_hour: { requests: 1320, failed: 0 }, day: { requests: 9, failed: 0 } }), now, '7d'))
+      .toBe('22 requests a minute, no errors')
+  })
+
+  it('keeps every range inside the number budget', () => {
+    for (const range of ['6h', '24h', '7d'] as DeploymentsRange[]) {
+      for (const [requests, failed] of [[99_999, 99_999], [99_999, 0], [987_654_321, 123_456_789], [1, 1]]) {
+        const figure = number(card({ day: { requests, failed } }), now, range)
+        expect(figure.length, `${range}: ${figure}`).toBeLessThanOrEqual(COPY_BUDGET.number)
+      }
+    }
+    expect(number(card({ day: { requests: 99_999, failed: 99_999 } }), now, '6h')).toBe('99,999 requests in 6 hours, with errors')
+  })
+
+  it('titles Changed by the last visit, or on a first visit by the range', () => {
+    expect(changedTitle(overview({ last_visit: at(18, 40, 17) }))).toBe('Changed since your last visit')
+    expect(changedTitle(overview())).toBe('Changed in the last 24 hours')
+    expect(changedTitle(overview({ window: '6h' }))).toBe('Changed in the last 6 hours')
+    expect(changedTitle(overview({ window: '7d' }))).toBe('Changed in the last 7 days')
+    const groups = grouped([card({ group: 'changed', rule: 'created' }), card()])
+    expect(subline(overview({ window: '7d' }), groups, now)).toBe('1 changed in the last 7 days. 1 running quietly.')
+  })
+
+  it('says "No changes in" the range only when that is true', () => {
+    expect(quietNote(overview(), now)).toBe('No changes in 24 hours.')
+    expect(quietNote(overview({ window: '6h' }), now)).toBe('No changes in 6 hours.')
+    // A last visit inside the range: quiet things may have changed before it.
+    expect(quietNote(overview({ last_visit: at(18, 40, 17) }), now)).toBe('No changes since your last visit.')
+    expect(quietNote(overview({ last_visit: at(18, 40, 17), window: '6h' }), now)).toBe('No changes in 6 hours.')
+    expect(quietNote(overview({ last_visit: at(18, 40, 17), window: '7d' }), now)).toBe('No changes since your last visit.')
+    expect(quietNote(overview({ last_visit: at(9, 0, 1), window: '7d' }), now)).toBe('No changes in 7 days.')
+  })
+
+  it('lists sleeping things last, keeping the order of each part', () => {
+    const named = (name: string, asleep?: boolean) => card({ asleep, thing: { kind: 'sandbox', id: name, name } })
+    const order = quietOrder([named('a', true), named('b'), named('c', true), named('d')]).map((c) => c.thing.name)
+    expect(order).toEqual(['b', 'd', 'a', 'c'])
   })
 })

@@ -84,16 +84,26 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const WINDOW_STEP_MS = 5 * 60 * 1000
 
 /** The last 24 hours, moved forward every five minutes so new issues show. */
+/**
+ * The last day, with both ends on a WINDOW_STEP_MS boundary (the end rounded
+ * up, so nothing recent falls outside). Every mount inside one step builds
+ * the same query key, so the sidebar remounting (entering or leaving a
+ * project) reads the cached counts instead of blanking until a refetch.
+ */
+export function dayWindow(now = Date.now()) {
+  const to = new Date(Math.ceil(now / WINDOW_STEP_MS) * WINDOW_STEP_MS)
+  return { from: new Date(to.getTime() - DAY_MS), to }
+}
+
 function useDayWindow() {
-  const [w, setW] = useState(() => {
-    const to = new Date()
-    return { from: new Date(to.getTime() - DAY_MS), to }
-  })
+  const [w, setW] = useState(() => dayWindow())
   useEffect(() => {
     const id = setInterval(() => {
-      const to = new Date()
-      setW({ from: new Date(to.getTime() - DAY_MS), to })
-    }, WINDOW_STEP_MS)
+      setW((prev) => {
+        const next = dayWindow()
+        return next.to.getTime() === prev.to.getTime() ? prev : next
+      })
+    }, 30_000)
     return () => clearInterval(id)
   }, [])
   return w
