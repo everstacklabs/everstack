@@ -108,6 +108,7 @@ type scopeView struct {
 	ctx     context.Context
 	private bool
 	member  string
+	user    string
 }
 
 // machineScopeView runs, in order: the zero-retention refusal, the current
@@ -129,7 +130,7 @@ func (s *Server) machineScopeView(ctx context.Context, tenant string, perms ...s
 	allow := s.sandboxApps.AllowVariables
 	private := allow != nil && projects.Access(ctx, tenant).Write && projects.Access(fresh, tenant).Write &&
 		allow(ctx, tenant) && allow(fresh, tenant)
-	return scopeView{ctx: fresh, private: private, member: current.MembershipID}, nil
+	return scopeView{ctx: fresh, private: private, member: current.MembershipID, user: current.PlatformUserID}, nil
 }
 
 // withMembership binds a visible set's fence to the membership it was

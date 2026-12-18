@@ -245,6 +245,9 @@ func writeScopeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errLogBusy):
 		w.Header().Set("Retry-After", "2")
 		writeJSONError(w, http.StatusTooManyRequests, "History busy.")
+	case errors.Is(err, errScopeStreams):
+		w.Header().Set("Retry-After", "15")
+		writeJSONError(w, http.StatusTooManyRequests, scopeStreamsMessage)
 	default:
 		writeJSONError(w, http.StatusServiceUnavailable, "hosting unavailable")
 	}
@@ -269,8 +272,9 @@ func (s *Server) scopeLogs(ctx context.Context, tenant string) (loghistory.Scope
 	return reader, days, nil
 }
 
-// scopeLogWindow clamps the request window to [anchor - days, anchor].
-func scopeLogWindow(req scopeReadRequest, anchor time.Time, days int) (time.Time, time.Time) {
+// scopeLogWindow is page one's window: the request's, ending no later than
+// anchor, starting no earlier than the retention floor at now.
+func scopeLogWindow(req scopeReadRequest, anchor, now time.Time, days int) (time.Time, time.Time) {
 	to := req.to
 	if to.IsZero() || to.After(anchor) {
 		to = anchor
@@ -279,7 +283,7 @@ func scopeLogWindow(req scopeReadRequest, anchor time.Time, days int) (time.Time
 	if from.IsZero() {
 		from = to.Add(-scopeDefaultWindow)
 	}
-	if floor := anchor.AddDate(0, 0, -days); from.Before(floor) {
+	if floor := scopeRetentionFloor(now, days); from.Before(floor) {
 		from = floor
 	}
 	if from.After(to) {
@@ -288,17 +292,34 @@ func scopeLogWindow(req scopeReadRequest, anchor time.Time, days int) (time.Time
 	return from, to
 }
 
+// scopeRetentionFloor is the oldest line any log read returns: now minus
+// the caller's retention, decided per request and never taken from a token
+// (security review L1).
+func scopeRetentionFloor(now time.Time, days int) time.Time {
+	return now.AddDate(0, 0, -days)
+}
+
 // scopeLogVisible builds one log read's view: the caller, the resolved
-// scope and the windows it may read. instance reads the instance Logs set.
+// scope and the windows it may read. instance reads the instance Logs set,
+// bounded by limit query windows.
+//
+// It carries three fences, each bound to the membership and retention:
+//   - fence, the bounded view (members with their clipped windows, the
+//     private right, hidden machines), for history pages and counts;
+//   - members, the member set without timestamps, for a stream;
+//   - access, the caller alone (membership, private right, retention), for
+//     a stream's end reason and for resume tokens.
 type scopeLogVisible struct {
 	resolved scopes.Resolved
 	visible  scopes.Visible
 	fence    [32]byte
+	members  [32]byte
+	access   [32]byte
 	view     scopeView
 }
 
 func (s *Server) scopeLogVisible(ctx context.Context, r *http.Request, tenant string, svc *scopes.Service,
-	req scopeReadRequest, from, to time.Time, instance bool, days int) (scopeLogVisible, error) {
+	req scopeReadRequest, from, to time.Time, instance bool, limit, days int) (scopeLogVisible, error) {
 	var out scopeLogVisible
 	view, err := s.machineScopeView(ctx, tenant, "observability.read", "sandboxes.read")
 	if err != nil {
@@ -313,7 +334,7 @@ func (s *Server) scopeLogVisible(ctx context.Context, r *http.Request, tenant st
 	}
 	if instance {
 		out.resolved.Scope = scopes.Echo{Level: "instance"}
-		out.visible, err = svc.InstanceVisible(view.ctx, tenant, from, hiddenTo, view.private)
+		out.visible, err = svc.InstanceVisible(view.ctx, tenant, from, hiddenTo, view.private, limit)
 	} else {
 		out.resolved, err = svc.Resolve(s.scopeBucketCell(view.ctx, r, tenant), tenant, req.ref(), scopes.Window{From: from, To: to})
 		if err == nil {
@@ -325,12 +346,22 @@ func (s *Server) scopeLogVisible(ctx context.Context, r *http.Request, tenant st
 	}
 	out.visible.About = out.visible.About || out.resolved.Truncated
 	out.fence = withMembership(out.visible.Fence, view.member, days)
+	out.members = withMembership(out.visible.Members, view.member, days)
+	out.access = scopeAccessFence(view, days)
 	return out, nil
 }
 
+func scopeAccessFence(view scopeView, days int) [32]byte {
+	data, _ := json.Marshal([]any{view.member, view.private, days})
+	return sha256.Sum256(data)
+}
+
+// logWindows are the windows ClickHouse reads: one per machine stretch,
+// whatever members it came from.
 func logWindows(v scopes.Visible) []loghistory.ScopeWindow {
-	out := make([]loghistory.ScopeWindow, 0, len(v.Windows))
-	for _, w := range v.Windows {
+	ws := scopes.QueryWindows(v.Windows)
+	out := make([]loghistory.ScopeWindow, 0, len(ws))
+	for _, w := range ws {
 		out = append(out, loghistory.ScopeWindow{SandboxID: w.SandboxID, Tenants: w.Tenants, From: w.From, To: w.To, Levels: w.Levels})
 	}
 	return out
@@ -377,26 +408,28 @@ func attributeScopeLines(rows []loghistory.ScopeLine, v scopes.Visible) []scopeL
 	return out
 }
 
-// scopeToken is a keyset position bound by digest to the view, the filter
-// and the route. It is never a grant: the view is rebuilt on every request.
+// scopeToken is a keyset position signed (HMAC, with the gateway's scope
+// token key) together with the view's fence, the filter and the route. It is
+// never a grant: the view is rebuilt on every request, and the retention
+// floor is decided per request, never taken from a token. From is page
+// one's view start, so every page of one listing sees the same members.
 type scopeToken struct {
 	Anchor int64  `json:"a"`
 	At     int64  `json:"t"`
+	From   int64  `json:"f,omitempty"`
 	M      string `json:"m,omitempty"`
 	B      string `json:"b,omitempty"`
 	S      uint32 `json:"s,omitempty"`
 	Digest string `json:"d"`
 }
 
-func scopeDigest(fence [32]byte, req scopeReadRequest, kind string, t scopeToken) string {
+func scopeTokenParts(fence [32]byte, req scopeReadRequest, kind string, t scopeToken) []any {
 	t.Digest = ""
-	bound, _ := json.Marshal([]any{fence, req.ref(), req.From, req.To, req.Search, req.ErrorsOnly, kind, t})
-	sum := sha256.Sum256(bound)
-	return base64.RawURLEncoding.EncodeToString(sum[:])
+	return []any{"everstack/hosting-scope-token/v1", fence, req.ref(), req.From, req.To, req.Search, req.ErrorsOnly, kind, t}
 }
 
-func encodeScopeToken(fence [32]byte, req scopeReadRequest, kind string, t scopeToken) string {
-	t.Digest = scopeDigest(fence, req, kind, t)
+func encodeScopeToken(st *scopeReadState, fence [32]byte, req scopeReadRequest, kind string, t scopeToken) string {
+	t.Digest = st.sign(scopeTokenParts(fence, req, kind, t)...)
 	raw, _ := json.Marshal(t)
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
@@ -404,14 +437,15 @@ func encodeScopeToken(fence [32]byte, req scopeReadRequest, kind string, t scope
 func decodeScopeToken(token string) (scopeToken, error) {
 	var t scopeToken
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || json.Unmarshal(raw, &t) != nil || t.Anchor <= 0 || t.At <= 0 || t.At > t.Anchor || t.Digest == "" {
+	if err != nil || json.Unmarshal(raw, &t) != nil || t.Anchor <= 0 || t.At <= 0 || t.At > t.Anchor || t.Digest == "" ||
+		t.From < 0 || t.From > t.Anchor {
 		return t, projects.ErrInvalid
 	}
 	return t, nil
 }
 
-func (t scopeToken) valid(fence [32]byte, req scopeReadRequest, kind string) bool {
-	return t.Digest == scopeDigest(fence, req, kind, t)
+func (t scopeToken) valid(st *scopeReadState, fence [32]byte, req scopeReadRequest, kind string) bool {
+	return st.verify(t.Digest, scopeTokenParts(fence, req, kind, t)...)
 }
 
 type scopeLogsPage struct {
@@ -431,12 +465,13 @@ func (s *Server) scopeLogsList(ctx context.Context, r *http.Request, tenant stri
 	if err != nil {
 		return nil, err
 	}
+	st := s.scopeState()
 	now := time.Now().UTC()
 	anchor := now
 	var before *scopeToken
 	if req.Before != "" {
 		t, err := decodeScopeToken(req.Before)
-		if err != nil || t.M == "" || t.B == "" {
+		if err != nil || t.M == "" || t.B == "" || t.From <= 0 {
 			return nil, projects.ErrInvalid
 		}
 		anchor, before = time.Unix(0, t.Anchor).UTC(), &t
@@ -444,32 +479,47 @@ func (s *Server) scopeLogsList(ctx context.Context, r *http.Request, tenant stri
 			return nil, projects.ErrInvalid
 		}
 	}
-	from, to := scopeLogWindow(req, anchor, days)
-	v, err := s.scopeLogVisible(ctx, r, tenant, svc, req, from, to, instance, days)
+	from, to := scopeLogWindow(req, anchor, now, days)
+	if before != nil {
+		// Page one's view start (signed), so this page decides the same
+		// members over the same window. What is read is floored below.
+		from = time.Unix(0, before.From).UTC()
+	}
+	v, err := s.scopeLogVisible(ctx, r, tenant, svc, req, from, to, instance, scopes.MaxWindows, days)
 	if err != nil {
 		return nil, err
 	}
-	q := loghistory.ScopeQuery{Windows: logWindows(v.visible), From: from, To: to, Search: req.Search, ErrorsOnly: req.ErrorsOnly}
+	// Nothing older than now minus the caller's retention is read, whatever
+	// the token says.
+	readFrom := from
+	if floor := scopeRetentionFloor(now, days); readFrom.Before(floor) {
+		readFrom = floor
+	}
+	q := loghistory.ScopeQuery{Windows: logWindows(v.visible), From: readFrom, To: to, Search: req.Search, ErrorsOnly: req.ErrorsOnly}
+	empty := readFrom.After(to)
 	if before != nil {
-		if !before.valid(v.fence, req, "before") {
+		if !before.valid(st, v.fence, req, "before") {
 			return nil, errScopeChanged
 		}
 		at := time.Unix(0, before.At).UTC()
 		if at.Before(from) || at.After(to) {
-			return nil, scopes.ErrTooLarge
+			return nil, projects.ErrInvalid
 		}
+		empty = empty || at.Before(readFrom)
 		q.Cursor = &loghistory.ScopeCursor{TS: at, SandboxID: before.M, BlockID: before.B, Seq: before.S}
 	}
 	var page loghistory.ScopePage
-	if err := s.scopeRead(ctx, tenant, func(ctx context.Context) error {
-		var err error
-		page, err = reader.QueryScope(ctx, q)
-		return err
-	}); err != nil {
-		return nil, err
+	if !empty {
+		if err := s.scopeRead(ctx, tenant, func(ctx context.Context) error {
+			var err error
+			page, err = reader.QueryScope(ctx, q)
+			return err
+		}); err != nil {
+			return nil, err
+		}
 	}
 	// Re-decide the view after the read; a changed fence discards the page.
-	again, err := s.scopeLogVisible(ctx, r, tenant, svc, req, from, to, instance, days)
+	again, err := s.scopeLogVisible(ctx, r, tenant, svc, req, from, to, instance, scopes.MaxWindows, days)
 	if err != nil {
 		return nil, err
 	}
@@ -479,11 +529,14 @@ func (s *Server) scopeLogsList(ctx context.Context, r *http.Request, tenant stri
 	out := scopeLogsPage{Scope: v.resolved.Scope, Rows: attributeScopeLines(page.Rows, v.visible), RetentionDays: days, About: v.visible.About}
 	if page.More && len(page.Rows) > 0 {
 		last := page.Rows[len(page.Rows)-1]
-		out.Before = encodeScopeToken(v.fence, req, "before", scopeToken{Anchor: anchor.UnixNano(), At: last.TS.UnixNano(),
-			M: last.SandboxID, B: last.BlockID, S: last.Seq})
+		out.Before = encodeScopeToken(st, v.fence, req, "before", scopeToken{Anchor: anchor.UnixNano(), At: last.TS.UnixNano(),
+			From: from.UnixNano(), M: last.SandboxID, B: last.BlockID, S: last.Seq})
 	}
-	if !instance {
-		out.Resume = encodeScopeToken(v.fence, scopeStreamRequest(req), "resume", scopeToken{Anchor: anchor.UnixNano(), At: anchor.UnixNano()})
+	// Only page one of the default window ends where a stream starts, so
+	// only it carries a resume token. It is bound to the caller, not to the
+	// members: the stream decides its own members.
+	if !instance && req.From == "" && req.To == "" && req.Before == "" {
+		out.Resume = encodeScopeToken(st, v.access, scopeStreamRequest(req), "resume", scopeToken{Anchor: anchor.UnixNano(), At: anchor.UnixNano()})
 	}
 	return out, nil
 }
@@ -505,11 +558,30 @@ type scopeCounts struct {
 	Counts []scopeCount `json:"counts"`
 }
 
+// scopeCountWindows bounds one count trail's query windows, and
+// scopeCountNarrowWindows its narrow half. The instance half gets what is
+// left; past that its count is null and the narrow levels still count.
+var (
+	scopeCountWindows       = scopes.MaxCountWindows
+	scopeCountNarrowWindows = scopes.MaxCountWindows / 2
+)
+
+// scopeTrail is one decision of a count trail's view.
+type scopeTrail struct {
+	scope      scopes.Resolved
+	narrow     scopes.Visible
+	inst       scopes.Visible
+	instTooBig bool
+	fence, key [32]byte
+}
+
 // scopeLogsCount counts the trail of a narrow scope (resource, environment,
 // project) and the caller's instance total in one ClickHouse read over the
 // union of the same visible windows (plan 5.5). The trail is resolved once
 // at project level and members are tagged by level, so the resource level
-// counts exactly the windows its own list reads.
+// counts exactly the windows its own list reads. A trail is cached for a
+// minute per caller view (scopeCountCache); the view is decided before the
+// lookup.
 func (s *Server) scopeLogsCount(ctx context.Context, r *http.Request, tenant string, svc *scopes.Service, req scopeReadRequest) (any, error) {
 	if scopeRetentionRefused(ctx, tenant) {
 		return nil, errScopeRetention
@@ -518,20 +590,25 @@ func (s *Server) scopeLogsCount(ctx context.Context, r *http.Request, tenant str
 	if err != nil {
 		return nil, err
 	}
+	st := s.scopeState()
 	now := time.Now().UTC()
-	from, to := scopeLogWindow(req, now, days)
-	build := func() (scopes.Resolved, scopes.Visible, scopes.Visible, [32]byte, error) {
-		v, err := s.scopeLogVisible(ctx, r, tenant, svc, req, from, to, false, days)
+	from, to := scopeLogWindow(req, now, now, days)
+	build := func() (scopeTrail, error) {
+		var tr scopeTrail
+		view, err := s.machineScopeView(ctx, tenant, "observability.read", "sandboxes.read")
 		if err != nil {
-			return scopes.Resolved{}, scopes.Visible{}, scopes.Visible{}, [32]byte{}, err
+			return tr, err
 		}
-		scope := v.resolved
-		trail, err := svc.Resolve(s.scopeBucketCell(v.view.ctx, r, tenant), tenant, scopes.ScopeRef{Project: scope.Project.ID},
-			scopes.Window{From: from, To: to})
+		cellCtx := s.scopeBucketCell(view.ctx, r, tenant)
+		if tr.scope, err = svc.Resolve(cellCtx, tenant, req.ref(), scopes.Window{From: from, To: to}); err != nil {
+			return tr, err
+		}
+		scope := tr.scope
+		trail, err := svc.Resolve(cellCtx, tenant, scopes.ScopeRef{Project: scope.Project.ID}, scopes.Window{From: from, To: to})
 		if err != nil {
-			return scope, scopes.Visible{}, scopes.Visible{}, [32]byte{}, err
+			return tr, err
 		}
-		narrow, err := svc.Windows(v.view.ctx, tenant, trail.Members, from, to, v.view.private, func(m scopes.Member) uint8 {
+		tr.narrow, err = svc.WindowsUpTo(view.ctx, tenant, trail.Members, from, to, view.private, func(m scopes.Member) uint8 {
 			lv := scopes.LevelProject
 			if scope.Environment != nil && m.Environment == scope.Environment.ID {
 				lv |= scopes.LevelEnvironment
@@ -540,25 +617,37 @@ func (s *Server) scopeLogsCount(ctx context.Context, r *http.Request, tenant str
 				}
 			}
 			return lv
-		})
+		}, scopeCountNarrowWindows)
 		if err != nil {
-			return scope, scopes.Visible{}, scopes.Visible{}, [32]byte{}, err
+			return tr, err
 		}
-		narrow.About = narrow.About || trail.Truncated
-		inst, err := svc.InstanceVisible(v.view.ctx, tenant, from, to, v.view.private)
+		tr.narrow.About = tr.narrow.About || trail.Truncated || scope.Truncated
+		limit := scopeCountWindows - len(scopes.QueryWindows(tr.narrow.Windows))
+		tr.inst, err = svc.InstanceVisible(view.ctx, tenant, from, to, view.private, limit)
+		if errors.Is(err, scopes.ErrTooLarge) {
+			tr.inst, tr.instTooBig, err = scopes.Visible{}, true, nil
+		}
 		if err != nil {
-			return scope, scopes.Visible{}, scopes.Visible{}, [32]byte{}, err
+			return tr, err
 		}
-		fence := sha256.Sum256(append(append(v.fence[:], narrow.Fence[:]...), inst.Fence[:]...))
-		return scope, narrow, inst, fence, nil
+		fence := withMembership(tr.narrow.Fence, view.member, days)
+		bound, _ := json.Marshal([]any{fence, tr.inst.Fence, tr.instTooBig})
+		tr.fence = sha256.Sum256(bound)
+		key, _ := json.Marshal([]any{tenant, scope.Scope, req.From, req.To, req.Search, req.ErrorsOnly,
+			scopeAccessFence(view, days), tr.narrow.Members, tr.inst.Members, tr.instTooBig})
+		tr.key = sha256.Sum256(key)
+		return tr, nil
 	}
-	scope, narrow, inst, fence, err := build()
+	tr, err := build()
 	if err != nil {
 		return nil, err
 	}
-	windows := append(logWindows(narrow), logWindows(inst)...)
-	if len(windows) > loghistory.ScopeMaxWindows {
-		return nil, scopes.ErrTooLarge
+	if cached, ok := st.counts.get(tr.key, time.Now()); ok {
+		return cached, nil
+	}
+	windows := logWindows(tr.narrow)
+	if !tr.instTooBig {
+		windows = append(windows, logWindows(tr.inst)...)
 	}
 	q := loghistory.ScopeQuery{Windows: windows, From: from, To: to, Search: req.Search, ErrorsOnly: req.ErrorsOnly}
 	var counts [loghistory.ScopeLevels]uint64
@@ -569,25 +658,33 @@ func (s *Server) scopeLogsCount(ctx context.Context, r *http.Request, tenant str
 	}); err != nil {
 		return nil, err
 	}
-	if _, _, _, again, err := build(); err != nil {
+	if again, err := build(); err != nil {
 		return nil, err
-	} else if again != fence {
+	} else if again.fence != tr.fence || again.key != tr.key {
 		return nil, errScopeChanged
 	}
+	scope, about := tr.scope, tr.narrow.About
 	out := scopeCounts{Scope: scope.Scope}
 	add := func(level string, i int, about bool) {
 		n := counts[i]
 		out.Counts = append(out.Counts, scopeCount{Level: level, Count: &n, About: about || n > scopeExactCount})
 	}
 	if scope.Resource != nil {
-		add("resource", 0, narrow.About)
+		add("resource", 0, about)
 	}
 	if scope.Environment != nil {
-		add("environment", 1, narrow.About)
+		add("environment", 1, about)
 	}
-	add("project", 2, narrow.About)
-	add("instance", 3, narrow.About || inst.About)
+	add("project", 2, about)
+	if tr.instTooBig {
+		// Too many machines to count at instance level in one read: no
+		// total rather than a wrong one.
+		out.Counts = append(out.Counts, scopeCount{Level: "instance", About: true})
+	} else {
+		add("instance", 3, about || tr.inst.About)
+	}
 	dropSmallerTotals(out.Counts)
+	st.counts.put(tr.key, out, time.Now())
 	return out, nil
 }
 
@@ -617,8 +714,9 @@ func (s *Server) scopeInstanceCount(ctx context.Context, tenant string, svc *sco
 	if err != nil {
 		return nil, err
 	}
-	from, to := scopeLogWindow(req, time.Now().UTC(), days)
-	v, err := s.scopeLogVisible(ctx, nil, tenant, svc, req, from, to, true, days)
+	now := time.Now().UTC()
+	from, to := scopeLogWindow(req, now, now, days)
+	v, err := s.scopeLogVisible(ctx, nil, tenant, svc, req, from, to, true, scopes.MaxCountWindows, days)
 	if err != nil {
 		return nil, err
 	}
@@ -631,7 +729,7 @@ func (s *Server) scopeInstanceCount(ctx context.Context, tenant string, svc *sco
 	}); err != nil {
 		return nil, err
 	}
-	if again, err := s.scopeLogVisible(ctx, nil, tenant, svc, req, from, to, true, days); err != nil {
+	if again, err := s.scopeLogVisible(ctx, nil, tenant, svc, req, from, to, true, scopes.MaxCountWindows, days); err != nil {
 		return nil, err
 	} else if again.fence != v.fence {
 		return nil, errScopeChanged
@@ -736,7 +834,7 @@ func (s *Server) scopeMetrics(ctx context.Context, r *http.Request, tenant strin
 type scopeUsagePage struct {
 	Scope     scopes.Echo `json:"scope"`
 	Available bool        `json:"available"`
-	Usage     any         `json:"usage,omitempty"`
+	Usage     any         `json:"usage"`
 }
 
 // scopeUsage reads the ledger for the resolved project, environment and
@@ -760,6 +858,12 @@ func (s *Server) scopeUsage(ctx context.Context, r *http.Request, tenant string,
 	}
 	q := usage.Query{ProjectID: resolved.Project.ID, Month: req.Month}
 	if resolved.Environment != nil {
+		if resolved.Environment.Kind != "production" {
+			// The ledger bills Production only: another environment has
+			// no usage, which is an empty answer, not a missing scope.
+			out.Available = true
+			return out, nil
+		}
 		q.EnvironmentID = resolved.Environment.ID
 	}
 	if resolved.Resource != nil {
@@ -773,6 +877,12 @@ func (s *Server) scopeUsage(ctx context.Context, r *http.Request, tenant string,
 	result, err := s.readHostingUsage(ctx, tenant, d, access, usageRequest{query: q})
 	if errors.Is(err, errUsageChanged) {
 		return nil, errScopeChanged
+	}
+	if errors.Is(err, projects.ErrNotFound) {
+		// The scope resolved above, so the ledger has no rows for it yet
+		// (no Production placement, nothing billed): empty, not missing.
+		out.Available = true
+		return out, nil
 	}
 	if err != nil {
 		return nil, err

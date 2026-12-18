@@ -32,11 +32,14 @@ func registerHostingScopes(t *HostingRoutes) {
 // SetHostingScopes installs the shared scopes service before serving.
 func (s *Server) SetHostingScopes(service *scopes.Service) {
 	s.hostingScopes = service
+	if s.hostingScopeReads == nil {
+		s.hostingScopeReads = newScopeReadState()
+	}
 }
 
 func (s *Server) hostingScopesFor(tenant string) *scopes.Service {
 	host := s.sandboxApps
-	if s.hostingScopes == nil || !s.hostingScopes.EnabledFor(tenant) || host == nil || host.Projects == nil ||
+	if s.hostingScopes == nil || s.hostingScopeReads == nil || !s.hostingScopes.EnabledFor(tenant) || host == nil || host.Projects == nil ||
 		!host.Projects.EnabledFor(tenant) || host.CanaryTenant != "" && host.CanaryTenant != tenant {
 		return nil
 	}

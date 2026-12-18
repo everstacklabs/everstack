@@ -462,8 +462,9 @@ func (c valueCtx) Value(key any) any {
 	return c.Context.Value(key)
 }
 
-// The live stream sends lines by ingestion and ends with access_lost as soon
-// as the member set changes.
+// The live stream sends lines by ingestion. It ends with scope_changed as
+// soon as the member set changes, and with access_lost when the caller may
+// no longer read.
 func TestHostingScopeLogsStream(t *testing.T) {
 	s := newScopeHTTP(t)
 	now := time.Now().UTC()
@@ -495,7 +496,7 @@ func TestHostingScopeLogsStream(t *testing.T) {
 	require.Contains(t, got, "event: checkpoint\n")
 	require.NotContains(t, got, "live secret line")
 	require.NotContains(t, got, "live foreign line")
-	require.True(t, strings.HasSuffix(got, "event: end\ndata: {\"reason\":\"access_lost\"}\n\n"), got)
+	require.True(t, strings.HasSuffix(got, "event: end\ndata: {\"reason\":\"scope_changed\"}\n\n"), got)
 
 	// A resume token from the list continues the stream; a token for another
 	// filter is refused before the stream starts.
@@ -529,6 +530,7 @@ func TestHostingScopeMetrics(t *testing.T) {
 	}
 	require.Equal(t, map[string]float64{s.webID: 11, s.secID: 22}, read(s.owner))
 	require.Equal(t, map[string]float64{s.webID: 11}, read(s.viewer(t)))
+	require.Contains(t, s.post(t, s.owner, scopeMetricsPath, `{"project":"shop"}`, http.StatusOK), `"truncated":false`)
 }
 
 // Activity follows the overview's rules within the scope and pages by an
@@ -627,6 +629,12 @@ func TestHostingScopeUsage(t *testing.T) {
 	}
 	require.Equal(t, []string{"60"}, quantities(read("shop")))
 	require.Equal(t, []string{"7"}, quantities(read("other")))
+	// Another environment has no ledger rows: an empty answer, not the 404.
+	_, err = db.Exec(`INSERT INTO hosting_environments(id,tenant_id,project_id,slug,name,kind) VALUES('qa-'||$2,$1,$2,'qa','QA','standing')`,
+		s.a, s.shop.ID)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"scope":{"level":"environment","project_id":"`+s.shop.ID+`","environment_id":"qa-`+s.shop.ID+`"},"available":true,"usage":null}`,
+		s.post(t, s.owner, scopeUsagePath, `{"project":"shop","env":"qa"}`, http.StatusOK))
 	// A product resource has no ledger rows: available, nothing to show.
 	s.post(t, s.owner, scopeUsagePath, `{"project":"`+s.foreign.ID+`"}`, http.StatusNotFound)
 }
