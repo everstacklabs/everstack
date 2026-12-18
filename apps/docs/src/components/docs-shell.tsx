@@ -33,6 +33,7 @@ const ROOT_INDEX_URLS = new Set([
   "/",
   "/getting-started",
   "/sandboxes",
+  "/platform",
   "/sdks",
   "/deployment",
   "/api-reference",
@@ -104,6 +105,10 @@ function pageComponents(page: NonNullable<ReturnType<typeof source.getPage>>) {
       if (target) return target.url + suffix;
     }
     switch (path) {
+      case "/getting-started/authentication":
+        return `/platform/sign-in${suffix}`;
+      case "/getting-started/vault/api-keys":
+        return `/platform/api-keys${suffix}`;
       case "/sdks/client-libraries/typescript":
         return `/sdks/typescript${suffix}`;
       case "/api-reference/sandbox/sandbox":

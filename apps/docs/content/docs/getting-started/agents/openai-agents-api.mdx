@@ -51,12 +51,12 @@ The compatibility target is the `agents=v1` API and Codex executor `0.154.0`. Th
 
 These are release targets, not a statement that the integration is generally available. Do not install an SDK version until its registry reports that exact version. The Go SDK source and public release workflow are prepared, but there is no installable tagged module at its declared module path yet.
 
-Firecracker does not pull this setting as an OCI image. It takes the suffix after the colon and opens a local file with that name under `FC_ROOTFS_DIR`. Once the immutable `openai-codex-0.154.0-r3` release exists in `everstacklabs/everstack`, download and verify both the compressed asset and expanded filesystem:
+Firecracker does not pull this setting as an OCI image. It takes the suffix after the colon and opens a local file with that name under `FC_ROOTFS_DIR`. Once the immutable `openai-codex-0.154.0-r3` release exists in `everstacklabs/releases`, download and verify both the compressed asset and expanded filesystem:
 
 ```bash
 mkdir -p dist/firecracker-rootfs
 cd dist/firecracker-rootfs
-base_url='https://github.com/everstacklabs/everstack/releases/download/openai-codex-0.154.0-r3'
+base_url='https://github.com/everstacklabs/releases/releases/download/openai-codex-0.154.0-r3'
 curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.gz"
 curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.gz.sha256"
 curl -fLO "$base_url/openai-codex-0.154.0-r3.ext4.sha256"
@@ -259,7 +259,7 @@ Every resource is scoped to the authenticated organization and instance. Use a d
 
 Usage counters are optional. A reported or unavailable response may omit `input_tokens`, `output_tokens`, `total_tokens`, and `updated_at`; generated protobuf clients represent those absent counters as unset optional fields. Do not turn absence into zero.
 
-See [Authentication](/getting-started/authentication), the [OpenAI Agents REST reference](/api-reference/openai-agents-rest), the [OpenAI Agents Connect JSON reference](/api-reference/openai-agents), the [native Everstack Agents API reference](/api-reference/agents), [Storage](/getting-started/storage), and [Sandboxes](/sandboxes) for the surrounding contracts.
+See [Authentication](/platform/sign-in), the [OpenAI Agents REST reference](/api-reference/openai-agents-rest), the [OpenAI Agents Connect JSON reference](/api-reference/openai-agents), the [native Everstack Agents API reference](/api-reference/agents), [Storage](/getting-started/storage), and [Sandboxes](/sandboxes) for the surrounding contracts.
 
 | Symptom | What to check |
 | --- | --- |

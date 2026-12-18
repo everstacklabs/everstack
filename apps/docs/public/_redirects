@@ -91,3 +91,11 @@
 /api-reference/sandbox/sandbox-interrupt-code/  /api-reference/sandbox/  301
 /api-reference/sandbox/sandbox-renew-expiration  /api-reference/sandbox/  301
 /api-reference/sandbox/sandbox-renew-expiration/  /api-reference/sandbox/  301
+
+# Account and API key guides moved to the Platform tab (2026-12).
+/getting-started/authentication  /platform/sign-in/  301
+/getting-started/authentication/  /platform/sign-in/  301
+/getting-started/vault/api-keys  /platform/api-keys/  301
+/getting-started/vault/api-keys/  /platform/api-keys/  301
+/api-reference/api-keys/regenerate-api-key  /api-reference/api-keys/  301
+/api-reference/api-keys/regenerate-api-key/  /api-reference/api-keys/  301

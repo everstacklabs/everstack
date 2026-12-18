@@ -1,0 +1,60 @@
+---
+title: Credit
+description: Prepaid credit pays for sandbox, browser and data usage above what your plan includes each month.
+icon: Wallet
+---
+
+Add credit in the Cloud console under **Settings → Billing → Overview**. Your organization has one wallet, shared by all its instances.
+
+<Callout type="info">
+Credit does not pay for model requests. Model requests run on your own provider keys, or on the free model trial while it lasts. Read [Spend limits](/platform/spend-limits) to cap what your own keys spend.
+</Callout>
+
+## Ways to add credit
+
+| Source | How it works |
+| --- | --- |
+| Top-up | Pick an amount and pay through Stripe Checkout. Tax is added at checkout. Credit lands once the payment succeeds. |
+| Credit code | Enter it under **Settings → Billing → Overview**. The code sets the amount. |
+| Signup credit | A one-time grant, described below. |
+
+### Signup credit
+
+The first organization a person owns gets a one-time signup credit. It pays for sandbox compute, hosted browsers and processed observability data. It does not pay for model requests. Any part left unspent expires 30 days after the grant.
+
+## What draws credit down
+
+Usage is charged every minute, and only for usage above your monthly allowance.
+
+| Usage | Charged when |
+| --- | --- |
+| Sandbox compute (vCPU and memory) | Above the vCPU-hours and memory GiB-hours your plan includes |
+| Sandbox disk | Above the disk included with each sandbox |
+| Hosted browsers | Above the browser hours your plan includes |
+| Processed observability data | Per unit of data processed |
+| Extra instances | Each instance above your plan's count, monthly |
+
+Rates are on the [pricing page](https://everstack.ai/pricing).
+
+## Monthly allowances
+
+Each plan includes sandbox vCPU-hours, sandbox memory GiB-hours and browser hours every month. On Build and Scale they reset with your billing period. On Starter they reset on the first day of each UTC month. Unused allowance does not roll over.
+
+## When credit runs out
+
+When your allowance is used and the wallet is empty:
+
+
+Your balance can go below zero. Usage is metered and settled after it happens, so the last minutes before a stop can overdraw the wallet. A top-up is added to the balance as it stands, negative or not.
+
+## Low-balance emails
+
+Owners and admins get an email when the balance falls to 25%, 10% and 0% of the last top-up or grant.
+
+## Next
+
+<Cards>
+  <Card title="Usage" href="/platform/usage">See what you used and what it cost.</Card>
+  <Card title="Plans" href="/platform/plans">What each plan includes.</Card>
+  <Card title="Limits and errors" href="/platform/limits-and-errors">The messages you see when credit runs out.</Card>
+</Cards>

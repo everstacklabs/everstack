@@ -1,0 +1,63 @@
+---
+title: Limits and errors
+description: Every billing, plan and rate-limit error Everstack Cloud returns, what causes it and what to do.
+icon: TriangleAlert
+---
+
+Find the message you got in the tables below. Sandbox-specific limits, such as command timeouts and file sizes, are in [Sandbox limits](/sandboxes/limits).
+
+REST responses carry the HTTP status shown. Connect RPC calls carry the matching Connect code instead.
+
+## Credit and spend
+
+
+## Plan caps
+
+| HTTP | Code | Message | Cause | What to do |
+| --- | --- | --- | --- | --- |
+| 429 | `resource_exhausted` (reason `plan_limit_reached`) | `<Resource> limit reached: your plan includes N and you have M. Upgrade your plan to add more <resources>: https://everstack.ai/pricing` | You reached a [creation cap](/platform/plans#when-you-reach-a-creation-cap). Existing items are kept. | Delete something you no longer need, or upgrade. |
+| 429 | `resource_exhausted` | `<Resources> are not included in your current plan. Upgrade your plan to use them: https://everstack.ai/pricing` | The feature is not in your plan. | Upgrade. |
+| 429 | `resource_exhausted` | `concurrent sandbox limit reached: N of M slots are allocated; stop or sleep a sandbox before starting another` | The instance already runs the most sandboxes your plan allows at once. | Stop or delete a sandbox, or upgrade. |
+| | | `concurrent browser limit reached` | Too many hosted browsers at once. | Close a browser session, or upgrade. |
+
+## Rate limits
+
+| HTTP | Code | Message | Cause | What to do |
+| --- | --- | --- | --- | --- |
+| 429 | `429` | `rate limit exceeded` (with `retry_after_seconds`) | The instance's gateway [rate limit](/platform/rate-limits). | Wait `Retry-After` seconds, then retry with backoff. |
+
+## Free model trial
+
+
+| HTTP | Code | Message |
+| --- | --- | --- |
+| 402 | `model_trial_exhausted` | `You have used all your free requests. Add your own OpenAI or Anthropic key to keep going.` |
+| 402 | `model_trial_expired` | `Your free requests have expired. Add your own OpenAI or Anthropic key to keep going.` |
+| 402 | `model_trial_paused` | `Free requests are paused until 00:00 UTC. Add your own OpenAI or Anthropic key to keep going now.` |
+| 429 | `model_trial_rate_limited` | `Free requests are limited to one every few seconds. Try again in N seconds.` (with `Retry-After`) |
+| 402 | `model_trial_text_only` | `Free requests are text only. Add your own key to send images or files.` |
+| 402 | `model_trial_tools_unsupported`, `model_trial_model_unsupported` | `Free requests cover chat with <model> only. Add your own key to use tools or other models.` |
+| 402 | `model_trial_input_too_large` | `Free requests accept up to N bytes of text per request. Add your own key to send longer prompts.` |
+| 402 | `model_trial_not_eligible` | `Free requests are not available for this organization. Add your own OpenAI or Anthropic key to keep going.` |
+
+Add a provider key in your instance under **Gateway → Providers** to move off the trial.
+
+## Subscription and instances
+
+| HTTP | Code | Message | Cause | What to do |
+| --- | --- | --- | --- | --- |
+| | | `a subscription payment is overdue: new instances, restarts and paid extra instances are on hold until it is paid` | A renewal payment failed. | Update your payment method. Read [Subscriptions](/platform/subscriptions#when-a-renewal-payment-fails). |
+| | | `subscription is past due; update the payment method before changing plans` | You tried to change plan while a payment is overdue. | Update your payment method first. |
+| 403 | `instance_paused` | `This instance is paused because your organization is over its plan's instance limit. ...` | More instances than your plan includes, past the 7-day grace. | Pause another instance, upgrade, or pay for extra instances. |
+| 503 | `instance_paused` | `This instance was paused due to inactivity. Resume it from your Everstack organization overview.` | The instance was idle longer than your plan allows. | Resume it. |
+| 503 | `instance_paused` | `This instance is stopped. Start it from the Everstack cloud console.` | Someone stopped the instance. | Start it. |
+| | `failed_precondition` | `instance is paused: over plan instance limit or stopped; resume it to run sandboxes` | A sandbox call reached a paused instance. | Resume the instance. |
+| | | `organization is suspended; contact support` | The organization is suspended. | Contact support. |
+
+## Next
+
+<Cards>
+  <Card title="Sandbox limits" href="/sandboxes/limits">Timeouts, file sizes and other sandbox limits.</Card>
+  <Card title="Rate limits" href="/platform/rate-limits">Headers and retry guidance.</Card>
+  <Card title="Credit" href="/platform/credit">Keep a balance so work keeps running.</Card>
+</Cards>

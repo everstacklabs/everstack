@@ -15,7 +15,7 @@ icon: LifeBuoy
 | SSH refuses your key | The key is not registered, or you have no access to the sandbox. | Add the key and get access granted. |
 | Downloads fail with `file too large` | File reads are capped at 1 MiB. | Split or compress the file, or move it out with your own tooling. |
 | Network requests fail on the free plan | Free-plan sandboxes reach a fixed list of essential hosts only. | Use a listed host, or upgrade. |
-| A create fails with `concurrent sandbox limit reached` | You hit your plan's concurrency. | Stop or delete a sandbox. |
+| A create fails with `concurrent sandbox limit reached` | The instance already runs the most sandboxes your plan allows at once. | Stop or delete a sandbox. |
 | A create fails with `used this month's included sandbox hours` | No included hours or credit left. | Add credit. |
 | Any request returns 404 for a sandbox you can see in the console | The API key belongs to a different instance. | Use a key from the sandbox's instance. |
 

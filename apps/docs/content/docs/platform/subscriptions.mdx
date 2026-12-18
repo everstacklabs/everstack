@@ -1,0 +1,59 @@
+---
+title: Subscriptions
+description: How upgrades, downgrades, cancellations and failed payments change your plan and your instances.
+icon: CreditCard
+---
+
+
+## Changes and when they apply
+
+| Change | Takes effect | Charge |
+| --- | --- | --- |
+| Upgrade | Immediately | The prorated difference is charged to your default card right away. If the payment fails or your bank asks for authentication, the upgrade waits until the invoice is paid. |
+| Downgrade | At the end of the billing period | No proration. You choose which instances to keep; the default is the most recently active. |
+| Cancel | At the end of the billing period | None. You can resume the subscription before the period ends. |
+| Move to Starter | At the end of the billing period | Same as cancel. |
+
+Nothing is deleted when you move to a smaller plan. Items over the new plan's [creation caps](/platform/plans#when-you-reach-a-creation-cap) stay, and instances over its instance count are paused.
+
+## When a renewal payment fails
+
+1. **For 7 days** your organization keeps its plan, but new spend is on hold: you cannot create, start or restart instances, add paid extra instances or change plan. Update your payment method to clear it.
+2. **After 7 days** the subscription ends, the organization moves to Starter, and instances over Starter's instance count are paused.
+
+During the hold you see:
+
+| Message | When |
+| --- | --- |
+| `a subscription payment is overdue: new instances, restarts and paid extra instances are on hold until it is paid` | Creating, starting or resuming an instance |
+| `subscription is past due; update the payment method before changing plans` | Changing plan |
+
+## Paused instances
+
+
+| Reason (`X-EVS-Instance-Paused`) | HTTP | What to do |
+| --- | --- | --- |
+| `over_plan_instance_limit` | 403 | Resume it after pausing another instance, upgrade, or pay for extra instances. |
+| `idle` | 503 | Resume it from your organization's overview. |
+| `stopped` | 503 | Start it from the Cloud console. |
+
+```json
+{
+  "error": {
+    "type": "instance_paused",
+    "code": "instance_paused",
+    "reason": "idle",
+    "message": "This instance was paused due to inactivity. Resume it from your Everstack organization overview."
+  }
+}
+```
+
+A suspended organization cannot start or resume any instance. The message is `organization is suspended; contact support`.
+
+## Next
+
+<Cards>
+  <Card title="Plans" href="/platform/plans">What each plan includes.</Card>
+  <Card title="Credit" href="/platform/credit">Pay for usage above your plan.</Card>
+  <Card title="Limits and errors" href="/platform/limits-and-errors">Every billing and limit error.</Card>
+</Cards>

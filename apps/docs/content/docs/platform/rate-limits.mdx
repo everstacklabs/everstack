@@ -1,0 +1,89 @@
+---
+title: Rate limits
+description: How the gateway throttles model requests, what a refusal looks like and how to retry.
+icon: Gauge
+---
+
+Read the `X-RateLimit-*` headers on every response from the model routes, and back off on `429` using `Retry-After`.
+
+## Gateway rate limit
+
+The gateway applies a token-bucket rate limit to the model routes under `/v1` and `/openai/v1`. It allows short bursts and then a steady rate. Each instance sets its own limit in its gateway configuration; it is not tied to your plan. Read [Gateway rate limiting](/getting-started/gateway/rate-limiting) to change it.
+
+Every response on these routes carries:
+
+| Header | Meaning |
+| --- | --- |
+| `X-RateLimit-Limit` | The configured requests per minute |
+| `X-RateLimit-Remaining` | Requests you can send right now |
+| `X-RateLimit-Reset` | A Unix timestamp 60 seconds ahead. The bucket refills continuously, so treat it as a hint. |
+
+When you are over the limit you get:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 2
+Content-Type: application/json
+
+{"error":{"code":429,"message":"rate limit exceeded","retry_after_seconds":2}}
+```
+
+Provider rate-limit headers such as `X-RateLimit-Remaining-Requests` and `X-RateLimit-Remaining-Tokens` are passed through from the upstream provider, so you can see the provider's own limits too.
+
+## Retry with backoff
+
+Wait for `Retry-After` seconds, then retry. Add jitter and cap the number of attempts.
+
+<Tabs items={['TypeScript', 'Python']}>
+<Tab value="TypeScript">
+
+```ts
+async function withRetry(send: () => Promise<Response>, attempts = 5) {
+  for (let i = 0; ; i++) {
+    const res = await send();
+    if (res.status !== 429 || i === attempts - 1) return res;
+    const wait = Number(res.headers.get("retry-after") ?? 1);
+    await new Promise((r) => setTimeout(r, wait * 1000 + Math.random() * 250));
+  }
+}
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import random
+import time
+
+def with_retry(send, attempts=5):
+    for i in range(attempts):
+        res = send()
+        if res.status_code != 429 or i == attempts - 1:
+            return res
+        wait = float(res.headers.get("retry-after", 1))
+        time.sleep(wait + random.random() / 4)
+```
+
+</Tab>
+</Tabs>
+
+OpenAI SDKs already retry `429` on their own. Do not retry `402`: it means a [spend limit](/platform/spend-limits) or the free model trial ran out, and retrying will not help.
+
+## Other limits
+
+| Limit | Response | Read |
+| --- | --- | --- |
+| Sandboxes running at once, per instance | `429` with `concurrent sandbox limit reached: N of M slots are allocated; stop or sleep a sandbox before starting another` | [Sandbox limits](/sandboxes/limits) |
+| Hosted browsers running at once | Refused with `concurrent browser limit reached` | |
+| Free model trial pacing | `429` with `Retry-After` and code `model_trial_rate_limited` | [Limits and errors](/platform/limits-and-errors#free-model-trial) |
+| Free model trial used up or not eligible | `402` with a `model_trial_*` code | [Limits and errors](/platform/limits-and-errors#free-model-trial) |
+
+The number of sandboxes and browsers each plan allows is on the [pricing page](https://everstack.ai/pricing).
+
+## Next
+
+<Cards>
+  <Card title="Spend limits" href="/platform/spend-limits">Cap what an API key spends.</Card>
+  <Card title="Limits and errors" href="/platform/limits-and-errors">Every billing and limit error.</Card>
+  <Card title="Gateway rate limiting" href="/getting-started/gateway/rate-limiting">Configure the limit for an instance.</Card>
+</Cards>

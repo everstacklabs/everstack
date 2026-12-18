@@ -28,6 +28,18 @@ Some limits are the same for everyone. Others, such as how many sandboxes can ru
 
 Errors come back as JSON with an `error` or `message` field. Connect RPC calls return the matching Connect code.
 
+| HTTP | Connect code | Message | Cause | What to do |
+|---|---|---|---|---|
+| 402 | `failed_precondition` | `You have used this month's included sandbox hours. Add credit to keep running.` | Your organization used its included sandbox hours and has no credit. Running sandboxes also stop until credit returns. | Add credit in billing, then retry. |
+| 403 or 400 | `failed_precondition` | `instance is paused: over plan instance limit or stopped; resume it to run sandboxes` | The instance is paused. Paused instances run no sandboxes, previews or SSH. | Resume the instance, or bring it under your plan's instance limit. |
+| 429 | `resource_exhausted` | `concurrent sandbox limit reached` | This instance already runs the most sandboxes your plan allows at once. | Stop or delete a sandbox, or upgrade. |
+| 400 | `invalid_argument` | `unsupported managed sandbox size` | The CPU and memory do not match a size, or the size is above your plan. | Pick a size from `evs sandbox machines`. |
+| 400 | `invalid_argument` | `unsupported sandbox machine class "..."` | The machine class does not exist. | Use a class from `evs sandbox machines`. |
+| 403 | | `/etc is part of the sandbox system. Only your own files can be deleted or moved` | You tried to delete or move a system path such as `/etc` or `/usr`. | Delete or move your own files only. |
+| 404 | `not_found` | `sandbox not found` | The sandbox does not exist, or it belongs to another instance. | Check the ID and that your key belongs to the right instance. |
+| 409 | | `sandbox is not in a recoverable state` | You called recover on a sandbox that is not in `error`. | Read `state` first. |
+| 429 | | `too many sandbox log history requests` | Too many log history reads at once. | Retry after a short wait. |
+| 503 | `unavailable` | `sandbox feature is not enabled` | Sandboxes are not configured on this gateway. | Self-hosted: configure a sandbox backend. |
 
 A `404` for another instance's sandbox is deliberate: Everstack does not confirm that a sandbox you cannot reach exists.
 

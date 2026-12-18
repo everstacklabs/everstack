@@ -1,0 +1,80 @@
+---
+title: Organizations and instances
+description: Invite your team, give each person a role, and find the URL of the instance your code talks to.
+icon: Users
+---
+
+## Invite people
+
+Open **Settings → Members** in Everstack Cloud, choose **Invite**, enter an email address and pick a role.
+
+- **An invitation is valid for 7 days.** Send a new one if it expires.
+- **You can grant your own role or a lower one.** Only an owner can make someone an owner.
+- **Seats are limited by your plan**, plus any seats you buy. Pending invitations count as seats. See [pricing](https://everstack.ai/pricing).
+
+## Roles
+
+Every member has one organization role: owner, admin, member or viewer. The role decides who can manage the organization.
+
+| Action | Owner | Admin | Member | Viewer |
+| --- | --- | --- | --- | --- |
+| Invite people and change roles | Yes | Yes, up to admin | No | No |
+| Remove members | Yes | Yes, except owners | No | No |
+| Create and delete instances | Yes | Yes | No | No |
+| Manage billing, plan and credit | Yes | Yes | No | No |
+| Create, change and delete API keys | Yes | Yes | No | No |
+| Add and change provider keys | Yes | Yes | No | No |
+| Set up single sign-on | Yes | Yes | No | No |
+| Delete the organization | Yes | No | No | No |
+
+The organization always keeps at least one owner. You cannot remove or demote the last owner; promote someone else first. Anyone can leave an organization on their own, unless they are its last owner.
+
+<Callout type="info">
+Roles control who manages the organization. They do not yet limit which agents, sandboxes or other resources a member can use inside an instance. To limit what an integration can do, give it an [API key](/platform/api-keys) with restricted permissions.
+</Callout>
+
+## Instances
+
+An instance is one Everstack environment inside your organization: its own gateway URL, API keys, agents, sandboxes, logs and data. Most teams create one instance per environment, such as `production` and `staging`. Nothing is shared between instances.
+
+Each instance has a URL of this shape:
+
+```text
+https://<instance-slug>-<id>.<region>.everstack.ai
+```
+
+### Find your instance URL
+
+On the console **Overview**, each instance shows its gateway URL with a copy button. **Connect a client** shows ready-made snippets for curl, the SDKs, the OpenAI SDKs and coding agents, with the URL filled in.
+
+| Client | Base URL |
+| --- | --- |
+| Everstack SDKs and the Everstack API | `https://<instance URL>` |
+| OpenAI-compatible clients | `https://<instance URL>/v1` |
+
+### Switch instances
+
+In the console, open an instance from the **Overview**. In the CLI, sign in to an instance with `--api-url`:
+
+```bash title="Terminal"
+evs login --api-url https://<instance URL>
+```
+
+After a sign-in through Everstack Cloud, list and switch instances without signing in again:
+
+```bash title="Terminal"
+evs instances list
+evs instances use staging
+```
+
+<Callout type="info">
+`evs instances` and `evs login --instance` require an `evs` release newer than v0.1.45.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="API keys" href="/platform/api-keys">Create a key for an instance.</Card>
+  <Card title="Sign-in" href="/platform/sign-in">Sign-in methods and single sign-on.</Card>
+  <Card title="Security" href="/platform/security">The organization and instance boundaries.</Card>
+</Cards>

@@ -1,0 +1,104 @@
+---
+title: API keys
+description: Create a key for one instance, give it only the permissions it needs, and rotate it without downtime.
+icon: Key
+---
+
+## Create a key
+
+1. Open **Vault → API Keys** in your instance.
+2. Choose **Create API key** and give it a name that says where it is used.
+3. Pick an expiry and a permission profile.
+4. **Copy the secret now. It is shown only once.** Everstack stores only a hash of it.
+
+People need the owner or admin role to create, change or delete keys. A key with the **All** profile can also create keys.
+
+<Tabs items={['CLI', 'curl']}>
+<Tab value="CLI">
+
+```bash title="Terminal"
+evs keys create "Production app" --permissions restricted \
+  --scope inference.write --scope models.read --expires 90d
+```
+
+`evs keys` requires an `evs` release newer than v0.1.45.
+
+</Tab>
+<Tab value="curl">
+
+```bash title="Terminal"
+curl -X POST "https://<instance URL>/v1/api-key/create" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Production app", "type": "API_KEY_TYPE_ORG"}'
+```
+
+</Tab>
+</Tabs>
+
+A key looks like `sk-mf-...`.
+
+## Send the key
+
+| Where | How |
+| --- | --- |
+| Every Everstack API route | `x-evs-api-key: <key>` |
+| OpenAI-compatible routes under `/v1` and `/openai/v1` | `Authorization: Bearer <key>`, so OpenAI SDKs work unchanged |
+| Anthropic Messages route `/v1/messages` | `x-api-key: <key>` |
+
+The SDKs read the key from `EVERSTACK_API_KEY` and send it for you. The older `x-mf-api-key` header still works.
+
+## Scope
+
+A key belongs to **one instance**. It reaches that instance's agents, sandboxes, models and data, and nothing in any other instance. Create one key per application or CI pipeline, so you can see each one's usage and revoke it alone.
+
+## Permissions
+
+| Profile | What it allows |
+| --- | --- |
+| All | Everything the instance offers to API keys |
+| Read only | Standard reads. No writes, no inference, and no evaluation or review data |
+| Restricted | Only what you pick, resource by resource |
+
+A restricted key gets **Read**, **Write** or nothing for each resource. Write includes read where a resource supports both.
+
+| Resource | Read | Write |
+| --- | --- | --- |
+| Agents, sandboxes, memory, functions, workflows, storage, observability, providers, MCP | Yes | Yes |
+| Model catalog, API key metadata, evaluations, review queues | Yes | No |
+| Inference, evaluation checks, telemetry ingestion, agent-to-agent calls | No | Yes |
+
+Everstack checks the profile on every request. Restricted and read-only keys cannot create, change or revoke keys. Permission changes can take up to 30 seconds to reach every gateway replica.
+
+For a chat-only app, choose **Restricted**, set **Inference** to **Write** and **Model catalog** to **Read**.
+
+## Expiry
+
+A key never expires unless you set an expiry: 7 days, 30 days, 90 days, 1 year or a custom date. The expiry must be at least a minute ahead and cannot be changed later. An expired key is refused like a revoked one and stays in the list, marked **Expired**.
+
+A key created by another key can never outlive the key that created it.
+
+## Budgets
+
+Set a daily or monthly USD limit on a key in its **Details**. When the key reaches it, new inference with that key is refused until the next window or until an owner or admin raises the limit. Reads keep working. Read [Spend limits](/platform/spend-limits).
+
+## Rotate a key
+
+Keys cannot be regenerated in place. Rotate by overlap:
+
+1. Create a new key with the same permissions.
+2. Deploy it to the application or CI secret store.
+3. Confirm the old key's **last used** time stops moving.
+4. Revoke the old key.
+
+<Callout type="warn">
+Never put an API key inside a sandbox or a browser bundle. Anything that runs there can read it. Read [Run untrusted code](/sandboxes/untrusted-code).
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Spend limits" href="/platform/spend-limits">Cap what a key can spend.</Card>
+  <Card title="Security" href="/platform/security">How keys are stored and scoped.</Card>
+  <Card title="API keys API" href="/api-reference/api-keys">Create, list, update and delete keys over HTTP.</Card>
+</Cards>

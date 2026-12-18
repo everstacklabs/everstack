@@ -1,0 +1,57 @@
+---
+title: Spend limits
+description: Put a daily or monthly budget on an API key so it stops sending model requests once the budget is used.
+icon: CircleDollarSign
+---
+
+Open your instance, go to **Gateway → API keys**, open a key's **Details**, then set a limit under **Inference usage and spend**.
+
+
+## What a key limit does
+
+| Setting | Options |
+| --- | --- |
+| Window | Daily or monthly. Both reset at 00:00 UTC; the monthly window resets on the first day of the month. |
+| Amount | From $1 to $100,000 |
+| Effect | A limit set in the console blocks new model requests once the budget is used. A limit that only alerts shows as **Alerts only**. |
+
+
+While a blocking limit is on, the key cannot call models without a known price or operations that have no spend estimate.
+
+<Callout type="warn">
+A limit is a cutoff for new requests, not a guaranteed maximum. Spend is counted with up to about 30 seconds of delay, and requests already running finish, so the final total can go slightly over the budget.
+</Callout>
+
+## When a key reaches its limit
+
+New model requests get HTTP `402` with an OpenAI-shaped error body:
+
+```json
+{
+  "error": {
+    "message": "This API key has reached its daily inference spend limit of $25.00. New inference requests resume at 2026-12-20T00:00:00Z, or when an owner or admin raises the limit.",
+    "type": "insufficient_quota",
+    "param": null,
+    "code": "spend_limit_exceeded"
+  }
+}
+```
+
+OpenAI SDKs do not retry a `402`, which is what you want: the budget resets only at the time in the message. Raise or remove the limit, or wait.
+
+The key stays valid for everything else it is allowed to do.
+
+## Organization limits
+
+Organization-wide limits are monitored on Everstack Cloud. They do not block requests. Only limits on individual API keys block. The API keys page says which applies to your instance.
+
+## Other refusals
+
+
+## Next
+
+<Cards>
+  <Card title="API keys" href="/platform/api-keys">Create keys and choose their permissions.</Card>
+  <Card title="Usage" href="/platform/usage">See per-key spend.</Card>
+  <Card title="Limits and errors" href="/platform/limits-and-errors">Every billing and limit error.</Card>
+</Cards>

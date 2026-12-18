@@ -9,7 +9,8 @@ description: API Keys API endpoints
 |--------|----------|-------------|
 | `POST` | [`/v1/api-key/create`](./api-keys/create-api-key) |  |
 | `GET` | [`/v1/api-key/list`](./api-keys/list-api-keys) |  |
-| `POST` | [`/v1/api-key/regenerate`](./api-keys/regenerate-api-key) |  |
 | `POST` | [`/v1/api-key/update`](./api-keys/update-api-key) |  |
 | `GET` | [`/v1/api-key/{id}`](./api-keys/get-api-key) |  |
 | `DELETE` | [`/v1/api-key/{id}`](./api-keys/delete-api-key) |  |
+
+Keys cannot be regenerated in place. To rotate a key, create a new one, deploy it, then delete the old one. Read [API keys](/platform/api-keys).

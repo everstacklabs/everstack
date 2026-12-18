@@ -1,17 +1,16 @@
 ---
 title: Rate Limiting
-description: Per-key and per-provider request rate limits.
+description: Token-bucket request rate limits on the gateway's model routes.
 icon: Gauge
 ---
 
-Rate limiting protects your LLM providers from being overwhelmed and gives you control over how request budgets are distributed across tenants and API keys. The gateway uses a token bucket algorithm that provides smooth, burst-tolerant throttling.
+Rate limiting protects your LLM providers from being overwhelmed and keeps one tenant from using another's capacity. The gateway uses a token bucket algorithm that provides smooth, burst-tolerant throttling. It applies to the model routes under `/v1` and `/openai/v1`.
 
 ## When to use rate limiting
 
 Enable rate limiting when you want to:
 
-- prevent a single tenant or API key from consuming all provider capacity
-- enforce usage tiers (free vs. paid plans with different request budgets)
+- prevent a single tenant from consuming all provider capacity
 - protect against runaway loops or misconfigured clients that send requests too fast
 - stay within provider-side rate limits by throttling before requests leave the gateway
 
@@ -39,29 +38,31 @@ Key settings:
 - `burst` -- the maximum number of requests allowed in a single burst
 - `key_source` -- determines how requests are grouped for rate limiting
 
+These settings live in each instance's runtime configuration. They are not tied to your plan.
 ## Key sources
 
 The `key_source` setting controls how the gateway identifies distinct clients for rate limiting purposes:
 
-- **correlation** (default) -- uses the correlation ID from the request context. This is the most flexible option because it respects however your application identifies request streams.
-- **api_key** -- rate limits by the API key used to authenticate. Each key gets its own bucket.
-- **user_id** -- rate limits by the user ID from the authenticated context. Useful when multiple keys belong to the same user.
-- **ip** -- rate limits by the client's IP address. Useful as a blunt defense against unauthenticated abuse, but less precise behind load balancers or proxies.
+- **correlation** (default) -- groups requests by the request stream the gateway identifies, and falls back to one bucket for the whole tenant.
+- **user** -- one bucket per signed-in user. Requests without a user fall back to the client's IP address.
+- **ip** -- one bucket per client IP address. Useful as a blunt defense against unauthenticated abuse, but less precise behind load balancers or proxies.
+
+Any other value uses the default.
 
 ## Tenant isolation
 
 Rate limits are enforced per-tenant. Tenant A's traffic never counts against tenant B's budget, regardless of the key source setting.
 
-Within a tenant, the key source determines the granularity. For example, with `key_source: "api_key"`, each of tenant A's API keys gets its own independent rate limit bucket.
+Within a tenant, the key source determines the granularity. For example, with `key_source: "ip"`, each client address that calls tenant A gets its own bucket.
 
 ## Response headers
 
-When a request is rate-limited, the gateway returns HTTP 429 with headers that help clients implement backoff:
+Every response on a rate-limited route carries `X-RateLimit-*` headers. When a request is refused, the gateway returns HTTP 429 with a `Retry-After` header and the body `{"error":{"code":429,"message":"rate limit exceeded","retry_after_seconds":N}}`.
 
-- `Retry-After` -- seconds until the client should retry
+- `Retry-After` -- seconds until the client should retry (429 only)
 - `X-RateLimit-Limit` -- the configured requests-per-minute ceiling
 - `X-RateLimit-Remaining` -- how many requests are left in the current window
-- `X-RateLimit-Reset` -- Unix timestamp when the bucket fully refills
+- `X-RateLimit-Reset` -- a Unix timestamp 60 seconds after the response. The bucket refills continuously, so treat it as a hint, not the moment the bucket is full
 
 Clients that respect `Retry-After` will recover gracefully without flooding the gateway with retries.
 
@@ -73,6 +74,6 @@ Rate limiter state is maintained in memory. To avoid unbounded memory growth, li
 
 The current rate limiter is in-memory and local to each gateway replica. If you are running multiple replicas behind a load balancer, each replica maintains its own independent rate limit state. This means the effective rate limit is multiplied by the number of replicas.
 
-For strict global rate limiting across replicas, a shared Redis-backed limiter is planned but not yet available. In the meantime, you can account for this by dividing your target rate by the replica count.
+For a strict global limit across replicas, divide your target rate by the replica count.
 
 For endpoint details, see the [Gateway API Reference](/api-reference/gateway).

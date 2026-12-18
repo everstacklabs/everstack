@@ -238,11 +238,11 @@ Beyond standard OTEL signals, Everstack adds:
 
 | Layer                  | Mechanism                                                                                       |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| **Authentication**     | API key validation on every request. Keys support rotation, revocation, and scoped permissions. |
+| **Authentication**     | API key validation on every request. Keys can be revoked, can expire, and carry permission modes. |
 | **Machine-to-machine** | Internal service calls are signed with device fingerprints and anti-replay nonces.              |
-| **Spend control**      | Real-time budget enforcement. Spend limits and token caps are checked before any provider call. |
-| **Rate limiting**      | Per-key, per-model, and global rate limits with state in Redis.                                 |
-| **Encryption**         | API keys encrypted at rest. TLS for all traffic.                                                |
+| **Spend control**      | Spend limits on API keys block new inference once the budget is used. Organization limits are monitored. |
+| **Rate limiting**      | Per-tenant token-bucket rate limits, held in memory on each gateway replica.                    |
+| **Encryption**         | API keys stored only as hashes. TLS for traffic to the gateway.                                 |
 | **Data residency**     | Self-hosted mode: all data in your databases, nothing leaves your network.                      |
 | **Payload privacy**    | Request/response bodies are never stored unless you opt in. Retention is configurable.          |
 | **Audit**              | Every action is logged with user, timestamp, and correlation ID.                                |
@@ -284,4 +284,4 @@ Both modes use the same core binary. Configuration is via YAML files and environ
 - [Studio](/getting-started/studio/overview) — Visual workflow builder
 - [Memory](/getting-started/memory/overview) — Vector search and RAG
 - [Observability](/getting-started/observability/overview) — Traces, logs, and metrics
-- [Authentication](/getting-started/authentication) — Auth and access control
+- [Authentication](/platform/sign-in) — Auth and access control
