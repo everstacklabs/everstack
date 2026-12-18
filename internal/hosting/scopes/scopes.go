@@ -49,7 +49,9 @@ type Service struct {
 	// entry instead of running in shadow. Set once before serving.
 	deployments projects.Instances
 	rulesLive   bool
-	machines    Machines
+	// pages is the project and thing pages set, inside deployments.
+	pages    projects.Instances
+	machines Machines
 
 	mu       sync.Mutex
 	cursors  map[string]cursor

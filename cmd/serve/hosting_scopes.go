@@ -55,15 +55,20 @@ func hostingScopesInstancesFromEnv(allowed projects.Instances) (projects.Instanc
 	return listed, nil
 }
 
-var errHostingDeploymentsInstances = errors.New("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES of explicit comma-separated instance IDs")
+var (
+	errHostingDeploymentsInstances = errors.New("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES of explicit comma-separated instance IDs")
+	errHostingDeploymentsPages     = errors.New("EVS_HOSTING_DEPLOYMENTS_PAGES_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_PAGES_INSTANCES of explicit comma-separated instance IDs")
+)
 
 // hostingDeployments is the Deployments nav set, a subset of the scopes set,
 // and whether its Needs you rules order the entry instead of running in
-// shadow. Off, or scopes off for this gateway, it is empty and every
+// shadow. pages is the project and thing pages set, a subset of the nav
+// set. Off, or scopes off for this gateway, both are empty and every
 // instance keeps master's console.
 type hostingDeployments struct {
 	instances projects.Instances
 	rulesLive bool
+	pages     projects.Instances
 }
 
 func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, error) {
@@ -86,7 +91,35 @@ func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, e
 	if len(set) == 0 {
 		return hostingDeployments{}, nil
 	}
-	return hostingDeployments{instances: set, rulesLive: live}, nil
+	pages, err := hostingDeploymentsPagesFromEnv(set)
+	if err != nil {
+		return hostingDeployments{}, err
+	}
+	return hostingDeployments{instances: set, rulesLive: live, pages: pages}, nil
+}
+
+// hostingDeploymentsPagesFromEnv is the project and thing pages set: only
+// instances that also have the nav. Helm requires the list inside the nav
+// list; here an id outside the effective nav set keeps the nav without the
+// pages, exactly as an id outside scopes keeps master's console.
+func hostingDeploymentsPagesFromEnv(nav projects.Instances) (projects.Instances, error) {
+	if enabled, _ := envBoolValue("EVS_HOSTING_DEPLOYMENTS_PAGES_ENABLED"); !enabled || len(nav) == 0 {
+		return nil, nil
+	}
+	listed, err := projects.ParseInstances(os.Getenv("EVS_HOSTING_DEPLOYMENTS_PAGES_INSTANCES"))
+	if err != nil {
+		return nil, errHostingDeploymentsPages
+	}
+	set := projects.Instances{}
+	for id := range listed {
+		if nav.Contains(id) {
+			set[id] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return nil, nil
+	}
+	return set, nil
 }
 
 // installHostingScopes gives the resolver to the route and starts the
@@ -103,6 +136,7 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 		}
 		service = scopes.New(app.Projects.DB, instances, app.Projects)
 		service.EnableDeployments(deployments.instances, deployments.rulesLive)
+		service.EnablePages(deployments.pages)
 		service.SetMachines(app)
 		server.SetHostingScopes(service)
 		if key := hostingScopeTokenKey(apikeylib.GetSecret()); key != nil {

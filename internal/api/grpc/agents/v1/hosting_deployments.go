@@ -47,6 +47,23 @@ func (s *Server) RegisterHostingDeploymentsCapabilityFor(instances projects.Inst
 		})
 }
 
+// RegisterHostingDeploymentsPagesCapabilityFor emits deployments_pages only
+// for the pages set, which sits inside the nav set. An empty list registers
+// nothing, so every other instance keeps its capability response exactly.
+// The registry also denies it without deployments_nav.
+func (s *Server) RegisterHostingDeploymentsPagesCapabilityFor(instances projects.Instances) {
+	if len(instances) == 0 {
+		return
+	}
+	s.HostingCapabilities.ProvideFor("deployments_pages", []string{"deployments_pages"}, instances,
+		func(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
+			svc := s.hostingScopesFor(in.Tenant)
+			on := in.Enabled && in.Access.Read && svc != nil && svc.PagesFor(in.Tenant) &&
+				hostingScopeReader(ctx, in.Tenant)
+			return map[string]bool{"deployments_pages": on}, nil
+		})
+}
+
 // deploymentsPerson is the verified platform user id of a dashboard person.
 // It never comes from the request.
 func deploymentsPerson(ctx context.Context, tenant string) string {

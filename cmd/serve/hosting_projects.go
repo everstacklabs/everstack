@@ -46,18 +46,20 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-// "buckets", "sites", "scopes" and "deployments" start empty: startup fills
-// them from their own switches, so an instance not listed there sees
-// exactly master.
+// "buckets", "sites", "scopes", "deployments" and "deployments_pages" start
+// empty: startup fills them from their own switches, so an instance not
+// listed there sees exactly master. "deployments_pages" gates no route; it
+// only decides where the pages capability is emitted.
 func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
-		"projects":    allowed,
-		"push":        push,
-		"usage":       usage,
-		"buckets":     nil,
-		"sites":       nil,
-		"scopes":      nil,
-		"deployments": nil,
+		"projects":          allowed,
+		"push":              push,
+		"usage":             usage,
+		"buckets":           nil,
+		"sites":             nil,
+		"scopes":            nil,
+		"deployments":       nil,
+		"deployments_pages": nil,
 	}
 }
 
@@ -67,6 +69,8 @@ func registerHostingCapabilities(r *capabilities.Registry) {
 	for _, feature := range []string{"docker_images", "plans", "private_network", "address", "previews"} {
 		r.Requires(feature, "build_settings")
 	}
+	// The project and thing pages hang off the Deployments nav.
+	r.Requires("deployments_pages", "deployments_nav")
 	r.Freeze()
 }
 
@@ -110,6 +114,7 @@ func registerHostingRoutes(
 		server.RegisterHostingProductCapabilitiesFor(sets["sites"])
 		server.RegisterHostingBucketCapabilitiesFor(sets["buckets"])
 		server.RegisterHostingDeploymentsCapabilityFor(sets["deployments"])
+		server.RegisterHostingDeploymentsPagesCapabilityFor(sets["deployments_pages"])
 		server.RegisterHostingScopeCapabilitiesFor(sets["scopes"])
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {

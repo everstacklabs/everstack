@@ -88,6 +88,9 @@ type ThingRef struct {
 	Name        string `json:"name"`
 	Project     *Named `json:"project,omitempty"`
 	Environment string `json:"environment,omitempty"`
+	// EnvironmentID names the environment in the thing page's address. It
+	// is sent only where the project and thing pages are on.
+	EnvironmentID string `json:"environment_id,omitempty"`
 	// Preview is true for a thing outside Production (a preview environment).
 	Preview bool   `json:"preview,omitempty"`
 	Image   string `json:"image,omitempty"`
@@ -151,9 +154,9 @@ type Overview struct {
 	LastVisit *time.Time `json:"last_visit"`
 	Since     time.Time  `json:"since"`
 	// Window is the time range the counts cover: 6h, 24h or 7d.
-	Window Range `json:"window"`
-	Cards     []Card     `json:"cards"`
-	Truncated bool       `json:"truncated,omitempty"`
+	Window    Range  `json:"window"`
+	Cards     []Card `json:"cards"`
+	Truncated bool   `json:"truncated,omitempty"`
 
 	projects int
 	kinds    []string
@@ -174,6 +177,17 @@ type Nav struct {
 // DeploymentsFor is the Deployments nav set: a subset of the scopes set.
 func (s *Service) DeploymentsFor(tenant string) bool {
 	return s.EnabledFor(tenant) && s.deployments.Contains(tenant)
+}
+
+// PagesFor is the project and thing pages set: a subset of the nav set.
+func (s *Service) PagesFor(tenant string) bool {
+	return s.DeploymentsFor(tenant) && s.pages.Contains(tenant)
+}
+
+// EnablePages installs the project and thing pages set. Set once before
+// serving; an instance outside the nav set never gets the pages.
+func (s *Service) EnablePages(instances projects.Instances) {
+	s.pages = maps.Clone(instances)
 }
 
 // EnableDeployments installs the nav set and whether R1 orders the page.
@@ -366,6 +380,9 @@ func (s *Service) overview(ctx context.Context, tenant, person string, w Range, 
 			continue
 		}
 		c := s.card(t, traffic, now, failedFrom)
+		if c.Thing.Project != nil && s.PagesFor(tenant) {
+			c.Thing.EnvironmentID = t.EnvironmentID
+		}
 		if pools[t.ServingRelease] {
 			c.Copies = 0
 		}
