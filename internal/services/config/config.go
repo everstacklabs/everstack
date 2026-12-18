@@ -27,6 +27,7 @@ type SecurityConfig struct {
 	M2M    M2MConfig      `mapstructure:"m2m" yaml:"m2m"`
 }
 
+// M2MConfig holds configuration for M2M (machine-to-machine) authentication.
 type M2MConfig struct {
 	// Enabled controls whether M2M validation is active
 	Enabled bool `mapstructure:"enabled" yaml:"enabled"`
