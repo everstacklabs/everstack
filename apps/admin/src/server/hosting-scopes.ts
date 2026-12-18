@@ -184,6 +184,76 @@ export async function scopeLogCounts(signal: AbortSignal, scope: NarrowScope, ex
   return checked(counts, raw, expect)
 }
 
+export type LogStreamEnd = 'gap' | 'scope_changed' | 'access_lost' | 'unavailable' | 'closed'
+
+// The gateway sends a heartbeat every 15 s; three missed ones is a dead stream.
+const STREAM_SILENCE = 45_000
+
+/**
+ * Follows new lines at a scope until the stream ends, and says why it did.
+ * The request names the scope by the ids the page resolved, never by slug:
+ * a stream has no echo to check, so a renamed or reused slug must not be
+ * able to move it. Lines are handed over in whole batches, each with the
+ * token that resumes after it.
+ */
+export async function scopeLogStream(signal: AbortSignal, expect: ScopeEcho, query: Pick<LogsQuery, 'search' | 'errors_only'> & { resume?: string },
+  onBatch: (lines: ScopeLine[], resume: string) => void): Promise<LogStreamEnd> {
+  const stop = new AbortController()
+  const abort = () => stop.abort()
+  signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
+  let timer = setTimeout(abort, STREAM_SILENCE)
+  try {
+    const request = hostingRequest(stop.signal)
+    const response = await fetch(getApiBaseUrl() + '/v1/hosting/scopes/logs/stream', {
+      ...request,
+      // Open for as long as the page is: only silence or the page ends it.
+      signal: stop.signal,
+      method: 'POST',
+      headers: { ...request.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: expect.project_id,
+        ...(expect.environment_id ? { env: expect.environment_id } : {}),
+        ...(expect.kind && expect.resource_id ? { kind: expect.kind, id: expect.resource_id } : {}),
+        ...query,
+      }),
+    })
+    if (!response.ok) throw await failure(response)
+    if (!response.body) return 'closed'
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let lines: ScopeLine[] = []
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return 'closed'
+      clearTimeout(timer)
+      timer = setTimeout(abort, STREAM_SILENCE)
+      buffer += decoder.decode(value, { stream: true })
+      const events = buffer.split('\n\n')
+      buffer = events.pop() ?? ''
+      for (const text of events) {
+        const name = /^event: (.*)$/m.exec(text)?.[1]
+        const data = /^data: (.*)$/m.exec(text)?.[1]
+        if (!name || !data) continue // a heartbeat comment
+        const raw: unknown = JSON.parse(data)
+        if (name === 'line') lines.push(line.parse(raw))
+        else if (name === 'checkpoint') {
+          onBatch(lines, z.object({ resume: z.string() }).parse(raw).resume)
+          lines = []
+        } else if (name === 'gap') return 'gap'
+        else if (name === 'end') {
+          return z.object({ reason: z.enum(['scope_changed', 'access_lost', 'unavailable']).catch('unavailable') }).parse(raw).reason
+        }
+      }
+    }
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+    abort()
+  }
+}
+
 // Activity -------------------------------------------------------------------
 
 const activity = z.object({

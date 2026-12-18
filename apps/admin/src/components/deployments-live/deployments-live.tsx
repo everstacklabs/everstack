@@ -152,18 +152,35 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
   )
 }
 
-function QuietCard({ card, now, range }: { card: DeploymentCard; now: Date; range: DeploymentsRange }) {
+export type KnownFact = { label: string; value: ReactNode }
+
+/** With `known`, the card takes the row alone: its number on the left, what is known of it on the right. */
+export function QuietCard({ card, now, range, known }: { card: DeploymentCard; now: Date; range: DeploymentsRange; known?: KnownFact[] }) {
   const pages = useDeploymentsPages()
+  const figure = number(card, now, range)
+  const head = (
+    <header className="dl-head">
+      <ThingMark card={card} />
+      <div className="dl-name">
+        <span className="dl-title"><Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link></span>
+        <span className="dl-meta">{useWhere(card)}</span>
+      </div>
+      {!known && <span className="dl-figure">{figure}</span>}
+    </header>
+  )
+  if (!known) return <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">{head}</article>
   return (
-    <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">
-      <header className="dl-head">
-        <ThingMark card={card} />
-        <div className="dl-name">
-          <span className="dl-title"><Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link></span>
-          <span className="dl-meta">{useWhere(card)}</span>
+    <article className="dl-card dl-quiet dl-solo" data-testid="deploy-card" data-group="quiet">
+      <div className="dl-solo-l">
+        {head}
+        <div className={cn(card.preview_release && 'dl-face')}>
+          <Preview card={card} size="face" />
+          <p className="dl-number">{figure}</p>
         </div>
-        <span className="dl-figure">{number(card, now, range)}</span>
-      </header>
+      </div>
+      <dl className="dl-known">
+        {known.map((fact) => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
+      </dl>
     </article>
   )
 }
@@ -219,6 +236,25 @@ function Cards({ cards, now, range }: { cards: DeploymentCard[]; now: Date; rang
     <div className={cn('dl-grid', `dl-${lay}`)}>
       {cards.map((card) => <DeployCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} range={range} solo={lay === 'solo'} />)}
     </div>
+  )
+}
+
+/** On a project's page quiet things stay cards up to this many; past it, names. */
+export const QUIET_CARDS_MAX = 8
+
+/**
+ * Running quietly on a project's page: one card each, its one figure on
+ * the right. A single app has the row to itself and says more.
+ */
+function QuietInProject({ cards, now, range, lone }: { cards: DeploymentCard[]; now: Date; range: DeploymentsRange; lone?: LoneCard }) {
+  const only = cards.length === 1 && !cards[0].restricted && (cards[0].thing.kind === 'app' || cards[0].thing.kind === 'worker') ? cards[0] : undefined
+  return (
+    <Group title="Running quietly" count={cards.length}>
+      <div className={cn('dl-grid', `dl-${layout(cards.length)}`)}>
+        {only && lone ? lone({ card: only, now, range })
+          : quietOrder(cards).map((card) => <QuietCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} range={range} />)}
+      </div>
+    </Group>
   )
 }
 
@@ -280,8 +316,12 @@ function Header({ lead, rest, sub, actions }: { lead?: string; rest: string; sub
   )
 }
 
-export function Board({ overview, groups, now }: { overview: DeploymentsOverview; groups: Grouped; now: Date }) {
+/** Draws a project's only quiet app; its page has reads the board does not. */
+export type LoneCard = (props: { card: DeploymentCard; now: Date; range: DeploymentsRange }) => ReactNode
+
+export function Board({ overview, groups, now, lone }: { overview: DeploymentsOverview; groups: Grouped; now: Date; lone?: LoneCard }) {
   const range = overviewRange(overview)
+  const asCards = useContext(BoardInProject) && groups.quiet.length <= QUIET_CARDS_MAX
   return (
     <div className="dl-board">
       {!!groups.needs.length && <Group title="Needs you" count={groups.needs.length}><Cards cards={groups.needs} now={now} range={range} /></Group>}
@@ -290,7 +330,9 @@ export function Board({ overview, groups, now }: { overview: DeploymentsOverview
           <Cards cards={groups.changed} now={now} range={range} />
         </Group>
       )}
-      {!!groups.quiet.length && <Quiet cards={groups.quiet} now={now} overview={overview} />}
+      {!!groups.quiet.length && (asCards
+        ? <QuietInProject cards={groups.quiet} now={now} range={range} lone={lone} />
+        : <Quiet cards={groups.quiet} now={now} overview={overview} />)}
     </div>
   )
 }

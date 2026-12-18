@@ -1,10 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
+import { featureSearch } from '@/components/deployments-pages/scope'
 import { ThingScopeRoute } from '@/components/deployments-pages/pages'
 
 // One of the thing's slices grown to full size, under the same crumbs.
 export const Route = createFileRoute('/deployments/projects_/$project/$env/services/$thing/$feature')({
-  validateSearch: z.object({ kind: z.enum(['app', 'worker', 'sandbox']).optional().catch(undefined) }),
+  validateSearch: featureSearch.extend({ kind: z.enum(['app', 'worker', 'sandbox']).optional().catch(undefined) }),
   component: ThingFeature,
 })
 

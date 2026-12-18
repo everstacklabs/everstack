@@ -1,13 +1,16 @@
-import { useState, type ReactNode } from 'react'
-import { Gauge, History, ScrollText, Search, ChartNoAxesCombined } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import {
+  ChartNoAxesCombined, CircleX, Gauge, History, KeyRound, Link2, Minus, Play, Plus, Rocket, ScrollText, Search, Unlink, type LucideIcon,
+} from 'lucide-react'
 import { SkelLine } from '@everstack/ui/rows'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import { metricName, usageDollars } from '@/components/hosting/usage-format'
-import { NewerGatewayError, type ScopeMetrics, type ScopeUsage } from '@/server/hosting-scopes'
+import { NewerGatewayError, ScopeReadError, type ScopeMetrics, type ScopeUsage } from '@/server/hosting-scopes'
 import { useLogTrail, useScopeActivity, useScopeLogs, useScopeMetrics, useScopeUsage, type ActivityRow, type LogRow } from './adapters'
-import { CountTrail, Figures, MetricsChart, Slice, type TrailLabel } from './parts'
-import { featureHref, scopeName, type Scope } from './scope'
+import { CountTrail, Figures, MetricsChart, Pick, Slice, type TrailLabel } from './parts'
+import { LOG_RANGES, featureHref, logRange, scopeName, type LogRange, type Scope } from './scope'
 
 const numbers = new Intl.NumberFormat('en-US')
 const clock = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -38,9 +41,10 @@ function Failed({ error, what }: { error: Error | null; what: string }) {
 
 export type TrailNames = { instance: string; environment?: { label: string; to: string; mark?: ReactNode }; resource?: { label: string; mark?: ReactNode } }
 
-function trailLabels(names: TrailNames, scope: Scope): TrailLabel[] {
+function trailLabels(names: TrailNames, scope: Scope, range: LogRange): TrailLabel[] {
   const out: TrailLabel[] = [{ level: 'instance', label: names.instance, to: featureHref({ level: 'instance' }, 'logs') }]
-  if (names.environment) out.push({ level: 'environment', label: names.environment.label, mark: names.environment.mark, to: names.environment.to })
+  // Widening inside Deployments keeps the range, so the step's count is what its page shows.
+  if (names.environment) out.push({ level: 'environment', label: names.environment.label, mark: names.environment.mark, to: names.environment.to, search: rangeSearch(range) })
   if (names.resource && scope.level === 'narrow' && scope.resolved.resource) out.push({ level: 'resource', label: names.resource.label, mark: names.resource.mark })
   return out
 }
@@ -54,6 +58,38 @@ function logsMeta(steps: { level: string; count: number | null }[] | undefined, 
   return all ? `${numbers.format(here)} of ${numbers.format(all)} lines in ${instance}, last hour` : `${numbers.format(here)} lines, last hour`
 }
 
+/** The last hour is the default and stays out of the address. */
+const rangeSearch = (range: LogRange) => ({ range: range === '1h' ? undefined : range })
+
+const rangeDays = (range: LogRange) => (range === '7d' ? 7 : 1)
+
+/** "in the last 6 hours", or the days the gateway keeps where that is less. */
+function rangeWords(range: LogRange, retention?: number) {
+  if (retention && retention < rangeDays(range)) return retention === 1 ? 'in the last 24 hours' : `in the last ${retention} days`
+  return `in the ${LOG_RANGES.find((r) => r.value === range)!.label.toLowerCase()}`
+}
+
+/** The range lives in the address: a reload, a shared link and Back all keep it. */
+function useLogRange(full: boolean) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const range = full ? logRange(location.search) : '1h'
+  const pick = (next: LogRange) => void navigate({ to: location.pathname as never, search: { ...location.search, ...rangeSearch(next) } as never, replace: true })
+  return [range, pick] as const
+}
+
+/** What is typed, once typing pauses: each new search is a new read and a new stream. */
+function useSettled(value: string) {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), 300)
+    return () => clearTimeout(timer)
+  }, [value])
+  return settled
+}
+
+const LEVELS = [{ value: 'any', label: 'Any level' }, { value: 'errors', label: 'Errors only' }] as const
+
 /** Logs: one component. A slice and its full page are this with a different size. */
 export function LogsFeature({ scope, full = false, names, back, machineNames }: {
   scope: Scope
@@ -62,24 +98,64 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   back?: { to: string; label: string }
   machineNames?: Map<string, string>
 }) {
-  const [search, setSearch] = useState('')
+  const [typed, setTyped] = useState('')
+  const search = useSettled(typed.trim())
   const [errorsOnly, setErrorsOnly] = useState(false)
-  const logs = useScopeLogs(scope, { limit: full ? 200 : 6, search: full ? search : '', errorsOnly: full && errorsOnly, names: machineNames })
-  const trail = useLogTrail(scope)
+  // Counts up on every start, so Live can be tried again after it was refused.
+  const [live, setLive] = useState(1)
+  const [range, pickRange] = useLogRange(full)
+  // Only a narrow scope has a stream; a thing in no project reads its history.
+  const follows = full && scope.level === 'narrow'
+  const logs = useScopeLogs(scope, full ? { range, live: follows ? live : 0, search, errorsOnly, names: machineNames } : { limit: 6, names: machineNames })
+  const following = live > 0 && !logs.problem
+  const trail = useLogTrail(scope, range)
   if (!logs.available) return null
+  const words = rangeWords(range, logs.retention)
+  const filtered = full && (!!search || errorsOnly)
+  const ranges = LOG_RANGES.filter((r) => r.value === range || !logs.retention || rangeDays(r.value) <= logs.retention)
+  // The next range worth trying: a day, then all seven.
+  const wider = ranges.find((r) => (range === '24h' ? r.value === '7d' : range !== '7d' && r.value === '24h'))
+  const tooLarge = logs.error instanceof ScopeReadError && logs.error.status === 422
   const body = logs.isPending ? <Waiting rows={full ? 8 : 4} />
-    : logs.isError ? <Failed error={logs.error} what="lines" />
-      : !logs.data?.length ? <p className="dp-empty">No lines in the last hour.</p>
-        : <Lines rows={logs.data} wide={!(scope.level === 'narrow' && scope.resolved.resource) && scope.level !== 'thing'} />
+    : logs.isError ? (tooLarge ? <p className="dp-empty">There are too many lines in this range. Pick a shorter one.</p> : <Failed error={logs.error} what="lines" />)
+      : !logs.data?.length ? (
+        <p className="dp-empty">
+          {filtered ? `No lines match ${words}.` : `No lines ${words}.`}
+          {wider && (full
+            ? <button type="button" className="dp-more" onClick={() => pickRange(wider.value)}>Show the {wider.label.toLowerCase()}</button>
+            : <Link to={featureHref(scope, 'logs') as never} search={rangeSearch(wider.value) as never} className="dp-more">Show the {wider.label.toLowerCase()}</Link>)}
+        </p>
+      )
+        : (
+          <>
+            <Lines rows={logs.data} wide={!(scope.level === 'narrow' && scope.resolved.resource) && scope.level !== 'thing'} />
+            {full && logs.older && (
+              <button type="button" className="dp-quiet dp-older" disabled={logs.older.loading} onClick={logs.older.load}>
+                {logs.older.loading ? 'Loading older lines' : 'Show older lines'}
+              </button>
+            )}
+          </>
+        )
+  const actions = full ? (
+    <>
+      {logs.problem && <span className="dp-meta dp-hide-s" role="status">{logs.problem === 'busy' ? 'Too many live logs are open. Close one and try again.' : 'New lines can’t be followed here.'}</span>}
+      <Pick label="Time range" value={range} options={ranges} onPick={pickRange} />
+      {follows && (
+        <button type="button" className={cn('dp-select', following && 'dp-pressed')} aria-pressed={following}
+          onClick={() => setLive(following ? 0 : live + 1)}>
+          <Play aria-hidden size={12} />Live
+        </button>
+      )}
+    </>
+  ) : undefined
   const filters = full ? (
     <>
-      <label className="dp-search">
+      {/* The placeholder names the scope, so replay records none of this box. */}
+      <label className="dp-search" {...replayBlock}>
         <Search aria-hidden size={14} />
-        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${scopeName(scope)} lines`} {...replayMask} />
+        <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={`Search ${scopeName(scope)} lines`} />
       </label>
-      <button type="button" className={cn('dp-select', errorsOnly && 'dp-pressed')} aria-pressed={errorsOnly} onClick={() => setErrorsOnly((v) => !v)}>
-        {errorsOnly ? 'Errors only' : 'Any level'}
-      </button>
+      <Pick label="Level" value={errorsOnly ? 'errors' : 'any'} options={LEVELS} onPick={(level) => setErrorsOnly(level === 'errors')} />
     </>
   ) : undefined
   return (
@@ -90,8 +166,9 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
       grow={featureHref(scope, 'logs')}
       full={full}
       back={back}
-      trail={full && trail.data ? <CountTrail steps={trail.data} labels={trailLabels(names, scope)} unit="lines in the last hour" /> : undefined}
+      trail={full && trail.data ? <CountTrail steps={trail.data} labels={trailLabels(names, scope, range)} unit={`lines ${words}`} /> : undefined}
       filters={filters}
+      actions={actions}
       testId="slice-logs"
     >
       {body}
@@ -99,16 +176,25 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   )
 }
 
+/** What happened, at a glance. An action this build does not know, and a machine's own events, stay neutral. */
+const ACTION_ICONS: Record<string, LucideIcon> = {
+  release_served: Rocket, release_failed: CircleX, variable_changed: KeyRound, resource_added: Plus, resource_removed: Minus,
+  database_linked: Link2, database_unlinked: Unlink,
+}
+
 function Feed({ rows }: { rows: ActivityRow[] }) {
   return (
     <div className="dp-feed" {...replayMask}>
-      {rows.map((row) => (
-        <div key={row.id} className="dp-feed-row">
-          <span className={cn('dp-feed-icon', row.tone === 'bad' && 'dp-bad-tile')} aria-hidden><History size={13} /></span>
-          <span className="dp-feed-text">{row.text}</span>
-          <span className="dp-meta dp-feed-at">{ago(row.at)}</span>
-        </div>
-      ))}
+      {rows.map((row) => {
+        const Icon = (row.action && ACTION_ICONS[row.action]) || History
+        return (
+          <div key={row.id} className="dp-feed-row">
+            <span className={cn('dp-feed-icon', row.tone === 'bad' && 'dp-bad-tile')} aria-hidden><Icon size={13} /></span>
+            <span className="dp-feed-text">{row.text}</span>
+            <span className="dp-meta dp-feed-at">{ago(row.at)}</span>
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -26,7 +26,9 @@ const READS: Record<string, string> = {
   '@/hooks/deployments/use-sandbox-log-history': 'a thing in no project: its own machine\u2019s log history',
   '@/components/deployments/sandbox/events-list': 'a thing in no project: its own machine\u2019s events',
   '@/components/deployments/sandbox/deployments/use-deployments': 'the app\u2019s own address',
-  '@/components/hosting/use-projects': 'the caller\u2019s write right for a thing in no project',
+  '@/components/hosting/use-projects': 'the caller\u2019s rights, the project names for the switcher, and this project\u2019s Production for Add and its addresses',
+  '@/server/hosting-policy': 'which products that Production read may include',
+  '@/server/hosting-projects': 'types only',
 }
 
 /** Paths a page may link to outside its own scope prefix. */

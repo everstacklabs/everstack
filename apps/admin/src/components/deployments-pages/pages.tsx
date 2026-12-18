@@ -1,26 +1,26 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { DefaultGlobalNotFound, Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ChartNoAxesCombined, FolderKanban, History, ScrollText, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, History, ScrollText, type LucideIcon } from 'lucide-react'
 import { useProjectCapabilities } from '@/components/hosting/use-projects'
 import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
 import { Retry } from '@/components/hosting/detail-parts'
 import { Board, BoardInProject, ThingMark } from '@/components/deployments-live/deployments-live'
 import { grouped, n, plural, summary } from '@/components/deployments-live/copy'
-import { usePublishScopeCrumbs } from '@/components/layout/shell/hosting-scope'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsPages, useDeploymentsSettled } from '@/lib/hosting-redesign'
 import { replayMask } from '@/lib/replay-privacy'
-import { cn } from '@/lib/utils'
 import {
   NewerGatewayError, ScopeNotFoundError, narrowScope, resolveScope, type NarrowScope, type ResolvedScope,
 } from '@/server/hosting-scopes'
 import type { DeploymentCard } from '@/server/hosting-deployments'
 import { useLogTrail, useScopeActivity, useScopeUsage } from './adapters'
+import { ProjectMark, useCrumbs } from './crumbs'
 import { kindPage, kindHasFeature } from './kinds'
 import { PageNotice } from './parts'
+import { AddButton, LoneApp, addressesOf, useProjectEnvironment } from './project-environment'
 import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, usageAmounts, type TrailNames } from './slices'
-import { featureHref, featureTitle, isFeature, unplacedBase, type Feature, type Scope, type ThingKind } from './scope'
+import { featureHref, isFeature, unplacedBase, type Feature, type Scope, type ThingKind } from './scope'
 import { ThingPage, thingNames, useInstanceLabel, useOverviewCards } from './thing-page'
 import '@/components/hosting/hosting-page.css'
 import './pages.css'
@@ -112,28 +112,16 @@ function canChange(r: ResolvedScope) {
   return r.can.write && (!production(r) || r.can.production)
 }
 
-/** Project, environment, thing (and a grown feature) in the top bar. */
-function useCrumbs(r: ResolvedScope, feature?: Feature) {
-  // The resolver's crumbs: project, then environment, then thing.
-  const env = r.environment ? r.crumbs[1]?.path ?? r.path : r.path
-  const key = [r.project.name, r.environment?.name, env, r.resource?.name, r.resource ? r.path : '', feature].join('\u0000')
-  const crumbs = useMemo(() => [
-    { label: r.project.name, to: env },
-    // No project-wide page yet: the project crumb opens its environment too.
-    ...(r.environment ? [{ label: r.environment.name, to: env }] : []),
-    ...(r.resource ? [{ label: r.resource.name, to: r.path }] : []),
-    ...(feature ? [{ label: featureTitle[feature], to: `${r.path}/${feature}` }] : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [key])
-  usePublishScopeCrumbs(crumbs)
-}
-
-function trailNames(r: ResolvedScope, instance: string): TrailNames {
+function trailNames(r: ResolvedScope, instance: string, cards: DeploymentCard[] = []): TrailNames {
   const env = r.crumbs.find((crumb) => crumb.path === `${r.crumbs[0]?.path}/${r.environment?.slug}`)
+  const thing = r.resource && cards.find((card) => card.thing.kind === r.resource!.kind && card.thing.id === r.resource!.id)
   return {
     instance,
-    environment: r.environment && env ? { label: `${r.project.name}, ${r.environment.name}`, to: `${env.path}/logs` } : undefined,
-    resource: r.resource ? { label: r.resource.name } : undefined,
+    environment: r.environment && env ? {
+      label: `${r.project.name}, ${r.environment.name}`, to: `${env.path}/logs`,
+      mark: <ProjectMark cards={cards.filter((card) => card.thing.project?.id === r.project.id)} size={14} />,
+    } : undefined,
+    resource: r.resource ? { label: r.resource.name, mark: thing && <ThingMark card={thing} size={14} /> } : undefined,
   }
 }
 
@@ -150,7 +138,7 @@ function FeatureRow({ scope, where }: { scope: Scope; where: string }) {
   const total = usage.data?.available ? usageAmounts(usage.data.usage)?.total : undefined
   const today = activity.data?.filter((row) => new Date(row.at).toDateString() === new Date().toDateString()).length
   const items: { feature: 'logs' | 'usage' | 'activity'; count?: string }[] = [
-    ...(trail.available ? [{ feature: 'logs' as const, count: lines?.count != null ? plural(lines.count, 'line') : undefined }] : []),
+    ...(trail.available ? [{ feature: 'logs' as const, count: lines?.count != null ? `${plural(lines.count, 'line')} last hour` : undefined }] : []),
     ...(usage.available && usage.data?.available !== false ? [{ feature: 'usage' as const, count: total }] : []),
     ...(activity.available ? [{ feature: 'activity' as const, count: today !== undefined ? `${n(today)} today` : undefined }] : []),
   ]
@@ -171,39 +159,39 @@ function FeatureRow({ scope, where }: { scope: Scope; where: string }) {
   )
 }
 
-/** Which environment this is, and what the project costs this month so far. */
-function ProjectLine({ r, scope }: { r: ResolvedScope; scope: Scope }) {
+/** "shop.example.dev, help.example.dev and 2 more". */
+function domainWords(domains: string[]) {
+  return domains.length > 2 ? `${domains.slice(0, 2).join(', ')} and ${n(domains.length - 2)} more` : domains.join(', ')
+}
+
+/** Which environment this is, where it answers, and what the project costs this month so far. */
+function ProjectLine({ r, scope, domains }: { r: ResolvedScope; scope: Scope; domains: string[] }) {
   const usage = useScopeUsage(scope)
   const total = usage.data?.available ? usageAmounts(usage.data.usage)?.total : undefined
   return (
     <div className="dp-pline">
       <div><span className="dp-meta">Environment</span><span {...replayMask}>{r.environment?.name}</span></div>
+      {!!domains.length && <div><span className="dp-meta">Domains</span><span className="min-w-0 truncate" {...replayMask}>{domainWords(domains)}</span></div>}
       {total && <div><span className="dp-meta">This month</span><span>{total} so far</span></div>}
     </div>
   )
+}
+
+/** The project's mark is the same at each of its environments, and in the sidebar. */
+function ofProject(cards: DeploymentCard[] | undefined, r: ResolvedScope) {
+  return cards?.filter((card) => card.thing.project?.id === r.project.id) ?? []
 }
 
 function inScope(card: DeploymentCard, r: ResolvedScope) {
   return card.thing.project?.id === r.project.id && card.thing.environment_id === r.environment?.id
 }
 
-/** A project borrows one app's logo, picked by id so it stays put (as in the sidebar). */
-function projectCard(cards: DeploymentCard[]) {
-  const byId = [...cards].sort((a, b) => (a.thing.id < b.thing.id ? -1 : a.thing.id > b.thing.id ? 1 : 0))
-  return byId.find((card) => card.thing.kind === 'app' || card.thing.kind === 'worker') ?? byId[0]
-}
-
-function ProjectMark({ card, size }: { card?: DeploymentCard; size: number }) {
-  if (card) return <ThingMark card={card} size={size} />
-  return <span className={cn('dp-pmark', size > 22 && 'dp-pmark-l')} aria-hidden><FolderKanban size={size > 22 ? 18 : 13} /></span>
-}
-
-function ProjectHeader({ r, count, slim, mark }: { r: ResolvedScope; count?: number; slim?: boolean; mark?: DeploymentCard }) {
+function ProjectHeader({ r, count, slim, cards, actions }: { r: ResolvedScope; count?: number; slim?: boolean; cards: DeploymentCard[]; actions?: ReactNode }) {
   const env = r.environment?.name ?? ''
   if (slim) {
     return (
       <div className="dp-head dp-head-slim">
-        <ProjectMark card={mark} size={22} />
+        <ProjectMark cards={cards} size={22} />
         <Link to={r.path as never} className="dp-head-name" {...replayMask}>{r.project.name}</Link>
         <span className="dp-hst" {...replayMask}>{env}</span>
       </div>
@@ -211,31 +199,36 @@ function ProjectHeader({ r, count, slim, mark }: { r: ResolvedScope; count?: num
   }
   return (
     <div className="dp-head">
-      <ProjectMark card={mark} size={34} />
+      <ProjectMark cards={cards} size={34} />
       <div className="dp-head-col">
         <h1 {...replayMask}>{r.project.name}</h1>
         <div className="dp-head-line">
           {count !== undefined && <span className="dp-hst" {...replayMask}>{plural(count, 'thing')} in {env}</span>}
         </div>
       </div>
+      <span className="flex-1" />
+      <span className="dp-head-actions">{actions}</span>
     </div>
   )
 }
 
 function ProjectPage({ r: res }: { r: Resolution }) {
   const r = res.resolved
-  useCrumbs(r)
   const scope = narrowOf(res)
   const cards = useOverviewCards()
+  useCrumbs(r, cards.data?.cards)
+  const { environment, caps } = useProjectEnvironment(r)
   const mine = cards.data?.cards.filter((card) => inScope(card, r)) ?? []
+  const addresses = addressesOf(environment, mine)
   const groups = grouped(mine)
   const { lead, rest } = summary(groups)
   const now = cards.data ? new Date(cards.data.now) : new Date()
   const where = `${r.project.name}, ${r.environment?.name ?? ''}`
   return (
     <div className="hosting-page dp-page" data-testid="project-page">
-      <ProjectHeader r={r} count={cards.data ? mine.length : undefined} mark={projectCard(mine)} />
-      <ProjectLine r={r} scope={scope} />
+      <ProjectHeader r={r} count={cards.data ? mine.length : undefined} cards={ofProject(cards.data?.cards, r)}
+        actions={<AddButton key={r.project.id} r={r} environment={environment} caps={caps} />} />
+      <ProjectLine r={r} scope={scope} domains={[...new Set(addresses.values())]} />
       <FeatureRow scope={scope} where={where} />
       {cards.isPending ? <HostingSkeleton />
         : cards.isError ? <Retry onRetry={() => void cards.refetch()}>Couldn’t load what runs here.</Retry>
@@ -243,7 +236,8 @@ function ProjectPage({ r: res }: { r: Resolution }) {
             : (
               <>
                 <p className="dp-say" {...replayMask}>{lead && <b>{lead} </b>}{rest}</p>
-                <BoardInProject value><Board overview={{ ...cards.data, cards: mine }} groups={groups} now={now} /></BoardInProject>
+                <BoardInProject value><Board overview={{ ...cards.data, cards: mine }} groups={groups} now={now}
+                  lone={(props) => <LoneApp {...props} environment={environment} address={addresses.get(props.card.thing.id)} />} /></BoardInProject>
               </>
             )}
     </div>
@@ -252,18 +246,18 @@ function ProjectPage({ r: res }: { r: Resolution }) {
 
 function EnvFeaturePage({ r: res, feature }: { r: Resolution; feature: Feature }) {
   const r = res.resolved
-  useCrumbs(r, feature)
   const scope = narrowOf(res)
   const instance = useInstanceLabel()
   const back = { to: r.path, label: r.project.name }
   const cards = useOverviewCards()
-  const body = feature === 'logs' ? <LogsFeature scope={scope} full back={back} names={trailNames(r, instance)} machineNames={thingNames(cards.data?.cards)} />
+  useCrumbs(r, cards.data?.cards, feature)
+  const body = feature === 'logs' ? <LogsFeature scope={scope} full back={back} names={trailNames(r, instance, cards.data?.cards)} machineNames={thingNames(cards.data?.cards)} />
     : feature === 'activity' ? <ActivityFeature scope={scope} full back={back} own={r.project.name} />
       : feature === 'usage' ? <UsageFeature scope={scope} full back={back} />
         : <MetricsFeature scope={scope} chart full back={back} />
   return (
     <div className="hosting-page dp-page" data-testid="project-feature" data-feature={feature}>
-      <ProjectHeader r={r} slim mark={projectCard(cards.data?.cards.filter((card) => inScope(card, r)) ?? [])} />
+      <ProjectHeader r={r} slim cards={ofProject(cards.data?.cards, r)} />
       {body}
     </div>
   )
@@ -314,7 +308,7 @@ function ThingScope({ project, env, thing, feature, kind }: { project: string; e
             canChange={canChange(r.resolved)}
             production={production(r.resolved)}
             envLabel={r.resolved.environment?.name ?? ''}
-            names={trailNames(r.resolved, instance)}
+            instance={instance}
           />
         )
       }}
@@ -322,9 +316,10 @@ function ThingScope({ project, env, thing, feature, kind }: { project: string; e
   )
 }
 
-function PlacedThing({ r, ...props }: { r: ResolvedScope } & Parameters<typeof ThingPage>[0]) {
-  useCrumbs(r, props.feature)
-  return <ThingPage {...props} />
+function PlacedThing({ r, instance, ...props }: { r: ResolvedScope; instance: string } & Omit<Parameters<typeof ThingPage>[0], 'names'>) {
+  const cards = useOverviewCards().data?.cards
+  useCrumbs(r, cards, props.feature)
+  return <ThingPage {...props} names={trailNames(r, instance, cards)} />
 }
 
 // ---------------------------------------------------------------------------

@@ -45,8 +45,11 @@ export type HostingInfo = {
   domains: HostingChoice[]
 }
 
-/** One step of a scoped Deployments page's crumbs: project, environment, thing. */
-export type ScopeCrumb = { label: string; to: string }
+/**
+ * One step of a scoped Deployments page's crumbs: project, environment,
+ * thing. `switcher` takes the step's place where there is another to pick.
+ */
+export type ScopeCrumb = { label: string; to: string; mark?: ReactNode; switcher?: ReactNode }
 
 const Read = createContext<HostingInfo | undefined>(undefined)
 const ReadCrumbs = createContext<ScopeCrumb[] | undefined>(undefined)

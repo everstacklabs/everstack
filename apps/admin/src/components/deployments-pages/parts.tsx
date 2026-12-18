@@ -1,10 +1,14 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, ChevronRight, CircleX, Info, Lock, Maximize2, Minimize2, Settings, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, ChevronsUpDown, CircleX, Info, Lock, Maximize2, Minimize2, Settings, X } from 'lucide-react'
+import { ui } from '@everstack/ui'
+import { MENU_ITEM } from '@/components/layout/shell/bar-menu'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { ScopeMetrics } from '@/server/hosting-scopes'
 import type { TrailStep } from './adapters'
+
+const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = ui
 
 /**
  * The one frame every shared feature renders in. Compact, it is a slice of
@@ -49,7 +53,32 @@ export function Slice({ icon, title, meta, grow, full, back, trail, filters, act
   )
 }
 
-export type TrailLabel = { level: TrailStep['level']; label: string; mark?: ReactNode; to?: string }
+/** One choice of a few, as a quiet control. Labels are fixed product text. */
+export function Pick<V extends string>({ label, value, options, onPick }: {
+  label: string
+  value: V
+  options: readonly { value: V; label: string }[]
+  onPick: (value: V) => void
+}) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="dp-select">
+          <span className="sr-only">{label}, </span>{options.find((o) => o.value === value)?.label}<ChevronsUpDown aria-hidden size={13} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="min-w-44 p-1.5" align="start" sideOffset={6}>
+        {options.map((o) => (
+          <DropdownMenuItem key={o.value} className={MENU_ITEM} onSelect={() => onPick(o.value)} aria-current={o.value === value ? 'true' : undefined}>
+            <span className="flex-1">{o.label}</span>{o.value === value && <Check aria-hidden size={15} />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export type TrailLabel = { level: TrailStep['level']; label: string; mark?: ReactNode; to?: string; search?: object }
 
 const numbers = new Intl.NumberFormat('en-US')
 
@@ -67,7 +96,7 @@ export function CountTrail({ steps, labels, unit }: { steps: TrailStep[]; labels
   const current = shown[shown.length - 1]
   return (
     <nav className="dp-trail" aria-label="Scope">
-      {shown.map(({ level, label, mark, to, step }, i) => {
+      {shown.map(({ level, label, mark, to, search, step }, i) => {
         const count = step.count === null ? 'many' : `${step.about ? 'about ' : ''}${numbers.format(step.count)}`
         const body = <>{mark}<span className="dp-trail-label" {...replayMask}>{label}</span><span className="dp-trail-count">{count}</span></>
         return (
@@ -75,7 +104,7 @@ export function CountTrail({ steps, labels, unit }: { steps: TrailStep[]; labels
             {i > 0 && <ChevronRight aria-hidden size={13} className="dp-trail-sep" />}
             {level === current.level || !to
               ? <span className={cn('dp-trail-step', level === current.level && 'dp-on')} aria-current={level === current.level ? 'true' : undefined}>{body}</span>
-              : <Link to={to as never} className="dp-trail-step" data-widen={level}>{body}</Link>}
+              : <Link to={to as never} search={search as never} className="dp-trail-step" data-widen={level}>{body}</Link>}
           </span>
         )
       })}

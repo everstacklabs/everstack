@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { NarrowScope, ResolvedScope } from '@/server/hosting-scopes'
 
 /**
@@ -27,6 +28,22 @@ export function isFeature(value: string): value is Feature {
 
 export const featureTitle: Record<Feature, string> = {
   logs: 'Logs', traces: 'Traces', issues: 'Issues', alerts: 'Alerts', usage: 'Usage', activity: 'Activity', metrics: 'Metrics',
+}
+
+/** The Logs page's time ranges, in the order the picker shows them. */
+export const LOG_RANGES = [
+  { value: '1h', label: 'Last hour' },
+  { value: '6h', label: 'Last 6 hours' },
+  { value: '24h', label: 'Last 24 hours' },
+  { value: '7d', label: 'Last 7 days' },
+] as const
+export type LogRange = (typeof LOG_RANGES)[number]['value']
+
+/** The address keeps the range, so a reload, a link and the way back show the same lines. */
+export const featureSearch = z.object({ range: z.enum(['1h', '6h', '24h', '7d']).optional().catch(undefined) })
+
+export function logRange(search: unknown): LogRange {
+  return featureSearch.safeParse(search).data?.range ?? '1h'
 }
 
 /** Every link at a narrow scope starts with that scope's own prefix. */

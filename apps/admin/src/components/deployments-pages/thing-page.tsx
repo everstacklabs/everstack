@@ -4,16 +4,15 @@ import { useQuery } from '@tanstack/react-query'
 import { ThingMark } from '@/components/deployments-live/deployments-live'
 import { links as cardLinks, number, sentence, when } from '@/components/deployments-live/copy'
 import { useDeployments } from '@/components/deployments/sandbox/deployments/use-deployments'
-import { sandboxSpec, sizeName, specWords } from '@/components/deployments/sandbox/sandbox-model'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useSession } from '@/hooks/auth/use-auth'
-import { useSandboxInstance, useSandboxMachines } from '@/hooks/deployments/use-sandbox'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import { deploymentsOverview, type DeploymentCard } from '@/server/hosting-deployments'
 import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, type TrailNames } from './slices'
 import { IncidentBanner, SetupPanel, SetupSheet } from './parts'
 import { kindPage, kindWord, type SliceKey } from './kinds'
+import { useThingSize } from './thing-size'
 import { featureHref, type Feature, type Scope, type ThingKind } from './scope'
 import '@/components/hosting/hosting-page.css'
 import './pages.css'
@@ -171,11 +170,7 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
   const app = thing.kind === 'app' || thing.kind === 'worker'
   const deployments = useDeployments(app ? thing.id : '')
   const address = app ? (deployments.app?.domain || hostOf(deployments.app?.url)) : undefined
-  const instance = useSandboxInstance(thing.id)
-  const catalog = useSandboxMachines()
-  const spec = instance.data ? sandboxSpec(instance.data) : undefined
-  const sizeId = spec ? sizeName(spec, catalog.data?.sizes ?? []) : undefined
-  const sizeWords = spec ? [sizeId && sizeId.charAt(0).toUpperCase() + sizeId.slice(1), specWords(spec)].filter(Boolean).join(', ') : undefined
+  const size = useThingSize(thing.id)
   const [sheet, setSheet] = useState(false)
   const openSize = useCallback(() => setSheet(true), [])
   const closeSize = useCallback(() => setSheet(false), [])
@@ -197,8 +192,8 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
     : undefined
   const locked = canChange ? undefined : production ? 'Only owners and admins can change Production' : 'Your role can’t change this'
   const sheetView = sheet && (
-    <SizeSheet name={thing.name} scopeLabel={envLabel} size={sizeWords} locked={locked} sandboxId={thing.id} onClose={closeSize}
-      sizes={catalog.data?.sizes ?? []} current={sizeId} />
+    <SizeSheet name={thing.name} scopeLabel={envLabel} size={size.words} locked={locked} sandboxId={thing.id} onClose={closeSize}
+      sizes={size.sizes} current={size.id} />
   )
   if (feature) {
     return (
@@ -215,7 +210,7 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
       <div className="dp-hub">
         <div className="dp-hub-main">{page.main.map((key) => slice(key))}</div>
         <div className="dp-hub-side">
-          <SetupPanel rows={page.setup({ sandboxId: thing.id, size: sizeWords, release: card?.release, address, openSize })} />
+          <SetupPanel rows={page.setup({ sandboxId: thing.id, size: size.words, release: card?.release, address, openSize })} />
           {page.side.map((key) => slice(key))}
         </div>
       </div>

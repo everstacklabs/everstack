@@ -57,6 +57,13 @@ export function overview(world: World): DeploymentsOverview {
   return { now: NOW.toISOString(), since: ago(1200), last_visit: ago(1200), cards: [storefront, ...busy] }
 }
 
+/** Production as the add flow reads it: one shown app, and one no card shows. */
+export function environment() {
+  const app = (id: string, host: string) => ({ id: `c-${id}`, slug: id, name: id, kind: 'app', placement: 'placed', sandbox_id: id, app: { url: `https://${host}`, targets: 1, ready: 1 } })
+  return { ...production, project: { ...shop, production_id: production.id, revision: 1 }, truncated: false, links: [],
+    components: [app(THINGS.storefront.id, 'shop.example.dev'), app('sb-hidden', 'hidden.example.dev')] }
+}
+
 export function logs(world: World, scope: ScopeEcho, n = 24) {
   const lines = world === 'lone' ? [
     ['info', 'Listening on :3000'],

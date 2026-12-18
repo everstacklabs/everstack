@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import type { DeploymentCard, DeploymentKind, DeploymentsOverview } from '@/server/hosting-deployments'
 import { chip, target, type Tone } from './copy'
+import { projectFace } from './project-face'
 
 /*
  * Pinned and Recent for the sidebar (plan 9.1). In Phase 3a both live in
@@ -24,7 +25,7 @@ export type Place = {
   name: string
   to: string
   suffix?: PlaceSuffix
-  /** The logo to draw; a project borrows its first app's. */
+  /** The logo to draw; a project borrows one of its apps' (projectFace). */
   mark?: PlaceMarkRef
 }
 
@@ -149,13 +150,10 @@ function markOf(card: DeploymentCard): PlaceMarkRef {
   return { kind: card.thing.kind, image: card.thing.image, framework: card.thing.framework }
 }
 
-/**
- * A project borrows one app's logo. The overview orders cards by what
- * needs attention, so pick by id: the logo stays put as days change.
- */
-function projectMark(cards: DeploymentCard[]): PlaceMarkRef {
-  const byId = [...cards].sort((x, y) => (x.thing.id < y.thing.id ? -1 : x.thing.id > y.thing.id ? 1 : 0))
-  return markOf(byId.find((card) => card.thing.kind === 'app' || card.thing.kind === 'worker') ?? byId[0])
+/** The same logo the project's own page draws, without its picture. */
+function projectMark(cards: DeploymentCard[]): PlaceMarkRef | undefined {
+  const face = projectFace(cards)
+  return face && markOf(face)
 }
 
 /** The pages that belong to one thing, so opening them counts as opening it. */

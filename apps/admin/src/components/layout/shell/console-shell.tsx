@@ -8,6 +8,7 @@ import { useTabControlsFit } from './use-tab-controls-fit'
  */
 import {
   Fragment,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -319,16 +320,17 @@ function ProjectCrumbs({ drawer = false }: { drawer?: boolean }) {
   )
 }
 
-/** A scoped Deployments page: its project, environment and thing, each a link but the last. */
+/** A scoped Deployments page: its project, environment and thing, each a link or a switcher, and the last plain. */
 function ScopeCrumbs({ crumbs, drawer }: { crumbs: ScopeCrumb[]; drawer: boolean }) {
+  const run = useContext(NavigationAction)
   return (
     <div className={cn('flex min-w-0 items-center gap-2', drawer ? 'flex-wrap px-2.5 pb-1 md:hidden' : 'ml-2 max-md:hidden')} {...replayMask}>
       {crumbs.map((crumb, i) => (
         <Fragment key={i}>
           {(i > 0 || !drawer) && <Slash />}
-          {i === crumbs.length - 1
-            ? <span className="truncate px-1.5 text-sm font-medium text-brand-main-50">{crumb.label}</span>
-            : <Link to={crumb.to as never} className={BAR_TRIGGER}><span className="truncate">{crumb.label}</span></Link>}
+          {crumb.switcher ?? (i === crumbs.length - 1
+            ? <span className="flex min-w-0 items-center gap-2 px-1.5 text-sm font-medium text-brand-main-50">{crumb.mark}<span className="truncate">{crumb.label}</span></span>
+            : <Link to={crumb.to as never} className={BAR_TRIGGER} onClick={() => run()}>{crumb.mark}<span className="truncate">{crumb.label}</span></Link>)}
         </Fragment>
       ))}
     </div>
