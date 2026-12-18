@@ -4503,6 +4503,7 @@ export function SessionTimeline({
                       {(pendingUserInput.inputType === 'text' ||
                         pendingUserInput.allowCustomResponse) && (
                         <Input
+                          {...replayBlock}
                           value={structuredCustomResponse}
                           onChange={(event) =>
                             setStructuredCustomResponse(event.target.value)

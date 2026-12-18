@@ -10,7 +10,7 @@
 import ts from 'typescript'
 
 /** Attributes rrweb records verbatim that could carry customer text or tokens. */
-export const RECORDED_TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'aria-description', 'aria-valuetext', 'alt', 'href'])
+export const RECORDED_TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'aria-description', 'aria-valuetext', 'alt', 'href', 'placeholder'])
 
 /**
  * Capitalized components known to forward these attributes to a DOM

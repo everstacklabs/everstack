@@ -16,14 +16,22 @@ const URL_KEY = /url|href|referrer|pathname/i
 const MAX_DEPTH = 4
 
 /**
- * Routes that carry a secret in the path itself. `/invite/$token` is the only
- * one in the admin; device codes and handoff codes travel in the query
- * string (stripped) or through server routes the SPA never renders.
+ * Routes that carry a secret or a customer's own name in the path itself:
+ * `/invite/$token`, and project, environment and app names. Device codes and
+ * handoff codes travel in the query string (stripped) or through server
+ * routes the SPA never renders.
  */
-const SECRET_PATH_SEGMENTS: Array<[RegExp, string]> = [[/^\/invite\/[^/]+/, '/invite/:token']]
+const PRIVATE_PATH_SEGMENTS: Array<[RegExp, string]> = [
+  [/^\/invite\/[^/]+/, '/invite/:token'],
+  [/^\/deployments\/projects\/[^/]+\/[^/]+\/services\/[^/]+/, '/deployments/projects/:project/:env/services/:thing'],
+  [/^\/deployments\/projects\/[^/]+\/[^/]+/, '/deployments/projects/:project/:env'],
+  [/^\/deployments\/projects\/[^/]+/, '/deployments/projects/:project'],
+  [/^\/deployments\/unplaced\/([^/]+)\/[^/]+/, '/deployments/unplaced/$1/:id'],
+  [/^\/hosting\/(?!apps\/|databases\/)[^/]+\/(production|usage)(?=\/|$)/, '/hosting/:project/$1'],
+]
 
 function redactPath(path: string): string {
-  for (const [pattern, replacement] of SECRET_PATH_SEGMENTS) {
+  for (const [pattern, replacement] of PRIVATE_PATH_SEGMENTS) {
     if (pattern.test(path)) return path.replace(pattern, replacement)
   }
   return path

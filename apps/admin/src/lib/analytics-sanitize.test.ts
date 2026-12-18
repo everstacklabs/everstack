@@ -22,6 +22,19 @@ describe('stripUrl', () => {
     expect(stripUrl('/settings/invites')).toBe('/settings/invites')
   })
 
+  it('replaces project, environment and app names in the path', () => {
+    const on = (path: string) => stripUrl(`https://i.everstack.ai${path}`).replace('https://i.everstack.ai', '')
+    expect(on('/deployments/projects/acme-shop/production')).toBe('/deployments/projects/:project/:env')
+    expect(on('/deployments/projects/acme-shop/production/logs?range=24h')).toBe('/deployments/projects/:project/:env/logs')
+    expect(on('/deployments/projects/acme-shop/production/services/storefront')).toBe('/deployments/projects/:project/:env/services/:thing')
+    expect(on('/deployments/projects/acme-shop/production/services/storefront/logs')).toBe('/deployments/projects/:project/:env/services/:thing/logs')
+    expect(on('/deployments/unplaced/app/sb-1/metrics')).toBe('/deployments/unplaced/app/:id/metrics')
+    expect(on('/hosting/acme-shop/production')).toBe('/hosting/:project/production')
+    expect(on('/hosting/acme-shop/usage')).toBe('/hosting/:project/usage')
+    // Pages that name nothing keep their path.
+    for (const path of ['/deployments', '/deployments/projects', '/deployments/studio', '/hosting/apps/sb-1', '/hosting/apps/usage', '/hosting/databases/db-1']) expect(on(path)).toBe(path)
+  })
+
   it('leaves non-URL text alone', () => {
     expect(stripUrl('hello?')).toBe('hello?')
     expect(stripUrl('')).toBe('')

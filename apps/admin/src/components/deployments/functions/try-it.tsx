@@ -15,7 +15,7 @@ import { ConnectError } from '@everstack/client'
 import { useFunctionRun, useInvokeFunction, useIsolationStatus } from '@/hooks/deployments/use-functions'
 import type { Function, InvokeResult } from '@/server/functions'
 import { cn } from '@/lib/utils'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 import { BENCH_LINK, Payload, formatResult } from './function-bits'
 import { CodeInput, SyntaxText } from './function-code'
@@ -75,17 +75,21 @@ export function TryFields({
                 <span className="font-mono text-xs text-brand-main-200">{values[f.name] === 'true' ? 'true' : 'false'}</span>
               </div>
             ) : f.type === 'json' ? (
-              <CodeInput
-                id={id}
-                language="json"
-                value={values[f.name] ?? ''}
-                disabled={disabled}
-                onChange={(value) => set(f.name, value)}
-                placeholder={f.description || 'A JSON value'}
-                rows={3}
-              />
+              // The function's own words, as the placeholder below: replay records neither.
+              <div {...replayBlock}>
+                <CodeInput
+                  id={id}
+                  language="json"
+                  value={values[f.name] ?? ''}
+                  disabled={disabled}
+                  onChange={(value) => set(f.name, value)}
+                  placeholder={f.description || 'A JSON value'}
+                  rows={3}
+                />
+              </div>
             ) : (
               <Input
+                {...replayBlock}
                 id={id}
                 value={values[f.name] ?? ''}
                 disabled={disabled}

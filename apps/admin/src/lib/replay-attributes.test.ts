@@ -137,6 +137,30 @@ const ALLOWED: Allowed[] = [
   { file: 'components/layout/sidebar/help-menu.tsx', attribute: 'href', expression: 'link.href', reason: 'help link constants' },
   { file: 'routes/evaluations/datasets_.$datasetId.tsx', attribute: 'href', expression: 'selectedExample.docsUrl', reason: 'docs URL constants' },
   { file: 'routes/evaluations/runs.tsx', attribute: 'href', expression: 'EVAL_RUNS_DOCS_URL', reason: 'docs URL constant' },
+  // Placeholders: replay masks what is typed, not the hint.
+  { file: 'components/common/esql-autocomplete.tsx', attribute: 'placeholder', expression: "placeholder ?? 'Filter: type @ for fields, or any text'", reason: 'product hint; dialects pass literals' },
+  { file: 'components/common/esql-filter-bar.tsx', attribute: 'placeholder', expression: "chips.length === 0 ? emptyHint : row ? 'Add a filter…' : ''", reason: 'product hint; emptyHint is a literal or names a fixed resource type' },
+  { file: 'components/common/tagged-search-input.tsx', attribute: 'placeholder', expression: "pills.length === 0 ? placeholder : ''", reason: 'search hint; callers pass literals' },
+  { file: 'components/deployments/agents/chat-presentation.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'composer placeholder; callers pass literals' },
+  { file: 'components/deployments/agents/identity-editor.tsx', attribute: 'placeholder', expression: 'activeFileMeta?.placeholder', reason: 'example text from the static file list' },
+  { file: 'components/deployments/functions/function-code.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'callers pass literals, or wrap the editor in replayBlock (try-it.tsx)' },
+  { file: 'components/deployments/sandbox/create-rows.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'example value; callers pass literals' },
+  { file: 'components/deployments/studio/config-panel/fields.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'example value; callers pass literals' },
+  { file: 'components/evaluations/builtin-settings.tsx', attribute: 'placeholder', expression: 'hint', reason: 'example value from the static FIELDS map' },
+  { file: 'components/evaluations/live-rule-editor.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'filter hint; callers pass literals' },
+  { file: 'components/evaluations/mustache-textarea.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'example template; callers pass literals' },
+  { file: 'components/evaluations/score-config-editor.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'example value; callers pass literals' },
+  { file: 'components/github/repository-picker.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'example address; callers pass literals' },
+  { file: 'components/layout/shell/toolbar-controls.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'search hint; callers pass literals' },
+  { file: 'components/observability/alerts/destination-sheet.tsx', attribute: 'placeholder', expression: "mode === 'edit' ? 'Leave blank to keep current credential' : provider.field", reason: 'field name from the static alert destination catalog' },
+  { file: 'components/onboarding/add-key-card.tsx', attribute: 'placeholder', expression: 'active.placeholder', reason: 'key shape from the static provider list' },
+  { file: 'components/playground/message-composer.tsx', attribute: 'placeholder', expression: 'placeholders[message.role]', reason: 'one of three fixed role hints' },
+  { file: 'components/playground/run-grid.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'field hint; callers pass literals' },
+  { file: 'components/providers/configure-provider-dialog.tsx', attribute: 'placeholder', expression: "catalog?.baseUrl || 'https://api.example.com/v1'", reason: 'default provider address from the model catalog' },
+  { file: 'components/providers/parameter-control.tsx', attribute: 'placeholder', expression: 'fallbackLabel', reason: 'Provider default or Catalog default, literals in the callers' },
+  { file: 'components/traces/scores-panel.tsx', attribute: 'placeholder', expression: 'numericPlaceholder', reason: 'the number range of a score' },
+  { file: 'components/traces/trace-setup.tsx', attribute: 'placeholder', expression: 'meta.hint', reason: 'example value from the static SOURCES list' },
+  { file: 'routes/deployments/agents/$agentId/settings.tsx', attribute: 'placeholder', expression: 'placeholder', reason: 'example value; callers pass literals' },
 ]
 
 const SRC = join(__dirname, '..')
@@ -157,7 +181,7 @@ describe('recorded DOM attributes carry no customer content', () => {
   )
   const allowed = new Set(ALLOWED.map(key))
 
-  it('every dynamic title/aria-label/alt on a DOM element is reviewed', () => {
+  it('every dynamic title/aria-label/alt/placeholder on a DOM element is reviewed', () => {
     const unreviewed = findings.filter((f) => !allowed.has(key(f))).map((f) => `${f.file}:${f.line} ${f.attribute}={${f.expression}}`)
     expect(
       unreviewed,
@@ -176,6 +200,8 @@ describe('recorded DOM attributes carry no customer content', () => {
     expect(scan('<span aria-label={seg.value} />')).toHaveLength(1)
     expect(scan('<Button title={nodeEvt.error} />')).toHaveLength(1)
     expect(scan('<div title={copied ? "Copied" : "Copy"} aria-label="Copy" />')).toHaveLength(0)
+    expect(scan('<input placeholder={`Search ${project.name} lines`} />')).toHaveLength(1)
+    expect(scan('<input placeholder="Search lines" />')).toHaveLength(0)
     // A component prop rendered as visible text is covered by the text mask.
     expect(scan('<SectionHeader title={view.name} />')).toHaveLength(0)
     // Links built from data must be blocked in replay or reviewed.
