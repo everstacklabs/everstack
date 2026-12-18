@@ -21,6 +21,7 @@ const READS: Record<string, string> = {
   '@/server/hosting-scopes': 'the scoped client: every read names a project scope and is echo-checked',
   '@/server/hosting-deployments': 'the overview the entry already shows this caller, for the header and banner only',
   '@/hooks/use-hosting-capabilities': 'identity for query keys',
+  '@/hooks/use-deployments-awaited': 'whether the gateway still owes an answer about these pages',
   '@/hooks/auth/use-auth': 'the instance name on the widen step',
   '@/hooks/deployments/use-sandbox': 'the thing\u2019s own size, by its id',
   '@/hooks/deployments/use-sandbox-log-history': 'a thing in no project: its own machine\u2019s log history',

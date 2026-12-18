@@ -24,33 +24,19 @@ export function hostingCapabilitiesQuery(key: ReturnType<typeof useHostingIdenti
   })
 }
 
+export const navOn = (caps: ProjectCapabilities) => caps.redesign && caps.feature?.('deployments_nav') === true
+
 /**
- * Whether /deployments shows the entry page, decided before it renders.
- * False only when the gateway answered that it does not. A failed or slow
- * read (over `wait` ms) decides nothing: an answer already confirmed for
- * this person stands, and otherwise `undefined` leaves the page to wait for
- * the layout's own read.
+ * The Deployments nav as the layout last read it for this person: undefined
+ * without an answer. Only the cache is asked, so nothing ever waits on it.
  */
-export async function deploymentsEntryOn(client: QueryClient, wait = 2000): Promise<boolean | undefined> {
+export function heldDeploymentsNav(client: QueryClient): boolean | undefined {
   const session = client.getQueryData<SessionResponse>(['auth', 'session'])
   const user = session?.user?.user?.id
-  if (!session || !user) return undefined
   const org = getActiveOrgId()
-  if ((session.user?.organizations?.[0]?.id || null) !== org) return undefined
-  const query = hostingCapabilitiesQuery([getApiBaseUrl(), org, user] as const)
-  const shown = (caps?: ProjectCapabilities) => !!caps?.redesign && caps.feature?.('deployments_nav') === true
-  // The layout holds this answer and keeps reading it, so a click never waits.
-  if (shown(client.getQueryData(query.queryKey))) return true
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const slow = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, wait, undefined) })
-  try {
-    const caps = await Promise.race([client.fetchQuery(query), slow])
-    return caps && shown(caps)
-  } catch {
-    return undefined
-  } finally {
-    clearTimeout(timer)
-  }
+  if (!user || (session.user?.organizations?.[0]?.id || null) !== org) return undefined
+  const caps = client.getQueryData(hostingCapabilitiesQuery([getApiBaseUrl(), org, user]).queryKey)
+  return caps && navOn(caps)
 }
 
 // Count only mounted writes in this console. No request payloads or secrets
@@ -72,9 +58,10 @@ export function useHostingRollout(key: ReturnType<typeof useHostingIdentity>, wr
 
 /**
  * The redesign, the Deployments nav and its project and thing pages, each
- * only when confirmed for this identity. `settled` is false until the gateway
- * has answered once since mount, on or off: a failed read is no answer, so a
- * page waits instead of acting on one.
+ * only when confirmed for this identity. `settled` is false until the first
+ * read after mount finishes, so a page can wait instead of acting on an
+ * unknown answer; `answered` is true only when the newest read succeeded, so
+ * a failure is never remembered.
  */
 export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity>, writing = false) {
   const current = !!key?.[2]
@@ -95,11 +82,6 @@ export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity
   useLayoutEffect(() => {
     if (!caps.isFetchedAfterMount || caps.isSuccess) setConfirmed(listed ? { scope, deployments, pages } : undefined)
   }, [scope, listed, deployments, pages, caps.isFetchedAfterMount, caps.isSuccess])
-  const [answered, setAnswered] = useState<string>()
-  const answer = current && caps.isFetchedAfterMount && caps.isSuccess
-  useLayoutEffect(() => {
-    if (answer) setAnswered(scope)
-  }, [answer, scope])
   const kept = confirmed?.scope === scope
   const redesign = listed && (caps.isSuccess || kept)
   const nav = redesign && (caps.isSuccess ? deployments : kept && confirmed.deployments)
@@ -107,6 +89,7 @@ export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity
     redesign,
     deployments: nav,
     pages: nav && (caps.isSuccess ? pages : kept && confirmed.pages),
-    settled: !current || answer || answered === scope,
+    settled: !current || caps.isFetchedAfterMount,
+    answered: current && caps.isFetchedAfterMount && caps.isSuccess,
   }
 }

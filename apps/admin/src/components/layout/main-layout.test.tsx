@@ -8,7 +8,7 @@ import { useProjectChange } from '@/components/hosting/use-projects'
 import { PageAccess } from '@/components/auth/page-access'
 import { myAccessKey } from '@/hooks/auth/use-my-access'
 import { getActiveOrgId, setActiveOrgId } from '@/lib/active-org'
-import { useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
+import { useDeploymentsAnswered, useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
 import { MainLayout } from './main-layout'
 import { buildProducts } from './shell/products'
 
@@ -251,7 +251,7 @@ it('cancels late decisions and removes the old navigation on scope changes', asy
 })
 
 function Decision() {
-  return <output>{`${useDeploymentsNav() ? 'on' : 'off'}, ${useDeploymentsSettled() ? 'settled' : 'waiting'}`}</output>
+  return <output>{`${useDeploymentsNav() ? 'on' : 'off'}, ${useDeploymentsSettled() ? 'settled' : 'waiting'}, ${useDeploymentsAnswered() ? 'answered' : 'no answer'}`}</output>
 }
 const nav = (value: boolean) => Response.json({ enabled: true, hosting_redesign: true, deployments_nav: value })
 const again = () => act(async () => {
@@ -259,37 +259,37 @@ const again = () => act(async () => {
   await new Promise((done) => setTimeout(done, 10))
 })
 
-it('a failed first read settles nothing; the next good one does', async () => {
+it('a failed first read settles without an answer; the next good one answers', async () => {
   request.mockResolvedValueOnce(new Response(null, { status: 503 }))
   visit('/sites', <Decision />)
   await waitFor(() => expect(client.getQueryState(key())?.status).toBe('error'))
-  expect(screen.getByRole('status').textContent).toBe('off, waiting')
+  expect(screen.getByRole('status').textContent).toBe('off, settled, no answer')
   request.mockResolvedValueOnce(nav(false))
   await again()
-  expect(screen.getByRole('status').textContent).toBe('off, settled')
+  expect(screen.getByRole('status').textContent).toBe('off, settled, answered')
 })
 
-it('a warm cache is not an answer, and a confirmed one outlives failed refreshes', async () => {
+it('a warm cache is not an answer, and a confirmed on outlives failed refreshes', async () => {
   client.setQueryData(key(), { redesign: true, feature: () => true })
   request.mockResolvedValueOnce(new Response(null, { status: 503 }))
   visit('/sites', <Decision />)
   await waitFor(() => expect(client.getQueryState(key())?.status).toBe('error'))
-  expect(screen.getByRole('status').textContent).toBe('off, waiting')
+  expect(screen.getByRole('status').textContent).toBe('off, settled, no answer')
   request.mockResolvedValueOnce(nav(true))
   await again()
-  expect(screen.getByRole('status').textContent).toBe('on, settled')
+  expect(screen.getByRole('status').textContent).toBe('on, settled, answered')
   for (let i = 0; i < 2; i++) {
     request.mockRejectedValueOnce(new Error('offline'))
     await again()
-    expect(screen.getByRole('status').textContent).toBe('on, settled')
+    expect(screen.getByRole('status').textContent).toBe('on, settled, no answer')
   }
   request.mockResolvedValueOnce(nav(false))
   await again()
-  expect(screen.getByRole('status').textContent).toBe('off, settled')
+  expect(screen.getByRole('status').textContent).toBe('off, settled, answered')
 })
 
 it('a gateway without the capability route answers off', async () => {
   request.mockResolvedValueOnce(new Response(null, { status: 404 }))
   visit('/sites', <Decision />)
-  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('off, settled'))
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('off, settled, answered'))
 })

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { DefaultGlobalNotFound, Link, useRouterState } from '@tanstack/react-router'
 import { useDeploymentsNav, useDeploymentsPages, useHostingRedesign } from '@/lib/hosting-redesign'
+import { useDeploymentsAwaited } from '@/hooks/use-deployments-awaited'
 import { canViewPath, useMyAccess } from '@/hooks/auth/use-my-access'
 
 // Check the matched route before rendering the outlet. A hidden route
@@ -8,7 +9,9 @@ import { canViewPath, useMyAccess } from '@/hooks/auth/use-my-access'
 export function PageAccess({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { data } = useMyAccess()
   const hosting = useHostingRedesign()
-  const deployments = useDeploymentsNav()
+  // While its answer is awaited, /deployments is still the entry page.
+  const awaited = useDeploymentsAwaited()
+  const deployments = useDeploymentsNav() || awaited
   const pages = useDeploymentsPages()
   const hostingRoute = useRouterState({
     select: (s) => s.matches.find((match) => /^\/hosting(?:\/|$)/.test(match.routeId))?.routeId,

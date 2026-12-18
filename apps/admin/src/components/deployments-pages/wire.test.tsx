@@ -27,7 +27,7 @@ vi.mock('@tanstack/react-router', async (original) => ({
   useNavigate: () => net.navigate,
 }))
 vi.mock('@/lib/api-url', () => ({ getApiBaseUrl: () => 'https://gw.test' }))
-vi.mock('@/hooks/use-hosting-capabilities', () => ({ useHostingIdentity: () => net.who }))
+vi.mock('@/hooks/use-hosting-capabilities', async (original) => ({ ...(await original<object>()), useHostingIdentity: () => net.who }))
 vi.mock('@/hooks/auth/use-auth', () => ({ useSession: () => ({ data: { user: { organizations: [{ id: 'org', name: 'acme', slug: 'acme' }] } } }) }))
 vi.mock('@/hooks/deployments/use-sandbox', () => ({
   useSandboxInstance: () => ({ data: { config: { cpuLimit: 2, memoryMb: 4096 } } }),

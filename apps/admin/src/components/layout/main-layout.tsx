@@ -4,7 +4,7 @@ import { ConsoleShell } from './shell/console-shell'
 import { useOnboardingSync } from '@/hooks/use-onboarding-sync'
 import { useRouterState } from '@tanstack/react-router'
 import { HostingWrites, useHostingIdentity, useHostingRolloutFlags } from '@/hooks/use-hosting-capabilities'
-import { DeploymentsNav, DeploymentsPages, DeploymentsSettled, HostingRedesign } from '@/lib/hosting-redesign'
+import { DeploymentsAnswered, DeploymentsNav, DeploymentsPages, DeploymentsSettled, HostingRedesign } from '@/lib/hosting-redesign'
 import { isReplayReadableRoute, replayMask } from '@/lib/replay-privacy'
 
 type MainLayoutProps = PropsWithChildren<{}>
@@ -29,13 +29,15 @@ export function MainLayout({ children }: MainLayoutProps) {
             <DeploymentsNav value={rollout.deployments}>
                 <DeploymentsPages value={rollout.pages}>
                     <DeploymentsSettled value={rollout.settled}>
-                        <HostingWrites value={setWrites}>
-                            <ConsoleShell>
-                                <main {...mask} className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-macos">
-                                    {children}
-                                </main>
-                            </ConsoleShell>
-                        </HostingWrites>
+                        <DeploymentsAnswered value={rollout.answered}>
+                            <HostingWrites value={setWrites}>
+                                <ConsoleShell>
+                                    <main {...mask} className="flex-1 min-h-0 flex flex-col overflow-y-auto scrollbar-macos">
+                                        {children}
+                                    </main>
+                                </ConsoleShell>
+                            </HostingWrites>
+                        </DeploymentsAnswered>
                     </DeploymentsSettled>
                 </DeploymentsPages>
             </DeploymentsNav>

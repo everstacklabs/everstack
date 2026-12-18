@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DeploymentsPages, DeploymentsSettled } from '@/lib/hosting-redesign'
+import { DeploymentsAnswered, DeploymentsPages } from '@/lib/hosting-redesign'
 import routes from '../../routeTree.gen.ts?raw'
 import * as world from './test-world'
 
@@ -32,7 +32,7 @@ vi.mock('@tanstack/react-router', async (original) => ({
   useLocation: () => ({ pathname: state.path, search: state.search }),
   useNavigate: () => state.navigate,
 }))
-vi.mock('@/hooks/use-hosting-capabilities', () => ({ useHostingIdentity: () => ['api', 'org', 'user'] as const }))
+vi.mock('@/hooks/use-hosting-capabilities', async (original) => ({ ...(await original<object>()), useHostingIdentity: () => ['api', 'org', 'user'] as const }))
 vi.mock('@/hooks/auth/use-auth', () => ({ useSession: () => ({ data: { user: { organizations: [{ id: 'org', name: 'acme', slug: 'acme' }] } } }) }))
 vi.mock('@/hooks/deployments/use-sandbox', () => ({
   useSandboxInstance: () => ({ data: { config: { cpuLimit: 2, memoryMb: 4096 } } }),
@@ -112,11 +112,12 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-function show(page: ReactNode, { on = true, settled = true } = {}) {
+function show(page: ReactNode, { on = true, answered = true, held = undefined as unknown } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (held) client.setQueryData(['hosting-capabilities', 'api', 'org', 'user'], held)
   return render(
     <QueryClientProvider client={client}>
-      <DeploymentsPages value={on}><DeploymentsSettled value={settled}>{page}</DeploymentsSettled></DeploymentsPages>
+      <DeploymentsPages value={on}><DeploymentsAnswered value={answered}>{page}</DeploymentsAnswered></DeploymentsPages>
     </QueryClientProvider>,
   )
 }
@@ -170,8 +171,22 @@ describe('without the capability', () => {
   })
 
   it('waits instead of guessing before the first answer', () => {
-    show(<ProjectScopeRoute project="shop" env="production" />, { on: false, settled: false })
+    show(<ProjectScopeRoute project="shop" env="production" />, { on: false, answered: false })
     expect(screen.queryByTestId('not-found')).toBeNull()
+  })
+
+  const held = (...on: string[]) => ({ redesign: true, enabled: true, feature: (name: string) => on.includes(name) })
+  it.each([
+    ['the pages', held('deployments_nav')], ['the nav', held('deployments_pages')], ['everything', { redesign: false, enabled: false, feature: () => false }],
+  ])('a confirmed off for %s stays not found through a failed read', (_, value) => {
+    show(<ProjectScopeRoute project="shop" env="production" />, { on: false, answered: false, held: value })
+    expect(screen.getByTestId('not-found')).toBeTruthy()
+  })
+
+  it('a held on that a new read has not confirmed waits', () => {
+    show(<ProjectScopeRoute project="shop" env="production" />, { on: false, answered: false, held: held('deployments_nav', 'deployments_pages') })
+    expect(screen.queryByTestId('not-found')).toBeNull()
+    expect(state.reads).toEqual([])
   })
 })
 

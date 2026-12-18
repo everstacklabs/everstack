@@ -8,8 +8,9 @@ import { Retry } from '@/components/hosting/detail-parts'
 import { Board, BoardInProject, Skeleton as BoardSkeleton, ThingMark } from '@/components/deployments-live/deployments-live'
 import { Undecided } from '@/components/deployments-live/undecided'
 import { grouped, n, plural, summary } from '@/components/deployments-live/copy'
+import { useDeploymentsPagesAwaited } from '@/hooks/use-deployments-awaited'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
-import { useDeploymentsPages, useDeploymentsSettled } from '@/lib/hosting-redesign'
+import { useDeploymentsPages } from '@/lib/hosting-redesign'
 import { replayMask } from '@/lib/replay-privacy'
 import {
   NewerGatewayError, ScopeNotFoundError, narrowScope, resolveScope, type NarrowScope, type ResolvedScope,
@@ -43,13 +44,13 @@ function Waiting() {
 }
 
 /**
- * The scoped pages exist only where the capability is confirmed; anywhere
- * else the path is unknown, exactly as on master.
+ * The scoped pages exist only where the capability is confirmed; where the
+ * gateway says it is off the path is unknown, exactly as on master.
  */
 function Gate({ children }: { children: ReactNode }) {
   const on = useDeploymentsPages()
-  const settled = useDeploymentsSettled()
-  if (!on) return settled ? <DefaultGlobalNotFound /> : <Undecided />
+  const awaited = useDeploymentsPagesAwaited()
+  if (!on) return awaited ? <Undecided /> : <DefaultGlobalNotFound />
   return <>{children}</>
 }
 

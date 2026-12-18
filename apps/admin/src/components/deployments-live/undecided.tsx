@@ -7,10 +7,10 @@ import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
 export const SETTLE_WAIT_MS = 2000
 
 /**
- * A Deployments page before the gateway has said whether it is on. A failed
- * or slow read is no answer, so the page neither opens, goes elsewhere nor
- * says it does not exist: it waits while the layout keeps asking, and after
- * a moment offers to ask now.
+ * A Deployments page while the gateway has not said whether it is on, for a
+ * person known to have it. A failed or slow read is no answer, so the page
+ * neither opens, goes elsewhere nor says it does not exist: it waits while
+ * the layout keeps asking, and after a moment offers to ask now.
  */
 export function Undecided({ children }: { children?: ReactNode }) {
   const client = useQueryClient()

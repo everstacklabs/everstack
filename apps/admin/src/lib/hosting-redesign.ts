@@ -14,12 +14,19 @@ export function useDeploymentsNav() {
   return useContext(DeploymentsNav)
 }
 
-// Whether the gateway has answered the capability read since mount. A failed
-// read is no answer: nothing may treat it as off.
+// Whether the first capability read after mount has finished.
 export const DeploymentsSettled = createContext(true)
 
 export function useDeploymentsSettled() {
   return useContext(DeploymentsSettled)
+}
+
+// Whether that read got an answer. A failed one settles the page too, but
+// must not overwrite what this browser remembers.
+export const DeploymentsAnswered = createContext(true)
+
+export function useDeploymentsAnswered() {
+  return useContext(DeploymentsAnswered)
 }
 
 // The Deployments project and thing pages. Only a confirmed capability, on
