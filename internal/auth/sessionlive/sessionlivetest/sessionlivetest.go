@@ -25,7 +25,6 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
-	"github.com/everstacklabs/everstack/internal/database/migrations"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 )
 
