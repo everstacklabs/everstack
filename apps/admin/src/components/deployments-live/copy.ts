@@ -105,6 +105,8 @@ export function number(card: DeploymentCard, now: Date): string {
     if (full.length <= COPY_BUDGET.number) return full
     return `${failed} since ${at.replace(/ at .*$/, '')}`
   }
+  // A private machine says only its state: its counts were not given.
+  if (card.restricted) return card.asleep ? 'Asleep' : card.status ? card.status[0].toUpperCase() + card.status.slice(1) : 'Running'
   if (card.rule === 'release_failed')
     return card.release ? `Started ${when(card.release.at, now).replace(' at ', ' ')}, never went live` : 'The newest release never went live'
   switch (kind) {
@@ -163,6 +165,8 @@ export type CardLink = { label: string; to: string }
 /** Where the whole card goes: the thing's page today. */
 export function target(card: DeploymentCard): string {
   const { kind, id } = card.thing
+  // Its own page answers 404 to this caller; the machine list shows it.
+  if (card.restricted) return '/deployments/sandboxes'
   switch (kind) {
     case 'app':
     case 'worker':

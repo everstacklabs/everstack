@@ -243,9 +243,14 @@ func TestHostingDeploymentsVisitRefusesCrossSite(t *testing.T) {
 		code, body := post(c.header, "")
 		require.Equal(t, c.want, code, "%s: %s", name, body)
 	}
+	var visits int
+	require.NoError(t, h.store.DB.Get(&visits, `SELECT count(*) FROM hosting_user_visits`))
+	require.Zero(t, visits, "a refused request writes no visit")
 	// The console's own request: same origin, JSON. No refused request
 	// above moved the visit, so this is still the first.
 	code, body := post(map[string]string{"Origin": "http://example.com", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"}, "")
 	require.Equal(t, http.StatusOK, code, body)
 	require.JSONEq(t, `{"last_visit":null}`, body)
+	require.NoError(t, h.store.DB.Get(&visits, `SELECT count(*) FROM hosting_user_visits`))
+	require.Equal(t, 1, visits)
 }

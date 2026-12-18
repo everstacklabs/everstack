@@ -127,6 +127,14 @@ describe('grouping and summary', () => {
     expect(summary(grouped([quiet])).rest).toBe('Nothing needs you, and nothing changed.')
   })
 
+  it('says only the state of a private app the caller may not open', () => {
+    const restricted = card({ restricted: true, status: 'running', thing: { kind: 'app', id: 'pa', name: 'quiet-app' } })
+    expect(number(restricted, now)).toBe('Running')
+    expect(number({ ...restricted, asleep: true, status: 'stopped' }, now)).toBe('Asleep')
+    expect(target(restricted)).toBe('/deployments/sandboxes')
+    expect(number({ ...restricted, restricted: undefined }, now)).toBe('No requests today')
+  })
+
   it('opens each kind on its own page, never the page the card is on', () => {
     expect(target(card({ kind: 'function', thing: { kind: 'function', id: 'f', name: 'resize' } }))).toBe('/deployments/functions')
   })

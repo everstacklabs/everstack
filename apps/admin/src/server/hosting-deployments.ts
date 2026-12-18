@@ -39,6 +39,8 @@ export type DeploymentCard = {
   }
   status?: string
   asleep?: boolean
+  /** A private machine the caller may not open: only name, kind and status. */
+  restricted?: boolean
   at?: string
   actor?: string
   variable?: string
