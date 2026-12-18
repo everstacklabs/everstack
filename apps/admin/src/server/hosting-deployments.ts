@@ -59,10 +59,17 @@ export type DeploymentCard = {
   published_at?: string
 }
 
+/** The page's time range: every card's request count covers it. */
+export type DeploymentsRange = '6h' | '24h' | '7d'
+
+export const DEFAULT_RANGE: DeploymentsRange = '24h'
+
 export type DeploymentsOverview = {
   now: string
   last_visit?: string | null
   since: string
+  /** The range the gateway counted; an older gateway leaves it out (24h). */
+  window?: DeploymentsRange
   cards: DeploymentCard[]
   truncated?: boolean
 }
@@ -88,8 +95,10 @@ export function recordDeploymentsVisit(signal: AbortSignal) {
   return read<{ last_visit: string | null }>(signal, '/v1/hosting/me/visit', 'POST')
 }
 
-export function deploymentsOverview(signal: AbortSignal) {
-  return read<DeploymentsOverview>(signal, '/v1/hosting/scopes/overview')
+export function deploymentsOverview(signal: AbortSignal, range: DeploymentsRange = DEFAULT_RANGE) {
+  // The default goes without a query, as every gateway accepts it.
+  const query = range === DEFAULT_RANGE ? '' : `?window=${range}`
+  return read<DeploymentsOverview>(signal, '/v1/hosting/scopes/overview' + query)
 }
 
 export function deploymentsNavCounts(signal: AbortSignal) {

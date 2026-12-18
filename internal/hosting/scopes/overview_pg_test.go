@@ -262,3 +262,93 @@ func TestOverviewTenantIsolation(t *testing.T) {
 	_, err = e.svc.Overview(e.ownerA, e.a, e.person)
 	require.ErrorIs(t, err, ErrNotFound)
 }
+
+// The page's time range moves every card's request count and the first
+// visit's Changed bound, and nothing else: R1, the groups and a stored
+// last visit stay as they are.
+func TestOverviewRangeCounts(t *testing.T) {
+	e := newOverviewEnv(t, false)
+	web := cardFor(e.overview(e.ownerA), "app", "web")
+	require.NotNil(t, web)
+	base := time.Now().UTC().Truncate(15 * time.Minute)
+	for _, s := range []struct {
+		ago       time.Duration
+		n, failed int
+	}{{3 * time.Hour, 5, 1}, {12 * time.Hour, 20, 2}, {3 * 24 * time.Hour, 300, 3}, {9 * 24 * time.Hour, 4000, 4}} {
+		e.exec(`INSERT INTO hosting_resource_series(tenant_id,kind,resource_id,metric,bucket,value)
+ VALUES($1,'app',$2,'requests',$3,$4),($1,'app',$2,'failed_requests',$3,$5)`, e.a, web.Thing.ID, base.Add(-s.ago), s.n, s.failed)
+	}
+	// Another instance's series for the same id never counts.
+	e.exec(`INSERT INTO hosting_resource_series(tenant_id,kind,resource_id,metric,bucket,value)
+ VALUES($1,'app',$2,'requests',$3,70000)`, e.b, web.Thing.ID, base.Add(-time.Hour))
+
+	groups := func(o Overview) map[string]string {
+		out := map[string]string{}
+		for _, c := range o.Cards {
+			out[c.Thing.Kind+"/"+c.Thing.Name] = c.Group + "/" + c.Rule
+		}
+		return out
+	}
+	var first map[string]string
+	for _, tc := range []struct {
+		r               Range
+		span            time.Duration
+		requests, fails int64
+	}{
+		{Range6h, 6 * time.Hour, 5, 1},
+		{Range24h, 24 * time.Hour, 25, 3},
+		{Range7d, 7 * 24 * time.Hour, 325, 6},
+	} {
+		o, err := e.svc.OverviewIn(e.ownerA, e.a, e.person, tc.r)
+		require.NoError(t, err)
+		require.Equal(t, tc.r, o.Window)
+		require.Nil(t, o.LastVisit)
+		require.WithinDuration(t, time.Now().Add(-tc.span), o.Since, time.Minute, "a first visit's Changed covers the range")
+		c := cardFor(o, "app", "web")
+		require.NotNil(t, c.Day, tc.r)
+		require.Equal(t, Requests{tc.requests, tc.fails}, *c.Day, tc.r)
+		raw, err := json.Marshal(o)
+		require.NoError(t, err)
+		require.Contains(t, string(raw), `"window":"`+string(tc.r)+`"`)
+		if first == nil {
+			first = groups(o)
+		} else {
+			require.Equal(t, first, groups(o), "the range never moves a card between groups")
+		}
+	}
+
+	// The default is 24 hours, and an unknown range is the default.
+	def, err := e.svc.Overview(e.ownerA, e.a, e.person)
+	require.NoError(t, err)
+	require.Equal(t, Range24h, def.Window)
+	odd, err := e.svc.OverviewIn(e.ownerA, e.a, e.person, Range("1h"))
+	require.NoError(t, err)
+	require.Equal(t, Range24h, odd.Window)
+	require.Equal(t, *cardFor(def, "app", "web").Day, *cardFor(odd, "app", "web").Day)
+
+	// With a stored last visit, Changed starts there whatever the range.
+	e.exec(`INSERT INTO hosting_user_visits(tenant_id,platform_user_id,seen_at,previous_seen_at)
+ VALUES($1,$2,now(),now()-interval '30 hours')`, e.a, e.person)
+	for _, r := range []Range{Range6h, Range24h, Range7d} {
+		o, err := e.svc.OverviewIn(e.ownerA, e.a, e.person, r)
+		require.NoError(t, err)
+		require.NotNil(t, o.LastVisit)
+		require.Equal(t, o.LastVisit.UTC(), o.Since.UTC(), r)
+	}
+}
+
+func TestParseRange(t *testing.T) {
+	for _, ok := range []string{"6h", "24h", "7d"} {
+		r, found := ParseRange(ok)
+		require.True(t, found, ok)
+		require.Equal(t, Range(ok), r)
+	}
+	for _, bad := range []string{"", "1h", "6H", "24", "7 days", "7d ", " 6h", "30d", "6h,7d"} {
+		_, found := ParseRange(bad)
+		require.False(t, found, bad)
+	}
+	require.Equal(t, 6*time.Hour, Range6h.Span())
+	require.Equal(t, 24*time.Hour, Range24h.Span())
+	require.Equal(t, 7*24*time.Hour, Range7d.Span())
+	require.Equal(t, 24*time.Hour, Range("x").Span())
+}

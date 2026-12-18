@@ -42,6 +42,8 @@ import {
 import { UserMenu } from '../sidebar/user-menu'
 import { HelpMenu } from '../sidebar/help-menu'
 import { ExpandedSidebar, RailSidebar } from './sidebar'
+import { RecentRecorder } from '@/components/deployments-live/places'
+import { useDeploymentsNav } from '@/lib/hosting-redesign'
 import { HostingScope, useHostingInfo } from './hosting-scope'
 import { BAR_TRIGGER, BarSwitcher, MENU_ITEM, NavigationAction, NavigationOpener } from './bar-menu'
 import { AskPalette } from './ask-palette'
@@ -579,6 +581,7 @@ function AgentTabs({
 
 export function ConsoleShell({ children }: PropsWithChildren) {
   const nav = useConsoleNav()
+  const deploymentsNav = useDeploymentsNav()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const { isDesktop } = useMediaQuery()
   const hosting = hostingScoped(nav)
@@ -640,6 +643,8 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   const shell = (
     <div ref={setFrame} className="relative flex h-dvh flex-col overflow-hidden bg-brand-main-950 light:bg-brand-main-900">
+      {/* Recent in the sidebar: opening a thing's page records it, drawer or not. */}
+      {deploymentsNav && <RecentRecorder pathname={nav.pathname} />}
       <ui.Sheet open={drawerOpen && isMobile} onOpenChange={setDrawerOpen}>
         <TopBar nav={nav} switcherRef={setSwitcherTarget} collapsed={collapsed} openerRef={opener} />
         {isMobile && (

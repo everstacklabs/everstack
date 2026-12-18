@@ -32,9 +32,41 @@ const (
 	failingFloor    = 20
 	failingFraction = 0.02
 	failingCalm     = time.Hour
-	// window bounds "today" numbers and the first visit's Changed group.
+	// window bounds R1: only a release that went live in the last 24 hours
+	// can be failing. The page's time range never moves it, so the sidebar
+	// badge and the page always agree.
 	window = 24 * time.Hour
 )
+
+// Range is the page's time range: it bounds every card's request count
+// and, on a first visit, the Changed group. Only these three exist.
+type Range string
+
+const (
+	Range6h  Range = "6h"
+	Range24h Range = "24h"
+	Range7d  Range = "7d"
+)
+
+// Span is the length of the range; anything unknown is the default 24h.
+func (w Range) Span() time.Duration {
+	switch w {
+	case Range6h:
+		return 6 * time.Hour
+	case Range7d:
+		return 7 * 24 * time.Hour
+	}
+	return 24 * time.Hour
+}
+
+// ParseRange accepts exactly the three ranges.
+func ParseRange(v string) (Range, bool) {
+	switch w := Range(v); w {
+	case Range6h, Range24h, Range7d:
+		return w, true
+	}
+	return "", false
+}
 
 // Rules are the reasons a card is where it is. Needs you rules are R1;
 // the rest are Changed events.
@@ -91,7 +123,8 @@ type Card struct {
 	Release  *Release   `json:"release,omitempty"`
 	// SinceRelease counts requests since Release went live (R1).
 	SinceRelease *Requests `json:"since_release,omitempty"`
-	// LastHour and Day count requests for apps and workers.
+	// LastHour and Day count requests for apps and workers. Day covers the
+	// page's time range (Overview.Window), not always 24 hours.
 	LastHour *Requests `json:"last_hour,omitempty"`
 	Day      *Requests `json:"day,omitempty"`
 	// PreviewRelease names the release whose stored screenshot the console
@@ -114,9 +147,11 @@ type Card struct {
 type Overview struct {
 	Now time.Time `json:"now"`
 	// LastVisit is the visit before this one; nil on the first ever, when
-	// Changed covers the last 24 hours instead.
+	// Changed covers the time range instead.
 	LastVisit *time.Time `json:"last_visit"`
 	Since     time.Time  `json:"since"`
+	// Window is the time range the counts cover: 6h, 24h or 7d.
+	Window Range `json:"window"`
 	Cards     []Card     `json:"cards"`
 	Truncated bool       `json:"truncated,omitempty"`
 
@@ -166,7 +201,15 @@ func (s *Service) SetMachines(m Machines) { s.machines = m }
 // Overview builds the cards for one verified person. It reads the stored
 // last visit and never moves it; POST /v1/hosting/me/visit does.
 func (s *Service) Overview(ctx context.Context, tenant, person string) (Overview, error) {
-	return s.overview(ctx, tenant, person, true)
+	return s.overview(ctx, tenant, person, Range24h, true)
+}
+
+// OverviewIn is Overview over another time range.
+func (s *Service) OverviewIn(ctx context.Context, tenant, person string, w Range) (Overview, error) {
+	if _, ok := ParseRange(string(w)); !ok {
+		w = Range24h
+	}
+	return s.overview(ctx, tenant, person, w, true)
 }
 
 // readSet is what both the entry and the nav counts read: the caller's
@@ -263,7 +306,7 @@ func withheld(c Card) Card {
 
 func needsYou(c Card) bool { return c.Rule == RuleFailing || c.Rule == RuleReleaseFailed }
 
-func (s *Service) overview(ctx context.Context, tenant, person string, logShadow bool) (Overview, error) {
+func (s *Service) overview(ctx context.Context, tenant, person string, w Range, logShadow bool) (Overview, error) {
 	r, err := s.read(ctx, tenant, person, projects.FactsCards, true)
 	if err != nil {
 		return Overview{}, err
@@ -277,7 +320,7 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 		return Overview{}, err
 	}
 	now := time.Now().UTC()
-	out := Overview{Now: now, LastVisit: previous, Since: now.Add(-window), Truncated: r.things.Truncated,
+	out := Overview{Now: now, LastVisit: previous, Since: now.Add(-w.Span()), Window: w, Truncated: r.things.Truncated,
 		projects: r.things.Projects, kinds: r.kinds, Cards: []Card{}}
 	if previous != nil {
 		out.Since = previous.UTC()
@@ -286,7 +329,7 @@ func (s *Service) overview(ctx context.Context, tenant, person string, logShadow
 	if err != nil {
 		return Overview{}, err
 	}
-	traffic, err := s.traffic(ctx, tenant, r.things.Items, now, true)
+	traffic, err := s.traffic(ctx, tenant, r.things.Items, now, w.Span())
 	if err != nil {
 		return Overview{}, err
 	}
@@ -593,9 +636,9 @@ func bucketCeil(t time.Time) time.Time {
 // 15 minute series, counted from the first whole bucket after the release.
 // Counts are not private (plan 5.2): the project overview shows them to
 // every reader today.
-// The day's counts are read only for the entry (day true); the nav needs
-// only what R1 reads.
-func (s *Service) traffic(ctx context.Context, tenant string, things []projects.Thing, now time.Time, day bool) (map[string]appTraffic, error) {
+// The range's counts are read only for the entry (span above zero); the
+// nav needs only what R1 reads. The series keeps 8 days, so 7d is whole.
+func (s *Service) traffic(ctx context.Context, tenant string, things []projects.Thing, now time.Time, span time.Duration) (map[string]appTraffic, error) {
 	var ids []string
 	var dayFrom, releaseFrom []time.Time
 	var placementIDs, placements []string
@@ -609,7 +652,7 @@ func (s *Service) traffic(ctx context.Context, tenant string, things []projects.
 			from = t.ServingSince.UTC()
 		}
 		ids = append(ids, t.ID)
-		dayFrom = append(dayFrom, now.Add(-window))
+		dayFrom = append(dayFrom, now.Add(-span))
 		releaseFrom = append(releaseFrom, bucketCeil(from))
 		if t.PlacementID != "" {
 			placementIDs = append(placementIDs, t.PlacementID)
@@ -637,7 +680,7 @@ func (s *Service) traffic(ctx context.Context, tenant string, things []projects.
  GROUP BY x.id`, tenant, pq.Array(ids), pq.Array(from))
 		return rows, err
 	}
-	if day {
+	if span > 0 {
 		rows, err := series(dayFrom)
 		if err != nil {
 			return nil, err
@@ -737,7 +780,7 @@ func (s *Service) NavCounts(ctx context.Context, tenant, person string) (Nav, er
 	now := time.Now().UTC()
 	var traffic map[string]appTraffic
 	if s.rulesLive {
-		if traffic, err = s.traffic(ctx, tenant, r.things.Items, now, false); err != nil {
+		if traffic, err = s.traffic(ctx, tenant, r.things.Items, now, 0); err != nil {
 			return Nav{}, err
 		}
 	}

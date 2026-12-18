@@ -7,6 +7,7 @@ import type { DeploymentCard, DeploymentsOverview } from '@/server/hosting-deplo
 const state = vi.hoisted(() => ({
   overview: undefined as undefined | { data?: DeploymentsOverview; isError?: boolean; refetch?: () => void },
   open: vi.fn(),
+  ranges: [] as string[],
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -24,7 +25,12 @@ vi.mock('@/components/hosting/use-projects', () => ({
   useProjectCapabilities: () => ({ data: { redesign: true, enabled: true, write: true, production: true, place: true, remove: true, feature: () => true } }),
 }))
 vi.mock('@/hooks/auth/use-my-access', () => ({ useMyAccess: () => ({ isSuccess: true, data: { enforced: false, unavailable: false, permissions: [] } }) }))
-vi.mock('./use-deployments', () => ({ useDeploymentsEntry: () => state.overview }))
+vi.mock('./use-deployments', () => ({
+  useDeploymentsEntry: (range: string) => {
+    state.ranges.push(range)
+    return state.overview
+  },
+}))
 
 const { Board, DeployCard, DeploymentsLive } = await import('./deployments-live')
 const { grouped } = await import('./copy')
@@ -57,6 +63,7 @@ afterEach(() => {
   cleanup()
   state.overview = undefined
   state.open.mockReset()
+  state.ranges = []
 })
 
 function charts(root: HTMLElement) {
@@ -89,9 +96,12 @@ describe('Deployments cards', () => {
     const grids = container.querySelectorAll('.dl-grid')
     expect(grids[0].className).toContain('dl-solo')
     expect(grids[1].className).toContain('dl-pair')
+    // Only the lone card splits into two halves; its grid keeps one column.
+    expect(grids[0].querySelector('.dl-card.dl-solo .dl-solo-l')).toBeTruthy()
+    expect(grids[1].querySelector('.dl-card.dl-solo')).toBeNull()
   })
 
-  it('folds sleeping sandboxes into one entry, last, in the names row and as cards', () => {
+  it('names every quiet thing, sleeping ones last with "asleep", and folds them into one card as cards', () => {
     // The server sorts quiet cards by name, so a sleeping one can come first.
     const aard: DeploymentCard = { ...calm1, thing: thing('sandbox', 'aardvark', { image: 'ubuntu' }) }
     const cards = [aard, orders, calm1, calm2]
@@ -99,26 +109,42 @@ describe('Deployments cards', () => {
     const quiet = screen.getByRole('region', { name: 'Running quietly' })
     expect(within(quiet).queryAllByTestId('deploy-card')).toHaveLength(0)
     const names = within(quiet).getAllByRole('link')
-    expect(names.map((a) => a.textContent)).toEqual(['orders', '3 sandboxes asleep'])
-    expect(names[1].getAttribute('href')).toBe('/deployments/sandboxes')
+    expect(names.map((a) => a.textContent)).toEqual(['orders', 'aardvarkasleep', 'calm-sealasleep', 'fond-foxasleep'])
+    expect(names[1].getAttribute('href')).toBe('/deployments/sandboxes/aardvark')
+    expect(within(names[0]).queryByText('asleep')).toBeNull()
+    expect(within(names[3]).getByText('asleep').className).toContain('dl-meta')
+    expect(within(quiet).getByText('4')).toBeTruthy()
     fireEvent.click(within(quiet).getByRole('button', { name: 'Show as cards' }))
     const shown = within(quiet).getAllByTestId('deploy-card')
     expect(shown).toHaveLength(2)
     expect(within(shown[1]).getByText('3 sandboxes asleep')).toBeTruthy()
+    // As cards, the count follows the cards and the note says what is true.
+    expect(within(quiet).getByText('2')).toBeTruthy()
+    expect(within(quiet).getByText('No changes since your last visit.')).toBeTruthy()
   })
 
   it('says one sleeping sandbox in the singular, and a mix of kinds without a noun', () => {
     render(<Board overview={overview([orders, calm1])} groups={grouped([orders, calm1])} now={now} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show as cards' }))
     expect(screen.getByText('1 sandbox asleep')).toBeTruthy()
     cleanup()
     const app: DeploymentCard = { group: 'quiet', asleep: true, status: 'stopped', thing: thing('app', 'blog') }
     render(<Board overview={overview([app, orders, calm1])} groups={grouped([app, orders, calm1])} now={now} />)
     const quiet = screen.getByRole('region', { name: 'Running quietly' })
-    // A mix has no one page: the entry opens the cards, which link each name.
-    fireEvent.click(within(quiet).getByRole('button', { name: '2 asleep' }))
+    fireEvent.click(within(quiet).getByRole('button', { name: 'Show as cards' }))
     const fold = within(quiet).getAllByTestId('deploy-card')[1]
     expect(within(fold).getByText('2 asleep')).toBeTruthy()
     expect(within(fold).getAllByRole('link').map((a) => a.textContent)).toEqual(['blog', 'calm-seal'])
+  })
+
+  it('counts and titles by the range the gateway used', () => {
+    const quietApp: DeploymentCard = { group: 'quiet', thing: thing('app', 'reports'), day: { requests: 2140, failed: 0 } }
+    const first = { ...overview([docs, quietApp]), last_visit: null, window: '7d' as const }
+    render(<Board overview={first} groups={grouped(first.cards)} now={now} />)
+    expect(screen.getByRole('region', { name: 'Changed in the last 7 days' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show as cards' }))
+    expect(screen.getByText('2,140 requests in 7 days, no errors')).toBeTruthy()
+    expect(screen.getByText('No changes in 7 days.')).toBeTruthy()
   })
 
   it('shows how many copies serve a failing release on the Needs you face', () => {
@@ -150,9 +176,27 @@ describe('Deployments entry page', () => {
     expect(screen.getByText(/2 changed since your last visit/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeTruthy()
     expect(charts(container).length).toBeLessThanOrEqual(1)
-    // No time window toggle: the window is fixed in 3a.
-    expect(screen.queryByText('24 hours')).toBeNull()
     expect(container.textContent).not.toMatch(/Hosting|everstack|\u2014/)
+  })
+
+  it('changes the range for the whole page from one neutral control', () => {
+    state.overview = { data: overview([storefront, helpCenter, docs, orders]) }
+    render(<DeploymentsLive />)
+    const range = screen.getByRole('group', { name: 'Time range' })
+    const buttons = within(range).getAllByRole('button')
+    expect(buttons.map((b) => b.textContent)).toEqual(['6 hours', '24 hours', '7 days'])
+    expect(buttons.map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false'])
+    expect(state.ranges.at(-1)).toBe('24h')
+    fireEvent.click(buttons[2])
+    expect(state.ranges.at(-1)).toBe('7d')
+    expect(within(range).getByRole('button', { name: '7 days' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(range).getByRole('button', { name: '7 days' }).className).toBe('dl-on')
+  })
+
+  it('shows no range control on an empty page', () => {
+    state.overview = { data: overview([]) }
+    render(<DeploymentsLive />)
+    expect(screen.queryByRole('group', { name: 'Time range' })).toBeNull()
   })
 
   it('says a calm day plainly', () => {

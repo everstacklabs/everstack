@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
@@ -59,6 +60,25 @@ func deploymentsPerson(ctx context.Context, tenant string) string {
 	return d.PlatformUserID
 }
 
+// deploymentsRange reads the one query the routes accept: the overview's
+// time range, spelled exactly window=6h, window=24h or window=7d. The query
+// is compared as raw text, so a repeat, an empty value, an encoded key or
+// any other parameter is refused. The visit and the nav take no query.
+func deploymentsRange(r *http.Request) (scopes.Range, bool) {
+	raw := r.URL.RawQuery
+	if raw == "" {
+		return scopes.Range24h, true
+	}
+	if r.URL.Path != deploymentsOverviewPath {
+		return "", false
+	}
+	value, found := strings.CutPrefix(raw, "window=")
+	if !found {
+		return "", false
+	}
+	return scopes.ParseRange(value)
+}
+
 type deploymentsVisit struct {
 	LastVisit *time.Time `json:"last_visit"`
 }
@@ -96,7 +116,8 @@ func (s *Server) HandleHostingDeployments(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusForbidden, "hosting access denied")
 		return
 	}
-	if r.ContentLength > 0 || len(r.TransferEncoding) != 0 || r.URL.RawQuery != "" {
+	span, ok := deploymentsRange(r)
+	if !ok || r.ContentLength > 0 || len(r.TransferEncoding) != 0 {
 		writeHostingError(w, projects.ErrInvalid)
 		return
 	}
@@ -110,7 +131,7 @@ func (s *Server) HandleHostingDeployments(w http.ResponseWriter, r *http.Request
 		last, err = svc.Visit(ctx, tenant, person)
 		out = deploymentsVisit{LastVisit: last}
 	case deploymentsOverviewPath:
-		out, err = svc.Overview(s.scopeBucketCell(ctx, r, tenant), tenant, person)
+		out, err = svc.OverviewIn(s.scopeBucketCell(ctx, r, tenant), tenant, person, span)
 	case deploymentsNavPath:
 		out, err = svc.NavCounts(s.scopeBucketCell(ctx, r, tenant), tenant, person)
 	default:

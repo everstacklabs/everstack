@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsNav } from '@/lib/hosting-redesign'
-import { deploymentsNavCounts, deploymentsOverview, recordDeploymentsVisit } from '@/server/hosting-deployments'
+import { deploymentsNavCounts, deploymentsOverview, recordDeploymentsVisit, type DeploymentsRange } from '@/server/hosting-deployments'
 
 /** Sidebar and tab counts. Only read where the Deployments nav is on. */
 export function useDeploymentsNavCounts() {
@@ -19,10 +19,11 @@ export function useDeploymentsNavCounts() {
 }
 
 /**
- * The entry page: record this visit once per mount, then read the cards.
- * The overview reads the visit before this one and never moves it.
+ * The entry page: record this visit once per mount, then read the cards
+ * for the chosen range. The overview reads the visit before this one and
+ * never moves it; changing the range reads again without a new visit.
  */
-export function useDeploymentsEntry() {
+export function useDeploymentsEntry(range: DeploymentsRange) {
   const identity = useHostingIdentity()
   const [mount] = useState(() => Math.random().toString(36).slice(2))
   const ready = !!identity?.[2]
@@ -35,8 +36,10 @@ export function useDeploymentsEntry() {
     retry: 1,
   })
   const overview = useQuery({
-    queryKey: ['deployments-overview', ...(identity ?? [])],
-    queryFn: ({ signal }) => deploymentsOverview(signal),
+    queryKey: ['deployments-overview', ...(identity ?? []), range],
+    queryFn: ({ signal }) => deploymentsOverview(signal, range),
+    // Keep the cards on screen while another range loads.
+    placeholderData: keepPreviousData,
     // A failed visit write still shows the page; it only loses "New".
     enabled: ready && (visit.isSuccess || visit.isError),
     staleTime: 15_000,

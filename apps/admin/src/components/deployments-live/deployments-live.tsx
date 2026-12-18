@@ -14,9 +14,12 @@ import { getActiveOrgId } from '@/lib/active-org'
 import { replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
 import type { ProjectCapabilities } from '@/server/hosting-policy'
-import type { DeploymentCard, DeploymentsOverview } from '@/server/hosting-deployments'
+import { DEFAULT_RANGE, type DeploymentCard, type DeploymentsOverview, type DeploymentsRange } from '@/server/hosting-deployments'
 import { releaseImageUrl } from '@/server/sandbox-app'
-import { asleepTitle, chip, copies, grouped, links, number, sentence, subline, summary, target, when, where, type Grouped } from './copy'
+import {
+  asleepTitle, changedTitle, chip, copies, grouped, links, number, overviewRange, quietNote, quietOrder, RANGES, sentence, subline,
+  summary, target, when, where, type ChangedTitle, type Grouped,
+} from './copy'
 import { useDeploymentsEntry } from './use-deployments'
 import '@/components/hosting/hosting-page.css'
 import './deployments-live.css'
@@ -88,7 +91,7 @@ function CardLinks({ card }: { card: DeploymentCard }) {
  * one sentence, then links. Needs you shows the page preview beside the
  * number; Changed is compact with a small preview in the header.
  */
-export function DeployCard({ card, now, solo = false }: { card: DeploymentCard; now: Date; solo?: boolean }) {
+export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: { card: DeploymentCard; now: Date; range?: DeploymentsRange; solo?: boolean }) {
   const needs = card.group === 'needs_you'
   const status = chip(card)
   const preview = !!card.preview_release && (card.thing.kind === 'app' || card.thing.kind === 'site')
@@ -106,7 +109,7 @@ export function DeployCard({ card, now, solo = false }: { card: DeploymentCard; 
       {status && <span className={cn('dl-chip', status.tone && `es-tone-${status.tone}`)} data-tone={status.tone}>{status.label}</span>}
     </header>
   )
-  const figure = number(card, now)
+  const figure = number(card, now, range)
   const served = copies(card)
   const face = needs ? (
     preview ? (
@@ -140,7 +143,7 @@ export function DeployCard({ card, now, solo = false }: { card: DeploymentCard; 
   )
 }
 
-function QuietCard({ card, now }: { card: DeploymentCard; now: Date }) {
+function QuietCard({ card, now, range }: { card: DeploymentCard; now: Date; range: DeploymentsRange }) {
   return (
     <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">
       <header className="dl-head">
@@ -149,7 +152,7 @@ function QuietCard({ card, now }: { card: DeploymentCard; now: Date }) {
           <span className="dl-title"><Link to={target(card) as never} className="dl-open">{card.thing.name}</Link></span>
           <span className="dl-meta">{where(card)}</span>
         </div>
-        <span className="dl-figure">{number(card, now)}</span>
+        <span className="dl-figure">{number(card, now, range)}</span>
       </header>
     </article>
   )
@@ -188,7 +191,7 @@ function layout(count: number) {
 }
 
 // Group names are fixed product text, never customer content.
-type GroupTitle = 'Needs you' | 'Changed since your last visit' | 'Changed in the last 24 hours' | 'Running quietly'
+type GroupTitle = 'Needs you' | ChangedTitle | 'Running quietly'
 
 function Group({ title, count, extra, children }: { title: GroupTitle; count: number; extra?: ReactNode; children: ReactNode }) {
   return (
@@ -199,46 +202,40 @@ function Group({ title, count, extra, children }: { title: GroupTitle; count: nu
   )
 }
 
-function Cards({ cards, now }: { cards: DeploymentCard[]; now: Date }) {
+function Cards({ cards, now, range }: { cards: DeploymentCard[]; now: Date; range: DeploymentsRange }) {
   const lay = layout(cards.length)
   return (
     <div className={cn('dl-grid', `dl-${lay}`)}>
-      {cards.map((card) => <DeployCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} solo={lay === 'solo'} />)}
+      {cards.map((card) => <DeployCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} range={range} solo={lay === 'solo'} />)}
     </div>
   )
 }
 
-/** Running quietly: one row of names; "Show as cards" opens them. */
-function Quiet({ cards, now }: { cards: DeploymentCard[]; now: Date }) {
+/**
+ * Running quietly: every thing by name, sleeping ones last with a muted
+ * "asleep"; "Show as cards" opens them, the sleeping ones as one card.
+ */
+function Quiet({ cards, now, overview }: { cards: DeploymentCard[]; now: Date; overview: DeploymentsOverview }) {
   const [open, setOpen] = useState(false)
+  const range = overviewRange(overview)
   const awake = cards.filter((card) => !card.asleep)
   const asleep = cards.filter((card) => card.asleep)
   const toggle = <button type="button" className="dl-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>{open ? 'Fold' : 'Show as cards'}</button>
+  const extra = open ? <><span className="dl-note">{quietNote(overview, now)}</span>{toggle}</> : toggle
   return (
-    <Group title="Running quietly" count={cards.length} extra={toggle}>
+    <Group title="Running quietly" count={open ? awake.length + (asleep.length ? 1 : 0) : cards.length} extra={extra}>
       {open ? (
         <div className={cn('dl-grid', `dl-${layout(awake.length + (asleep.length ? 1 : 0))}`)}>
-          {awake.map((card) => <QuietCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} />)}
+          {awake.map((card) => <QuietCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} range={range} />)}
           {!!asleep.length && <AsleepCard cards={asleep} />}
         </div>
       ) : (
         <div className="dl-names">
-          {awake.map((card) => (
+          {quietOrder(cards).map((card) => (
             <Link key={card.thing.kind + '/' + card.thing.id} to={target(card) as never} className="dl-name-chip">
               <ThingMark card={card} size={16} /><span>{card.thing.name}</span>
+              {card.asleep && <span className="dl-meta">asleep</span>}
             </Link>
-          ))}
-          {/* Sleeping things fold into one entry, last. */}
-          {!!asleep.length && (asleepPage(asleep) ? (
-            <Link to="/deployments/sandboxes" className="dl-name-chip" data-testid="asleep-fold">
-              <span className="dl-stack">{asleep.slice(0, 3).map((card) => <ThingMark key={card.thing.id} card={card} size={16} />)}</span>
-              <span>{asleepTitle(asleep)}</span>
-            </Link>
-          ) : (
-            <button type="button" className="dl-name-chip" data-testid="asleep-fold" onClick={() => setOpen(true)}>
-              <span className="dl-stack">{asleep.slice(0, 3).map((card) => <ThingMark key={card.thing.id} card={card} size={16} />)}</span>
-              <span>{asleepTitle(asleep)}</span>
-            </button>
           ))}
         </div>
       )}
@@ -246,7 +243,19 @@ function Quiet({ cards, now }: { cards: DeploymentCard[]; now: Date }) {
   )
 }
 
-function Header({ lead, rest, sub, deploy }: { lead?: string; rest: string; sub?: string; deploy?: ReactNode }) {
+/** 6 hours, 24 hours, 7 days: the window for every card's number and sentence. */
+function RangeControl({ range, onRange }: { range: DeploymentsRange; onRange: (range: DeploymentsRange) => void }) {
+  return (
+    <div className="dl-seg" role="group" aria-label="Time range">
+      {RANGES.map((r) => (
+        <button key={r.value} type="button" aria-pressed={r.value === range} className={cn(r.value === range && 'dl-on')}
+          onClick={() => onRange(r.value)}>{r.label}</button>
+      ))}
+    </div>
+  )
+}
+
+function Header({ lead, rest, sub, actions }: { lead?: string; rest: string; sub?: string; actions?: ReactNode }) {
   return (
     <header className="dl-header">
       <div className="min-w-0 flex-1">
@@ -254,21 +263,22 @@ function Header({ lead, rest, sub, deploy }: { lead?: string; rest: string; sub?
         <p className="dl-summary">{lead && <b>{lead} </b>}{rest}</p>
         {sub && <p className="dl-sub">{sub}</p>}
       </div>
-      {deploy}
+      {actions && <div className="dl-actions-head">{actions}</div>}
     </header>
   )
 }
 
 export function Board({ overview, groups, now }: { overview: DeploymentsOverview; groups: Grouped; now: Date }) {
+  const range = overviewRange(overview)
   return (
     <div className="dl-board">
-      {!!groups.needs.length && <Group title="Needs you" count={groups.needs.length}><Cards cards={groups.needs} now={now} /></Group>}
+      {!!groups.needs.length && <Group title="Needs you" count={groups.needs.length}><Cards cards={groups.needs} now={now} range={range} /></Group>}
       {!!groups.changed.length && (
-        <Group title={overview.last_visit ? 'Changed since your last visit' : 'Changed in the last 24 hours'} count={groups.changed.length}>
-          <Cards cards={groups.changed} now={now} />
+        <Group title={changedTitle(overview)} count={groups.changed.length}>
+          <Cards cards={groups.changed} now={now} range={range} />
         </Group>
       )}
-      {!!groups.quiet.length && <Quiet cards={groups.quiet} now={now} />}
+      {!!groups.quiet.length && <Quiet cards={groups.quiet} now={now} overview={overview} />}
     </div>
   )
 }
@@ -364,24 +374,28 @@ export function DeploymentsLive() {
   const capsQuery = useProjectCapabilities(canRead)
   const caps = capsQuery.data ? { ...closed, ...capsQuery.data, feature: capsQuery.data.feature ?? (() => false) } : { ...closed, feature: () => false }
   const palette = useStartPalette(caps)
-  const overview = useDeploymentsEntry()
+  const [range, setRange] = useState<DeploymentsRange>(DEFAULT_RANGE)
+  const overview = useDeploymentsEntry(range)
   const deploy = caps.write ? (
     <button type="button" className="hosting-control" onClick={palette.toggle}><Plus aria-hidden size={15} />Deploy</button>
   ) : undefined
   let body: ReactNode
   if (overview.isError && !overview.data) {
-    body = <><Header rest="Couldn’t load what is running." deploy={deploy} /><Retry onRetry={overview.refetch}>Couldn’t load Deployments.</Retry></>
+    body = <><Header rest="Couldn’t load what is running." actions={deploy} /><Retry onRetry={overview.refetch}>Couldn’t load Deployments.</Retry></>
   } else if (!overview.data) {
-    body = <><Header rest="Checking what is running…" deploy={deploy} /><Skeleton /></>
+    body = <><Header rest="Checking what is running…" actions={deploy} /><Skeleton /></>
   } else if (!overview.data.cards.length) {
-    body = <><Header rest="Nothing is running yet. Deploy one thing and this page starts showing what changed and what needs you." deploy={deploy} /><Newcomer caps={caps} open={palette.open} /></>
+    body = <><Header rest="Nothing is running yet. Deploy one thing and this page starts showing what changed and what needs you." actions={deploy} /><Newcomer caps={caps} open={palette.open} /></>
   } else {
     const now = new Date(overview.data.now)
     const groups = grouped(overview.data.cards)
     const { lead, rest } = summary(groups)
+    // The control shows the range asked for at once; the cards keep the
+    // range they were counted for until the new read lands.
+    const actions = <><RangeControl range={range} onRange={setRange} />{deploy}</>
     body = (
       <>
-        <Header lead={lead} rest={rest} sub={subline(overview.data, groups, now)} deploy={deploy} />
+        <Header lead={lead} rest={rest} sub={subline(overview.data, groups, now)} actions={actions} />
         <Board overview={overview.data} groups={groups} now={now} />
         {overview.data.truncated && <p className="dl-sub">Showing the first 500 of each kind.</p>}
       </>
