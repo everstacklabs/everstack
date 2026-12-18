@@ -1,3 +1,4 @@
+import { replayBlock } from '@/lib/replay-privacy'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { BucketError, uploadBucketFile, uploadRequestUsed, validFileKey, type Upload } from '@/server/hosting-buckets'
@@ -104,7 +105,7 @@ export function BucketUploads({ view, change, input, canUpload }: FileProps) {
                   setQueue(queue.map((row) => row === draft ? next : row))
                 }} />
               <span className="hd-meta shrink-0">{bucketSize(draft.body.size)}</span>
-              <button className="hd-icon" type="button" aria-label={'Remove ' + draft.key + ' from uploads'}
+              <button className="hd-icon" type="button" {...replayBlock} aria-label={'Remove ' + draft.key + ' from uploads'}
                 onClick={() => setQueue(queue.filter((row) => row !== draft))}><X size={14} aria-hidden /></button>
             </div>
             {(problems[i] || draft.problem) && <p className="text-xs text-brand-main-200" role="alert" id={group + '-' + i}>

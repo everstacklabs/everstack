@@ -231,7 +231,7 @@ export function StartPalette({ caps, environment, page: initial, trigger, onClos
             <div className="start-bar">
               {page.kind === 'root' ? <Sparkles size={16} aria-hidden /> :
                 <button type="button" className="start-quiet" disabled={busy} aria-label="Back" onClick={back}><ArrowLeft size={16} /></button>}
-              {picker ? <input ref={search} placeholder={heading} aria-label={heading} autoComplete="off" spellCheck={false}
+              {picker ? <input ref={search} placeholder={heading} {...replayBlock} aria-label={heading} autoComplete="off" spellCheck={false}
                 value={query} onChange={(event) => setQuery(event.target.value)} /> :
                 <><h2 className="min-w-0 flex-1 truncate text-[15px] font-medium text-brand-main-50">{heading}</h2>
                   <span className="start-meta max-[860px]:hidden">{title}</span></>}

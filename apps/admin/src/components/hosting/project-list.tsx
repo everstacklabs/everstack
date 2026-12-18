@@ -6,7 +6,7 @@ import { ui } from '@everstack/ui'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { productAccess, type ProjectCapabilities } from '@/server/hosting-policy'
 import type { Environment, Project } from '@/server/hosting-projects'
 import type { UsageHome } from '@/server/hosting-usage'
@@ -146,7 +146,7 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
     const status = <Status environment={environment} model={model} />
     const month = usage && environment && <HomeUsageLink data={usage} project={project} />
     const app = model?.primary ?? model?.map.apps[0]
-    const star = <button type="button" aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
+    const star = <button type="button" {...replayBlock} aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
       onClick={() => toggle(project)}><Star size={15} aria-hidden /></button>
     const link = <Link to="/hosting/$project/production" params={{ project: slug }} className="project-title">{name}</Link>
     if (!grid) return (
@@ -165,12 +165,12 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
         <td><div className="flex items-center gap-1">
           {environment?.components.length ? environment.components.slice(0, 7).map((item) => {
             if (item.kind === 'site') return <Link {...siteTarget(slug, item.id)} key={item.id}
-              className="relative z-[1] grid shrink-0" title={item.name} aria-label={'Open ' + item.name}>
+              className="relative z-[1] grid shrink-0" {...replayBlock} title={item.name} aria-label={'Open ' + item.name}>
               <ResourceMark kind="site" className="size-4" />
             </Link>
             const service = model?.map.apps.find((row) => row.id === item.sandbox_id)
             const mark = model?.sandboxes.find((row) => row.id === item.sandbox_id)?.mark
-            return <span key={item.id} title={item.name} className="grid shrink-0">
+            return <span key={item.id} {...replayBlock} title={item.name} className="grid shrink-0">
               {service ? <AppMark app={service} className="size-4" /> : <ResourceMark kind={item.kind} className="size-4" mark={mark} />}
             </span>
           }) : 'None'}

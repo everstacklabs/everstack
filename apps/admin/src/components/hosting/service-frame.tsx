@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Layers, Lock, X } from 'lucide-react'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
-import { replayMask } from '@/lib/replay-privacy'
+import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { AppMark } from './app-card'
 import { mapTarget, type ProjectService } from './project-navigation'
 import { ResourceLink } from './resource-link'
@@ -78,7 +78,7 @@ export const ownerOnly = 'Owners only in Production'
 
 export function LockedTab({ name, reason = 'Coming soon' }: { name: string; reason?: string }) {
   return (
-    <button type="button" disabled title={reason} className="service-locked-tab">
+    <button type="button" disabled {...replayBlock} title={reason} className="service-locked-tab">
       {name}<span className={reason === ownerOnly ? 'max-[860px]:sr-only' : undefined}>{reason}</span>
     </button>
   )
