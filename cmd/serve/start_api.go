@@ -1049,6 +1049,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			})
 		}
 
+		if !managedGateway && !shouldStartSelfHostedCloudLicensing(managedGateway) {
+			logger.Info("community edition: cloud license, trial, activation, and usage sync disabled")
+		}
+
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
