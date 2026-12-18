@@ -123,21 +123,32 @@ export function deploymentsPlaces(signal: AbortSignal) {
   return read<ServerPlaces>(signal, '/v1/hosting/scopes/places')
 }
 
-export type PlaceWrite = 'pin' | 'unpin' | 'recent'
+/** "older" hands over a recent this browser kept: it goes under the others. */
+export type PlaceWrite = 'pin' | 'unpin' | 'recent' | 'older'
 
 /**
- * Pins, unpins or opens one thing. "gone" is the one answer for a thing
- * that is missing or not readable; "full" refuses a pin past the cap.
+ * Whether the places handler itself gave this answer. A gateway without the
+ * feature answers 404 too, from its router, and says nothing about the thing.
+ */
+async function said(response: Response, error: string) {
+  if (!response.headers.get('Cache-Control')?.includes('no-store')) return false
+  const body: unknown = await response.json().catch(() => null)
+  return (body as { error?: unknown } | null)?.error === error
+}
+
+/**
+ * Pins, unpins or opens one thing. "gone" is the handler's one answer for a
+ * thing that is missing or not readable; "full" refuses a pin past the cap.
  * Anything else throws, so a caller can keep what it has and try later.
  */
 export async function writePlace(signal: AbortSignal, write: PlaceWrite, kind: PlaceRefKind, id: string): Promise<'ok' | 'gone' | 'full'> {
   const request = hostingRequest(signal)
-  const path = `/v1/hosting/scopes/places/${write === 'recent' ? 'recents' : 'pins'}/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`
-  const method = write === 'pin' ? 'PUT' : write === 'unpin' ? 'DELETE' : 'POST'
+  const path = `/v1/hosting/scopes/places/${write === 'recent' || write === 'older' ? 'recents' : 'pins'}/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`
+  const method = write === 'unpin' ? 'DELETE' : write === 'recent' ? 'POST' : 'PUT'
   // A cookie write: the gateway's cross-site guard wants JSON.
   const response = await fetch(getApiBaseUrl() + path, { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, method })
   if (response.ok) return 'ok'
-  if (response.status === 404) return 'gone'
-  if (response.status === 409 && write === 'pin') return 'full'
+  if (response.status === 404 && await said(response, 'resource not found')) return 'gone'
+  if (response.status === 409 && await said(response, 'pins are full')) return 'full'
   throw new Error('Couldn’t save Pinned and Recent.')
 }

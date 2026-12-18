@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeTab, buildProducts, holdFrom, productForPath, rememberedSlot, slotValue } from './products'
+import { activeTab, buildProducts, productForPath } from './products'
 import { deploymentsPageCount } from './deployments-counts'
 
 const flags = { guardrails: true, customDomain: true, catalog: true, canManageBilling: true, badges: {} }
@@ -62,37 +62,5 @@ describe('Deployments nav', () => {
     expect(deploymentsPageCount('/deployments/functions', counts)).toBeUndefined()
     expect(deploymentsPageCount('/deployments', { items: {}, needs_you: 0 })).toBeUndefined()
     expect(deploymentsPageCount('/deployments/projects', undefined)).toBeUndefined()
-  })
-
-  it('holds every row from the first one the nav would replace, only until it is known', () => {
-    for (const hostingRedesign of [false, true]) {
-      const { products } = buildProducts({ ...flags, hostingRedesign })
-      const from = holdFrom(products, undefined)
-      expect(products.slice(0, from).map((p) => p.id)).toEqual(['observability', 'gateway', 'evaluations', 'agents'])
-      // Rows above the hold are the same rows, at the same places, either way.
-      const on = buildProducts({ ...flags, hostingRedesign: true, deploymentsNav: true }).products
-      expect(on.slice(0, from).map((p) => p.id)).toEqual(products.slice(0, from).map((p) => p.id))
-      expect(holdFrom(products, 'none')).toBeUndefined()
-      expect(holdFrom(products, 'hosting')).toBeUndefined()
-      expect(holdFrom(on, 'deployments')).toBeUndefined()
-    }
-    expect(holdFrom([{ id: 'observability' }], undefined)).toBeUndefined()
-  })
-
-  it('holds at least as many rows as either answer draws, when drawn from the longest list', () => {
-    const longest = buildProducts({ ...flags, hostingRedesign: true }).products
-    const held = longest.length - holdFrom(longest, undefined)!
-    for (const f of [{}, { hostingRedesign: true }, { hostingRedesign: true, deploymentsNav: true }]) {
-      const { products } = buildProducts({ ...flags, ...f })
-      expect(products.length - holdFrom(longest, undefined)!).toBeLessThanOrEqual(held)
-    }
-  })
-
-  it('reads the remembered answer, and nothing else, as known', () => {
-    expect(rememberedSlot('1')).toBe('deployments')
-    expect(rememberedSlot('h')).toBe('hosting')
-    expect(rememberedSlot('0')).toBe('none')
-    for (const raw of [null, '', 'true', '2']) expect(rememberedSlot(raw)).toBeUndefined()
-    for (const slot of ['deployments', 'hosting', 'none'] as const) expect(rememberedSlot(slotValue(slot))).toBe(slot)
   })
 })

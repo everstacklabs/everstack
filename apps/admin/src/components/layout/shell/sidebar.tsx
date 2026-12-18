@@ -40,7 +40,7 @@ import { useHostingInfo } from './hosting-scope'
 import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
 import { useDeploymentsNavCounts } from '@/components/deployments-live/use-deployments'
-import { usePlaces, type ShownPlace } from '@/components/deployments-live/places'
+import { railPlaces, usePlaces, type ShownPlace } from '@/components/deployments-live/places'
 import { PlaceMark } from '@/components/deployments-live/place-mark'
 import { useDeploymentsNav } from '@/lib/hosting-redesign'
 import { deploymentsPageCount, NavCount } from './deployments-counts'
@@ -663,11 +663,10 @@ function RailPlaceLinks() {
   const { ready, hold, pins, recents } = usePlaces()
   if (!ready) return null
   if (hold) {
-    const rows = hold.pins + hold.recents
-    return rows ? (
+    return hold.rail ? (
       <>
         <hr className="my-1 w-6 shrink-0 border-0 border-t border-[var(--es-edge)]" />
-        {Array.from({ length: rows }, (_, i) => (
+        {Array.from({ length: hold.rail }, (_, i) => (
           <span key={i} aria-hidden className={cn(RAIL_BTN, 'pointer-events-none')}>
             <span className="size-[18px] rounded-[5px] bg-[var(--es-skel)]" />
           </span>
@@ -675,7 +674,7 @@ function RailPlaceLinks() {
       </>
     ) : null
   }
-  const places = [...pins, ...recents.filter((r) => !pins.some((p) => p.kind === r.kind && p.id === r.id))]
+  const places = railPlaces(pins, recents)
   if (!places.length) return null
   return (
     <>
@@ -923,10 +922,10 @@ function MainLinks({ nav, touch, onNavigate }: {
           shrinks or comes and goes (your stack, chats, the assistant) sits
           below them. */}
       <div className={LINK_LIST}>
-        <section aria-label="Products" aria-busy={nav.hold !== undefined ? true : undefined}>
+        <section aria-label="Products">
           <Label>Products</Label>
           <div className="flex flex-col">
-            {nav.products.slice(0, nav.hold).map((p) => (
+            {nav.products.map((p) => (
               <ProductRow
                 key={p.id}
                 product={p}
@@ -936,7 +935,6 @@ function MainLinks({ nav, touch, onNavigate }: {
                 onNavigate={onNavigate}
               />
             ))}
-            {nav.hold !== undefined && nav.products.slice(nav.hold).map((p, i) => <HoldRow key={p.id} i={i} />)}
           </div>
         </section>
         <PlacesSection onNavigate={onNavigate} steady={nav.places} />
@@ -1226,18 +1224,13 @@ function MainRailLinks({ nav }: { nav: ConsoleNav }) {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto scrollbar-hide">
-        {nav.products.slice(0, nav.hold).map((p) => (
+        {nav.products.map((p) => (
           <RailProduct
             key={p.id}
             product={p}
             nav={nav}
             dim={agentListed && p.id === 'agents'}
           />
-        ))}
-        {nav.hold !== undefined && nav.products.slice(nav.hold).map((p) => (
-          <span key={p.id} aria-hidden className={cn(RAIL_BTN, 'pointer-events-none')}>
-            <span className="size-[18px] rounded-[5px] bg-[var(--es-skel)]" />
-          </span>
         ))}
         <RailPlaces steady={nav.places} />
         <RailStack nav={nav} />

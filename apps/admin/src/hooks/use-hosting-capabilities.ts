@@ -44,7 +44,8 @@ export function useHostingRollout(key: ReturnType<typeof useHostingIdentity>, wr
 /**
  * The redesign and the Deployments nav, each only when confirmed for this
  * identity. `settled` is false until the first read after mount finishes,
- * so a page can wait instead of acting on an unknown answer.
+ * so a page can wait instead of acting on an unknown answer; `answered` is
+ * true only when the newest read succeeded, so a failure is never remembered.
  */
 export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity>, writing = false) {
   const current = !!key?.[2]
@@ -72,5 +73,6 @@ export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity
     deployments: nav,
     personal: nav && (caps.isSuccess ? personal : kept && confirmed.personal),
     settled: !current || caps.isFetchedAfterMount,
+    answered: current && caps.isFetchedAfterMount && caps.isSuccess,
   }
 }

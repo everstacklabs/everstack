@@ -28,3 +28,11 @@ export const DeploymentsSettled = createContext(true)
 export function useDeploymentsSettled() {
   return useContext(DeploymentsSettled)
 }
+
+// Whether that read got an answer. A failed one settles the page too, but
+// must not overwrite what this browser remembers.
+export const DeploymentsAnswered = createContext(true)
+
+export function useDeploymentsAnswered() {
+  return useContext(DeploymentsAnswered)
+}

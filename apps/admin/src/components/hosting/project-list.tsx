@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search, Star } from 'lucide-react'
 import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
@@ -27,9 +28,8 @@ import { HomeUsageLink, HomeUsageNote, UsageAllowances } from './usage-summary'
 import { useHomeUsage } from './use-usage'
 import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
 import './project-home.css'
-import { notifyPlaces, setProjectPin, setServerProjectPin, useServerPlaces } from '@/components/deployments-live/places'
+import { notifyPlaces, PINS_MAX, setProjectPin, setServerProjectPin, useProjectStars } from '@/components/deployments-live/places'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
-import { useDeploymentsPersonal } from '@/lib/hosting-redesign'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const pageSize = 9
@@ -207,28 +207,42 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
   )
 }
 
+function readStars(storage: string) {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(storage) || '[]')
+    if (Array.isArray(ids)) return new Set<string>(ids.filter((id) => typeof id === 'string'))
+  } catch { /* Browsers can disable site storage. */ }
+  return new Set<string>()
+}
+
 function useFavourites() {
   const key = useHostingKey()
   const storage = 'hosting-favourites:' + JSON.stringify(key)
   // HostingScope remounts its children on gateway, organization or user change.
-  const [favourite, set] = useState(() => {
-    try {
-      const ids: unknown = JSON.parse(localStorage.getItem(storage) || '[]')
-      if (Array.isArray(ids)) return new Set<string>(ids.filter((id) => typeof id === 'string'))
-    } catch { /* Browsers can disable site storage. */ }
-    return new Set<string>()
-  })
+  const [favourite, set] = useState(() => readStars(storage))
   // With server Pinned, a star is a server pin of the project.
-  const personal = useDeploymentsPersonal()
   const identity = useHostingIdentity()
   const client = useQueryClient()
-  const server = useServerPlaces()
-  if (personal && identity?.[2]) {
-    const pinned = new Set((server.data?.pins ?? []).filter((p) => p.kind === 'project').map((p) => p.id))
+  const stars = useProjectStars()
+  // Switched off while this page is open: stars changed meanwhile are in
+  // this browser's copy, not in the state from when the page opened.
+  const onServer = !!stars
+  const was = useRef(onServer)
+  useEffect(() => {
+    if (was.current && !onServer) set(readStars(storage))
+    was.current = onServer
+  }, [onServer, storage])
+  if (stars && identity?.[2]) {
     return {
-      favourite: pinned,
+      favourite: stars,
       toggle(project: { id: string; slug: string; name: string }) {
-        void setServerProjectPin(client, identity, project, !pinned.has(project.id)).catch(() => undefined)
+        setServerProjectPin(client, identity, project, !stars.has(project.id)).then(
+          (answer) => {
+            if (answer === 'full') toast.error(`Pinned is full (${PINS_MAX})`)
+            else if (answer !== 'ok') toast.error('Couldn’t save the star. Try again.')
+          },
+          () => toast.error('Couldn’t save the star. Try again.'),
+        )
       },
     }
   }

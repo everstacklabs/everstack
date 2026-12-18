@@ -1,6 +1,6 @@
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
-import { useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
+import { useDeploymentsAnswered, useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
@@ -20,11 +20,7 @@ import {
   agentInPath,
   sandboxInPath,
   buildProducts,
-  holdFrom,
   isStudioEditor,
-  rememberedSlot,
-  slotValue,
-  type NavSlot,
   productForPath,
   type Product,
 } from './products'
@@ -99,38 +95,37 @@ function hideUnviewable<T extends { products: Product[]; settings: Product }>(
 }
 
 /**
- * What fills the products' swap slot, for drawing the product list. Until
- * this mount's first capability read finishes, the answer this browser last
- * confirmed for the same person stands in, so the list does not swap its
- * rows (and move every row under them) on each load. Only the drawing uses
- * it: the routes still wait for the confirmed answer. undefined means this
- * browser has never had an answer for the person: the rows that depend on
- * it are held until the read finishes (the very first load).
+ * The Deployments nav for drawing the product list. Until this mount's
+ * first capability read finishes, the answer this browser last confirmed
+ * for the same person stands in, so the list does not swap its rows (and
+ * move every row under them) on each load. Only the drawing uses it: the
+ * routes still wait for the confirmed answer. A browser that remembers
+ * nothing draws the original list at once, so an instance without the nav
+ * never sees anything else; one with it swaps on that first load only. A
+ * read that failed is not remembered.
  */
-function useSteadySlot(): NavSlot | undefined {
+function useSteadyDeploymentsNav() {
   const on = useDeploymentsNav()
-  const redesign = useHostingRedesign()
   const settled = useDeploymentsSettled()
+  const answered = useDeploymentsAnswered()
   const identity = useHostingIdentity()
   const key = identity?.[2] ? 'deployments-nav-seen:' + JSON.stringify(identity) : ''
-  const answer: NavSlot = on ? 'deployments' : redesign ? 'hosting' : 'none'
   const remembered = useMemo(() => {
     try {
-      return rememberedSlot(key ? localStorage.getItem(key) : '0')
+      return key ? localStorage.getItem(key) === '1' : false
     } catch {
-      // Without storage nothing is ever remembered: draw master's list.
-      return 'none' as const
+      return false
     }
   }, [key])
   useEffect(() => {
-    if (!settled || !key) return
+    if (!settled || !answered || !key) return
     try {
-      localStorage.setItem(key, slotValue(answer))
+      localStorage.setItem(key, on ? '1' : '0')
     } catch {
       /* Browsers can disable site storage. */
     }
-  }, [settled, answer, key])
-  return settled ? answer : remembered
+  }, [settled, answered, on, key])
+  return settled ? on : remembered
 }
 
 /** Products, the one open, its tab, and the page kinds the shell treats differently. */
@@ -143,11 +138,8 @@ export function useConsoleNav() {
   const canManageBilling = can('org:manage_billing')
 
   const { data: access } = useMyAccess()
-  const slot = useSteadySlot()
-  const deploymentsNav = slot === 'deployments'
-  // Not known yet: draw the longest list, whose rows from the slot on are
-  // held, so the hold is never shorter than what replaces it.
-  const hostingRedesign = slot !== 'none'
+  const hostingRedesign = useHostingRedesign()
+  const deploymentsNav = useSteadyDeploymentsNav()
   const { products, settings } = useMemo(
     () =>
       hideUnviewable(access, buildProducts({
@@ -175,13 +167,12 @@ export function useConsoleNav() {
   const all = useMemo(() => [...products, settings], [products, settings])
   const current = productForPath(all, pathname)
   const page = activePage(current, pathname)
+
   return {
     pathname,
     products,
-    /** Index of the first held product, while the nav is not yet known. */
-    hold: holdFrom(products, slot),
     /** Pinned and Recent belong under the products drawn (the steady nav). */
-    places: slot === 'deployments',
+    places: deploymentsNav,
     settings,
     current,
     page,
