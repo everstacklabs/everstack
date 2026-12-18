@@ -49,15 +49,13 @@ The `key_source` setting controls how the gateway identifies distinct clients fo
 
 Any other value uses the default.
 
-## Tenant isolation
+## Granularity
 
-Rate limits are enforced per-tenant. Tenant A's traffic never counts against tenant B's budget, regardless of the key source setting.
-
-Within a tenant, the key source determines the granularity. For example, with `key_source: "ip"`, each client address that calls tenant A gets its own bucket.
+The key source determines the granularity. For example, with `key_source: "ip"`, each client address that calls tenant A gets its own bucket.
 
 ## Response headers
 
-Every response on a rate-limited route carries `X-RateLimit-*` headers. When a request is refused, the gateway returns HTTP 429 with a `Retry-After` header and the body `{"error":{"code":429,"message":"rate limit exceeded","retry_after_seconds":N}}`.
+Every response on a rate-limited route carries `X-RateLimit-*` headers. When a request is refused, the gateway returns HTTP 429 with a `Retry-After` header and the body `{"error":{"code":429,"message":"rate limit exceeded","retry_after_seconds":N}}`. On the OpenAI-compatible routes the body uses the OpenAI error shape instead.
 
 - `Retry-After` -- seconds until the client should retry (429 only)
 - `X-RateLimit-Limit` -- the configured requests-per-minute ceiling
