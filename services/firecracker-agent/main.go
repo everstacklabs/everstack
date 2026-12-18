@@ -47,6 +47,8 @@
 //	FC_POOL_MIN_SIZE     Minimum warm VMs (default: 2)
 //	FC_POOL_MAX_SIZE     Maximum warm VMs (default: 10)
 //	FC_POOL_MAX_TOTAL    Hard cap on total VMs (default: 50)
+//	FC_POOL_MEMORY_BUDGET_MB  Cap on memory committed to VMs, guest RAM plus
+//	                     firecracker overhead (default: 0, no cap)
 //	NODE_NAME            K8s node name (set by downward API)
 package main
 
@@ -135,6 +137,7 @@ func main() {
 			MinSize:           envInt("FC_POOL_MIN_SIZE", 2),
 			MaxSize:           envInt("FC_POOL_MAX_SIZE", 10),
 			MaxTotal:          envInt("FC_POOL_MAX_TOTAL", 50),
+			MemoryBudgetMB:    int64(envInt("FC_POOL_MEMORY_BUDGET_MB", 0)),
 			IdleTimeout:       5 * time.Minute,
 			WarmupOnStart:     envBool("FC_POOL_WARMUP", false),
 			ReplenishInterval: 1 * time.Second,

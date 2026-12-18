@@ -174,20 +174,22 @@ func (p *VMPool) acquireFromRootfs(ctx context.Context, id string, cfg sandbox.I
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	reserved := p.footprintMB(cfg.MemoryMB)
 	p.mu.Lock()
-	if len(p.warm)+p.warming+p.active >= p.config.Pool.MaxTotal {
+	if err := p.admitLocked(reserved); err != nil {
 		p.mu.Unlock()
-		return nil, errors.New("VM pool exhausted")
+		return nil, err
 	}
-	p.active++
 	p.mu.Unlock()
 	vm, err := createVMFromRootfsFn(ctx, p.config, id, cfg, rootfs)
 	if err != nil {
 		p.mu.Lock()
-		p.active--
+		p.releaseLocked(reserved)
 		p.mu.Unlock()
+		return nil, err
 	}
-	return vm, err
+	vm.poolMemMB = reserved
+	return vm, nil
 }
 
 var createVMFromRootfsFn = createVMFromRootfs
