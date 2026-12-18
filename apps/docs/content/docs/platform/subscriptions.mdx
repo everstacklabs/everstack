@@ -4,6 +4,7 @@ description: How upgrades, downgrades, cancellations and failed payments change 
 icon: CreditCard
 ---
 
+Manage your subscription in the Cloud console under **Settings → Billing → Overview**. Owners and admins can change billing.
 
 ## Changes and when they apply
 
@@ -30,6 +31,7 @@ During the hold you see:
 
 ## Paused instances
 
+An instance can be paused because your organization is over its plan's instance count, because it was idle for longer than your plan allows, or because you stopped it. A paused instance runs no sandboxes, previews, SSH or triggers. API requests get JSON with the `instance_paused` code and an `X-EVS-Instance-Paused` header that names the reason. Trigger and sandbox webhook endpoints answer with a plain `403`.
 
 | Reason (`X-EVS-Instance-Paused`) | HTTP | What to do |
 | --- | --- | --- |

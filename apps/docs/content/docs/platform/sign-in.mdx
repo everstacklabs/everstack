@@ -12,7 +12,7 @@ Go to [app.everstack.ai](https://app.everstack.ai) and pick a method.
 | --- | --- |
 | Email and password | 12 to 128 characters. You must verify your email address before you can use the account. |
 | Magic link | A one-time link sent by email. It expires after 10 minutes. |
-| Passkey | Add one from your account page once you are signed in. |
+| Passkey | Add one in **Settings → Authentication** once you are signed in. |
 | Google | Sign in with a Google account. |
 | GitHub | Sign in with a GitHub account. |
 | Single sign-on (SSO) | Your company's OpenID Connect provider, set up by an owner or admin. |
@@ -22,7 +22,7 @@ Go to [app.everstack.ai](https://app.everstack.ai) and pick a method.
 Owners and admins connect an OpenID Connect provider in **Settings → Authentication**. The console has presets for Okta, Microsoft Entra ID and Google Workspace, and accepts any provider that publishes an OIDC issuer.
 
 1. Add the provider's issuer URL, client ID and client secret.
-2. Verify your email domains. People whose address is on a verified domain are sent to your provider at sign-in.
+2. Verify your email domains. People on a verified domain choose **Single sign-on** and enter their work email to reach your provider.
 3. Optionally require SSO for every member. **Requiring SSO needs the Enterprise plan.** On other plans SSO is offered next to the other methods.
 
 <Callout type="info">
@@ -58,7 +58,7 @@ With `builtin`:
 - **Magic links** expire after 24 hours and work only for existing accounts.
 - **Sessions** last 7 days by default. Change it with `auth.builtin.session_max_age` (seconds).
 - **Cookies** are `Secure` by default. Set `auth.builtin.session_secure: false` only for local development over plain HTTP.
-- **Set `auth.builtin.session_secret`.** Without it the gateway picks a random secret at startup and everyone is signed out on each restart.
+- **Set `auth.builtin.session_secret`.** Without it the gateway picks a random secret at startup, and CLI sign-ins (`evs login`) stop working after each restart.
 
 ```yaml title="gateway.yaml"
 auth:
@@ -76,12 +76,12 @@ evs login
 
 | How you sign in | What happens |
 | --- | --- |
-| `evs login` | Signs in through Everstack Cloud with a device code, opening your browser when it can, then selects an instance. |
+| `evs login` | Signs in through Everstack Cloud with a device code, opening your browser when it can, then selects an instance. If an instance URL is already configured, it signs in there instead. |
 | `evs login --api-url <instance URL>` | Signs in to that instance in the browser, and falls back to a device code. |
 | `evs login --api-url <instance URL> --api-key <key>` | Uses an [API key](/platform/api-keys). Use this in CI. |
 
 <Callout type="info">
-Signing in through Everstack Cloud with no URL requires an `evs` release newer than v0.1.45. With v0.1.45, pass `--api-url` with your instance URL.
+Signing in through Everstack Cloud with no URL needs an `evs` release newer than v0.1.45, which is not out yet. With v0.1.45, pass `--api-url` with your instance URL.
 </Callout>
 
 The CLI saves credentials in `~/.config/everstack/credentials`, readable only by you. `evs logout` signs out; `evs whoami` shows who you are signed in as. Read [evs login](/cli/login) for every flag.

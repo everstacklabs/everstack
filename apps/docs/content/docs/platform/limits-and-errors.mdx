@@ -10,6 +10,13 @@ REST responses carry the HTTP status shown. Connect RPC calls carry the matching
 
 ## Credit and spend
 
+| HTTP | Code | Message | Cause | What to do |
+| --- | --- | --- | --- | --- |
+| 402 | `failed_precondition` | `You have used this month's included sandbox hours. Add credit to keep running.` | Included sandbox hours are used and the wallet is empty. | [Add credit](/platform/credit). |
+| | | `You have used this month's included browser hours. Add credit to keep running.` | Included browser hours are used and the wallet is empty. | [Add credit](/platform/credit). |
+| 402 | `spend_limit_exceeded` | `This API key has reached its <period> inference spend limit of $X. New inference requests resume at <time>, or when an owner or admin raises the limit.` | The key's [spend limit](/platform/spend-limits) is used. | Wait for the reset time, or raise the limit. Do not retry. |
+| 400 (500 on the OpenAI-compatible routes) | `failed_precondition` | `this operation has no spend estimate; use priced chat, Responses, or embeddings with a spend-limited API key` | A key with a blocking limit called an unpriced model or operation. | Use a priced model, or a key without a blocking limit. |
+| 503 | `unavailable` (`null` on the OpenAI-compatible routes) | `spend limits could not be checked; retry shortly` | Spend could not be read, so the request was refused. | Retry after a short wait. |
 
 ## Plan caps
 
@@ -24,10 +31,11 @@ REST responses carry the HTTP status shown. Connect RPC calls carry the matching
 
 | HTTP | Code | Message | Cause | What to do |
 | --- | --- | --- | --- | --- |
-| 429 | `429` | `rate limit exceeded` (with `retry_after_seconds`) | The instance's gateway [rate limit](/platform/rate-limits). | Wait `Retry-After` seconds, then retry with backoff. |
+| 429 | `429` | `rate limit exceeded` (with `retry_after_seconds`, except on the OpenAI-compatible routes) | The instance's gateway [rate limit](/platform/rate-limits). | Wait `Retry-After` seconds, then retry with backoff. |
 
 ## Free model trial
 
+The free model trial lets a new organization try models before adding its own provider key. Its refusals use a body like a spend limit's, with a `model_trial_*` code.
 
 | HTTP | Code | Message |
 | --- | --- | --- |
@@ -51,7 +59,7 @@ Add a provider key in your instance under **Gateway → Providers** to move off 
 | 403 | `instance_paused` | `This instance is paused because your organization is over its plan's instance limit. ...` | More instances than your plan includes, past the 7-day grace. | Pause another instance, upgrade, or pay for extra instances. |
 | 503 | `instance_paused` | `This instance was paused due to inactivity. Resume it from your Everstack organization overview.` | The instance was idle longer than your plan allows. | Resume it. |
 | 503 | `instance_paused` | `This instance is stopped. Start it from the Everstack cloud console.` | Someone stopped the instance. | Start it. |
-| | `failed_precondition` | `instance is paused: over plan instance limit or stopped; resume it to run sandboxes` | A sandbox call reached a paused instance. | Resume the instance. |
+| 403 | `instance_paused` | `instance is paused: over plan instance limit or stopped; resume it to run sandboxes` | A sandbox call reached a paused instance. | Resume the instance. |
 | | | `organization is suspended; contact support` | The organization is suspended. | Contact support. |
 
 ## Next

@@ -8,7 +8,7 @@ Read the `X-RateLimit-*` headers on every response from the model routes, and ba
 
 ## Gateway rate limit
 
-The gateway applies a token-bucket rate limit to the model routes under `/v1` and `/openai/v1`. It allows short bursts and then a steady rate. Each instance sets its own limit in its gateway configuration; it is not tied to your plan. Read [Gateway rate limiting](/getting-started/gateway/rate-limiting) to change it.
+The gateway applies a token-bucket rate limit to REST routes under `/v1` and `/openai/v1`, including the sandbox routes. It allows short bursts and then a steady rate. The limit comes from the gateway configuration; it is not tied to your plan. Read [Gateway rate limiting](/getting-started/gateway/rate-limiting) to change it.
 
 Every response on these routes carries:
 
@@ -28,7 +28,8 @@ Content-Type: application/json
 {"error":{"code":429,"message":"rate limit exceeded","retry_after_seconds":2}}
 ```
 
-Provider rate-limit headers such as `X-RateLimit-Remaining-Requests` and `X-RateLimit-Remaining-Tokens` are passed through from the upstream provider, so you can see the provider's own limits too.
+On the OpenAI-compatible routes the body uses the OpenAI error shape instead (`"type":"rate_limit_error"`, no `retry_after_seconds`). The `Retry-After` header is set on both.
+
 
 ## Retry with backoff
 

@@ -38,7 +38,7 @@ Limit the number of accounts with `auth.builtin.seat_limit` (0 means no limit).
 
 ## 2. Set the API key hash secret
 
-The gateway stores API keys as hashes keyed with this secret. Set it once and keep it: changing it invalidates every existing key.
+The gateway stores API keys as hashes keyed with this secret. Set it once and keep it: replacing it outright invalidates every existing key.
 
 ```bash title="Terminal"
 export EVS_API_KEY_HASH_SECRET="$(openssl rand -base64 48)"

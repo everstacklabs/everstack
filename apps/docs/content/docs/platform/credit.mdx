@@ -44,6 +44,9 @@ Each plan includes sandbox vCPU-hours, sandbox memory GiB-hours and browser hour
 
 When your allowance is used and the wallet is empty:
 
+- New sandboxes and browsers are refused with `You have used this month's included sandbox hours. Add credit to keep running.` (or `... included browser hours ...`). The REST API returns `402`.
+- Running sandboxes stop and persistent agents are suspended, usually within a minute. A stop keeps each sandbox's `/workspace`. Read [Lifecycle](/sandboxes/lifecycle).
+- Once you add credit or a new allowance period starts, persistent agents resume on their own. Start stopped sandboxes again yourself.
 
 Your balance can go below zero. Usage is metered and settled after it happens, so the last minutes before a stop can overdraw the wallet. A top-up is added to the balance as it stands, negative or not.
 

@@ -26,6 +26,16 @@ The trust boundaries are the organization, which decides who can manage your tea
 
 ## What you should do
 
+| Do this | Why |
+| --- | --- |
+| Sign in with a passkey or single sign-on | Passkeys cannot be phished or reused across sites, and SSO follows your company's sign-in rules |
+| Require SSO for your organization (Enterprise) | People removed from your identity provider cannot sign in again. Remove them from the organization too, to end sessions they already have |
+| Give each application its own API key | You can see each one's usage and revoke it alone |
+| Use restricted keys with an expiry for CI and contractors | A leaked key reaches less and stops working on its own |
+| Set a budget on keys that call models | A leaked key cannot run up unlimited spend |
+| Use separate instances for production and staging | Mistakes and keys in one cannot touch the other |
+| Keep API keys out of sandboxes and browser code | Anything running there can read them |
+| Review the **Sessions** list after travel or a lost device | Sign out sessions you do not recognize |
 
 ## Not available yet
 

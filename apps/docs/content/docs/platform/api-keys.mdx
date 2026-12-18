@@ -6,7 +6,7 @@ icon: Key
 
 ## Create a key
 
-1. Open **Vault → API Keys** in your instance.
+1. Open **Gateway → API keys** in your instance.
 2. Choose **Create API key** and give it a name that says where it is used.
 3. Pick an expiry and a permission profile.
 4. **Copy the secret now. It is shown only once.** Everstack stores only a hash of it.
@@ -60,7 +60,7 @@ A key belongs to **one instance**. It reaches that instance's agents, sandboxes,
 | Read only | Standard reads. No writes, no inference, and no evaluation or review data |
 | Restricted | Only what you pick, resource by resource |
 
-A restricted key gets **Read**, **Write** or nothing for each resource. Write includes read where a resource supports both.
+A restricted key gets **Read**, **Write** or nothing for each resource. In the console, choosing Write also grants Read. With the CLI or API, Write does not include Read: list `<resource>.read` and `<resource>.write` separately.
 
 | Resource | Read | Write |
 | --- | --- | --- |

@@ -6,6 +6,7 @@ icon: CircleDollarSign
 
 Open your instance, go to **Gateway → API keys**, open a key's **Details**, then set a limit under **Inference usage and spend**.
 
+**Spend limits need the Build plan or above.** On any plan you can lower or remove an existing limit.
 
 ## What a key limit does
 
@@ -19,7 +20,7 @@ Open your instance, go to **Gateway → API keys**, open a key's **Details**, th
 While a blocking limit is on, the key cannot call models without a known price or operations that have no spend estimate.
 
 <Callout type="warn">
-A limit is a cutoff for new requests, not a guaranteed maximum. Spend is counted with up to about 30 seconds of delay, and requests already running finish, so the final total can go slightly over the budget.
+A limit is a cutoff for new requests, not a guaranteed maximum. Spend is counted after a short delay, and requests already running finish, so the final total can go slightly over the budget.
 </Callout>
 
 ## When a key reaches its limit
@@ -47,6 +48,10 @@ Organization-wide limits are monitored on Everstack Cloud. They do not block req
 
 ## Other refusals
 
+| HTTP | Message | Cause | What to do |
+| --- | --- | --- | --- |
+| 400 (500 on the OpenAI-compatible routes) | `this operation has no spend estimate; use priced chat, Responses, or embeddings with a spend-limited API key` | The key has a blocking limit and the request has no price estimate. | Use a priced model and operation, or a key without a blocking limit. |
+| 503 | `spend limits could not be checked; retry shortly` | Spend could not be read. The request is refused rather than let through. | Retry after a short wait. |
 
 ## Next
 

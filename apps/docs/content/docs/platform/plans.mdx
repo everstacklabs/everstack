@@ -20,7 +20,7 @@ You can move between Starter, Build and Scale yourself. Read [Subscriptions](/pl
 | Area | What the plan sets |
 | --- | --- |
 | Included compute | Sandbox vCPU-hours, sandbox memory GiB-hours and hosted browser hours each month. Usage above them draws [credit](/platform/credit). |
-| Seats | How many members and pending invitations your organization can have. You can also pay for extra seats. |
+| Seats | How many members and pending invitations your organization can have. Starter includes 3; Build and Scale have no seat limit. |
 | Instances | How many gateway instances run without an extra fee. |
 | Creation caps | How many agents, persistent agents, dataset items, evaluation runs per month, annotation queues, channels, channel bindings and hosted sites you can create. |
 | Features | Spend limits, private-repository deploys, alerts, custom dashboards and evaluation features. |
@@ -40,6 +40,7 @@ If you downgrade below what you already have, nothing is deleted. You cannot cre
 
 ## When you have more instances than your plan includes
 
+You have 7 days to fix it. Pause or delete an instance, upgrade, or pay for extra instances from credit. After 7 days the instances over the limit are paused. After a downgrade, a cancellation or a failed renewal takes effect there is no grace: instances over the new count pause at once. A paused instance answers requests with `403` and the `instance_paused` error. Read [Subscriptions](/platform/subscriptions#paused-instances).
 
 ## Starter
 
