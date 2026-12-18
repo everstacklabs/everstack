@@ -1,5 +1,6 @@
 import { source } from "@/lib/source";
 import { docsImageMeta } from "./docs-image";
+import { markdownPath } from "./page-markdown";
 
 export const DOCS_SITE_URL = "https://docs.everstack.ai";
 
@@ -77,6 +78,13 @@ export function buildDocsHead(slugs: string[]) {
       { name: "twitter:title", content: title },
       { name: "twitter:description", content: description },
     ],
-    links: [{ rel: "canonical", href: url }],
+    links: [
+      { rel: "canonical", href: url },
+      {
+        rel: "alternate",
+        type: "text/markdown",
+        href: `${DOCS_SITE_URL}${markdownPath(page.url)}`,
+      },
+    ],
   };
 }
