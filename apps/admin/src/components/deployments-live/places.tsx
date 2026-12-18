@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { hostingCapabilitiesQuery, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { hostingCapabilitiesQuery, isHostingIdentity, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsAnswered, useDeploymentsPersonal, useDeploymentsSettled } from '@/lib/hosting-redesign'
 import {
   deploymentsPlaces, writePlace, type PlaceWrite,
@@ -18,6 +18,8 @@ import { chip, target, type Tone } from './copy'
  * The browser's lists are handed to the server once and never deleted: they
  * are what the sidebar shows if the feature is switched off. Until the
  * server confirms an entry it is pending, and drawn after the server's own.
+ * A star removed while the feature is off returns when it is turned on
+ * again: only this browser's copy was changed, and the server kept its pin.
  */
 
 export type PlaceKind = DeploymentKind | 'project'
@@ -231,13 +233,40 @@ export function placesKey(identity: readonly unknown[] | null | undefined) {
   return ['deployments-places', ...(identity ?? [])] as const
 }
 
+const isUnchecked = (lists: ServerPlaces | undefined, p: { kind: string }) =>
+  !!lists?.unchecked?.some((kind) => kind === p.kind)
+
+/**
+ * A kind the server could not check is missing from its answer, not from the
+ * lists: its rows stay as they were last read until an answer that did
+ * check it.
+ */
+function keepUnchecked(now: ServerPlaces, before: ServerPlaces | undefined): ServerPlaces {
+  if (!now.unchecked?.length || !before) return now
+  const merge = (rows: ServerPlace[], last: ServerPlace[]) => {
+    const out = [...rows]
+    // Each goes back under the row it was under, if that one is still there.
+    let at = 0
+    for (const p of last) {
+      const i = out.findIndex((q) => placeRef(q) === placeRef(p))
+      if (i >= 0) at = i + 1
+      else if (isUnchecked(now, p)) out.splice(at++, 0, p)
+    }
+    return out
+  }
+  return { ...now, pins: merge(now.pins, before.pins), recents: merge(now.recents, before.recents) }
+}
+
 /** The person's server lists. Only read with deployments_personal. */
 export function useServerPlaces() {
   const personal = useDeploymentsPersonal()
   const identity = useHostingIdentity()
   return useQuery({
     queryKey: placesKey(identity),
-    queryFn: ({ signal }) => deploymentsPlaces(signal),
+    queryFn: async ({ signal, client, queryKey }) => {
+      const now = await deploymentsPlaces(signal)
+      return keepUnchecked(now, client.getQueryData<ServerPlaces>(queryKey))
+    },
     enabled: personal && !!identity?.[2],
     staleTime: 30_000,
     refetchInterval: 60_000,
@@ -409,12 +438,32 @@ function syncedKey(identity: readonly unknown[]) {
   return 'deployments-places-synced:' + JSON.stringify(identity)
 }
 
+/**
+ * The confirmed entries this browser refused to store (its storage is full
+ * or off), by syncedKey. They count until the page is loaded again: without
+ * them every read would send the same entries, and bring back an unpin.
+ */
+const unstored = new Map<string, Set<string>>()
+
 function readSynced(identity: readonly unknown[]): Set<string> {
+  const key = syncedKey(identity)
+  const held = unstored.get(key) ?? []
   try {
-    const refs: unknown = JSON.parse(localStorage.getItem(syncedKey(identity)) || '[]')
-    return new Set(Array.isArray(refs) ? refs.filter((r): r is string => typeof r === 'string') : [])
+    const refs: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+    return new Set([...(Array.isArray(refs) ? refs.filter((r): r is string => typeof r === 'string') : []), ...held])
   } catch {
-    return new Set()
+    return new Set(held)
+  }
+}
+
+/** Stores the whole set, or holds it for this page load when refused. */
+function writeSynced(identity: readonly unknown[], refs: string[]) {
+  const key = syncedKey(identity)
+  try {
+    localStorage.setItem(key, JSON.stringify(refs))
+    unstored.delete(key)
+  } catch {
+    unstored.set(key, new Set(refs))
   }
 }
 
@@ -435,18 +484,18 @@ function settle(identity: readonly unknown[], refs: string[]) {
   ])
   const next = [...new Set([...synced, ...refs])].filter((r) => listed.has(r))
   if (next.length === synced.size && next.every((r) => synced.has(r))) return
-  try { localStorage.setItem(syncedKey(identity), JSON.stringify(next)) } catch { /* Sent again next time: every write is idempotent. */ }
+  writeSynced(identity, next)
   listeners.forEach((l) => l())
 }
 
 function unsettle(identity: readonly unknown[], ref: string) {
   const synced = readSynced(identity)
-  if (!synced.delete(ref)) return
-  try { localStorage.setItem(syncedKey(identity), JSON.stringify([...synced])) } catch { /* Nothing to do. */ }
+  if (synced.delete(ref)) writeSynced(identity, [...synced])
 }
 
-/** Failed tries per page load; after that the next load tries again. */
+/** Runs per page load that sent a write or failed; then the next load tries. */
 const IMPORT_TRIES = 5
+class SessionChanged extends Error {}
 const importing = new Map<string, Promise<void>>()
 const tries = new Map<string, number>()
 /** Refused as gone on this load, with the feature confirmed on. */
@@ -459,6 +508,7 @@ export function forgetImports() {
   refused.clear()
   lanes.clear()
   cache.clear()
+  unstored.clear()
 }
 
 /**
@@ -466,34 +516,65 @@ export function forgetImports() {
  * read of its lists. Nothing here is deleted: an entry the server stored, or
  * already lists, is noted as confirmed, and everything else (gone, full, or
  * an error) stays pending, stays on screen and is offered again later.
+ *
+ * The lists belong to one person, but a request goes out as whoever the
+ * browser is signed in as. So the session is read again before anything is
+ * noted and before each write, and the run ends once it is someone else.
  */
 export function importLocalPlaces(client: QueryClient, identity: readonly unknown[]): Promise<void> {
   const key = storageKey(identity)
   const running = importing.get(key)
   if (running) return running
   const lists = client.getQueryData<ServerPlaces>(placesKey(identity))
-  settle(identity, [
-    ...(lists?.pins ?? []).map((p) => refOf('pin', p)),
-    ...(lists?.recents ?? []).map((p) => refOf('recent', p)),
-  ])
+  // Drops the notes on entries this browser no longer lists.
+  settle(identity, [])
   const gone = refused.get(key) ?? new Set<string>()
   refused.set(key, gone)
   const waiting = (list: 'pin' | 'recent', p: { kind: string; id: string }) => {
     const ref = refOf(list, p)
     return !gone.has(ref) && !readSynced(identity).has(ref)
   }
-  // With no room on the server there is no point in asking.
-  const pins = (lists?.pins.length ?? 0) >= PINS_MAX ? [] : localPins(identity).filter((p) => waiting('pin', p))
-  const recents = read(key).recents.filter((p) => waiting('recent', p))
-  if ((!pins.length && !recents.length) || (tries.get(key) ?? 0) >= IMPORT_TRIES) return Promise.resolve()
+  // Nothing is decided about a kind the server could not check: not sent, not
+  // confirmed, even by a row kept from an earlier answer.
+  const listed = new Set([
+    ...(lists?.pins ?? []).filter((p) => !isUnchecked(lists, p)).map((p) => refOf('pin', p)),
+    ...(lists?.recents ?? []).filter((p) => !isUnchecked(lists, p)).map((p) => refOf('recent', p)),
+  ])
+  const open = (list: 'pin' | 'recent', rows: { kind: PlaceKind; id: string }[]) =>
+    rows.filter((p) => waiting(list, p) && !isUnchecked(lists, p))
+  const openPins = open('pin', localPins(identity))
+  const openRecents = open('recent', read(key).recents)
+  const found = [...openPins.map((p) => refOf('pin', p)), ...openRecents.map((p) => refOf('recent', p))].filter((r) => listed.has(r))
+  // Out of tries, nothing more is sent. With no room on the server there is
+  // no point in asking for a pin.
+  const spent = (tries.get(key) ?? 0) >= IMPORT_TRIES
+  const pins = spent || (lists?.pins.length ?? 0) >= PINS_MAX ? [] : openPins.filter((p) => !listed.has(refOf('pin', p)))
+  const recents = spent ? [] : openRecents.filter((p) => !listed.has(refOf('recent', p)))
+  if (!found.length && !pins.length && !recents.length) return Promise.resolve()
 
   const signal = AbortSignal.timeout(30_000)
   let confirmed = false
-  /** Sends one entry; false when it was answered but not stored. */
+  // Every run that sends a write counts, whatever comes of it, so nothing
+  // that goes wrong after the answer can make the import repeat for ever.
+  let counted = false
+  const count = () => {
+    if (!counted) tries.set(key, (tries.get(key) ?? 0) + 1)
+    counted = true
+  }
+  // The other writes wait behind this one, so a session read that hangs is
+  // given up with the rest of the run.
+  const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  stopped.catch(() => undefined)
+  const check = async () => {
+    if (!await Promise.race([isHostingIdentity(identity), stopped])) throw new SessionChanged()
+  }
+  /** Sends one entry, unless it needs it no more. */
   const send = (list: 'pin' | 'recent', write: PlaceWrite, p: { kind: PlaceKind; id: string }) => inOrder(identity, async () => {
     const still = list === 'pin' ? localPins(identity) : read(key).recents
     // Unstarred, or confirmed by another tab, while this was waiting.
     if (!waiting(list, p) || !still.some((q) => placeRef(q) === placeRef(p))) return 'ok'
+    await check()
+    count()
     const answer = await writePlace(signal, write, p.kind, p.id)
     if (answer === 'ok') {
       // On screen from the server's side before it stops being pending.
@@ -519,18 +600,17 @@ export function importLocalPlaces(client: QueryClient, identity: readonly unknow
   })
   const run = (async () => {
     try {
-      for (const p of pins) {
-        if ((await send('pin', 'pin', p)) !== 'full') continue
-        tries.set(key, (tries.get(key) ?? 0) + 1)
-        break
-      }
+      await check()
+      settle(identity, found)
+      for (const p of pins) if ((await send('pin', 'pin', p)) === 'full') break
       // Newest first: each one goes under the last.
       for (const p of recents) await send('recent', 'older', p)
-    } catch {
-      tries.set(key, (tries.get(key) ?? 0) + 1)
+    } catch (error) {
+      // Someone else's session is no fault of the import: it waits.
+      if (!(error instanceof SessionChanged)) count()
       return
     }
-    await client.invalidateQueries({ queryKey: placesKey(identity) })
+    if (counted) await client.invalidateQueries({ queryKey: placesKey(identity) })
   })().finally(() => importing.delete(key))
   importing.set(key, run)
   return run
@@ -541,11 +621,8 @@ const NO_REFS = '[]'
 /** This browser's entries the server has not confirmed, as the server lists stand. */
 function usePending() {
   const identity = useHostingIdentity()
-  const store = identity?.[2] ? syncedKey(identity) : ''
   // The text is the snapshot: it changes exactly when the set does.
-  useSyncExternalStore(subscribe, () => {
-    try { return (store && localStorage.getItem(store)) || NO_REFS } catch { return NO_REFS }
-  }, () => NO_REFS)
+  useSyncExternalStore(subscribe, () => (identity?.[2] ? JSON.stringify([...readSynced(identity)]) : NO_REFS), () => NO_REFS)
   return (list: 'pin' | 'recent', lists: ServerPlaces) => {
     const synced = identity?.[2] ? readSynced(identity) : new Set<string>()
     const listed = new Set((list === 'pin' ? lists.pins : lists.recents).map((p) => refOf(list, p)))

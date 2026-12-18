@@ -117,7 +117,12 @@ export type ServerPlace = {
   mark?: { kind: DeploymentKind; image?: string; framework?: string }
 }
 
-export type ServerPlaces = { pins: ServerPlace[]; recents: ServerPlace[] }
+export type ServerPlaces = {
+  pins: ServerPlace[]
+  recents: ServerPlace[]
+  /** Kinds the gateway could not check: theirs are left out, not gone. */
+  unchecked?: PlaceRefKind[]
+}
 
 export function deploymentsPlaces(signal: AbortSignal) {
   return read<ServerPlaces>(signal, '/v1/hosting/scopes/places')

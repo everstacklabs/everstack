@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useState, useSyncExternalSt
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { getActiveOrgId, subscribeActiveOrg } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
+import { getSession } from '@/server/auth'
 import { projectCapabilities, type ProjectCapabilities } from '@/server/hosting-policy'
 import { useSession } from './auth/use-auth'
 
@@ -11,6 +12,17 @@ export function useHostingIdentity() {
   // The session can change a render before its transport interceptor.
   if ((data?.user?.organizations?.[0]?.id || null) !== org) return null
   return [getApiBaseUrl(), org, data?.user?.user?.id] as const
+}
+
+/**
+ * Whether a request sent now is still made as key: the browser's session is
+ * asked again, because another tab can sign in as someone else while this
+ * page keeps the person it last read. Throws when the session cannot be read.
+ */
+export async function isHostingIdentity(key: readonly unknown[]): Promise<boolean> {
+  const { authenticated, user } = await getSession()
+  return !!authenticated && !!key[2] && user?.user?.id === key[2] &&
+    (user?.organizations?.[0]?.id || null) === key[1] && getActiveOrgId() === key[1] && getApiBaseUrl() === key[0]
 }
 
 export function hostingCapabilitiesQuery(key: ReturnType<typeof useHostingIdentity>) {
