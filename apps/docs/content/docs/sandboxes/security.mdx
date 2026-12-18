@@ -34,7 +34,7 @@ The trust boundary is between sandboxes and between tenants. Inside one sandbox 
 1. **One microVM per sandbox.** Every sandbox boots its own Firecracker microVM with its own guest kernel and its own copy-on-write root disk. Sandboxes share no disk, memory or processes. Read [Isolation](/sandboxes/isolation).
 2. **Every request is authenticated and scoped.** API calls, shells, previews and SSH logins are checked against your instance. Another tenant's sandbox ID returns `404`, so its existence is never confirmed. Read [Who can reach a sandbox](/sandboxes/access).
 3. **Nothing is reachable from outside until you open it.** A sandbox has no public address. You reach it through the gateway: an exposed port behind a signed preview URL, a published app, or SSH. Read [Who can reach a sandbox](/sandboxes/access).
-4. **Outbound traffic is filtered.** Guests can never reach private networks, cloud metadata, the platform's internal services or other sandboxes. On Everstack Cloud the managed network policy also enforces outbound rules at the IP level. Read [Network policy](/sandboxes/network-policy).
+4. **Outbound traffic is filtered.** Guests cannot reach private networks, cloud metadata, the platform's internal services or other sandboxes. On Everstack Cloud the managed network policy also enforces outbound rules at the IP level. Read [Network policy](/sandboxes/network-policy).
 5. **Stored data stays under your tenant.** Saved workspaces are stored per tenant in object storage and checked on every upload and restore. Logs are redacted on capture and age out by plan. Read [Data, retention and deletion](/sandboxes/data).
 
 ## Inside a sandbox
@@ -58,7 +58,7 @@ A self-hosted gateway can also run sandboxes as Docker containers or Kubernetes 
 
 | Control | Everstack Cloud | Self-hosted (Firecracker) |
 | --- | --- | --- |
-| Guests blocked from private, metadata and internal addresses | Always | Always |
+| Guests blocked from private, metadata and internal addresses | Always | Yes, unless the operator reopens a private range |
 | Outbound rules enforced at the IP level | Yes, managed network policy | No. `whitelist` is enforced at DNS only |
 | Preview URLs | Signed URLs only | Signed URLs available; unsigned access allowed unless the operator requires tokens |
 | Lifecycle webhooks refuse private targets | Yes | No. Your gateway can call private addresses |

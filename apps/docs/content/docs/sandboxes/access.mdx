@@ -17,17 +17,17 @@ Every sandbox belongs to the instance that created it. On Everstack Cloud that i
 | Path | Who can use it | How to close it |
 | --- | --- | --- |
 | API, SDK and CLI | Holders of an API key for the instance, and signed-in members of your organization | Revoke the key in **Settings → API keys**, or remove the member |
-| Interactive shell (console or `evs sandbox ssh`) | Signed-in members, and API keys that can write to sandboxes | Same as above |
-| SSH with a public key | A key registered to your instance **and** granted access to that sandbox | Revoke the grant, or delete the key |
+| Interactive shell (console or `evs sandbox ssh`) | Signed-in members, and API keys with all permissions | Same as above. Revoking an SSH grant does not close this path |
+| Direct SSH with a public key | A key registered to your instance **and** granted access to that sandbox | Revoke the grant, or delete the key |
 | SSH with a token | Anyone holding an unexpired `ssht_` token | Delete the token, or let it expire (60 minutes by default, 24 hours at most) |
-| Signed preview URL | Anyone holding the link until it expires | Let it expire (1 hour by default, 24 hours at most), unexpose the port, or stop the sandbox |
+| Signed preview URL | Anyone holding the link until it expires | Let it expire (1 hour by default, 24 hours at most). Unexposing the port or stopping the sandbox blocks it only until the port is exposed again |
 | Published app | Anyone on the internet | Unpublish the app |
 
 Nothing inside a sandbox is reachable from the internet until you open one of these paths. A sandbox has no public address of its own.
 
 ## Members
 
-Signed-in members who can open an instance can use its sandboxes. Only owners and admins can create, change or delete API keys. Remove a member to take away their access.
+Signed-in members who can open an instance can use its sandboxes. Among signed-in members, only owners and admins can create, change or delete API keys. Remove a member to take away their access.
 
 ## API keys
 
@@ -36,10 +36,14 @@ An API key belongs to one instance and can carry one of three permission modes. 
 | Mode | What it can do with sandboxes |
 | --- | --- |
 | All permissions | Everything |
-| Read only | List sandboxes and read their details, logs, metrics and events |
+| Read only | List sandboxes and read their details |
 | Restricted | Read, write, or both, as you choose when you create the key |
 
-Give automation the narrowest key that works, and use a separate key per system so you can revoke one without the others.
+<Callout type="info">
+Files, commands, process sessions, shells, logs, metrics and delete currently need a key with **all permissions**. Read-only and restricted keys are refused on those calls.
+</Callout>
+
+Use a separate key per system, so you can revoke one without the others.
 
 <Callout type="warn">
 An API key reaches every sandbox in its instance. If you run sandboxes for your own end users, keep the key on your server and never pass it into a sandbox. Read [Run untrusted code](/sandboxes/untrusted-code).
@@ -65,7 +69,7 @@ On a self-hosted gateway you can mint the same signed URLs, but unsigned access 
 
 Every SSH login goes through the Everstack gateway and is checked against your instance. There are two ways in.
 
-- **Public key.** Register a key with your instance, then grant it access to a specific sandbox. A key alone is not enough. When a sandbox name matches in more than one place, the login is refused instead of guessed.
+- **Public key.** Register a key with your instance, then grant it access to a specific sandbox. Grants apply to direct SSH; console and WebSocket shells follow the rules in the table above. A key alone is not enough. When a sandbox name matches in more than one place, the login is refused instead of guessed.
 - **Short-lived token.** Create a token for one sandbox. Everstack stores only a hash of it. Tokens expire after 60 minutes by default, and after 24 hours at most.
 
 Repeated failed logins from one address are blocked for a while. Read [Shell and SSH](/sandboxes/shell-and-ssh).
@@ -73,7 +77,7 @@ Repeated failed logins from one address are blocked for a while. Read [Shell and
 ## When access is refused for everyone
 
 - **Paused organization.** If your organization is paused, for example for an unpaid balance, Everstack refuses new sandboxes, previews, published apps, SSH logins and webhook triggers until it is active again. Existing data is kept.
-- **Zero data retention.** If an organization or instance turns on zero data retention in **Settings → Data retention**, sandbox routes and SSH return `403`, because a sandbox stores your content.
+- **Zero data retention.** If an organization or instance turns on zero data retention in **Settings → Data retention**, sandbox routes return `403` and SSH logins are refused, because a sandbox stores your content.
 
 ## Next
 

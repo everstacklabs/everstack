@@ -4,6 +4,10 @@ description: Every evs sandbox command, its flags, and the API call behind it.
 icon: Container
 ---
 
+<Callout type="info">
+`evs sandbox app`, `machines` and `wait`, and the `create` flags `--coding-agent`, `--machine-class`, `--no-ssh`, `--request-id`, `--wait` and `--wait-timeout`, require an `evs` release newer than v0.1.45. Run `evs version` to check yours.
+</Callout>
+
 ```bash
 evs login
 evs sandbox create --template python

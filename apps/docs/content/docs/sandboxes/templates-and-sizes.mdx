@@ -4,6 +4,10 @@ description: Choose what a sandbox starts with and how much CPU and memory it ge
 icon: Cpu
 ---
 
+<Callout type="info">
+`evs sandbox machines` requires an `evs` release newer than v0.1.45. With v0.1.45, call `GET /v1/sandbox/catalog/machines`.
+</Callout>
+
 ```bash
 evs sandbox create --template python --cpu 2 --memory-mb 2048
 ```

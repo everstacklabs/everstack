@@ -8,10 +8,17 @@ Use this recipe for code you did not write: code from your users, code an agent 
 
 ## The rules
 
+1. **One sandbox per user or task.** Everything in a sandbox can read everything else in it. Never let two users share one. Read [Isolation](/sandboxes/isolation).
+2. **No network unless the task needs it.** Create the sandbox with `network_mode: deny`. Any network access is a way for data to leave: even the essential hosts a free plan allows (package registries, git hosts, model APIs) accept uploads. If the task must download packages, accept that risk knowingly. Read [Network policy](/sandboxes/network-policy).
+3. **No secrets inside.** Do not pass API keys, tokens or credentials into the sandbox, and never put your Everstack API key there. Keep it on your server and drive the sandbox from outside.
+4. **Short-lived and ephemeral.** Set a short `auto_stop_interval` and `auto_delete_interval: 0`, so a forgotten sandbox is deleted soon after it stops.
+5. **No inbound access.** Don't expose ports, publish apps or grant SSH. If someone must see a preview, mint a signed URL with a short expiry.
+6. **Read results through the API.** Run commands and download files from your server. Don't let the sandbox call back into your systems.
+7. **Delete when done.** Delete the sandbox as soon as you have the output.
 
 ## Example
 
-The example creates a network-denied, ephemeral sandbox, uploads a script, runs it with a timeout, reads the output, and deletes the sandbox. `request_id` makes the create safe to retry. Read [Commands](/sandboxes/commands) and [Files](/sandboxes/files) for the calls it uses.
+The example creates a network-denied, ephemeral sandbox, uploads a script, runs it with a timeout, reads the output, and deletes the sandbox. `request_id` (a UUID) makes the create safe to retry with an identical request body. Read [Commands](/sandboxes/commands) and [Files](/sandboxes/files) for the calls it uses.
 
 <Tabs items={['TypeScript', 'Python', 'curl']}>
 <Tab value="TypeScript">

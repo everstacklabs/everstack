@@ -11,7 +11,9 @@ icon: Database
 | A running sandbox's disk | Its microVM's root disk on the host | The sandbox stops or is deleted |
 | `/workspace` of a stopped sandbox | Object storage, under your tenant | The sandbox is deleted |
 | Log history (shell, commands) | Log store, under your tenant | Your plan's log retention |
-| Events, command history, metrics, network activity | Everstack database, with the sandbox record | The sandbox record is destroyed |
+| Events and command history | Everstack database, with the sandbox record | The sandbox record is destroyed |
+| Metrics history | Everstack database | 2 hours |
+| Network activity | Everstack database | About 25 hours, or until the sandbox record is destroyed |
 | Crons and webhooks | Everstack database | You delete them, or the sandbox record is destroyed |
 
 A stop saves `/workspace` only. Memory, running processes, and files outside `/workspace`, such as system packages you installed, are gone after a stop. Install project dependencies inside `/workspace` so they survive. Read [Lifecycle](/sandboxes/lifecycle).
@@ -22,8 +24,8 @@ Saved workspaces are checked with a SHA-256 checksum when they are uploaded and 
 
 | Setting | Default | Change it with |
 | --- | --- | --- |
-| Auto-stop | After 15 minutes without activity | `auto_stop_interval` (minutes; negative disables) |
-| Auto-archive | 7 days after a stop | `auto_archive_interval` (minutes; negative disables) |
+| Auto-stop | After 15 minutes without activity | `auto_stop_interval` (minutes; to disable, pass a negative value at create or `0` on update) |
+| Auto-archive | 7 days after a stop | `auto_archive_interval` (minutes; to disable, pass a negative value at create or `0` on update) |
 | Auto-delete | Never | `auto_delete_interval` (minutes; `0` deletes on stop) |
 | Log history | Depends on plan | See [pricing](https://everstack.ai/pricing) |
 
@@ -44,6 +46,9 @@ Deletion cannot be undone. A deleted sandbox cannot be started again, and its wo
 
 ## Secrets
 
+- **Pass secrets per command, not at create time.** A sandbox has no create-time environment. Send `env` with each command you run in a process session. Read [Commands](/sandboxes/commands).
+- **Values you pass are visible inside the sandbox.** Every process in it can read them, and so can anyone with shell access.
+- **Log history redacts known secret shapes on capture.** It catches environment values you passed when the variable is named like a secret or the value looks like one, `--password` and `--token` style flags, `KEY=value` pairs named like secrets, `Authorization` and `Cookie` headers, bearer and basic credentials, credentials in URLs, signed query strings, JSON Web Tokens, PEM private keys, `.netrc` entries, and common provider key formats such as OpenAI, Anthropic, GitHub, GitLab, Slack, AWS, Google, Stripe and Everstack keys.
 
 <Callout type="warn">
 Redaction is best-effort. A secret in a shape it does not recognize is stored as written. Do not print secrets in a sandbox.

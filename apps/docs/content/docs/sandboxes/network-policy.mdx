@@ -6,7 +6,7 @@ icon: Network
 
 ## Always blocked
 
-These destinations are blocked for every sandbox, in every mode, and no allow list can open them.
+These destinations are blocked for every sandbox, in every mode. On Everstack Cloud no allow list can open them. On a self-hosted gateway an operator can reopen private ranges.
 
 | Destination | Why |
 | --- | --- |
@@ -14,7 +14,7 @@ These destinations are blocked for every sandbox, in every mode, and no allow li
 | Link-local `169.254.0.0/16` | Cloud metadata services |
 | Loopback and `0.0.0.0/8` on the host | The host itself |
 | Multicast and reserved: `224.0.0.0/4`, `240.0.0.0/4` | Not routable |
-| The platform's internal services and the host's own addresses | Control plane |
+| The platform's internal services, and the host's own addresses except its public HTTPS endpoint | Control plane |
 | Other sandboxes | Guest-to-guest traffic is dropped |
 
 A sandbox also cannot send packets with a spoofed source address. Its DNS resolver never answers for platform-internal names or private reverse lookups.
@@ -26,8 +26,12 @@ Set `network_mode` when you create a sandbox.
 | Mode | What the sandbox can reach |
 | --- | --- |
 | `allow` (default) | The public internet, minus the always-blocked list. On Everstack Cloud free plans, see [Managed policy](#managed-policy-on-everstack-cloud). |
-| `whitelist` | Only hosts on the sandbox's allow list. Agents set the list in their sandbox settings as `allowed_hosts`; with no list, the npm, PyPI, crates.io and Go module registries are allowed. |
+| `whitelist` | Only hosts on the sandbox's allow list. Agent sandboxes take the list from the agent's `allowed_hosts` setting; with no list, the npm, PyPI, crates.io and Go module registries are allowed. Sandboxes you create through the API have no allow list, so `whitelist` blocks every lookup. |
 | `deny` | Nothing. The microVM has no network card at all. |
+
+<Callout type="warn">
+Check the spelling of `network_mode`. An unrecognized value is ignored and the sandbox gets `allow`.
+</Callout>
 
 ```bash
 evs sandbox create --network-mode deny
@@ -67,7 +71,7 @@ Upgrade your plan to lift the free-plan host list. See [pricing](https://eversta
 Each sandbox with network access has its own DNS resolver. It records every lookup as allowed or blocked.
 
 - In the console, open a sandbox and go to **Network**. It shows lookups, requests to exposed ports and SSH connections.
-- From the API, list lookups with `GET /v1/sandbox/egress/events`. Filter with `sandbox_id` and `action`, and page with `limit` (up to 500) and `offset`.
+- From the API, list lookups with `GET /v1/sandbox/egress/events`. Pass `sandbox_id` (required), filter with `action`, and page with `limit` (1 to 500; any other value uses 100) and `offset`.
 
 ```bash
 curl -s "$EVERSTACK_BASE_URL/v1/sandbox/egress/events?sandbox_id=$SANDBOX_ID&limit=50" \
@@ -76,6 +80,7 @@ curl -s "$EVERSTACK_BASE_URL/v1/sandbox/egress/events?sandbox_id=$SANDBOX_ID&lim
 
 ## Join your own network
 
+On paid plans a sandbox can join your [Tailscale](https://tailscale.com) network: pass `tailscale_auth_key` when you create it. The sandbox then has a tailnet address and is reachable from your tailnet, subject to your tailnet's access rules. On Everstack Cloud the key is stored encrypted for your tenant. A sandbox with `network_mode: deny` cannot join a tailnet.
 
 <Callout type="warn">
 Traffic over your tailnet does not pass through the Everstack gateway or its network policy. Use an ephemeral, tagged auth key and restrict what the tag can reach with your tailnet's access rules.

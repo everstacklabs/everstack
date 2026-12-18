@@ -95,10 +95,10 @@ The Python and Go SDKs and the CLI don't wrap this call yet; use the API. In the
 4. The cookie is removed before the request reaches your app, so your app never sees it.
 
 <Callout type="warn">
-  A signed URL is a bearer credential. Anyone who has the link can reach the port until `expires_at`. You can't revoke a single link: to cut off access early, unexpose the port or stop the sandbox. Ask for the shortest lifetime that works.
+  A signed URL is a bearer credential. Anyone who has the link can reach the port until `expires_at`. You can't revoke a single link. Unexposing the port or stopping the sandbox blocks the link only until that port is exposed again, because the hostname stays the same. Ask for the shortest lifetime that works.
 </Callout>
 
-Preview responses carry `X-Frame-Options: DENY`, so other sites can't embed a preview in an iframe.
+Preview responses carry `X-Frame-Options: DENY`, so other sites can't embed a preview in an iframe. The Everstack console is the one exception: it can show your preview in its own frame.
 
 ## Cloud and self-hosted
 

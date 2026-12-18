@@ -48,12 +48,18 @@ The SSH username is the sandbox's short code. The proxy routes you to the right 
 
 ## Who can open a shell
 
-A shell needs all of these:
+Every shell needs a running sandbox in an organization that isn't paused. Beyond that, the two ways in check different things:
 
-1. A signed-in person or API key with permission to change sandboxes in the organization that owns the sandbox.
-2. A registered SSH key, for key-based logins.
-3. An access grant on that sandbox. **The person who creates a sandbox is granted access automatically.** Grant anyone else explicitly.
-4. A running sandbox in an organization that isn't paused.
+| Way in | What it needs |
+| --- | --- |
+| Console shell, and `evs sandbox ssh` (the default WebSocket connection) | A signed-in member, or an API key with all permissions, in the sandbox's instance |
+| Direct SSH (`evs sandbox ssh --direct-ssh`, or a standard SSH client) | A registered SSH key **and** an access grant on that sandbox, or a short-lived token |
+
+**The person who creates a sandbox is granted access automatically.** Grant anyone else explicitly.
+
+<Callout type="warn">
+Access grants apply to direct SSH only. Revoking a grant does not stop a member from opening a console or WebSocket shell. To take shell access away entirely, remove the member or revoke the API key.
+</Callout>
 
 Grant and revoke access by user ID:
 
@@ -93,10 +99,10 @@ Repeated failed logins from one address block that address for a while.
 
 A token lets someone open a shell in one sandbox without registering a key. It expires after 60 minutes by default and after at most 24 hours.
 
-```bash title="Terminal"
-curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/$SANDBOX_ID/ssh-tokens" \
-  -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
-  -d '{"expires_in_minutes": 30}'
+Create tokens as a signed-in member, not with an API key. Every login with a token re-checks that the member who created it still has access to the sandbox.
+
+```json title="POST /v1/sandbox/{sandbox_id}/ssh-tokens"
+{ "expires_in_minutes": 30 }
 ```
 
 The response holds `raw_token` and a `connection_string`. Run the connection string, and paste the token at the `Token:` prompt.
@@ -111,7 +117,7 @@ The response holds `raw_token` and a `connection_string`. Run the connection str
 | List | `GET /v1/sandbox/{sandbox_id}/ssh-tokens` |
 | Revoke | `DELETE /v1/sandbox/{sandbox_id}/ssh-tokens/{token_id}` |
 
-Tokens are not in the CLI or the SDKs yet.
+Tokens are not in the CLI, the Python SDK or the Go SDK yet. In TypeScript, call `client.agents.raw.createSandboxSSHToken`.
 
 ## Shells in the console
 

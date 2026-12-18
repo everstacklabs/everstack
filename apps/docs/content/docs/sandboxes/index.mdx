@@ -4,6 +4,10 @@ description: A sandbox is a Linux microVM you create on demand to run code, agen
 icon: Container
 ---
 
+<Callout type="info">
+`--no-ssh` requires an `evs` release newer than v0.1.45.
+</Callout>
+
 Each sandbox is one Firecracker microVM. It has its own Linux kernel, its own root disk and its own network interface, so nothing inside it shares a kernel or a filesystem with another sandbox. Your project lives in `/workspace`, which survives when the sandbox stops and comes back when it starts again.
 
 ## Quick path
