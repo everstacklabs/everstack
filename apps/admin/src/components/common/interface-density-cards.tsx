@@ -40,7 +40,7 @@ function DensityPreview({ density }: { density: InterfaceDensity }) {
     >
       <div className="mb-1 flex items-center justify-between">
         <span className="h-1 w-9 rounded-full bg-brand-main-500 light:bg-brand-main-700" />
-        <span className="h-1 w-4 rounded-full bg-brand-secondary-400/80" />
+        <span className="h-1 w-4 rounded-full bg-brand-main-300" />
       </div>
       {Array.from({ length: rows }).map((_, index) => (
         <div
@@ -54,7 +54,7 @@ function DensityPreview({ density }: { density: InterfaceDensity }) {
         >
           <span
             className={cn(
-              'rounded-full bg-brand-secondary-400/70',
+              'rounded-full bg-brand-main-400',
               density === 'compact' ? 'size-1' : 'size-1.5',
             )}
           />
@@ -93,13 +93,10 @@ export function InterfaceDensityCards({
             aria-pressed={selected}
             onClick={() => onChange(option.value)}
             className={cn(
-              'group flex h-[8.25rem] min-w-0 flex-col overflow-hidden rounded-md border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-secondary-500',
+              'group flex h-[8.25rem] min-w-0 flex-col overflow-hidden rounded-md border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--es-focus)]',
               selected
-                ? 'border-brand-secondary-400 bg-brand-secondary-500/10'
-                : 'border-brand-main-600 bg-brand-main-800/50 hover:border-brand-main-500 hover:bg-brand-main-800/75',
-              selected
-                ? 'light:border-brand-secondary-300 light:bg-brand-secondary-100'
-                : 'light:border-brand-main-700 light:bg-white light:hover:border-brand-main-500 light:hover:bg-brand-main-900',
+                ? 'border-[var(--es-selected-border)] bg-[var(--es-press)]'
+                : 'border-brand-main-600 bg-brand-main-800/50 hover:border-brand-main-500 hover:bg-brand-main-800/75 light:border-brand-main-700 light:bg-white light:hover:border-brand-main-500 light:hover:bg-brand-main-900',
             )}
           >
             <div className="flex min-h-10 items-start gap-2">
@@ -107,10 +104,10 @@ export function InterfaceDensityCards({
                 className={cn(
                   'inline-flex size-7 shrink-0 items-center justify-center rounded border',
                   selected
-                    ? 'border-brand-secondary-500/35 bg-brand-secondary-500/15 text-brand-secondary-200'
+                    ? 'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50'
                     : 'border-brand-main-700 bg-brand-main-900 text-brand-main-200',
                   selected
-                    ? 'light:border-brand-secondary-300 light:bg-brand-secondary-200 light:text-brand-secondary-900'
+                    ? undefined
                     : 'light:border-brand-main-700 light:bg-brand-main-900 light:text-brand-main-100',
                 )}
               >
@@ -124,7 +121,7 @@ export function InterfaceDensityCards({
                     className={cn(
                       'inline-flex h-4 shrink-0 items-center rounded px-1.5 text-[10px] leading-none',
                       selected
-                        ? 'bg-brand-secondary-500/15 text-brand-secondary-200 light:bg-brand-secondary-200 light:text-brand-secondary-900'
+                        ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
                         : 'bg-transparent text-transparent',
                     )}
                   >

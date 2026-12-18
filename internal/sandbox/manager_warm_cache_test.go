@@ -18,12 +18,12 @@ func TestWarmInstanceCacheNormalizesStoppedLifecycleDrift(t *testing.T) {
 
 	columns := []string{
 		"id", "session_id", "instance_id", "container_id", "backend", "status", "lifecycle_state",
-		"created_at", "billing_started_at", "billing_ended_at", "last_used_at", "name", "agent_id", "persistent", "config", "image", "short_code", "agent_target",
+		"created_at", "billing_started_at", "billing_ended_at", "last_used_at", "name", "agent_id", "persistent", "config", "image", "short_code", "agent_target", "keep_warm",
 	}
-	mock.ExpectQuery(`SELECT id, session_id, instance_id, container_id, backend, status, lifecycle_state,\s+created_at, billing_started_at, billing_ended_at, last_used_at, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances`).
+	mock.ExpectQuery(`SELECT id, session_id, instance_id, container_id, backend, status, lifecycle_state,\s+created_at, billing_started_at, billing_ended_at, billing_terms, last_used_at, name, agent_id, persistent, config, image, short_code, agent_target, keep_warm\s+FROM sandbox_instances`).
 		WillReturnRows(sqlmock.NewRows(columns).AddRow(
 			"sbx-a", "sess-a", nil, "ctr-a", "kubernetes", "running", "stopped",
-			time.Now(), nil, nil, nil, "manual", nil, false, []byte(`{"image":"alpine","tenant_id":"tenant-a","session_id":"sess-a"}`), "alpine", "abc123", nil,
+			time.Now(), nil, nil, nil, "manual", nil, false, []byte(`{"image":"alpine","tenant_id":"tenant-a","session_id":"sess-a"}`), "alpine", "abc123", nil, true,
 		))
 
 	m := &SandboxManager{
@@ -31,11 +31,17 @@ func TestWarmInstanceCacheNormalizesStoppedLifecycleDrift(t *testing.T) {
 		instances:          make(map[string]*Instance),
 		instancesBySandbox: make(map[string]*Instance),
 	}
-	m.warmInstanceCache()
+	if !m.warmInstanceCache() {
+		t.Fatal("warmInstanceCache reported a failed load")
+	}
 
 	inst := m.instances["sess-a"]
 	if inst == nil {
 		t.Fatal("expected warmed instance")
+	}
+	// A roll keeps keep-warm sandboxes; the idle checker needs the flag.
+	if !inst.KeepWarm {
+		t.Fatal("KeepWarm was dropped by the cache")
 	}
 	if inst.LifecycleState != LifecycleStopped {
 		t.Fatalf("LifecycleState = %q, want %q", inst.LifecycleState, LifecycleStopped)

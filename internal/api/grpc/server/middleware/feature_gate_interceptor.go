@@ -143,3 +143,10 @@ func (i *FeatureGateInterceptor) checkFeatureAccess(ctx context.Context, procedu
 func featureDeniedError(msg string) error {
 	return connect.NewError(connect.CodeFailedPrecondition, errMsg(msg))
 }
+
+// errMsg wraps a string as an error type without allocations each call.
+type staticErr string
+
+func (e staticErr) Error() string { return string(e) }
+
+func errMsg(s string) error { return staticErr(s) }

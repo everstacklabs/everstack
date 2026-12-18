@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { CreateWorkflowRequestSchema, CreateWorkflowResponseSchema, DeleteWorkflowRequestSchema, DeleteWorkflowResponseSchema, ExecuteWorkflowEventSchema, ExecuteWorkflowRequestSchema, GetWorkflowAtVersionRequestSchema, GetWorkflowAtVersionResponseSchema, GetWorkflowExecutionRequestSchema, GetWorkflowExecutionResponseSchema, GetWorkflowRequestSchema, GetWorkflowResponseSchema, GetWorkflowVersionHistoryRequestSchema, GetWorkflowVersionHistoryResponseSchema, ListWorkflowExecutionsRequestSchema, ListWorkflowExecutionsResponseSchema, ListWorkflowsRequestSchema, ListWorkflowsResponseSchema, PublishWorkflowRequestSchema, PublishWorkflowResponseSchema, ReplayWorkflowExecutionRequestSchema, SaveWorkflowDraftRequestSchema, SaveWorkflowDraftResponseSchema, UnpublishWorkflowRequestSchema, UnpublishWorkflowResponseSchema, UpdateWorkflowRequestSchema, UpdateWorkflowResponseSchema } from "./workflows_pb.js";
+import type { CreateWorkflowRequestSchema, CreateWorkflowResponseSchema, DeleteWorkflowRequestSchema, DeleteWorkflowResponseSchema, ExecuteWorkflowEventSchema, ExecuteWorkflowRequestSchema, GetWorkflowAtVersionRequestSchema, GetWorkflowAtVersionResponseSchema, GetWorkflowExecutionRequestSchema, GetWorkflowExecutionResponseSchema, GetWorkflowRequestSchema, GetWorkflowResponseSchema, GetWorkflowVersionHistoryRequestSchema, GetWorkflowVersionHistoryResponseSchema, ListWorkflowActionsRequestSchema, ListWorkflowActionsResponseSchema, ListWorkflowExecutionsRequestSchema, ListWorkflowExecutionsResponseSchema, ListWorkflowsRequestSchema, ListWorkflowsResponseSchema, PublishWorkflowRequestSchema, PublishWorkflowResponseSchema, ReplayWorkflowExecutionRequestSchema, SaveWorkflowDraftRequestSchema, SaveWorkflowDraftResponseSchema, TestWorkflowRequestSchema, UnpublishWorkflowRequestSchema, UnpublishWorkflowResponseSchema, UpdateWorkflowRequestSchema, UpdateWorkflowResponseSchema } from "./workflows_pb.js";
 
 /**
  * Describes the file everstack/workflows/v1/workflows_service.proto.
@@ -14,6 +14,16 @@ export declare const file_everstack_workflows_v1_workflows_service: GenFile;
  * @generated from service everstack.workflows.v1.WorkflowsService
  */
 export declare const WorkflowsService: GenService<{
+  /**
+   * List available Everstack workflow actions
+   *
+   * @generated from rpc everstack.workflows.v1.WorkflowsService.ListWorkflowActions
+   */
+  listWorkflowActions: {
+    methodKind: "unary";
+    input: typeof ListWorkflowActionsRequestSchema;
+    output: typeof ListWorkflowActionsResponseSchema;
+  },
   /**
    * @generated from rpc everstack.workflows.v1.WorkflowsService.CreateWorkflow
    */
@@ -62,6 +72,16 @@ export declare const WorkflowsService: GenService<{
   executeWorkflow: {
     methodKind: "server_streaming";
     input: typeof ExecuteWorkflowRequestSchema;
+    output: typeof ExecuteWorkflowEventSchema;
+  },
+  /**
+   * Test a workflow with isolated state and optional pinned outputs
+   *
+   * @generated from rpc everstack.workflows.v1.WorkflowsService.TestWorkflow
+   */
+  testWorkflow: {
+    methodKind: "server_streaming";
+    input: typeof TestWorkflowRequestSchema;
     output: typeof ExecuteWorkflowEventSchema;
   },
   /**

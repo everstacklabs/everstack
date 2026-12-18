@@ -41,11 +41,12 @@ type BrowserSessionContext struct {
 	// instead of the sandbox's browser sidecar.
 	Pool *browserpool.Pool
 
-	mu      sync.Mutex
-	browser *rod.Browser
-	page    *rod.Page
-	pages   map[string]*rod.Page // tabID -> page
-	started bool
+	mu        sync.Mutex
+	browser   *rod.Browser
+	sandboxID string
+	page      *rod.Page
+	pages     map[string]*rod.Page // tabID -> page
+	started   bool
 
 	// elementMap holds the most recent mapping from sequential index to CSS
 	// selector, built by browser_observe (and auto-called after navigation).
@@ -186,6 +187,7 @@ func (b *BrowserSessionContext) establishBrowser(ctx context.Context) (*rod.Brow
 	}
 
 	b.browser = browser
+	b.sandboxID = sandboxID
 	b.pages = make(map[string]*rod.Page)
 	b.started = true
 
@@ -251,6 +253,7 @@ func (b *BrowserSessionContext) resetBrowser() {
 		_ = b.browser.Close()
 	}
 	b.browser = nil
+	b.sandboxID = ""
 	b.page = nil
 	b.pages = nil
 	b.started = false
@@ -262,6 +265,7 @@ func (b *BrowserSessionContext) Close(ctx context.Context) {
 	if b.browser != nil {
 		_ = b.browser.Close()
 		b.browser = nil
+		b.sandboxID = ""
 		b.page = nil
 		b.pages = nil
 		b.started = false
@@ -530,6 +534,14 @@ type tracedBrowserHandler struct {
 }
 
 func (t *tracedBrowserHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	// A cached sidecar connection can outlive a change in session ownership.
+	t.bctx.mu.Lock()
+	id := t.bctx.sandboxID
+	t.bctx.mu.Unlock()
+	if err := t.bctx.SandboxCtx.checkTargetAt(ctx, id); err != nil {
+		return "", err
+	}
+	ctx = sandbox.WithAgentSandbox(ctx)
 	action := strings.TrimPrefix(t.Name(), "browser_")
 	ctx, span := telemetry.StartBrowserSpan(ctx, action)
 	defer span.End()

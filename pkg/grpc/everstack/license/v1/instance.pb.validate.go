@@ -1992,6 +1992,64 @@ func (m *UsageReport) validate(all bool) error {
 
 	// no validation rules for CumulativeBrowserRuntimeCostMicros
 
+	if all {
+		switch v := interface{}(m.GetCounterStartedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UsageReportValidationError{
+					field:  "CounterStartedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UsageReportValidationError{
+					field:  "CounterStartedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCounterStartedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UsageReportValidationError{
+				field:  "CounterStartedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetMeasuredUsage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UsageReportValidationError{
+					field:  "MeasuredUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UsageReportValidationError{
+					field:  "MeasuredUsage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetMeasuredUsage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UsageReportValidationError{
+				field:  "MeasuredUsage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return UsageReportMultiError(errors)
 	}

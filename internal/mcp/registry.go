@@ -30,9 +30,41 @@ const (
 // Registry manages live MCP server connections, tool caching, and health
 // state. Modeled on the provider Registry pattern from gateway/provider.go.
 type Registry struct {
-	mu      sync.RWMutex
-	servers map[string]*ServerEntry // keyed by server ID
-	logger  *slog.Logger
+	mu           sync.RWMutex
+	servers      map[string]*ServerEntry // keyed by server ID
+	logger       *slog.Logger
+	tenantActive func(context.Context, string) bool
+}
+
+// SetTenantActiveFn installs the managed gateway's pause check before the
+// registry is shared. Self-hosted registries leave it unset.
+func (r *Registry) SetTenantActiveFn(fn func(context.Context, string) bool) { r.tenantActive = fn }
+
+func (r *Registry) TenantActive(ctx context.Context, id string) bool {
+	return r.tenantActive == nil || r.tenantActive(ctx, id)
+}
+
+// ReleaseTenant closes connections and drops cached tools without changing
+// the persisted server or its enabled flag. Rehydrate on resume.
+func (r *Registry) ReleaseTenant(tenantID string) int {
+	if tenantID == "" {
+		return 0
+	}
+	var removed []*ServerEntry
+	r.mu.Lock()
+	for id, entry := range r.servers {
+		if entry.Config.TenantID == tenantID {
+			delete(r.servers, id)
+			removed = append(removed, entry)
+		}
+	}
+	r.mu.Unlock()
+	for _, entry := range removed {
+		if entry.Client != nil {
+			entry.Client.Close()
+		}
+	}
+	return len(removed)
 }
 
 // NewRegistry creates an empty MCP server registry.
@@ -77,6 +109,9 @@ func (r *Registry) Register(ctx context.Context, cfg ServerConfig) (*ServerEntry
 		return nil, fmt.Errorf("mcp registry: register %q: %w", cfg.Name, ErrStdioNotAllowed)
 	}
 
+	if !r.TenantActive(ctx, cfg.TenantID) {
+		return nil, fmt.Errorf("mcp registry: tenant is paused")
+	}
 	client, err := NewClient(cfg, r.logger)
 	if err != nil {
 		return nil, fmt.Errorf("mcp registry: create client for %q: %w", cfg.Name, err)

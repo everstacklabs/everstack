@@ -37,11 +37,12 @@ const (
 
 // Claims is the payload embedded in a signed preview token.
 type Claims struct {
-	SandboxID string `json:"sid"`
-	Subdomain string `json:"sub"` // exact subdomain this token is valid for
-	TenantID  string `json:"tid"`
-	Port      int    `json:"port"`
-	ExpiresAt int64  `json:"exp"` // Unix seconds
+	FrameOrigin string `json:"frame,omitempty"`
+	SandboxID   string `json:"sid"`
+	Subdomain   string `json:"sub"` // exact subdomain this token is valid for
+	TenantID    string `json:"tid"`
+	Port        int    `json:"port"`
+	ExpiresAt   int64  `json:"exp"` // Unix seconds
 }
 
 // Signer signs and verifies preview tokens using HMAC-SHA256.

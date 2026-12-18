@@ -117,6 +117,33 @@ const (
 	// AgentsServiceGetSandboxOverviewProcedure is the fully-qualified name of the AgentsService's
 	// GetSandboxOverview RPC.
 	AgentsServiceGetSandboxOverviewProcedure = "/everstack.agents.v1.AgentsService/GetSandboxOverview"
+	// AgentsServiceListSandboxUsageProcedure is the fully-qualified name of the AgentsService's
+	// ListSandboxUsage RPC.
+	AgentsServiceListSandboxUsageProcedure = "/everstack.agents.v1.AgentsService/ListSandboxUsage"
+	// AgentsServiceListSandboxProjectsProcedure is the fully-qualified name of the AgentsService's
+	// ListSandboxProjects RPC.
+	AgentsServiceListSandboxProjectsProcedure = "/everstack.agents.v1.AgentsService/ListSandboxProjects"
+	// AgentsServiceSaveSandboxProjectProcedure is the fully-qualified name of the AgentsService's
+	// SaveSandboxProject RPC.
+	AgentsServiceSaveSandboxProjectProcedure = "/everstack.agents.v1.AgentsService/SaveSandboxProject"
+	// AgentsServiceGetSandboxProjectProcedure is the fully-qualified name of the AgentsService's
+	// GetSandboxProject RPC.
+	AgentsServiceGetSandboxProjectProcedure = "/everstack.agents.v1.AgentsService/GetSandboxProject"
+	// AgentsServiceDeleteSandboxProjectProcedure is the fully-qualified name of the AgentsService's
+	// DeleteSandboxProject RPC.
+	AgentsServiceDeleteSandboxProjectProcedure = "/everstack.agents.v1.AgentsService/DeleteSandboxProject"
+	// AgentsServiceListSandboxCodingTasksProcedure is the fully-qualified name of the AgentsService's
+	// ListSandboxCodingTasks RPC.
+	AgentsServiceListSandboxCodingTasksProcedure = "/everstack.agents.v1.AgentsService/ListSandboxCodingTasks"
+	// AgentsServiceStartSandboxCodingTaskProcedure is the fully-qualified name of the AgentsService's
+	// StartSandboxCodingTask RPC.
+	AgentsServiceStartSandboxCodingTaskProcedure = "/everstack.agents.v1.AgentsService/StartSandboxCodingTask"
+	// AgentsServiceGetSandboxCodingTaskProcedure is the fully-qualified name of the AgentsService's
+	// GetSandboxCodingTask RPC.
+	AgentsServiceGetSandboxCodingTaskProcedure = "/everstack.agents.v1.AgentsService/GetSandboxCodingTask"
+	// AgentsServiceControlSandboxCodingTaskProcedure is the fully-qualified name of the AgentsService's
+	// ControlSandboxCodingTask RPC.
+	AgentsServiceControlSandboxCodingTaskProcedure = "/everstack.agents.v1.AgentsService/ControlSandboxCodingTask"
 	// AgentsServiceListSandboxInstancesProcedure is the fully-qualified name of the AgentsService's
 	// ListSandboxInstances RPC.
 	AgentsServiceListSandboxInstancesProcedure = "/everstack.agents.v1.AgentsService/ListSandboxInstances"
@@ -247,6 +274,9 @@ const (
 	// AgentsServiceGetSandboxPreviewUrlProcedure is the fully-qualified name of the AgentsService's
 	// GetSandboxPreviewUrl RPC.
 	AgentsServiceGetSandboxPreviewUrlProcedure = "/everstack.agents.v1.AgentsService/GetSandboxPreviewUrl"
+	// AgentsServiceUpdateSandboxAccessProcedure is the fully-qualified name of the AgentsService's
+	// UpdateSandboxAccess RPC.
+	AgentsServiceUpdateSandboxAccessProcedure = "/everstack.agents.v1.AgentsService/UpdateSandboxAccess"
 	// AgentsServiceResizeSandboxProcedure is the fully-qualified name of the AgentsService's
 	// ResizeSandbox RPC.
 	AgentsServiceResizeSandboxProcedure = "/everstack.agents.v1.AgentsService/ResizeSandbox"
@@ -462,6 +492,16 @@ type AgentsServiceClient interface {
 	EstimateSandboxRecoveryCost(context.Context, *connect.Request[v1.EstimateSandboxRecoveryCostRequest]) (*connect.Response[v1.EstimateSandboxRecoveryCostResponse], error)
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
 	GetSandboxOverview(context.Context, *connect.Request[v1.GetSandboxOverviewRequest]) (*connect.Response[v1.GetSandboxOverviewResponse], error)
+	// Includes billed windows for deleted sandboxes. Never accepts a tenant override.
+	ListSandboxUsage(context.Context, *connect.Request[v1.ListSandboxUsageRequest]) (*connect.Response[v1.ListSandboxUsageResponse], error)
+	ListSandboxProjects(context.Context, *connect.Request[v1.ListSandboxProjectsRequest]) (*connect.Response[v1.ListSandboxProjectsResponse], error)
+	SaveSandboxProject(context.Context, *connect.Request[v1.SaveSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error)
+	GetSandboxProject(context.Context, *connect.Request[v1.GetSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error)
+	DeleteSandboxProject(context.Context, *connect.Request[v1.DeleteSandboxProjectRequest]) (*connect.Response[v1.DeleteSandboxProjectResponse], error)
+	ListSandboxCodingTasks(context.Context, *connect.Request[v1.ListSandboxCodingTasksRequest]) (*connect.Response[v1.ListSandboxCodingTasksResponse], error)
+	StartSandboxCodingTask(context.Context, *connect.Request[v1.StartSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error)
+	GetSandboxCodingTask(context.Context, *connect.Request[v1.GetSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error)
+	ControlSandboxCodingTask(context.Context, *connect.Request[v1.ControlSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error)
 	ListSandboxInstances(context.Context, *connect.Request[v1.ListSandboxInstancesRequest]) (*connect.Response[v1.ListSandboxInstancesResponse], error)
 	GetSandboxInstance(context.Context, *connect.Request[v1.GetSandboxInstanceRequest]) (*connect.Response[v1.GetSandboxInstanceResponse], error)
 	DestroySandbox(context.Context, *connect.Request[v1.DestroySandboxRequest]) (*connect.Response[v1.DestroySandboxResponse], error)
@@ -517,6 +557,7 @@ type AgentsServiceClient interface {
 	// The URL embeds an HMAC-SHA256 auth token so it can be shared directly
 	// without requiring custom HTTP headers (iframe embeds, link sharing).
 	GetSandboxPreviewUrl(context.Context, *connect.Request[v1.GetSandboxPreviewUrlRequest]) (*connect.Response[v1.GetSandboxPreviewUrlResponse], error)
+	UpdateSandboxAccess(context.Context, *connect.Request[v1.UpdateSandboxAccessRequest]) (*connect.Response[v1.UpdateSandboxAccessResponse], error)
 	ResizeSandbox(context.Context, *connect.Request[v1.ResizeSandboxRequest]) (*connect.Response[v1.ResizeSandboxResponse], error)
 	ContentSearch(context.Context, *connect.Request[v1.ContentSearchRequest]) (*connect.Response[v1.ContentSearchResponse], error)
 	GlobalReplace(context.Context, *connect.Request[v1.GlobalReplaceRequest]) (*connect.Response[v1.GlobalReplaceResponse], error)
@@ -777,6 +818,60 @@ func NewAgentsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+AgentsServiceGetSandboxOverviewProcedure,
 			connect.WithSchema(agentsServiceMethods.ByName("GetSandboxOverview")),
+			connect.WithClientOptions(opts...),
+		),
+		listSandboxUsage: connect.NewClient[v1.ListSandboxUsageRequest, v1.ListSandboxUsageResponse](
+			httpClient,
+			baseURL+AgentsServiceListSandboxUsageProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ListSandboxUsage")),
+			connect.WithClientOptions(opts...),
+		),
+		listSandboxProjects: connect.NewClient[v1.ListSandboxProjectsRequest, v1.ListSandboxProjectsResponse](
+			httpClient,
+			baseURL+AgentsServiceListSandboxProjectsProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ListSandboxProjects")),
+			connect.WithClientOptions(opts...),
+		),
+		saveSandboxProject: connect.NewClient[v1.SaveSandboxProjectRequest, v1.SandboxProject](
+			httpClient,
+			baseURL+AgentsServiceSaveSandboxProjectProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("SaveSandboxProject")),
+			connect.WithClientOptions(opts...),
+		),
+		getSandboxProject: connect.NewClient[v1.GetSandboxProjectRequest, v1.SandboxProject](
+			httpClient,
+			baseURL+AgentsServiceGetSandboxProjectProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("GetSandboxProject")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteSandboxProject: connect.NewClient[v1.DeleteSandboxProjectRequest, v1.DeleteSandboxProjectResponse](
+			httpClient,
+			baseURL+AgentsServiceDeleteSandboxProjectProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("DeleteSandboxProject")),
+			connect.WithClientOptions(opts...),
+		),
+		listSandboxCodingTasks: connect.NewClient[v1.ListSandboxCodingTasksRequest, v1.ListSandboxCodingTasksResponse](
+			httpClient,
+			baseURL+AgentsServiceListSandboxCodingTasksProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ListSandboxCodingTasks")),
+			connect.WithClientOptions(opts...),
+		),
+		startSandboxCodingTask: connect.NewClient[v1.StartSandboxCodingTaskRequest, v1.SandboxCodingTask](
+			httpClient,
+			baseURL+AgentsServiceStartSandboxCodingTaskProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("StartSandboxCodingTask")),
+			connect.WithClientOptions(opts...),
+		),
+		getSandboxCodingTask: connect.NewClient[v1.GetSandboxCodingTaskRequest, v1.SandboxCodingTask](
+			httpClient,
+			baseURL+AgentsServiceGetSandboxCodingTaskProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("GetSandboxCodingTask")),
+			connect.WithClientOptions(opts...),
+		),
+		controlSandboxCodingTask: connect.NewClient[v1.ControlSandboxCodingTaskRequest, v1.SandboxCodingTask](
+			httpClient,
+			baseURL+AgentsServiceControlSandboxCodingTaskProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("ControlSandboxCodingTask")),
 			connect.WithClientOptions(opts...),
 		),
 		listSandboxInstances: connect.NewClient[v1.ListSandboxInstancesRequest, v1.ListSandboxInstancesResponse](
@@ -1041,6 +1136,12 @@ func NewAgentsServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+AgentsServiceGetSandboxPreviewUrlProcedure,
 			connect.WithSchema(agentsServiceMethods.ByName("GetSandboxPreviewUrl")),
+			connect.WithClientOptions(opts...),
+		),
+		updateSandboxAccess: connect.NewClient[v1.UpdateSandboxAccessRequest, v1.UpdateSandboxAccessResponse](
+			httpClient,
+			baseURL+AgentsServiceUpdateSandboxAccessProcedure,
+			connect.WithSchema(agentsServiceMethods.ByName("UpdateSandboxAccess")),
 			connect.WithClientOptions(opts...),
 		),
 		resizeSandbox: connect.NewClient[v1.ResizeSandboxRequest, v1.ResizeSandboxResponse](
@@ -1431,6 +1532,15 @@ type agentsServiceClient struct {
 	estimateSandboxRecoveryCost *connect.Client[v1.EstimateSandboxRecoveryCostRequest, v1.EstimateSandboxRecoveryCostResponse]
 	createSandbox               *connect.Client[v1.CreateSandboxRequest, v1.CreateSandboxResponse]
 	getSandboxOverview          *connect.Client[v1.GetSandboxOverviewRequest, v1.GetSandboxOverviewResponse]
+	listSandboxUsage            *connect.Client[v1.ListSandboxUsageRequest, v1.ListSandboxUsageResponse]
+	listSandboxProjects         *connect.Client[v1.ListSandboxProjectsRequest, v1.ListSandboxProjectsResponse]
+	saveSandboxProject          *connect.Client[v1.SaveSandboxProjectRequest, v1.SandboxProject]
+	getSandboxProject           *connect.Client[v1.GetSandboxProjectRequest, v1.SandboxProject]
+	deleteSandboxProject        *connect.Client[v1.DeleteSandboxProjectRequest, v1.DeleteSandboxProjectResponse]
+	listSandboxCodingTasks      *connect.Client[v1.ListSandboxCodingTasksRequest, v1.ListSandboxCodingTasksResponse]
+	startSandboxCodingTask      *connect.Client[v1.StartSandboxCodingTaskRequest, v1.SandboxCodingTask]
+	getSandboxCodingTask        *connect.Client[v1.GetSandboxCodingTaskRequest, v1.SandboxCodingTask]
+	controlSandboxCodingTask    *connect.Client[v1.ControlSandboxCodingTaskRequest, v1.SandboxCodingTask]
 	listSandboxInstances        *connect.Client[v1.ListSandboxInstancesRequest, v1.ListSandboxInstancesResponse]
 	getSandboxInstance          *connect.Client[v1.GetSandboxInstanceRequest, v1.GetSandboxInstanceResponse]
 	destroySandbox              *connect.Client[v1.DestroySandboxRequest, v1.DestroySandboxResponse]
@@ -1475,6 +1585,7 @@ type agentsServiceClient struct {
 	listSandboxSSHTokens        *connect.Client[v1.ListSandboxSSHTokensRequest, v1.ListSandboxSSHTokensResponse]
 	revokeSandboxSSHToken       *connect.Client[v1.RevokeSandboxSSHTokenRequest, v1.RevokeSandboxSSHTokenResponse]
 	getSandboxPreviewUrl        *connect.Client[v1.GetSandboxPreviewUrlRequest, v1.GetSandboxPreviewUrlResponse]
+	updateSandboxAccess         *connect.Client[v1.UpdateSandboxAccessRequest, v1.UpdateSandboxAccessResponse]
 	resizeSandbox               *connect.Client[v1.ResizeSandboxRequest, v1.ResizeSandboxResponse]
 	contentSearch               *connect.Client[v1.ContentSearchRequest, v1.ContentSearchResponse]
 	globalReplace               *connect.Client[v1.GlobalReplaceRequest, v1.GlobalReplaceResponse]
@@ -1679,6 +1790,51 @@ func (c *agentsServiceClient) CreateSandbox(ctx context.Context, req *connect.Re
 // GetSandboxOverview calls everstack.agents.v1.AgentsService.GetSandboxOverview.
 func (c *agentsServiceClient) GetSandboxOverview(ctx context.Context, req *connect.Request[v1.GetSandboxOverviewRequest]) (*connect.Response[v1.GetSandboxOverviewResponse], error) {
 	return c.getSandboxOverview.CallUnary(ctx, req)
+}
+
+// ListSandboxUsage calls everstack.agents.v1.AgentsService.ListSandboxUsage.
+func (c *agentsServiceClient) ListSandboxUsage(ctx context.Context, req *connect.Request[v1.ListSandboxUsageRequest]) (*connect.Response[v1.ListSandboxUsageResponse], error) {
+	return c.listSandboxUsage.CallUnary(ctx, req)
+}
+
+// ListSandboxProjects calls everstack.agents.v1.AgentsService.ListSandboxProjects.
+func (c *agentsServiceClient) ListSandboxProjects(ctx context.Context, req *connect.Request[v1.ListSandboxProjectsRequest]) (*connect.Response[v1.ListSandboxProjectsResponse], error) {
+	return c.listSandboxProjects.CallUnary(ctx, req)
+}
+
+// SaveSandboxProject calls everstack.agents.v1.AgentsService.SaveSandboxProject.
+func (c *agentsServiceClient) SaveSandboxProject(ctx context.Context, req *connect.Request[v1.SaveSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error) {
+	return c.saveSandboxProject.CallUnary(ctx, req)
+}
+
+// GetSandboxProject calls everstack.agents.v1.AgentsService.GetSandboxProject.
+func (c *agentsServiceClient) GetSandboxProject(ctx context.Context, req *connect.Request[v1.GetSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error) {
+	return c.getSandboxProject.CallUnary(ctx, req)
+}
+
+// DeleteSandboxProject calls everstack.agents.v1.AgentsService.DeleteSandboxProject.
+func (c *agentsServiceClient) DeleteSandboxProject(ctx context.Context, req *connect.Request[v1.DeleteSandboxProjectRequest]) (*connect.Response[v1.DeleteSandboxProjectResponse], error) {
+	return c.deleteSandboxProject.CallUnary(ctx, req)
+}
+
+// ListSandboxCodingTasks calls everstack.agents.v1.AgentsService.ListSandboxCodingTasks.
+func (c *agentsServiceClient) ListSandboxCodingTasks(ctx context.Context, req *connect.Request[v1.ListSandboxCodingTasksRequest]) (*connect.Response[v1.ListSandboxCodingTasksResponse], error) {
+	return c.listSandboxCodingTasks.CallUnary(ctx, req)
+}
+
+// StartSandboxCodingTask calls everstack.agents.v1.AgentsService.StartSandboxCodingTask.
+func (c *agentsServiceClient) StartSandboxCodingTask(ctx context.Context, req *connect.Request[v1.StartSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error) {
+	return c.startSandboxCodingTask.CallUnary(ctx, req)
+}
+
+// GetSandboxCodingTask calls everstack.agents.v1.AgentsService.GetSandboxCodingTask.
+func (c *agentsServiceClient) GetSandboxCodingTask(ctx context.Context, req *connect.Request[v1.GetSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error) {
+	return c.getSandboxCodingTask.CallUnary(ctx, req)
+}
+
+// ControlSandboxCodingTask calls everstack.agents.v1.AgentsService.ControlSandboxCodingTask.
+func (c *agentsServiceClient) ControlSandboxCodingTask(ctx context.Context, req *connect.Request[v1.ControlSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error) {
+	return c.controlSandboxCodingTask.CallUnary(ctx, req)
 }
 
 // ListSandboxInstances calls everstack.agents.v1.AgentsService.ListSandboxInstances.
@@ -1899,6 +2055,11 @@ func (c *agentsServiceClient) RevokeSandboxSSHToken(ctx context.Context, req *co
 // GetSandboxPreviewUrl calls everstack.agents.v1.AgentsService.GetSandboxPreviewUrl.
 func (c *agentsServiceClient) GetSandboxPreviewUrl(ctx context.Context, req *connect.Request[v1.GetSandboxPreviewUrlRequest]) (*connect.Response[v1.GetSandboxPreviewUrlResponse], error) {
 	return c.getSandboxPreviewUrl.CallUnary(ctx, req)
+}
+
+// UpdateSandboxAccess calls everstack.agents.v1.AgentsService.UpdateSandboxAccess.
+func (c *agentsServiceClient) UpdateSandboxAccess(ctx context.Context, req *connect.Request[v1.UpdateSandboxAccessRequest]) (*connect.Response[v1.UpdateSandboxAccessResponse], error) {
+	return c.updateSandboxAccess.CallUnary(ctx, req)
 }
 
 // ResizeSandbox calls everstack.agents.v1.AgentsService.ResizeSandbox.
@@ -2261,6 +2422,16 @@ type AgentsServiceHandler interface {
 	EstimateSandboxRecoveryCost(context.Context, *connect.Request[v1.EstimateSandboxRecoveryCostRequest]) (*connect.Response[v1.EstimateSandboxRecoveryCostResponse], error)
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
 	GetSandboxOverview(context.Context, *connect.Request[v1.GetSandboxOverviewRequest]) (*connect.Response[v1.GetSandboxOverviewResponse], error)
+	// Includes billed windows for deleted sandboxes. Never accepts a tenant override.
+	ListSandboxUsage(context.Context, *connect.Request[v1.ListSandboxUsageRequest]) (*connect.Response[v1.ListSandboxUsageResponse], error)
+	ListSandboxProjects(context.Context, *connect.Request[v1.ListSandboxProjectsRequest]) (*connect.Response[v1.ListSandboxProjectsResponse], error)
+	SaveSandboxProject(context.Context, *connect.Request[v1.SaveSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error)
+	GetSandboxProject(context.Context, *connect.Request[v1.GetSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error)
+	DeleteSandboxProject(context.Context, *connect.Request[v1.DeleteSandboxProjectRequest]) (*connect.Response[v1.DeleteSandboxProjectResponse], error)
+	ListSandboxCodingTasks(context.Context, *connect.Request[v1.ListSandboxCodingTasksRequest]) (*connect.Response[v1.ListSandboxCodingTasksResponse], error)
+	StartSandboxCodingTask(context.Context, *connect.Request[v1.StartSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error)
+	GetSandboxCodingTask(context.Context, *connect.Request[v1.GetSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error)
+	ControlSandboxCodingTask(context.Context, *connect.Request[v1.ControlSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error)
 	ListSandboxInstances(context.Context, *connect.Request[v1.ListSandboxInstancesRequest]) (*connect.Response[v1.ListSandboxInstancesResponse], error)
 	GetSandboxInstance(context.Context, *connect.Request[v1.GetSandboxInstanceRequest]) (*connect.Response[v1.GetSandboxInstanceResponse], error)
 	DestroySandbox(context.Context, *connect.Request[v1.DestroySandboxRequest]) (*connect.Response[v1.DestroySandboxResponse], error)
@@ -2316,6 +2487,7 @@ type AgentsServiceHandler interface {
 	// The URL embeds an HMAC-SHA256 auth token so it can be shared directly
 	// without requiring custom HTTP headers (iframe embeds, link sharing).
 	GetSandboxPreviewUrl(context.Context, *connect.Request[v1.GetSandboxPreviewUrlRequest]) (*connect.Response[v1.GetSandboxPreviewUrlResponse], error)
+	UpdateSandboxAccess(context.Context, *connect.Request[v1.UpdateSandboxAccessRequest]) (*connect.Response[v1.UpdateSandboxAccessResponse], error)
 	ResizeSandbox(context.Context, *connect.Request[v1.ResizeSandboxRequest]) (*connect.Response[v1.ResizeSandboxResponse], error)
 	ContentSearch(context.Context, *connect.Request[v1.ContentSearchRequest]) (*connect.Response[v1.ContentSearchResponse], error)
 	GlobalReplace(context.Context, *connect.Request[v1.GlobalReplaceRequest]) (*connect.Response[v1.GlobalReplaceResponse], error)
@@ -2572,6 +2744,60 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 		AgentsServiceGetSandboxOverviewProcedure,
 		svc.GetSandboxOverview,
 		connect.WithSchema(agentsServiceMethods.ByName("GetSandboxOverview")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceListSandboxUsageHandler := connect.NewUnaryHandler(
+		AgentsServiceListSandboxUsageProcedure,
+		svc.ListSandboxUsage,
+		connect.WithSchema(agentsServiceMethods.ByName("ListSandboxUsage")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceListSandboxProjectsHandler := connect.NewUnaryHandler(
+		AgentsServiceListSandboxProjectsProcedure,
+		svc.ListSandboxProjects,
+		connect.WithSchema(agentsServiceMethods.ByName("ListSandboxProjects")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceSaveSandboxProjectHandler := connect.NewUnaryHandler(
+		AgentsServiceSaveSandboxProjectProcedure,
+		svc.SaveSandboxProject,
+		connect.WithSchema(agentsServiceMethods.ByName("SaveSandboxProject")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceGetSandboxProjectHandler := connect.NewUnaryHandler(
+		AgentsServiceGetSandboxProjectProcedure,
+		svc.GetSandboxProject,
+		connect.WithSchema(agentsServiceMethods.ByName("GetSandboxProject")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceDeleteSandboxProjectHandler := connect.NewUnaryHandler(
+		AgentsServiceDeleteSandboxProjectProcedure,
+		svc.DeleteSandboxProject,
+		connect.WithSchema(agentsServiceMethods.ByName("DeleteSandboxProject")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceListSandboxCodingTasksHandler := connect.NewUnaryHandler(
+		AgentsServiceListSandboxCodingTasksProcedure,
+		svc.ListSandboxCodingTasks,
+		connect.WithSchema(agentsServiceMethods.ByName("ListSandboxCodingTasks")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceStartSandboxCodingTaskHandler := connect.NewUnaryHandler(
+		AgentsServiceStartSandboxCodingTaskProcedure,
+		svc.StartSandboxCodingTask,
+		connect.WithSchema(agentsServiceMethods.ByName("StartSandboxCodingTask")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceGetSandboxCodingTaskHandler := connect.NewUnaryHandler(
+		AgentsServiceGetSandboxCodingTaskProcedure,
+		svc.GetSandboxCodingTask,
+		connect.WithSchema(agentsServiceMethods.ByName("GetSandboxCodingTask")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceControlSandboxCodingTaskHandler := connect.NewUnaryHandler(
+		AgentsServiceControlSandboxCodingTaskProcedure,
+		svc.ControlSandboxCodingTask,
+		connect.WithSchema(agentsServiceMethods.ByName("ControlSandboxCodingTask")),
 		connect.WithHandlerOptions(opts...),
 	)
 	agentsServiceListSandboxInstancesHandler := connect.NewUnaryHandler(
@@ -2836,6 +3062,12 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 		AgentsServiceGetSandboxPreviewUrlProcedure,
 		svc.GetSandboxPreviewUrl,
 		connect.WithSchema(agentsServiceMethods.ByName("GetSandboxPreviewUrl")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentsServiceUpdateSandboxAccessHandler := connect.NewUnaryHandler(
+		AgentsServiceUpdateSandboxAccessProcedure,
+		svc.UpdateSandboxAccess,
+		connect.WithSchema(agentsServiceMethods.ByName("UpdateSandboxAccess")),
 		connect.WithHandlerOptions(opts...),
 	)
 	agentsServiceResizeSandboxHandler := connect.NewUnaryHandler(
@@ -3252,6 +3484,24 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 			agentsServiceCreateSandboxHandler.ServeHTTP(w, r)
 		case AgentsServiceGetSandboxOverviewProcedure:
 			agentsServiceGetSandboxOverviewHandler.ServeHTTP(w, r)
+		case AgentsServiceListSandboxUsageProcedure:
+			agentsServiceListSandboxUsageHandler.ServeHTTP(w, r)
+		case AgentsServiceListSandboxProjectsProcedure:
+			agentsServiceListSandboxProjectsHandler.ServeHTTP(w, r)
+		case AgentsServiceSaveSandboxProjectProcedure:
+			agentsServiceSaveSandboxProjectHandler.ServeHTTP(w, r)
+		case AgentsServiceGetSandboxProjectProcedure:
+			agentsServiceGetSandboxProjectHandler.ServeHTTP(w, r)
+		case AgentsServiceDeleteSandboxProjectProcedure:
+			agentsServiceDeleteSandboxProjectHandler.ServeHTTP(w, r)
+		case AgentsServiceListSandboxCodingTasksProcedure:
+			agentsServiceListSandboxCodingTasksHandler.ServeHTTP(w, r)
+		case AgentsServiceStartSandboxCodingTaskProcedure:
+			agentsServiceStartSandboxCodingTaskHandler.ServeHTTP(w, r)
+		case AgentsServiceGetSandboxCodingTaskProcedure:
+			agentsServiceGetSandboxCodingTaskHandler.ServeHTTP(w, r)
+		case AgentsServiceControlSandboxCodingTaskProcedure:
+			agentsServiceControlSandboxCodingTaskHandler.ServeHTTP(w, r)
 		case AgentsServiceListSandboxInstancesProcedure:
 			agentsServiceListSandboxInstancesHandler.ServeHTTP(w, r)
 		case AgentsServiceGetSandboxInstanceProcedure:
@@ -3340,6 +3590,8 @@ func NewAgentsServiceHandler(svc AgentsServiceHandler, opts ...connect.HandlerOp
 			agentsServiceRevokeSandboxSSHTokenHandler.ServeHTTP(w, r)
 		case AgentsServiceGetSandboxPreviewUrlProcedure:
 			agentsServiceGetSandboxPreviewUrlHandler.ServeHTTP(w, r)
+		case AgentsServiceUpdateSandboxAccessProcedure:
+			agentsServiceUpdateSandboxAccessHandler.ServeHTTP(w, r)
 		case AgentsServiceResizeSandboxProcedure:
 			agentsServiceResizeSandboxHandler.ServeHTTP(w, r)
 		case AgentsServiceContentSearchProcedure:
@@ -3583,6 +3835,42 @@ func (UnimplementedAgentsServiceHandler) GetSandboxOverview(context.Context, *co
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.GetSandboxOverview is not implemented"))
 }
 
+func (UnimplementedAgentsServiceHandler) ListSandboxUsage(context.Context, *connect.Request[v1.ListSandboxUsageRequest]) (*connect.Response[v1.ListSandboxUsageResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListSandboxUsage is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) ListSandboxProjects(context.Context, *connect.Request[v1.ListSandboxProjectsRequest]) (*connect.Response[v1.ListSandboxProjectsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListSandboxProjects is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) SaveSandboxProject(context.Context, *connect.Request[v1.SaveSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.SaveSandboxProject is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) GetSandboxProject(context.Context, *connect.Request[v1.GetSandboxProjectRequest]) (*connect.Response[v1.SandboxProject], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.GetSandboxProject is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) DeleteSandboxProject(context.Context, *connect.Request[v1.DeleteSandboxProjectRequest]) (*connect.Response[v1.DeleteSandboxProjectResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.DeleteSandboxProject is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) ListSandboxCodingTasks(context.Context, *connect.Request[v1.ListSandboxCodingTasksRequest]) (*connect.Response[v1.ListSandboxCodingTasksResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListSandboxCodingTasks is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) StartSandboxCodingTask(context.Context, *connect.Request[v1.StartSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.StartSandboxCodingTask is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) GetSandboxCodingTask(context.Context, *connect.Request[v1.GetSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.GetSandboxCodingTask is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) ControlSandboxCodingTask(context.Context, *connect.Request[v1.ControlSandboxCodingTaskRequest]) (*connect.Response[v1.SandboxCodingTask], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ControlSandboxCodingTask is not implemented"))
+}
+
 func (UnimplementedAgentsServiceHandler) ListSandboxInstances(context.Context, *connect.Request[v1.ListSandboxInstancesRequest]) (*connect.Response[v1.ListSandboxInstancesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.ListSandboxInstances is not implemented"))
 }
@@ -3757,6 +4045,10 @@ func (UnimplementedAgentsServiceHandler) RevokeSandboxSSHToken(context.Context, 
 
 func (UnimplementedAgentsServiceHandler) GetSandboxPreviewUrl(context.Context, *connect.Request[v1.GetSandboxPreviewUrlRequest]) (*connect.Response[v1.GetSandboxPreviewUrlResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.GetSandboxPreviewUrl is not implemented"))
+}
+
+func (UnimplementedAgentsServiceHandler) UpdateSandboxAccess(context.Context, *connect.Request[v1.UpdateSandboxAccessRequest]) (*connect.Response[v1.UpdateSandboxAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.agents.v1.AgentsService.UpdateSandboxAccess is not implemented"))
 }
 
 func (UnimplementedAgentsServiceHandler) ResizeSandbox(context.Context, *connect.Request[v1.ResizeSandboxRequest]) (*connect.Response[v1.ResizeSandboxResponse], error) {

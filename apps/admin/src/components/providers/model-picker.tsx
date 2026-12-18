@@ -1,6 +1,7 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
-import { ChevronDown, Check } from 'lucide-react'
+import { ChevronDown, Check, Plug, SearchX } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
@@ -14,7 +15,7 @@ function ProviderLogo({ provider, className }: { provider: string; className?: s
       <img
         src={asset.value}
         alt={provider}
-        className={cn('object-contain', asset.light && 'brightness-0 invert', className)}
+        className={cn('object-contain', asset.light && 'brightness-0 invert light:invert-0', className)}
       />
     )
   }
@@ -82,7 +83,7 @@ export function ModelPicker({
         <button
           type="button"
           className={cn(
-            'flex items-center gap-1.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50',
+            'flex min-w-0 max-w-full items-center gap-1.5 font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
             variant === 'chip'
               ? 'h-7 rounded-md px-2 text-xs text-brand-main-300 hover:bg-[var(--es-hover)] hover:text-brand-main-50 data-[state=open]:bg-[var(--es-hover)] data-[state=open]:text-brand-main-50'
               : isCompact
@@ -92,7 +93,7 @@ export function ModelPicker({
           )}
         >
           {currentProvider && <ProviderLogo provider={currentProvider} className="size-3.5 shrink-0" />}
-          <span className="truncate max-w-[120px]">{displayName}</span>
+          <span className="min-w-0 truncate max-w-[120px]">{displayName}</span>
           <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />
         </button>
       </PopoverTrigger>
@@ -100,7 +101,7 @@ export function ModelPicker({
         side="top"
         align="end"
         sideOffset={6}
-        className="es-floating w-72 overflow-hidden rounded-xl border-0 p-0 text-brand-main-50"
+        className="es-floating w-72 max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border-0 p-0 text-brand-main-50"
       >
         <Command className="rounded-none bg-transparent text-brand-main-50 [&_[data-slot=command-input-wrapper]]:h-10 [&_[data-slot=command-input-wrapper]]:gap-2 [&_[data-slot=command-input-wrapper]]:border-[var(--es-edge)] [&_[data-slot=command-input-wrapper]]:px-3 [&_[data-slot=command-input-wrapper]>svg]:size-3.5 [&_[data-slot=command-input-wrapper]>svg]:text-brand-main-400 [&_[data-slot=command-input-wrapper]>svg]:opacity-100">
           {!noProviders && !failed && (
@@ -115,19 +116,14 @@ export function ModelPicker({
             ) : failed ? (
               <p className="py-6 text-center text-sm text-brand-main-400">Couldn't load models</p>
             ) : noProviders ? (
-              <div className="space-y-1 py-6 text-center">
-                <p className="text-sm text-brand-main-400">No providers connected</p>
-                <Link
-                  to="/vault/llm-providers"
-                  onClick={() => setOpen(false)}
-                  className="text-xs font-medium text-brand-main-50 underline decoration-brand-main-500 underline-offset-4 hover:decoration-brand-main-50"
-                >
-                  Connect a provider
-                </Link>
-              </div>
+              <ListEmpty compact icon={Plug} title="No providers connected" action={<Link to="/vault/llm-providers" onClick={() => setOpen(false)} className="text-xs font-medium text-brand-main-50 underline underline-offset-4">Connect a provider</Link>}>
+                Connect a provider to select a model.
+              </ListEmpty>
             ) : (
-              <CommandEmpty className="py-6 text-center text-sm text-brand-main-400">
-                No models match.
+              <CommandEmpty className="py-0">
+                <ListEmpty compact icon={SearchX} title="No matching models">
+                Try a different model name.
+              </ListEmpty>
               </CommandEmpty>
             )}
             {(providers ?? []).map((group) => (

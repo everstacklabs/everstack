@@ -1132,6 +1132,19 @@ export declare type UsageInfo = Message<"everstack.gateway.v1.UsageInfo"> & {
    * @generated from field: int64 cache_misses = 16;
    */
   cacheMisses: bigint;
+
+  /**
+   * A nonzero count makes the corresponding dollar value a known subtotal.
+   * Absence means the gateway did not report pricing coverage.
+   *
+   * @generated from field: optional int64 unpriced_model_calls = 17;
+   */
+  unpricedModelCalls?: bigint;
+
+  /**
+   * @generated from field: optional int64 unpriced_cached_calls = 18;
+   */
+  unpricedCachedCalls?: bigint;
 };
 
 /**
@@ -1248,6 +1261,19 @@ export declare type UsageInfoJson = {
    * @generated from field: int64 cache_misses = 16;
    */
   cacheMisses?: string;
+
+  /**
+   * A nonzero count makes the corresponding dollar value a known subtotal.
+   * Absence means the gateway did not report pricing coverage.
+   *
+   * @generated from field: optional int64 unpriced_model_calls = 17;
+   */
+  unpricedModelCalls?: string;
+
+  /**
+   * @generated from field: optional int64 unpriced_cached_calls = 18;
+   */
+  unpricedCachedCalls?: string;
 };
 
 /**

@@ -108,15 +108,30 @@ Always-allowed even with `networkBlockAll: true`: loopback (127.0.0.0/8), link-l
 
 ## Tailscale VPN
 
-For access to private services (databases, internal APIs, self-hosted LLMs) by IP, join the sandbox to your Tailnet at creation:
+Use a paid Everstack Cloud sandbox with internet access. Only enroll a sandbox you trust. A guest administrator can access its network identity. Limit its tag to the services and devices it needs.
 
-```json
-{
-  "tailscaleAuthKey": "tskey-auth-xxxx"
-}
+### Connect to an existing sandbox
+
+1. Start the sandbox and open **Settings → Tailscale**.
+2. [Generate a one-time ephemeral auth key](https://login.tailscale.com/admin/settings/keys) in the tailnet you want to join. Paste it into **Tailscale auth key** and select **Join tailnet**. Approve the new device if your tailnet requires it, then select **Refresh**. Settings shows the current Tailscale IP.
+3. To connect from your computer, sign in to the same tailnet. Before enabling incoming traffic, [restrict the tailnet policy](https://tailscale.com/docs/features/tailscale-ssh) to the intended users and TCP port 22 on the sandbox. Add an SSH rule allowing those users to log in as `sandbox`. A broad policy can also expose other local services.
+4. Turn on **Tailscale SSH** and copy the displayed command. For example, if the sandbox IP is `100.64.0.1`, run `ssh sandbox@100.64.0.1`. This uses Tailscale SSH independently of Everstack's SSH proxy.
+
+Incoming connections start blocked. Turning off Tailscale SSH blocks them again. **Disconnect** logs out the guest and removes any saved startup key. For one-time joins, reconnect after stopping and starting the sandbox. The IP can change.
+
+### Join on startup
+
+On the creation page, select **Tailnet** and supply a scoped, reusable ephemeral key. The equivalent API fields on `CreateSandbox` are `networkMode` set to `allow` and `tailscaleAuthKey` read from your secret store. Everstack Cloud encrypts the key for future starts. Each start uses a fresh device identity. If enrollment fails, your sandbox remains available. Check the key, internet access and device approval in **Settings → Tailscale**.
+
+For a running sandbox call `UpdateSandboxAccess` with `sandboxId` and `op` set to `tailscale/status`, `tailscale/join`, `tailscale/ssh/enable`, `tailscale/ssh/disable` or `tailscale/leave`. Only `tailscale/join` takes a `tailscaleAuthKey`, which is used for this run only. The response includes `status` and, when connected, `tailscaleIp`. A true `tailscaleSsh` means SSH is enabled. Access still depends on your tailnet rules.
+
+### Reach a private service from inside the sandbox
+
+The guest uses [userspace networking](https://tailscale.com/kb/1112/userspace-networking). Configure the application to use the local SOCKS5 or HTTP proxy on `127.0.0.1:1055`. For example, replace the address below with a private service on your tailnet.
+
+```bash
+curl --proxy socks5h://127.0.0.1:1055 http://100.127.255.254:3000
 ```
-
-The sandbox runs `tailscale up` at boot and gets a Tailscale IP. Use ephemeral auth keys so the device auto-removes from your Tailnet when the sandbox is destroyed.
 
 ## External storage mounts
 
@@ -165,7 +180,7 @@ Set `networkBlockAll: true` and allow only your data warehouse IP (`networkAllow
 
 ### ML inference with private model weights
 
-Mount your S3 bucket at `/models`, enable Tailscale to reach your inference endpoint, and block all other egress. The sandbox reads model weights from S3 and sends results only to your private service.
+Mount your S3 bucket at `/models` and use the local Tailscale proxy to reach your inference endpoint. Limit access to the endpoint in your tailnet policy.
 
 ## Recommendations
 

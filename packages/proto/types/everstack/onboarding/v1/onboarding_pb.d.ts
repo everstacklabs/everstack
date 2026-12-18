@@ -113,3 +113,161 @@ export declare type OnboardingStateJson = {
  */
 export declare const OnboardingStateSchema: GenMessage<OnboardingState, OnboardingStateJson>;
 
+/**
+ * OnboardingMilestone records the first occurrence of a real setup event.
+ *
+ * @generated from message everstack.onboarding.v1.OnboardingMilestone
+ */
+export declare type OnboardingMilestone = Message<"everstack.onboarding.v1.OnboardingMilestone"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp first_at = 2;
+   */
+  firstAt?: Timestamp;
+
+  /**
+   * @generated from field: bool backfilled = 3;
+   */
+  backfilled: boolean;
+
+  /**
+   * @generated from field: string client = 4;
+   */
+  client: string;
+};
+
+/**
+ * OnboardingMilestone records the first occurrence of a real setup event.
+ *
+ * @generated from message everstack.onboarding.v1.OnboardingMilestone
+ */
+export declare type OnboardingMilestoneJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp first_at = 2;
+   */
+  firstAt?: TimestampJson;
+
+  /**
+   * @generated from field: bool backfilled = 3;
+   */
+  backfilled?: boolean;
+
+  /**
+   * @generated from field: string client = 4;
+   */
+  client?: string;
+};
+
+/**
+ * Describes the message everstack.onboarding.v1.OnboardingMilestone.
+ * Use `create(OnboardingMilestoneSchema)` to create a new message.
+ */
+export declare const OnboardingMilestoneSchema: GenMessage<OnboardingMilestone, OnboardingMilestoneJson>;
+
+/**
+ * @generated from message everstack.onboarding.v1.GetOnboardingProgressRequest
+ */
+export declare type GetOnboardingProgressRequest = Message<"everstack.onboarding.v1.GetOnboardingProgressRequest"> & {
+};
+
+/**
+ * @generated from message everstack.onboarding.v1.GetOnboardingProgressRequest
+ */
+export declare type GetOnboardingProgressRequestJson = {
+};
+
+/**
+ * Describes the message everstack.onboarding.v1.GetOnboardingProgressRequest.
+ * Use `create(GetOnboardingProgressRequestSchema)` to create a new message.
+ */
+export declare const GetOnboardingProgressRequestSchema: GenMessage<GetOnboardingProgressRequest, GetOnboardingProgressRequestJson>;
+
+/**
+ * @generated from message everstack.onboarding.v1.GetOnboardingProgressResponse
+ */
+export declare type GetOnboardingProgressResponse = Message<"everstack.onboarding.v1.GetOnboardingProgressResponse"> & {
+  /**
+   * @generated from field: repeated string steps = 1;
+   */
+  steps: string[];
+
+  /**
+   * @generated from field: repeated everstack.onboarding.v1.OnboardingMilestone milestones = 2;
+   */
+  milestones: OnboardingMilestone[];
+};
+
+/**
+ * @generated from message everstack.onboarding.v1.GetOnboardingProgressResponse
+ */
+export declare type GetOnboardingProgressResponseJson = {
+  /**
+   * @generated from field: repeated string steps = 1;
+   */
+  steps?: string[];
+
+  /**
+   * @generated from field: repeated everstack.onboarding.v1.OnboardingMilestone milestones = 2;
+   */
+  milestones?: OnboardingMilestoneJson[];
+};
+
+/**
+ * Describes the message everstack.onboarding.v1.GetOnboardingProgressResponse.
+ * Use `create(GetOnboardingProgressResponseSchema)` to create a new message.
+ */
+export declare const GetOnboardingProgressResponseSchema: GenMessage<GetOnboardingProgressResponse, GetOnboardingProgressResponseJson>;
+
+/**
+ * @generated from message everstack.onboarding.v1.MarkOnboardingEventRequest
+ */
+export declare type MarkOnboardingEventRequest = Message<"everstack.onboarding.v1.MarkOnboardingEventRequest"> & {
+  /**
+   * @generated from field: string event = 1;
+   */
+  event: string;
+};
+
+/**
+ * @generated from message everstack.onboarding.v1.MarkOnboardingEventRequest
+ */
+export declare type MarkOnboardingEventRequestJson = {
+  /**
+   * @generated from field: string event = 1;
+   */
+  event?: string;
+};
+
+/**
+ * Describes the message everstack.onboarding.v1.MarkOnboardingEventRequest.
+ * Use `create(MarkOnboardingEventRequestSchema)` to create a new message.
+ */
+export declare const MarkOnboardingEventRequestSchema: GenMessage<MarkOnboardingEventRequest, MarkOnboardingEventRequestJson>;
+
+/**
+ * @generated from message everstack.onboarding.v1.MarkOnboardingEventResponse
+ */
+export declare type MarkOnboardingEventResponse = Message<"everstack.onboarding.v1.MarkOnboardingEventResponse"> & {
+};
+
+/**
+ * @generated from message everstack.onboarding.v1.MarkOnboardingEventResponse
+ */
+export declare type MarkOnboardingEventResponseJson = {
+};
+
+/**
+ * Describes the message everstack.onboarding.v1.MarkOnboardingEventResponse.
+ * Use `create(MarkOnboardingEventResponseSchema)` to create a new message.
+ */
+export declare const MarkOnboardingEventResponseSchema: GenMessage<MarkOnboardingEventResponse, MarkOnboardingEventResponseJson>;
+

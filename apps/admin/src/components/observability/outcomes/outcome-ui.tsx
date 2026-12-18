@@ -1,3 +1,5 @@
+import { SkelBlock } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import type { ReactNode } from 'react'
 import { RotateCw, Target, TriangleAlert } from 'lucide-react'
 import { ui } from '@everstack/ui'
@@ -55,7 +57,7 @@ export function StatTile({
         <WidgetTitle title={label} info={info} />
         <div className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
           {state === 'loading' ? (
-            <div className="h-5 w-16 animate-pulse rounded bg-brand-main-800/60" />
+            <SkelBlock className="h-5 w-16" />
           ) : state === 'error' ? (
             <WidgetError compact onRetry={onRetry} />
           ) : (
@@ -64,7 +66,7 @@ export function StatTile({
                 {value}
               </span>
               <DeltaPill badge={badge} />
-              {sub && <span className="text-[10px] text-white/35 light:text-black/35">{sub}</span>}
+              {sub && <span className="text-[10px] text-brand-main-450">{sub}</span>}
             </>
           )}
         </div>
@@ -99,29 +101,6 @@ export function Panel({
   )
 }
 
-function PageMessage({
-  icon,
-  title,
-  children,
-  action,
-}: {
-  icon: ReactNode
-  title: string
-  children: ReactNode
-  action?: ReactNode
-}) {
-  return (
-    <div className="flex h-full min-h-80 flex-col items-center justify-center px-4 py-16 text-center">
-      <div className="mb-4 rounded border border-brand-main-600 bg-brand-main-800/60 p-3 text-brand-secondary-300">
-        {icon}
-      </div>
-      <h3 className="mb-1.5 text-sm font-medium text-white light:text-brand-main-50">{title}</h3>
-      <div className="max-w-md text-xs leading-relaxed text-white/50 light:text-black/50">{children}</div>
-      {action && <div className="mt-4">{action}</div>}
-    </div>
-  )
-}
-
 export function OutcomesEmpty({
   agentLabel,
   previousRuns,
@@ -132,8 +111,8 @@ export function OutcomesEmpty({
   onClearAgent: () => void
 }) {
   return (
-    <PageMessage
-      icon={<Target className="size-6" />}
+    <ListEmpty
+      icon={Target}
       title={agentLabel ? `No outcome scores for ${agentLabel} in this range` : 'No outcome scores in this range'}
       action={
         agentLabel ? (
@@ -153,14 +132,14 @@ export function OutcomesEmpty({
           The period before this one has {previousRuns.toLocaleString('en-US')} scored runs.
         </p>
       )}
-    </PageMessage>
+    </ListEmpty>
   )
 }
 
 export function OutcomesError({ onRetry }: { onRetry: () => void }) {
   return (
-    <PageMessage
-      icon={<TriangleAlert className="size-6 text-danger" />}
+    <ListEmpty
+      icon={TriangleAlert}
       title="Could not load outcomes"
       action={
         <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={onRetry}>
@@ -170,15 +149,17 @@ export function OutcomesError({ onRetry }: { onRetry: () => void }) {
       }
     >
       <p>The outcome scores for this range did not load. Check that the gateway is reachable and try again.</p>
-    </PageMessage>
+    </ListEmpty>
   )
 }
 
 export function SkeletonGrid({ count, height }: { count: number; height: number }) {
   return (
-    <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
+    <div role="status" aria-label="Loading outcomes" className="grid grid-cols-1 gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="animate-pulse rounded bg-brand-main-800/40" style={{ height }} />
+        <div key={i} style={{ height }}>
+          <SkelBlock className="size-full rounded-lg" />
+        </div>
       ))}
     </div>
   )

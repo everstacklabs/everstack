@@ -25,10 +25,10 @@ func TestListLogsBindsBothTenantKeys(t *testing.T) {
 			h := NewLogsQueryHandler(sqlx.NewDb(db, "sqlmock"), nil)
 			from := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 			to := time.Time{}
-			args := []driver.Value{"custom.key", from.Format("2006-01-02 15:04:05")}
+			args := []driver.Value{"custom.key", from.UnixNano()}
 			if hasTo {
 				to = from.Add(time.Hour)
-				args = append(args, to.Format("2006-01-02 15:04:05"))
+				args = append(args, to.UnixNano())
 			}
 			args = append(args, "tenant-a", "tenant-a", 100, 0)
 			clause, _ := logtenant.Predicate("tenant-a")
@@ -55,7 +55,7 @@ func TestFunctionLogJoinBindsBothTenantKeys(t *testing.T) {
 	from := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	to := from.Add(time.Hour)
 	clause, _ := logtenant.Predicate("tenant-a")
-	mock.ExpectQuery(regexp.QuoteMeta("AND "+clause)).WithArgs(from.Format("2006-01-02 15:04:05"), to.Format("2006-01-02 15:04:05"), "tenant-a", "tenant-a", "request-1", "request-2").WillReturnRows(sqlmock.NewRows([]string{"correlation_id", "payload"}))
+	mock.ExpectQuery(regexp.QuoteMeta("AND "+clause)).WithArgs(from.UnixNano(), to.UnixNano(), "tenant-a", "tenant-a", "request-1", "request-2").WillReturnRows(sqlmock.NewRows([]string{"correlation_id", "payload"}))
 	if _, err := h.fetchFunctionExecutions(database.WithTenantSchema(context.Background(), "tenant-a"), []string{"request-1", "request-2"}, from, to); err != nil {
 		t.Fatal(err)
 	}

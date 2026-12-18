@@ -45,6 +45,8 @@ const (
 )
 
 // ScoreServiceClient is a client for the everstack.scores.v1.ScoreService service.
+//
+// Deprecated: do not use.
 type ScoreServiceClient interface {
 	// SubmitScore adds a new evaluation score to a trace or observation
 	SubmitScore(context.Context, *connect.Request[v1.SubmitScoreRequest]) (*connect.Response[v1.SubmitScoreResponse], error)
@@ -61,6 +63,8 @@ type ScoreServiceClient interface {
 //
 // The URL supplied here should be the base URL for the Connect or gRPC server (for example,
 // http://api.acme.com or https://acme.com/grpc).
+//
+// Deprecated: do not use.
 func NewScoreServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ScoreServiceClient {
 	baseURL = strings.TrimRight(baseURL, "/")
 	scoreServiceMethods := v1.File_everstack_scores_v1_service_proto.Services().ByName("ScoreService").Methods()
@@ -109,6 +113,8 @@ func (c *scoreServiceClient) GetScoresByTrace(ctx context.Context, req *connect.
 }
 
 // ScoreServiceHandler is an implementation of the everstack.scores.v1.ScoreService service.
+//
+// Deprecated: do not use.
 type ScoreServiceHandler interface {
 	// SubmitScore adds a new evaluation score to a trace or observation
 	SubmitScore(context.Context, *connect.Request[v1.SubmitScoreRequest]) (*connect.Response[v1.SubmitScoreResponse], error)
@@ -123,6 +129,8 @@ type ScoreServiceHandler interface {
 //
 // By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
 // and JSON codecs. They also support gzip compression.
+//
+// Deprecated: do not use.
 func NewScoreServiceHandler(svc ScoreServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	scoreServiceMethods := v1.File_everstack_scores_v1_service_proto.Services().ByName("ScoreService").Methods()
 	scoreServiceSubmitScoreHandler := connect.NewUnaryHandler(

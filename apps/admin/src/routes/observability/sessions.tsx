@@ -1,8 +1,13 @@
+import { Search as SearchIcon, MessagesSquare } from 'lucide-react'
+import { RelativeTime } from '@everstack/admin-core'
+import { formatTracePrice, sessionTokenCount } from '@/utils/trace-price'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useMemo } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useTraceSessions } from '@/hooks/observability/use-sessions'
-import { Iconify, ui } from '@everstack/ui'
-import { Loader } from '@everstack/ui/components'
+import { ui } from '@everstack/ui'
+import { Button } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
 import {
     IDENTITY_LIST_MEMORY_KEYS,
@@ -10,11 +15,10 @@ import {
     identityListSearchSchema,
     type IdentityListSearch,
 } from '@/components/observability/identity-list-toolbar'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const { Badge } = ui
-
-type ProtoTimestamp = { seconds?: bigint | number; nanos?: number; toDate?: () => Date }
 
 export const Route = createFileRoute('/observability/sessions')({
     component: SessionsPage,
@@ -22,12 +26,6 @@ export const Route = createFileRoute('/observability/sessions')({
     beforeLoad: restorePageMemory('sessions', IDENTITY_LIST_MEMORY_KEYS, (s) => identityListSearchSchema.safeParse(s).success),
 })
 
-function tsToDate(ts: ProtoTimestamp | undefined): Date | null {
-    if (!ts) return null
-    if (typeof (ts as any).toDate === 'function') return (ts as any).toDate()
-    const seconds = typeof ts.seconds === 'bigint' ? Number(ts.seconds) : Number(ts.seconds ?? 0)
-    return new Date(seconds * 1000 + Math.floor((ts.nanos ?? 0) / 1_000_000))
-}
 
 function formatDuration(ns: number): string {
     const ms = ns / 1_000_000
@@ -41,7 +39,7 @@ function SessionsPage() {
     const search = Route.useSearch()
     const navigateHere = Route.useNavigate()
     useRememberPage('sessions', search, IDENTITY_LIST_MEMORY_KEYS)
-    const { sessions, totalCount, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage, refetch, dataUpdatedAt, isFetching } =
+    const { sessions, totalCount, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage, refetch, dataUpdatedAt, isFetching } =
         useTraceSessions(50, { search: search.q, range: search.range, from: search.from, to: search.to })
     const update = (patch: Partial<IdentityListSearch>) =>
         navigateHere({ search: (prev) => ({ ...prev, ...patch }), replace: true })
@@ -50,10 +48,10 @@ function SessionsPage() {
         {
             id: 'sessionId',
             header: 'Session ID',
-            width: 220,
+            width: 200,
             minWidth: 140,
             render: (s: any) => (
-                <span className="truncate font-mono font-medium text-brand-secondary-100 text-xs">
+                <span className="truncate font-mono text-sm font-medium text-brand-main-50">
                     {s.sessionId?.length > 20 ? `${s.sessionId.substring(0, 20)}...` : s.sessionId}
                 </span>
             ),
@@ -61,12 +59,12 @@ function SessionsPage() {
         {
             id: 'kind',
             header: 'Kind',
-            width: 160,
+            width: 120,
             minWidth: 100,
             render: (s: any) => {
                 const kinds: string[] = s.kinds ?? []
                 if (kinds.length === 0) {
-                    return <span className="text-xs text-brand-main-100/50">-</span>
+                    return <span className="text-xs text-brand-main-400">-</span>
                 }
                 return (
                     <div className="flex items-center gap-1 flex-wrap">
@@ -74,7 +72,7 @@ function SessionsPage() {
                             <Badge
                                 key={k}
                                 variant="outline"
-                                className="text-xs py-0.5 bg-brand-main-700/50 border-brand-main-500 text-white/80 light:text-black/80 capitalize"
+                                className="py-0.5 text-xs capitalize text-brand-main-200"
                             >
                                 {k}
                             </Badge>
@@ -89,7 +87,7 @@ function SessionsPage() {
             width: 160,
             minWidth: 100,
             render: (s: any) => (
-                <span className="truncate text-xs text-brand-main-100">{s.userId || '-'}</span>
+                <span className="truncate font-mono text-xs text-brand-main-100">{s.userId || '-'}</span>
             ),
         },
         {
@@ -98,7 +96,7 @@ function SessionsPage() {
             width: 80,
             minWidth: 60,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{s.traceCount}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{s.traceCount}</span>
             ),
         },
         {
@@ -107,7 +105,7 @@ function SessionsPage() {
             width: 100,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{formatDuration(Number(s.totalDurationNs))}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{formatDuration(Number(s.totalDurationNs))}</span>
             ),
         },
         {
@@ -116,18 +114,18 @@ function SessionsPage() {
             width: 100,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">
-                    {(Number(s.totalInputTokens) + Number(s.totalOutputTokens)).toLocaleString()}
+                <span className="text-xs tabular-nums text-brand-main-100">
+                    {sessionTokenCount(s).toLocaleString()}
                 </span>
             ),
         },
         {
             id: 'cost',
-            header: 'Cost',
-            width: 90,
-            minWidth: 70,
+            header: 'Estimated cost',
+            width: 154,
+            minWidth: 122,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">${s.totalCost?.toFixed(4) ?? '0.0000'}</span>
+                <span className="font-mono text-xs tabular-nums text-brand-main-100">{formatTracePrice(s)}</span>
             ),
         },
         {
@@ -136,7 +134,7 @@ function SessionsPage() {
             width: 80,
             minWidth: 60,
             render: (s: any) => (
-                <span className={`text-xs ${s.errorCount > 0 ? 'text-danger' : 'text-brand-main-100/50'}`}>
+                <span className={`text-xs ${s.errorCount > 0 ? 'text-danger' : 'text-brand-main-400'}`}>
                     {s.errorCount ?? 0}
                 </span>
             ),
@@ -147,17 +145,17 @@ function SessionsPage() {
             width: 110,
             minWidth: 80,
             render: (s: any) => (
-                <span className="text-xs text-brand-main-100">{s.environment || '-'}</span>
+                <span className="text-xs tabular-nums text-brand-main-100">{s.environment || '-'}</span>
             ),
         },
         {
             id: 'lastActive',
-            header: 'Last Active',
-            width: 160,
-            minWidth: 140,
+            header: 'Last active',
+            width: 140,
+            minWidth: 128,
             render: (s: any) => (
                 <span className="truncate text-xs text-brand-main-100">
-                    {tsToDate(s.lastTraceAt)?.toLocaleString() ?? '-'}
+                    <RelativeTime value={s.lastTraceAt} />
                 </span>
             ),
         },
@@ -177,26 +175,22 @@ function SessionsPage() {
                 onRefresh={() => void refetch()}
             />
             {isLoading ? (
-                <div className="flex-1 flex items-center justify-center text-white/70 light:text-black/70">
-                    <Loader loaderText="Loading sessions..." />
-                </div>
+                <SkelRows count={8} label="Loading sessions" lead="none" lines={1} meta trail="text" flush className="es-rule-b" />
+            ) : error && sessions.length === 0 ? (
+                <ListError title="Couldn't load sessions" error={error} onRetry={refetch} />
+            ) : sessions.length === 0 && search.q ? (
+                <ListEmpty
+                    icon={SearchIcon}
+                    title="No sessions match"
+                    action={<Button variant="outline" onClick={() => update({ q: undefined })}>Clear search</Button>}
+                >
+                    No session ID in this window contains your search.
+                </ListEmpty>
             ) : sessions.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center">
-                    <div className="relative mb-6">
-                        <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                        <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                            <Iconify.Icon icon="lucide:user-plus" className="size-8 text-brand-secondary-400" />
-                        </div>
-                    </div>
-                    <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">
-                        {search.q ? 'No sessions match' : 'No sessions found'}
-                    </h3>
-                    <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                        {search.q
-                            ? 'No session ID in this window contains your search.'
-                            : 'Sessions are created automatically when traces include a session_id. Start sending traces with session IDs to see them here, or widen the window.'}
-                    </p>
-                </div>
+                <ListEmpty icon={MessagesSquare} title="No sessions in this window">
+                    Sessions appear when traces carry a session_id. Send traces with session IDs to see them here, or
+                    widen the window.
+                </ListEmpty>
             ) : (
                 <ResponsiveTable
                     enableVirtualization

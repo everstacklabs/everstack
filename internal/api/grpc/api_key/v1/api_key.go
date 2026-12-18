@@ -255,7 +255,7 @@ func (s *Server) ListApiKeys(ctx context.Context, req *connect.Request[api_keypb
 	}
 
 	s.attachLocalSpend(ctx, apiKeys)
-	return connect.NewResponse(&api_keypb.ListApiKeysResponse{ApiKeys: apiKeys}), nil
+	return connect.NewResponse(&api_keypb.ListApiKeysResponse{ApiKeys: apiKeys, OrganizationSpendLimitsEnforced: s.organizationBudgetMode()}), nil
 }
 
 func (s *Server) RegenerateApiKey(ctx context.Context, req *connect.Request[api_keypb.RegenerateApiKeyRequest]) (*connect.Response[api_keypb.RegenerateApiKeyResponse], error) {

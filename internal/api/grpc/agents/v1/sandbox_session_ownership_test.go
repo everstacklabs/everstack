@@ -168,3 +168,75 @@ func TestRecreateSandboxRejectsAnotherTenantsSessionID(t *testing.T) {
 		t.Fatalf("RecreateSandbox error = %v", err)
 	}
 }
+
+// Cron jobs and webhooks run by a sandbox's session id, so creating one for
+// your own running sandbox must work. Until 2026-12-06 they used the sandbox
+// create check, which refuses every assigned session id, so a cron job or
+// webhook could never be added to an existing sandbox.
+func TestSessionIDUsableByTenant(t *testing.T) {
+	mgr := &sandbox.SandboxManager{}
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"sess-a":      {ID: "sbx-a", Config: sandbox.InstanceConfig{TenantID: "tenant-a", SessionID: "sess-a"}},
+		"sess-legacy": {ID: "sbx-l", Config: sandbox.InstanceConfig{SessionID: "sess-legacy"}},
+	})
+	s := &Server{sandboxMgr: mgr}
+	ctx := context.Background()
+
+	if err := s.sessionIDUsableByTenant(ctx, "sess-a", "tenant-a"); err != nil {
+		t.Fatalf("the owner may attach a job to its own session, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-a", "tenant-b"); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("tenant-b must not attach a job to tenant-a's session, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-new", "tenant-b"); err != nil {
+		t.Fatalf("an unused session id is usable (auto-recreate), got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-legacy", "tenant-b"); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("an instance with no tenant needs the database to show ownership, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-a", ""); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("a caller with no tenant must be refused, got %v", err)
+	}
+}
+
+func TestSessionIDUsableByTenantAsksTheDatabaseForOtherTenants(t *testing.T) {
+	rawDB, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+	mgr := &sandbox.SandboxManager{}
+	mgr.SetDBForTest(sqlx.NewDb(rawDB, "sqlmock"))
+	mgr.SeedSessionsForTest(map[string]*sandbox.Instance{
+		"sess-legacy": {ID: "sbx-l", Config: sandbox.InstanceConfig{SessionID: "sess-legacy"}},
+	})
+	query := `SELECT\s+EXISTS \(SELECT 1 FROM sandbox_instances WHERE session_id = \$1 AND tenant_id <> '' AND tenant_id <> \$2\) AS other_tenant,\s+EXISTS \(SELECT 1 FROM sandbox_instances WHERE session_id = \$1 AND tenant_id = \$2\) AS caller_owns`
+	rows := func(foreign, owned bool) *sqlmock.Rows {
+		return sqlmock.NewRows([]string{"other_tenant", "caller_owns"}).AddRow(foreign, owned)
+	}
+	mock.ExpectQuery(query).WithArgs("sess-db", "tenant-a").WillReturnRows(rows(false, true))
+	mock.ExpectQuery(query).WithArgs("sess-db", "tenant-b").WillReturnRows(rows(true, false))
+	mock.ExpectQuery(query).WithArgs("sess-db", "tenant-c").WillReturnError(errors.New("db down"))
+	mock.ExpectQuery(query).WithArgs("sess-legacy", "tenant-a").WillReturnRows(rows(false, true))
+	mock.ExpectQuery(query).WithArgs("sess-legacy", "tenant-b").WillReturnRows(rows(false, false))
+	s := &Server{sandboxMgr: mgr}
+	ctx := context.Background()
+	if err := s.sessionIDUsableByTenant(ctx, "sess-db", "tenant-a"); err != nil {
+		t.Fatalf("own session in the database, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-db", "tenant-b"); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("another tenant's session in the database, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-db", "tenant-c"); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("a failed lookup must refuse, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-legacy", "tenant-a"); err != nil {
+		t.Fatalf("a tenantless live instance the database shows as yours, got %v", err)
+	}
+	if err := s.sessionIDUsableByTenant(ctx, "sess-legacy", "tenant-b"); !errors.Is(err, errSessionIDUnavailable) {
+		t.Fatalf("a tenantless live instance the database does not show as yours, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

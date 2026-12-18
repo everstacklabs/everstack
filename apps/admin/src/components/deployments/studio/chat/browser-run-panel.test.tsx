@@ -90,6 +90,7 @@ describe('BrowserRunPanel', () => {
     render(<BrowserRunPanel events={[]} tenantId="tenant-1" />)
 
     expect(screen.getByText('No browser run in this execution')).toBeDefined()
+    expect(screen.getByText(/Enable computer use on an inline agent/)).toBeDefined()
     expect(getSnapshotURL).not.toHaveBeenCalled()
   })
 })

@@ -1,3 +1,6 @@
+import { Camera } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { ListError } from '@/components/layout/shell/list-error'
 import { useState } from 'react'
 import { useSnapshots, useCreateSnapshot, useDeleteSnapshot } from '@/hooks/deployments/use-sandbox'
 import { Loader, toast } from '@everstack/ui/components'
@@ -41,7 +44,7 @@ export function SnapshotsTab() {
     const [newImage, setNewImage] = useState('')
     const [newFromSandbox, setNewFromSandbox] = useState('')
 
-    const { data, isLoading, error } = useSnapshots()
+    const { data, isLoading, error, refetch } = useSnapshots()
     const snapshots = data?.snapshots ?? []
     const createMutation = useCreateSnapshot()
     const deleteMutation = useDeleteSnapshot()
@@ -87,13 +90,10 @@ export function SnapshotsTab() {
             <div className="flex items-center gap-3 px-4 py-2 border-b border-brand-main-600">
                 <span className="text-xs text-white/40 light:text-black/40">{snapshots.length} snapshot{snapshots.length === 1 ? '' : 's'}</span>
                 <div className="flex-1" />
-                <button
-                    onClick={() => setDialogOpen(true)}
-                    className="flex items-center gap-1 text-xs bg-brand-secondary-600/20 text-brand-secondary-300 border border-brand-secondary-500/30 rounded px-2.5 py-1 hover:bg-brand-secondary-600/30"
-                >
+                <Button size="sm" className="h-7" onClick={() => setDialogOpen(true)}>
                     <Iconify.Icon icon="heroicons:plus" className="size-3" />
                     New Snapshot
-                </button>
+                </Button>
             </div>
 
             {/* Content */}
@@ -103,22 +103,11 @@ export function SnapshotsTab() {
                         <Loader loaderText="Loading snapshots..." />
                     </div>
                 ) : error ? (
-                    <div className="flex items-center justify-center h-full text-danger text-sm">
-                        Error loading snapshots: {error.message}
-                    </div>
+                    <ListError title="Couldn't load snapshots" error={error} onRetry={refetch} />
                 ) : snapshots.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full pb-16">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:camera" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No snapshots</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Create a named snapshot to pre-bake an environment and launch sandboxes from it.
-                        </p>
-                    </div>
+                    <ListEmpty icon={Camera} title="No snapshots">
+                        Create a named snapshot to pre-bake an environment and launch sandboxes from it.
+                    </ListEmpty>
                 ) : (
                     <div className="p-4">
                         <table className="w-full text-sm">

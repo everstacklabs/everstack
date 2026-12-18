@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -270,23 +271,27 @@ func (s *PostgresStore) GetRuleTargetIDs(ctx context.Context, ruleID string) ([]
 // ─── NotificationTarget CRUD ─────────────────────────────────────────
 
 func (s *PostgresStore) CreateNotificationTarget(ctx context.Context, target *NotificationTargetRecord) error {
-	query := `
+	query := `WITH saved AS (
 		INSERT INTO alert_notification_targets (
 			id, tenant_id, name, target_type, channel_config_id, platform_channel_ref,
 			webhook_url, webhook_headers, email_addresses, min_severity, enabled
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
-	_, err := s.db.ExecContext(ctx, query,
-		target.ID, target.TenantID, target.Name, target.TargetType, target.ChannelConfigID,
-		target.PlatformChannelRef, target.WebhookURL, target.WebhookHeaders,
-		target.EmailAddresses, target.MinSeverity, target.Enabled,
-	)
-	return err
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, tenant_id)
+        INSERT INTO alert_destination_credentials (target_id, tenant_id, ciphertext)
+        SELECT id, tenant_id, $12::text FROM saved WHERE $12::text IS NOT NULL`
+	return database.RunWithTenant(ctx, s.db, target.TenantID, func(tx *sqlx.Tx) error {
+		_, err := tx.ExecContext(ctx, query,
+			target.ID, target.TenantID, target.Name, target.TargetType, target.ChannelConfigID,
+			target.PlatformChannelRef, target.WebhookURL, target.WebhookHeaders,
+			target.EmailAddresses, target.MinSeverity, target.Enabled, target.DestinationCiphertext,
+		)
+		return err
+	})
 }
 
 func (s *PostgresStore) GetNotificationTarget(ctx context.Context, id, tenantID string) (*NotificationTargetRecord, error) {
 	var target NotificationTargetRecord
-	query := `SELECT * FROM alert_notification_targets WHERE id = $1 AND tenant_id = $2`
-	if err := s.db.GetContext(ctx, &target, query, id, tenantID); err != nil {
+	query := `SELECT t.*, c.ciphertext AS destination_ciphertext FROM alert_notification_targets t LEFT JOIN alert_destination_credentials c ON c.target_id = t.id AND c.tenant_id = t.tenant_id WHERE t.id = $1 AND t.tenant_id = $2`
+	if err := database.RunWithTenant(ctx, s.db, tenantID, func(tx *sqlx.Tx) error { return tx.GetContext(ctx, &target, query, id, tenantID) }); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -296,19 +301,25 @@ func (s *PostgresStore) GetNotificationTarget(ctx context.Context, id, tenantID 
 }
 
 func (s *PostgresStore) UpdateNotificationTarget(ctx context.Context, target *NotificationTargetRecord) error {
-	query := `
+	query := `WITH saved AS (
 		UPDATE alert_notification_targets SET
 			name = $1, target_type = $2, channel_config_id = $3, platform_channel_ref = $4,
 			webhook_url = $5, webhook_headers = $6, email_addresses = $7,
 			min_severity = $8, enabled = $9, updated_at = NOW()
-		WHERE id = $10 AND tenant_id = $11`
-	_, err := s.db.ExecContext(ctx, query,
-		target.Name, target.TargetType, target.ChannelConfigID, target.PlatformChannelRef,
-		target.WebhookURL, target.WebhookHeaders, target.EmailAddresses,
-		target.MinSeverity, target.Enabled,
-		target.ID, target.TenantID,
-	)
-	return err
+		WHERE id = $10 AND tenant_id = $11 RETURNING id, tenant_id), credential_update AS (
+        INSERT INTO alert_destination_credentials (target_id, tenant_id, ciphertext)
+        SELECT id, tenant_id, $12::text FROM saved WHERE $12::text IS NOT NULL
+        ON CONFLICT (target_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext)
+        SELECT id FROM saved`
+	return database.RunWithTenant(ctx, s.db, target.TenantID, func(tx *sqlx.Tx) error {
+		var updatedID string
+		return tx.GetContext(ctx, &updatedID, query,
+			target.Name, target.TargetType, target.ChannelConfigID, target.PlatformChannelRef,
+			target.WebhookURL, target.WebhookHeaders, target.EmailAddresses,
+			target.MinSeverity, target.Enabled,
+			target.ID, target.TenantID, target.DestinationCiphertext,
+		)
+	})
 }
 
 func (s *PostgresStore) DeleteNotificationTarget(ctx context.Context, id, tenantID string) error {
@@ -365,8 +376,8 @@ const insertAlertEvent = `
 		INSERT INTO alert_events (
 			id, tenant_id, alert_rule_id, status, metric_value, threshold,
 			fired_at, last_notified_at, notification_count, resolved_at, subject,
-			delivery_attempts
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+			delivery_attempts, pagerduty_triggered_targets
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, '{}')`
 
 func alertEventArgs(event *AlertEventRecord) []interface{} {
 	return []interface{}{
@@ -416,12 +427,14 @@ func (s *PostgresStore) ClaimRenotify(ctx context.Context, eventID string, inter
 	return err == nil, err
 }
 
-func (s *PostgresStore) ResolveActiveEvent(ctx context.Context, eventID string) (bool, error) {
+func (s *PostgresStore) ResolveActiveEvent(ctx context.Context, eventID, tenantID string) (bool, error) {
 	var id string
-	err := s.db.GetContext(ctx, &id, `
+	err := database.RunWithTenant(ctx, s.db, tenantID, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &id, `
 		UPDATE alert_events SET status = 'resolved', resolved_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND status IN ('firing', 'acknowledged') AND subject = ''
-		RETURNING id`, eventID)
+		WHERE id = $1 AND tenant_id=$2 AND status IN ('firing', 'acknowledged') AND subject = ''
+		RETURNING id`, eventID, tenantID)
+	})
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -476,10 +489,12 @@ func (s *PostgresStore) AcknowledgeEvent(ctx context.Context, id, tenantID, by s
 		return false, nil
 	}
 	var got string
-	err := s.db.GetContext(ctx, &got, `
+	err := database.RunWithTenant(ctx, s.db, tenantID, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &got, `
 		UPDATE alert_events SET status = 'acknowledged', acknowledged_at = NOW(), acknowledged_by = $3, updated_at = NOW()
 		WHERE id = $1 AND tenant_id = $2 AND status = 'firing'
 		RETURNING id`, id, tenantID, by)
+	})
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -493,10 +508,12 @@ func (s *PostgresStore) ResolveEvent(ctx context.Context, id, tenantID string) (
 		return false, nil
 	}
 	var got string
-	err := s.db.GetContext(ctx, &got, `
+	err := database.RunWithTenant(ctx, s.db, tenantID, func(tx *sqlx.Tx) error {
+		return tx.GetContext(ctx, &got, `
 		UPDATE alert_events SET status = 'resolved', resolved_at = NOW(), updated_at = NOW()
 		WHERE id = $1 AND tenant_id = $2 AND status IN ('firing', 'acknowledged')
 		RETURNING id`, id, tenantID)
+	})
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -571,16 +588,17 @@ func (s *PostgresStore) GetAlertEvent(ctx context.Context, id, tenantID string) 
 	return &event, nil
 }
 
-func (s *PostgresStore) GetTargetsForRule(ctx context.Context, ruleID string) ([]*NotificationTargetRecord, error) {
+func (s *PostgresStore) GetTargetsForRule(ctx context.Context, ruleID, tenantID string) ([]*NotificationTargetRecord, error) {
 	var targets []*NotificationTargetRecord
 	// The rule and target tenants must match: a link to another tenant's
 	// target is never delivered to, whoever made it.
 	query := `
-		SELECT t.* FROM alert_notification_targets t
+		SELECT t.*, c.ciphertext AS destination_ciphertext FROM alert_notification_targets t
+        LEFT JOIN alert_destination_credentials c ON c.target_id = t.id AND c.tenant_id = t.tenant_id
 		INNER JOIN alert_rule_targets rt ON rt.target_id = t.id
 		INNER JOIN alert_rules r ON r.id = rt.alert_rule_id
-		WHERE rt.alert_rule_id = $1 AND t.enabled = true AND t.tenant_id = r.tenant_id`
-	if err := s.db.SelectContext(ctx, &targets, query, ruleID); err != nil {
+		WHERE rt.alert_rule_id = $1 AND t.enabled = true AND t.tenant_id = r.tenant_id AND r.tenant_id = $2`
+	if err := database.RunWithTenant(ctx, s.db, tenantID, func(tx *sqlx.Tx) error { return tx.SelectContext(ctx, &targets, query, ruleID, tenantID) }); err != nil {
 		return nil, err
 	}
 	return targets, nil

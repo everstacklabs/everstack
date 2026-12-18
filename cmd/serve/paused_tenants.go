@@ -111,6 +111,8 @@ type pausedTenantSweeper struct {
 	checker    *tenantstatus.Checker
 	workloads  pausedTenantWorkloads
 	connectors pausedTenantConnectors
+	release    func(string)
+	hydrate    func(context.Context, string) error
 	paused     map[string]struct{}
 }
 
@@ -142,6 +144,9 @@ func (s *pausedTenantSweeper) sweep(ctx context.Context) {
 			return
 		}
 		now[id] = struct{}{}
+		if s.release != nil {
+			s.release(id)
+		}
 		var sandboxes, agents, channels int
 		if s.workloads != nil {
 			if n, err := s.workloads.StopTenantSandboxes(ctx, id); err != nil {
@@ -182,6 +187,16 @@ func (s *pausedTenantSweeper) restore(ctx context.Context, id string) bool {
 		return false
 	}
 	agents, channels := 0, 0
+	if s.hydrate != nil {
+		// Restore enabled MCP endpoints eagerly. If an endpoint is down,
+		// the normal per-session lazy hydration can try again later.
+		hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := s.hydrate(hctx, id)
+		cancel()
+		if err != nil {
+			logger.WithFields("tenant_id", id).WithError(err).Warn("paused tenants: MCP restore incomplete")
+		}
+	}
 	if s.workloads != nil {
 		n, err := s.workloads.ResumeTenantAgents(ctx, id)
 		if err != nil {
@@ -198,12 +213,11 @@ func (s *pausedTenantSweeper) restore(ctx context.Context, id string) bool {
 	return true
 }
 
-// startPausedTenantSweep runs the sweep now and every interval.
-func startPausedTenantSweep(ctx context.Context, checker *tenantstatus.Checker, workloads pausedTenantWorkloads, connectors pausedTenantConnectors) {
-	if checker == nil {
+// start runs the sweep now and every interval.
+func (s *pausedTenantSweeper) start(ctx context.Context) {
+	if s.checker == nil {
 		return
 	}
-	s := newPausedTenantSweeper(checker, workloads, connectors)
 	go func() {
 		s.sweep(ctx)
 		ticker := time.NewTicker(pausedTenantSweepInterval)

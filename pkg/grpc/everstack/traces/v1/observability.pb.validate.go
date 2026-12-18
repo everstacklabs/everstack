@@ -113,6 +113,10 @@ func (m *MetricsDashboard) validate(all bool) error {
 
 	// no validation rules for ActiveSessions
 
+	// no validation rules for PricedSpanCount
+
+	// no validation rules for UnpricedSpanCount
+
 	if len(errors) > 0 {
 		return MetricsDashboardMultiError(errors)
 	}
@@ -246,6 +250,8 @@ func (m *MetricsDeltas) validate(all bool) error {
 	// no validation rules for ActiveUsers
 
 	// no validation rules for AgentTurns
+
+	// no validation rules for CostUnavailable
 
 	if len(errors) > 0 {
 		return MetricsDeltasMultiError(errors)
@@ -483,6 +489,112 @@ var _ interface {
 	ErrorName() string
 } = MetricsFilterValidationError{}
 
+// Validate checks the field values on MetricCostCoverage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *MetricCostCoverage) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on MetricCostCoverage with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// MetricCostCoverageMultiError, or nil if none found.
+func (m *MetricCostCoverage) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *MetricCostCoverage) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for PricedSpanCount
+
+	// no validation rules for UnpricedSpanCount
+
+	if len(errors) > 0 {
+		return MetricCostCoverageMultiError(errors)
+	}
+
+	return nil
+}
+
+// MetricCostCoverageMultiError is an error wrapping multiple validation errors
+// returned by MetricCostCoverage.ValidateAll() if the designated constraints
+// aren't met.
+type MetricCostCoverageMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m MetricCostCoverageMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m MetricCostCoverageMultiError) AllErrors() []error { return m }
+
+// MetricCostCoverageValidationError is the validation error returned by
+// MetricCostCoverage.Validate if the designated constraints aren't met.
+type MetricCostCoverageValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e MetricCostCoverageValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e MetricCostCoverageValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e MetricCostCoverageValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e MetricCostCoverageValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e MetricCostCoverageValidationError) ErrorName() string {
+	return "MetricCostCoverageValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e MetricCostCoverageValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sMetricCostCoverage.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = MetricCostCoverageValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = MetricCostCoverageValidationError{}
+
 // Validate checks the field values on TimeSeriesBucket with the rules defined
 // in the proto definition for this message. If any rules are violated, the
 // first error encountered is returned, or nil if there are no violations.
@@ -537,6 +649,35 @@ func (m *TimeSeriesBucket) validate(all bool) error {
 	// no validation rules for Value
 
 	// no validation rules for Label
+
+	if all {
+		switch v := interface{}(m.GetCostCoverage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, TimeSeriesBucketValidationError{
+					field:  "CostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, TimeSeriesBucketValidationError{
+					field:  "CostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCostCoverage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return TimeSeriesBucketValidationError{
+				field:  "CostCoverage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
 
 	if len(errors) > 0 {
 		return TimeSeriesBucketMultiError(errors)
@@ -852,6 +993,12 @@ func (m *TraceSession) validate(all bool) error {
 
 	// no validation rules for Environment
 
+	// no validation rules for PricedSpanCount
+
+	// no validation rules for UnpricedSpanCount
+
+	// no validation rules for TotalTokens
+
 	if len(errors) > 0 {
 		return TraceSessionMultiError(errors)
 	}
@@ -1022,6 +1169,10 @@ func (m *TraceUser) validate(all bool) error {
 	// no validation rules for ErrorRate
 
 	// no validation rules for AvgLatencyNs
+
+	// no validation rules for PricedSpanCount
+
+	// no validation rules for UnpricedSpanCount
 
 	if len(errors) > 0 {
 		return TraceUserMultiError(errors)
@@ -1911,6 +2062,64 @@ func (m *BreakdownRow) validate(all bool) error {
 
 	// no validation rules for Provider
 
+	if all {
+		switch v := interface{}(m.GetCostCoverage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, BreakdownRowValidationError{
+					field:  "CostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, BreakdownRowValidationError{
+					field:  "CostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCostCoverage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return BreakdownRowValidationError{
+				field:  "CostCoverage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetPreviousCostCoverage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, BreakdownRowValidationError{
+					field:  "PreviousCostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, BreakdownRowValidationError{
+					field:  "PreviousCostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPreviousCostCoverage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return BreakdownRowValidationError{
+				field:  "PreviousCostCoverage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return BreakdownRowMultiError(errors)
 	}
@@ -2297,6 +2506,64 @@ func (m *MetricsTableRow) validate(all bool) error {
 	// no validation rules for PreviousValues
 
 	// no validation rules for Provider
+
+	if all {
+		switch v := interface{}(m.GetCostCoverage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, MetricsTableRowValidationError{
+					field:  "CostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, MetricsTableRowValidationError{
+					field:  "CostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetCostCoverage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return MetricsTableRowValidationError{
+				field:  "CostCoverage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetPreviousCostCoverage()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, MetricsTableRowValidationError{
+					field:  "PreviousCostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, MetricsTableRowValidationError{
+					field:  "PreviousCostCoverage",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetPreviousCostCoverage()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return MetricsTableRowValidationError{
+				field:  "PreviousCostCoverage",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
 
 	if len(errors) > 0 {
 		return MetricsTableRowMultiError(errors)

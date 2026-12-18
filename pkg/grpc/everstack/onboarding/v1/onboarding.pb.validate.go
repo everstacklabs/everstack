@@ -171,3 +171,587 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = OnboardingStateValidationError{}
+
+// Validate checks the field values on OnboardingMilestone with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *OnboardingMilestone) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on OnboardingMilestone with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// OnboardingMilestoneMultiError, or nil if none found.
+func (m *OnboardingMilestone) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *OnboardingMilestone) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Id
+
+	if all {
+		switch v := interface{}(m.GetFirstAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, OnboardingMilestoneValidationError{
+					field:  "FirstAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, OnboardingMilestoneValidationError{
+					field:  "FirstAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetFirstAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return OnboardingMilestoneValidationError{
+				field:  "FirstAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Backfilled
+
+	// no validation rules for Client
+
+	if len(errors) > 0 {
+		return OnboardingMilestoneMultiError(errors)
+	}
+
+	return nil
+}
+
+// OnboardingMilestoneMultiError is an error wrapping multiple validation
+// errors returned by OnboardingMilestone.ValidateAll() if the designated
+// constraints aren't met.
+type OnboardingMilestoneMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m OnboardingMilestoneMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m OnboardingMilestoneMultiError) AllErrors() []error { return m }
+
+// OnboardingMilestoneValidationError is the validation error returned by
+// OnboardingMilestone.Validate if the designated constraints aren't met.
+type OnboardingMilestoneValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e OnboardingMilestoneValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e OnboardingMilestoneValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e OnboardingMilestoneValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e OnboardingMilestoneValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e OnboardingMilestoneValidationError) ErrorName() string {
+	return "OnboardingMilestoneValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e OnboardingMilestoneValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sOnboardingMilestone.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = OnboardingMilestoneValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = OnboardingMilestoneValidationError{}
+
+// Validate checks the field values on GetOnboardingProgressRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetOnboardingProgressRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetOnboardingProgressRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// GetOnboardingProgressRequestMultiError, or nil if none found.
+func (m *GetOnboardingProgressRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetOnboardingProgressRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return GetOnboardingProgressRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetOnboardingProgressRequestMultiError is an error wrapping multiple
+// validation errors returned by GetOnboardingProgressRequest.ValidateAll() if
+// the designated constraints aren't met.
+type GetOnboardingProgressRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetOnboardingProgressRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetOnboardingProgressRequestMultiError) AllErrors() []error { return m }
+
+// GetOnboardingProgressRequestValidationError is the validation error returned
+// by GetOnboardingProgressRequest.Validate if the designated constraints
+// aren't met.
+type GetOnboardingProgressRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetOnboardingProgressRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetOnboardingProgressRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetOnboardingProgressRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetOnboardingProgressRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetOnboardingProgressRequestValidationError) ErrorName() string {
+	return "GetOnboardingProgressRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetOnboardingProgressRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetOnboardingProgressRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetOnboardingProgressRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetOnboardingProgressRequestValidationError{}
+
+// Validate checks the field values on GetOnboardingProgressResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *GetOnboardingProgressResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GetOnboardingProgressResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// GetOnboardingProgressResponseMultiError, or nil if none found.
+func (m *GetOnboardingProgressResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetOnboardingProgressResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetMilestones() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, GetOnboardingProgressResponseValidationError{
+						field:  fmt.Sprintf("Milestones[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, GetOnboardingProgressResponseValidationError{
+						field:  fmt.Sprintf("Milestones[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return GetOnboardingProgressResponseValidationError{
+					field:  fmt.Sprintf("Milestones[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return GetOnboardingProgressResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetOnboardingProgressResponseMultiError is an error wrapping multiple
+// validation errors returned by GetOnboardingProgressResponse.ValidateAll()
+// if the designated constraints aren't met.
+type GetOnboardingProgressResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetOnboardingProgressResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetOnboardingProgressResponseMultiError) AllErrors() []error { return m }
+
+// GetOnboardingProgressResponseValidationError is the validation error
+// returned by GetOnboardingProgressResponse.Validate if the designated
+// constraints aren't met.
+type GetOnboardingProgressResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetOnboardingProgressResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetOnboardingProgressResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetOnboardingProgressResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetOnboardingProgressResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetOnboardingProgressResponseValidationError) ErrorName() string {
+	return "GetOnboardingProgressResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetOnboardingProgressResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetOnboardingProgressResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetOnboardingProgressResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetOnboardingProgressResponseValidationError{}
+
+// Validate checks the field values on MarkOnboardingEventRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *MarkOnboardingEventRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on MarkOnboardingEventRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// MarkOnboardingEventRequestMultiError, or nil if none found.
+func (m *MarkOnboardingEventRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *MarkOnboardingEventRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Event
+
+	if len(errors) > 0 {
+		return MarkOnboardingEventRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// MarkOnboardingEventRequestMultiError is an error wrapping multiple
+// validation errors returned by MarkOnboardingEventRequest.ValidateAll() if
+// the designated constraints aren't met.
+type MarkOnboardingEventRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m MarkOnboardingEventRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m MarkOnboardingEventRequestMultiError) AllErrors() []error { return m }
+
+// MarkOnboardingEventRequestValidationError is the validation error returned
+// by MarkOnboardingEventRequest.Validate if the designated constraints aren't met.
+type MarkOnboardingEventRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e MarkOnboardingEventRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e MarkOnboardingEventRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e MarkOnboardingEventRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e MarkOnboardingEventRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e MarkOnboardingEventRequestValidationError) ErrorName() string {
+	return "MarkOnboardingEventRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e MarkOnboardingEventRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sMarkOnboardingEventRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = MarkOnboardingEventRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = MarkOnboardingEventRequestValidationError{}
+
+// Validate checks the field values on MarkOnboardingEventResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *MarkOnboardingEventResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on MarkOnboardingEventResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// MarkOnboardingEventResponseMultiError, or nil if none found.
+func (m *MarkOnboardingEventResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *MarkOnboardingEventResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return MarkOnboardingEventResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// MarkOnboardingEventResponseMultiError is an error wrapping multiple
+// validation errors returned by MarkOnboardingEventResponse.ValidateAll() if
+// the designated constraints aren't met.
+type MarkOnboardingEventResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m MarkOnboardingEventResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m MarkOnboardingEventResponseMultiError) AllErrors() []error { return m }
+
+// MarkOnboardingEventResponseValidationError is the validation error returned
+// by MarkOnboardingEventResponse.Validate if the designated constraints
+// aren't met.
+type MarkOnboardingEventResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e MarkOnboardingEventResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e MarkOnboardingEventResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e MarkOnboardingEventResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e MarkOnboardingEventResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e MarkOnboardingEventResponseValidationError) ErrorName() string {
+	return "MarkOnboardingEventResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e MarkOnboardingEventResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sMarkOnboardingEventResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = MarkOnboardingEventResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = MarkOnboardingEventResponseValidationError{}

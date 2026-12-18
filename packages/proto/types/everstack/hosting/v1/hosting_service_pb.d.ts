@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { ClaimSiteRequestSchema, ClaimSiteResponseSchema, DeleteSiteRequestSchema, DeleteSiteResponseSchema, FinalizeSiteRequestSchema, FinalizeSiteResponseSchema, GetSiteRequestSchema, GetSiteResponseSchema, HostingCapabilitiesRequestSchema, HostingCapabilitiesResponseSchema, HostingOverviewRequestSchema, HostingOverviewResponseSchema, ListAbuseReportsRequestSchema, ListAbuseReportsResponseSchema, ListOperatorSitesRequestSchema, ListOperatorSitesResponseSchema, ListSitesRequestSchema, ListSitesResponseSchema, PublishSiteRequestSchema, PublishSiteResponseSchema, ReportSiteRequestSchema, ReportSiteResponseSchema, RequestCodeRequestSchema, RequestCodeResponseSchema, RestoreSiteRequestSchema, RestoreSiteResponseSchema, ReviewAbuseReportRequestSchema, ReviewAbuseReportResponseSchema, TakedownSiteRequestSchema, TakedownSiteResponseSchema, UpdateSiteRequestSchema, UpdateSiteResponseSchema, VerifyCodeRequestSchema, VerifyCodeResponseSchema } from "./hosting_pb.js";
+import type { ClaimSiteRequestSchema, ClaimSiteResponseSchema, DeleteSiteRequestSchema, DeleteSiteResponseSchema, DeleteSiteVersionRequestSchema, DeleteSiteVersionResponseSchema, FinalizeSiteRequestSchema, FinalizeSiteResponseSchema, GetSiteRequestSchema, GetSiteResponseSchema, HostingCapabilitiesRequestSchema, HostingCapabilitiesResponseSchema, HostingOverviewRequestSchema, HostingOverviewResponseSchema, ListAbuseReportsRequestSchema, ListAbuseReportsResponseSchema, ListOperatorSitesRequestSchema, ListOperatorSitesResponseSchema, ListSitesRequestSchema, ListSitesResponseSchema, ListSiteVersionsRequestSchema, ListSiteVersionsResponseSchema, PublishSiteRequestSchema, PublishSiteResponseSchema, ReportSiteRequestSchema, ReportSiteResponseSchema, RequestCodeRequestSchema, RequestCodeResponseSchema, RestoreSiteRequestSchema, RestoreSiteResponseSchema, ReviewAbuseReportRequestSchema, ReviewAbuseReportResponseSchema, RollbackSiteRequestSchema, RollbackSiteResponseSchema, TakedownSiteRequestSchema, TakedownSiteResponseSchema, UpdateSiteRequestSchema, UpdateSiteResponseSchema, VerifyCodeRequestSchema, VerifyCodeResponseSchema } from "./hosting_pb.js";
 
 /**
  * Describes the file everstack/hosting/v1/hosting_service.proto.
@@ -43,6 +43,30 @@ export declare const SitesService: GenService<{
     methodKind: "unary";
     input: typeof GetSiteRequestSchema;
     output: typeof GetSiteResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.hosting.v1.SitesService.ListSiteVersions
+   */
+  listSiteVersions: {
+    methodKind: "unary";
+    input: typeof ListSiteVersionsRequestSchema;
+    output: typeof ListSiteVersionsResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.hosting.v1.SitesService.RollbackSite
+   */
+  rollbackSite: {
+    methodKind: "unary";
+    input: typeof RollbackSiteRequestSchema;
+    output: typeof RollbackSiteResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.hosting.v1.SitesService.DeleteSiteVersion
+   */
+  deleteSiteVersion: {
+    methodKind: "unary";
+    input: typeof DeleteSiteVersionRequestSchema;
+    output: typeof DeleteSiteVersionResponseSchema;
   },
   /**
    * @generated from rpc everstack.hosting.v1.SitesService.ListSites

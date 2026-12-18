@@ -197,7 +197,7 @@ func (s *Store) Delete(ctx context.Context, scope Scope, objectID string) error 
 	if deleted {
 		return nil
 	}
-	if err = backend.Objects.Delete(ctx, backend.Bucket, upload.Key); err != nil && !storage.IsCode(err, storage.ErrorNotFound) {
+	if err = storage.DeleteUploadBytes(ctx, s.db, backend.Objects, backend.Bucket, upload); err != nil {
 		_, _ = s.lifecycle.FailDeletion(ctx, scope.OrganizationID, objectID, "provider_delete_failed", now.Add(time.Minute), now)
 		return fmt.Errorf("delete artifact provider bytes: %w", err)
 	}
@@ -224,6 +224,11 @@ func (s *Store) DeleteAll(ctx context.Context, scope Scope) error {
 }
 
 func (s *Store) upload(ctx context.Context, scope Scope, purpose, filename, contentType string, data []byte) (*RetainedArtifact, error) {
+	if s != nil {
+		if err := storage.CheckManagedQuotaScope(s.db, scope.OrganizationID, scope.InstanceID); err != nil {
+			return nil, err
+		}
+	}
 	backend, err := s.resolve(ctx, scope)
 	if err != nil {
 		return nil, err

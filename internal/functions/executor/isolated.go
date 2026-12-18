@@ -39,23 +39,26 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 	// Validate configuration
 	if config.Code == "" {
 		return &ToolResult{
-			Success: false,
-			Error:   "function code is not configured",
+			NotStarted: true,
+			Success:    false,
+			Error:      "function code is not configured",
 		}, fmt.Errorf("function code is not configured")
 	}
 
 	if config.Runtime == "" {
 		return &ToolResult{
-			Success: false,
-			Error:   "runtime is not configured",
+			NotStarted: true,
+			Success:    false,
+			Error:      "runtime is not configured",
 		}, fmt.Errorf("runtime is not configured")
 	}
 
 	if len(config.Packages) > 0 && (config.NetworkMode == "" || config.NetworkMode == "deny") {
 		return &ToolResult{
-			Success:   false,
-			Error:     "This function lists packages but has no network access. Set its network mode to allow, or to whitelist with the package index host.",
-			ErrorType: string(isolation.ErrorTypeSetup),
+			NotStarted: true,
+			Success:    false,
+			Error:      "This function lists packages but has no network access. Set its network mode to allow, or to whitelist with the package index host.",
+			ErrorType:  string(isolation.ErrorTypeSetup),
 		}, nil
 	}
 
@@ -63,8 +66,9 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 	runtime := mapRuntime(config.Runtime)
 	if runtime == "" {
 		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("unsupported runtime: %s", config.Runtime),
+			NotStarted: true,
+			Success:    false,
+			Error:      fmt.Sprintf("unsupported runtime: %s", config.Runtime),
 		}, fmt.Errorf("unsupported runtime: %s", config.Runtime)
 	}
 
@@ -96,8 +100,9 @@ func (e *IsolatedExecutor) Execute(ctx context.Context, execCtx *ExecutionContex
 	// Check if backend supports this runtime
 	if !execBackend.SupportsRuntime(runtime) {
 		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("runtime %s not supported by %s backend", config.Runtime, execBackend.Name()),
+			NotStarted: true,
+			Success:    false,
+			Error:      fmt.Sprintf("runtime %s not supported by %s backend", config.Runtime, execBackend.Name()),
 		}, fmt.Errorf("runtime not supported")
 	}
 

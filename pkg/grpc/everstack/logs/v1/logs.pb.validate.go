@@ -690,6 +690,8 @@ func (m *ListLogsRequest) validate(all bool) error {
 
 	// no validation rules for Offset
 
+	// no validation rules for Query
+
 	if len(errors) > 0 {
 		return ListLogsRequestMultiError(errors)
 	}

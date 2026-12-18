@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
+	eval "github.com/everstacklabs/everstack/internal/services/eval_runner"
 	annotationspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/annotations/v1/annotationsconnect"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -22,10 +23,13 @@ var _ interface {
 } = (*Server)(nil)
 
 type Server struct {
+	sampler             *eval.Runner
 	ctx                 context.Context // Context containing CQRS system
 	db                  *sqlx.DB
 	serviceInterceptors []connect.Interceptor
 }
+
+func (s *Server) SetSamplingRunner(r *eval.Runner) { s.sampler = r }
 
 func (s *Server) SetDB(db *sqlx.DB) { s.db = db }
 

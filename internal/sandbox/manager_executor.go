@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
@@ -59,7 +60,7 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	if cfg.CreateRunner != "" && m.BackendName() != "firecracker-agent" {
 		return nil, fmt.Errorf("%w: configured backend cannot contact assigned runner", ErrCreateOutcomeUnknown)
 	}
-	inst, err := m.createBackendInstance(ctx, sandboxID, cfg)
+	inst, err := m.createWithGitImport(ctx, sandboxID, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -77,9 +78,46 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 	// CreatedAt remains the sandbox identity timestamp.
 	inst.BillingStartedAt = time.Now().UTC()
 	inst.BillingEndedAt = time.Time{}
-	m.seedRouteFromInstance(inst)
+	m.captureOpeningTerms(ctx, inst, cfg.TenantID)
 	m.registerInstanceInMemory(inst, cfg.SessionID)
+	if cfg.AgentID == "" && !cfg.AgentSession {
+		onboarding.Mark(ctx, cfg.TenantID, onboarding.S1, nil)
+	}
 	m.recordEvent(sandboxID, cfg.SessionID, cfg.TenantID, EventCreated, "Sandbox created", nil, nil, "")
+	return inst, nil
+}
+
+// createWithGitImport provisions the workspace and completes the checkout
+// before the caller exposes a running instance.
+func (m *SandboxManager) createWithGitImport(ctx context.Context, sandboxID string, cfg InstanceConfig) (*Instance, error) {
+	importRepo := cfg.GitRepoURL != "" && cfg.Fork == nil && cfg.Restore == nil
+	guestClone := importRepo && SupportsGuestGitCheckout(m.BackendName())
+	if importRepo && !guestClone {
+		cloneConfig := SandboxConfig{GitRepoURL: cfg.GitRepoURL, GitBranch: cfg.GitBranch, GitInstallationID: cfg.GitInstallationID}
+		path, sha, _, err := m.cloneRepo(ctx, sandboxID, cfg.TenantID, cloneConfig)
+		if err != nil {
+			return nil, err
+		}
+		cfg.RepoHostPath, cfg.GitCommitSHA = path, sha
+	}
+	inst, err := m.createBackendInstance(ctx, sandboxID, cfg)
+	if err != nil {
+		if importRepo && !guestClone {
+			m.cleanupSandboxData(sandboxID)
+		}
+		return nil, err
+	}
+	m.seedRouteFromInstance(inst)
+	if guestClone {
+		sha, err := m.cloneRepoInGuest(ctx, sandboxID, cfg)
+		if err != nil {
+			return nil, m.cleanupFailedGitImport(ctx, sandboxID, err)
+		}
+		cfg.GitCommitSHA = sha
+	}
+	inst.GitRepoURL, inst.GitBranch, inst.GitCommitSHA = cfg.GitRepoURL, cfg.GitBranch, cfg.GitCommitSHA
+	inst.Config.GitRepoURL, inst.Config.GitBranch = cfg.GitRepoURL, cfg.GitBranch
+	inst.Config.GitCommitSHA, inst.Config.GitInstallationID = cfg.GitCommitSHA, cfg.GitInstallationID
 	return inst, nil
 }
 
@@ -93,7 +131,7 @@ func (m *SandboxManager) ExecuteCreate(ctx context.Context, sandboxID string, cf
 // failure returns an error with the VM still running (the reconciler
 // retries); a workspace over the size cap returns ErrWorkspaceTooLarge.
 func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (string, error) {
-	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	inst, err := m.teardownInstance(ctx, sandboxID, LifecycleStopping)
 	if err != nil {
 		return "", err
 	}
@@ -128,36 +166,15 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// Same dispatch order as the legacy stop: native Snapshotter,
-	// docker cp fallback, universal exec-based tar for everything else.
-	var snapshotErr error
-	switch {
-	case backendImplementsSnapshotter(m.backend):
-		snapshotErr = m.backend.(Snapshotter).Snapshot(snapshotCtx, sandboxID, "/workspace", snapshotPath)
-	case m.backend.Name() == "docker":
-		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
-	default:
-		snapshotErr = m.execSnapshot(snapshotCtx, sandboxID, snapshotPath)
-	}
+	snapshotErr := m.saveWorkspaceArchive(snapshotCtx, sandboxID, snapshotPath)
 	if snapshotErr != nil {
 		_ = os.Remove(snapshotPath)
 		snapshotPath = ""
 		if isTransportSizeCapError(snapshotErr) {
 			return "", m.refuseSleep(sandboxID, NewWorkspaceTooLarge(0, m.WorkspaceMaxBytes()))
 		}
-		// A dead VM cannot be snapshotted; that is not a reason to
-		// wedge the stop. Degrade to "stop without snapshot" when EITHER:
-		//   - the backend reports the VM gone, OR
-		//   - the snapshot error itself is a dead-guest signature
-		//     (vsock socket missing, guest agent unreachable, EOF).
-		// The second clause matters because fcagent's Status can still
-		// report a sandbox as present from a stale route after its
-		// firecracker process died, so relying on Status alone made
-		// ExecuteStop retry the doomed snapshot until reconcile_attempts
-		// hit the cap and the row wedged in error (observed on dev:
-		// "dial unix .../vsock.sock: connect: no such file").
-		_, statusErr := m.backend.Status(ctx, sandboxID)
-		if statusErr == nil && !isDeadGuestSnapshotError(snapshotErr) {
+		// Even a live VM can lose the guest transport during capture.
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return "", fmt.Errorf("snapshot failed: %w", snapshotErr)
 		}
 		logger.WithFields("sandbox_id", sandboxID, "error", snapshotErr.Error()).
@@ -208,7 +225,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
 		// One retry, then accept "already gone" as success.
 		if retryErr := m.backend.Destroy(ctx, sandboxID); retryErr != nil {
-			if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+			if !m.backendConfirmsAbsent(ctx, sandboxID) {
 				return "", fmt.Errorf("destroy during stop: %w", retryErr)
 			}
 		}
@@ -217,7 +234,7 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	stoppedAt := time.Now()
 	if wasBillable {
 		if !m.recordUsageForInstance(ctx, inst, EventSandboxStopped, "stopped", stoppedAt) {
-			return "", fmt.Errorf("close sandbox compute billing window")
+			return "", ErrComputeSettlementPending
 		}
 		inst.BillingStartedAt = time.Time{}
 		inst.BillingEndedAt = time.Time{}
@@ -228,6 +245,8 @@ func (m *SandboxManager) ExecuteStop(ctx context.Context, sandboxID string) (str
 	// fail fast instead of dialing a destroyed VM.
 	m.mu.Lock()
 	if cached, ok := m.instances[sessionID]; ok && cached.ID == sandboxID {
+		cached.BillingStartedAt = time.Time{}
+		cached.BillingEndedAt = time.Time{}
 		cached.Status = StatusStopped
 		cached.LifecycleState = LifecycleStopped
 		cached.TrooperSnapshotRef = workspaceRef
@@ -287,8 +306,44 @@ func (m *SandboxManager) ExecuteAssignedRevive(ctx context.Context, sandboxID, s
 	return m.executeRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID)
 }
 
+// reviveTiming covers one gateway attempt. The runner does not yet report
+// whether the VM was warm or when the guest first answered. Neither can be
+// inferred from the billing timestamp, which follows workspace restoration.
+type reviveTiming struct {
+	started      time.Time
+	archiveBytes int64
+	fetch        time.Duration
+	replayed     bool
+}
+
+func (r *reviveTiming) workspace(start time.Time, path string) {
+	r.fetch = time.Since(start)
+	if path == "" {
+		return
+	}
+	// Observe the verified local archive before its deferred cleanup. Never
+	// log a path or turn a metadata lookup failure into a failed wake.
+	r.archiveBytes = -1
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		r.archiveBytes = info.Size()
+	}
+}
+
+func (r reviveTiming) log(id, runner, message string) {
+	entry := logger.WithFields("sandbox_id", id, "duration_ms", time.Since(r.started).Milliseconds(),
+		"runner", runner, "receipt_replay", r.replayed)
+	if !r.replayed {
+		entry.WithField("workspace_fetch_ms", r.fetch.Milliseconds())
+		if r.archiveBytes >= 0 {
+			entry.WithField("archive_bytes", r.archiveBytes)
+		}
+	}
+	entry.Info(message)
+}
+
 func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotRef, archiveRef, runner, allocationID string) (*Instance, error) {
-	savedConfig, sessionID, err := m.GetInstanceConfig(ctx, sandboxID)
+	timing := reviveTiming{started: time.Now()}
+	savedConfig, owner, err := m.instanceConfigAndOwner(ctx, sandboxID)
 	if err != nil {
 		if runner != "" {
 			return nil, fmt.Errorf("%w: load saved config: %v", ErrCreateOutcomeUnknown, err)
@@ -299,11 +354,13 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 	if err := m.prepareWakeIdentity(ctx, sandboxID, savedConfig); err != nil {
 		return nil, err
 	}
-	inst, err := m.provisionRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID, *savedConfig)
+	inst, err := m.provisionRevive(ctx, sandboxID, snapshotRef, archiveRef, runner, allocationID, *savedConfig, &timing)
 	if err != nil {
 		return nil, err
 	}
 	savedConfig.CPULimit, savedConfig.MemoryMB = inst.Config.CPULimit, inst.Config.MemoryMB
+	sessionID := savedConfig.SessionID
+	m.restoreProductionOwner(inst, owner)
 	// Preserve trooper metadata across revive.
 	if prevInst != nil {
 		inst.Persistent = prevInst.Persistent
@@ -322,6 +379,7 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 		inst.Persistent = true
 	}
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, savedConfig.TenantID)
 	m.seedRouteFromInstance(inst)
 	inst.LifecycleState = LifecycleRunning
 	inst.Status = StatusRunning
@@ -336,11 +394,11 @@ func (m *SandboxManager) executeRevive(ctx context.Context, sandboxID, snapshotR
 			WHERE sandbox_id = $1 AND deleted_at IS NULL`, sandboxID)
 	}
 
-	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_executor: revive executed")
+	timing.log(sandboxID, inst.RunnerNode, "sandbox_executor: revive executed")
 	return inst, nil
 }
 
-func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string, cfg InstanceConfig) (inst *Instance, err error) {
+func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, archiveRef, runner, allocationID string, cfg InstanceConfig, timing *reviveTiming) (inst *Instance, err error) {
 	var fleet assignedReviveBackend
 	var probeToken string
 	if runner != "" {
@@ -357,6 +415,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 		}
 		if found != nil {
 			if !found.BillingStartedAt.IsZero() {
+				timing.replayed = true
 				return found, nil
 			}
 			// The VM exists. Keep the assignment and quota through preflight
@@ -383,6 +442,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 		return nil, err
 	}
 	owner := m.resolveTenantID(ctx, id, cfg.TenantID)
+	fetchStart := time.Now()
 	snapshotPath, downloaded, err := m.materializeWorkspace(ctx, owner, id, snapshotRef, archiveRef)
 	if err != nil {
 		return nil, err
@@ -390,15 +450,25 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 	if downloaded {
 		defer os.Remove(snapshotPath)
 	}
+	timing.workspace(fetchStart, snapshotPath)
 	if fleet != nil {
 		var current bool
 		err := m.db.GetContext(ctx, &current, `SELECT EXISTS (SELECT 1 FROM sandbox_instances WHERE id = $1 AND workspace_run_id = $2 AND revive_runner = $3 AND lifecycle_state = 'reviving')`, id, allocationID, runner)
 		if err != nil || !current {
 			return nil, fmt.Errorf("%w: verify current revive assignment: %v", ErrCreateOutcomeUnknown, err)
 		}
-		inst, err := fleet.ReviveAssigned(ctx, id, cfg, probeToken, snapshotPath)
+		launchCfg, err := m.prepareCloudLaunch(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		tailnetKey := m.takeTailnetKey(&launchCfg)
+		inst, err := fleet.ReviveAssigned(ctx, id, launchCfg, probeToken, snapshotPath)
 		if err != nil {
 			return nil, fmt.Errorf("%w: dispatch revive: %w", ErrCreateOutcomeUnknown, err)
+		}
+		m.joinTailnetAtBoot(ctx, id, cfg, tailnetKey)
+		if m.cloudNetworkAccess != nil {
+			inst = preserveRequestedNetwork(inst, cfg)
 		}
 		return inst, nil
 	}
@@ -412,15 +482,7 @@ func (m *SandboxManager) provisionRevive(ctx context.Context, id, snapshotRef, a
 	if snapshotPath != "" {
 		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		var restoreErr error
-		switch {
-		case backendImplementsSnapshotter(m.backend):
-			restoreErr = m.backend.(Snapshotter).Restore(restoreCtx, id, snapshotPath, "/workspace")
-		case m.backend.Name() == "docker":
-			restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
-		default:
-			restoreErr = m.execRestore(restoreCtx, id, snapshotPath)
-		}
+		restoreErr := m.restoreWorkspaceArchive(restoreCtx, id, snapshotPath)
 		if restoreErr != nil {
 			// Self-clean the half-created VM; the reconciler retries
 			// the whole revive from scratch.
@@ -503,14 +565,9 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	// Capture the instance before teardown. The billing window is closed only
 	// after Destroy succeeds (or the backend confirms the VM is already gone),
 	// never before: a failed destroy still owns billable compute.
-	inst := m.findInstanceBySandboxID(sandboxID)
-	if inst == nil {
-		// Direct cleanup removes the in-memory route before destroying the
-		// backend. If its backend or ledger close then fails, the reconciler
-		// retries from the durable row and must retain the pinned billing window.
-		if persisted, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID); err == nil {
-			inst = persisted
-		}
+	inst, err := m.teardownInstance(ctx, sandboxID, LifecycleTerminating)
+	if err != nil && m.db != nil {
+		return fmt.Errorf("load terminating allocation: %w", err)
 	}
 	if inst != nil && !inst.BillingStartedAt.IsZero() {
 		m.captureNetworkBytes(ctx, inst)
@@ -519,14 +576,14 @@ func (m *SandboxManager) ExecuteTerminate(ctx context.Context, sandboxID string)
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
 		// Tolerate "already gone"; everything else gets surfaced so
 		// the reconciler retries (step treats NotFound as success).
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return fmt.Errorf("destroy during terminate: %w", err)
 		}
 	}
 	terminatedAt := time.Now()
 	if inst != nil && !inst.BillingStartedAt.IsZero() {
 		if !m.recordUsageForInstance(ctx, inst, EventSandboxTerminated, "terminated", terminatedAt) {
-			return fmt.Errorf("close sandbox compute billing window")
+			return ErrComputeSettlementPending
 		}
 		inst.BillingStartedAt = time.Time{}
 		inst.BillingEndedAt = time.Time{}
@@ -591,16 +648,20 @@ func (m *SandboxManager) ExecBySandboxID(ctx context.Context, sandboxID string, 
 	if err != nil {
 		return nil, err
 	}
-	m.TouchActivityBySandboxID(sandboxID, "exec")
+	stopKeepAwake := m.keepAwakeDuringExec(sandboxID)
+	defer stopKeepAwake() // also on panic; stop is idempotent
 	start := time.Now()
-	result, execErr := m.backend.Exec(ctx, sandboxID, req)
+	result, execErr := m.execWithGitCredentialGuard(ctx, sandboxID, req)
+	stopKeepAwake()
 	durationMs := time.Since(start).Milliseconds()
-	cmdStr := strings.Join(req.Command, " ")
+	cmdStr := m.execTelemetryCommand(req.Command)
+	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, execErr)
 	if execErr != nil {
-		m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": execErr.Error()}, &durationMs, execErr.Error())
+		eventErr := m.execTelemetryError(execErr)
+		m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": eventErr.Error()}, &durationMs, eventErr.Error())
 		return nil, execErr
 	}
-	m.recordEvent(sandboxID, inst.Config.SessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+	m.recordExecDone(inst, sandboxID, inst.Config.SessionID, inst.Config.TenantID, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
 		"timed_out": result.TimedOut,
@@ -632,31 +693,6 @@ func (m *SandboxManager) ListFilesBySandboxID(ctx context.Context, sandboxID, pa
 		return nil, err
 	}
 	return m.backend.ListFiles(ctx, sandboxID, path)
-}
-
-// isDeadGuestSnapshotError reports whether a snapshot failure is the
-// signature of a guest that is already gone — the in-VM tar can't run
-// because the vsock channel / guest agent is unreachable. Such a stop
-// must proceed without a snapshot rather than retry into the
-// reconcile-attempt cap.
-func isDeadGuestSnapshotError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	for _, sig := range []string{
-		"vsock.sock",
-		"connect: no such file",
-		"failed to connect to guest agent",
-		"connection refused",
-		"use of closed network connection",
-		"EOF",
-	} {
-		if strings.Contains(msg, sig) {
-			return true
-		}
-	}
-	return false
 }
 
 // registerInstanceInMemory inserts an instance into the manager's

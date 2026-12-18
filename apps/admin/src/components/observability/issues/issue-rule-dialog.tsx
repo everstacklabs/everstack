@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import { useNotificationTargets, useUpdateAlertRule } from '@/hooks/observability/use-alerts'
-import type { AlertRule } from '@/server/alerts'
-import { TargetMultiSelect } from '@/components/layout/topbar/routes/observability/alerts'
+import { NotificationTargetType, type AlertRule } from '@/server/alerts'
+import { NotificationTargetSheet } from '@/components/observability/alerts/destination-sheet'
+import { TargetMultiSelect } from '@/components/observability/alerts/alert-rule-sheet'
 import {
   DEFAULT_SPIKE_THRESHOLD,
   DEFAULT_SPIKE_WINDOW,
@@ -57,7 +58,14 @@ export function IssueTargetsDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { data: targets } = useNotificationTargets()
-  const { save } = useSaveRule(rule)
+  const [creating, setCreating] = useState(false)
+  const [allowPaging, setAllowPaging] = useState(false)
+  const pagers = targets?.filter(t => t.targetType === NotificationTargetType.PAGERDUTY) ?? []
+  const linkedPager = pagers.some(target => rule?.targetIds.includes(target.id))
+  const paging = allowPaging || linkedPager
+  const offered = targets?.filter(t => paging || t.targetType !== NotificationTargetType.PAGERDUTY)
+  useEffect(() => { setAllowPaging(false); setCreating(false) }, [rule?.id])
+  const { save, pending } = useSaveRule(rule)
   return (
     <Dialog open={rule !== null} onOpenChange={onOpenChange}>
       {rule && (
@@ -65,9 +73,20 @@ export function IssueTargetsDialog({
           <DialogTitle>{rule.name}</DialogTitle>
           <DialogDescription className="text-brand-main-200">{issueRuleSummary(rule.metric)}</DialogDescription>
           <Field label="Notify">
-            {targets && targets.length > 0 ? (
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={paging} disabled={pending} onChange={e => {
+                if (!e.target.checked && linkedPager) {
+                  const remaining = rule.targetIds.filter(id => !pagers.some(p => p.id === id))
+                  if (!remaining.length) { toast.info('Choose another destination or turn the rule off.'); return }
+                  save({ targetIds: remaining }, 'Paging disabled')
+                }
+                setAllowPaging(e.target.checked)
+              }} />
+              Page on issue alerts
+            </label>
+            {offered && offered.length > 0 ? (
               <TargetMultiSelect
-                targets={targets}
+                targets={offered}
                 selected={rule.targetIds ?? []}
                 onChange={(ids) => {
                   if (ids.length === 0) {
@@ -78,9 +97,12 @@ export function IssueTargetsDialog({
                 }}
               />
             ) : (
-              <p className="text-xs text-brand-main-300">No targets yet. Add one on the Targets tab.</p>
+              <p className="text-xs text-brand-main-300">Choose a destination for this rule.</p>
             )}
+            <ui.Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => setCreating(true)}>New destination</ui.Button>
           </Field>
+          <NotificationTargetSheet allowIncidents={paging} open={creating} onOpenChange={setCreating} mode="create"
+            onCreated={target => save({ targetIds: [...new Set([...rule.targetIds, target.id])] }, 'Destination attached')} />
         </DialogContent>
       )}
     </Dialog>

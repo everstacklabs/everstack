@@ -193,6 +193,20 @@ export declare type MetricsDashboard = Message<"everstack.traces.v1.MetricsDashb
    * @generated from field: int64 active_sessions = 28;
    */
   activeSessions: bigint;
+
+  /**
+   * Stored price evidence for total_cost, after deduplicating model spans.
+   * A zero is measured only when priced_span_count is positive. A positive
+   * unpriced_span_count means total_cost is at most a known subtotal.
+   *
+   * @generated from field: int64 priced_span_count = 29;
+   */
+  pricedSpanCount: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 30;
+   */
+  unpricedSpanCount: bigint;
 };
 
 /**
@@ -377,6 +391,20 @@ export declare type MetricsDashboardJson = {
    * @generated from field: int64 active_sessions = 28;
    */
   activeSessions?: string;
+
+  /**
+   * Stored price evidence for total_cost, after deduplicating model spans.
+   * A zero is measured only when priced_span_count is positive. A positive
+   * unpriced_span_count means total_cost is at most a known subtotal.
+   *
+   * @generated from field: int64 priced_span_count = 29;
+   */
+  pricedSpanCount?: string;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 30;
+   */
+  unpricedSpanCount?: string;
 };
 
 /**
@@ -476,6 +504,14 @@ export declare type MetricsDeltas = Message<"everstack.traces.v1.MetricsDeltas">
    * @generated from field: double agent_turns = 17;
    */
   agentTurns: number;
+
+  /**
+   * A price is missing in either window or the previous amount is zero.
+   * In this case cost has no percentage interpretation.
+   *
+   * @generated from field: bool cost_unavailable = 18;
+   */
+  costUnavailable: boolean;
 };
 
 /**
@@ -569,6 +605,14 @@ export declare type MetricsDeltasJson = {
    * @generated from field: double agent_turns = 17;
    */
   agentTurns?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * A price is missing in either window or the previous amount is zero.
+   * In this case cost has no percentage interpretation.
+   *
+   * @generated from field: bool cost_unavailable = 18;
+   */
+  costUnavailable?: boolean;
 };
 
 /**
@@ -666,6 +710,52 @@ export declare type MetricsFilterJson = {
 export declare const MetricsFilterSchema: GenMessage<MetricsFilter, MetricsFilterJson>;
 
 /**
+ * Coverage of stored model estimates in this bucket or group. A known
+ * subtotal requires a priced span. Cost per request also requires that
+ * every measured call is priced. A span with a partial estimate can
+ * contribute to both counts.
+ *
+ * @generated from message everstack.traces.v1.MetricCostCoverage
+ */
+export declare type MetricCostCoverage = Message<"everstack.traces.v1.MetricCostCoverage"> & {
+  /**
+   * @generated from field: int64 priced_span_count = 1;
+   */
+  pricedSpanCount: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 2;
+   */
+  unpricedSpanCount: bigint;
+};
+
+/**
+ * Coverage of stored model estimates in this bucket or group. A known
+ * subtotal requires a priced span. Cost per request also requires that
+ * every measured call is priced. A span with a partial estimate can
+ * contribute to both counts.
+ *
+ * @generated from message everstack.traces.v1.MetricCostCoverage
+ */
+export declare type MetricCostCoverageJson = {
+  /**
+   * @generated from field: int64 priced_span_count = 1;
+   */
+  pricedSpanCount?: string;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 2;
+   */
+  unpricedSpanCount?: string;
+};
+
+/**
+ * Describes the message everstack.traces.v1.MetricCostCoverage.
+ * Use `create(MetricCostCoverageSchema)` to create a new message.
+ */
+export declare const MetricCostCoverageSchema: GenMessage<MetricCostCoverage, MetricCostCoverageJson>;
+
+/**
  * TimeSeriesBucket represents a single data point in a time series
  *
  * @generated from message everstack.traces.v1.TimeSeriesBucket
@@ -687,6 +777,14 @@ export declare type TimeSeriesBucket = Message<"everstack.traces.v1.TimeSeriesBu
    * @generated from field: string label = 3;
    */
   label: string;
+
+  /**
+   * USD metrics only. A zero-filled cost bucket without a priced span
+   * has no measured value.
+   *
+   * @generated from field: everstack.traces.v1.MetricCostCoverage cost_coverage = 4;
+   */
+  costCoverage?: MetricCostCoverage;
 };
 
 /**
@@ -711,6 +809,14 @@ export declare type TimeSeriesBucketJson = {
    * @generated from field: string label = 3;
    */
   label?: string;
+
+  /**
+   * USD metrics only. A zero-filled cost bucket without a priced span
+   * has no measured value.
+   *
+   * @generated from field: everstack.traces.v1.MetricCostCoverage cost_coverage = 4;
+   */
+  costCoverage?: MetricCostCoverageJson;
 };
 
 /**
@@ -846,6 +952,25 @@ export declare type TraceSession = Message<"everstack.traces.v1.TraceSession"> &
    * @generated from field: repeated string kinds = 14;
    */
   kinds: string[];
+
+  /**
+   * Coverage of total_cost follows MetricsDashboard.
+   *
+   * @generated from field: int64 priced_span_count = 15;
+   */
+  pricedSpanCount: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 16;
+   */
+  unpricedSpanCount: bigint;
+
+  /**
+   * Includes calls that reported only a total without an input/output split.
+   *
+   * @generated from field: int64 total_tokens = 17;
+   */
+  totalTokens: bigint;
 };
 
 /**
@@ -927,6 +1052,25 @@ export declare type TraceSessionJson = {
    * @generated from field: repeated string kinds = 14;
    */
   kinds?: string[];
+
+  /**
+   * Coverage of total_cost follows MetricsDashboard.
+   *
+   * @generated from field: int64 priced_span_count = 15;
+   */
+  pricedSpanCount?: string;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 16;
+   */
+  unpricedSpanCount?: string;
+
+  /**
+   * Includes calls that reported only a total without an input/output split.
+   *
+   * @generated from field: int64 total_tokens = 17;
+   */
+  totalTokens?: string;
 };
 
 /**
@@ -987,6 +1131,18 @@ export declare type TraceUser = Message<"everstack.traces.v1.TraceUser"> & {
    * @generated from field: int64 avg_latency_ns = 9;
    */
   avgLatencyNs: bigint;
+
+  /**
+   * Coverage of total_cost follows MetricsDashboard.
+   *
+   * @generated from field: int64 priced_span_count = 10;
+   */
+  pricedSpanCount: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 11;
+   */
+  unpricedSpanCount: bigint;
 };
 
 /**
@@ -1041,6 +1197,18 @@ export declare type TraceUserJson = {
    * @generated from field: int64 avg_latency_ns = 9;
    */
   avgLatencyNs?: string;
+
+  /**
+   * Coverage of total_cost follows MetricsDashboard.
+   *
+   * @generated from field: int64 priced_span_count = 10;
+   */
+  pricedSpanCount?: string;
+
+  /**
+   * @generated from field: int64 unpriced_span_count = 11;
+   */
+  unpricedSpanCount?: string;
 };
 
 /**
@@ -1454,6 +1622,16 @@ export declare type BreakdownRow = Message<"everstack.traces.v1.BreakdownRow"> &
    * @generated from field: string provider = 5;
    */
   provider: string;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage cost_coverage = 6;
+   */
+  costCoverage?: MetricCostCoverage;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage previous_cost_coverage = 7;
+   */
+  previousCostCoverage?: MetricCostCoverage;
 };
 
 /**
@@ -1487,6 +1665,16 @@ export declare type BreakdownRowJson = {
    * @generated from field: string provider = 5;
    */
   provider?: string;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage cost_coverage = 6;
+   */
+  costCoverage?: MetricCostCoverageJson;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage previous_cost_coverage = 7;
+   */
+  previousCostCoverage?: MetricCostCoverageJson;
 };
 
 /**
@@ -1679,6 +1867,16 @@ export declare type MetricsTableRow = Message<"everstack.traces.v1.MetricsTableR
    * @generated from field: string provider = 4;
    */
   provider: string;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage cost_coverage = 5;
+   */
+  costCoverage?: MetricCostCoverage;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage previous_cost_coverage = 6;
+   */
+  previousCostCoverage?: MetricCostCoverage;
 };
 
 /**
@@ -1711,6 +1909,16 @@ export declare type MetricsTableRowJson = {
    * @generated from field: string provider = 4;
    */
   provider?: string;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage cost_coverage = 5;
+   */
+  costCoverage?: MetricCostCoverageJson;
+
+  /**
+   * @generated from field: everstack.traces.v1.MetricCostCoverage previous_cost_coverage = 6;
+   */
+  previousCostCoverage?: MetricCostCoverageJson;
 };
 
 /**

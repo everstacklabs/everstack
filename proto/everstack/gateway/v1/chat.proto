@@ -119,6 +119,10 @@ message UsageTokenDetails {
   int32 cached_tokens = 1;
   int32 reasoning_tokens = 2;
   int32 audio_tokens = 3;
+  // Writes belong to prompt_tokens and are disjoint from cached_tokens (reads).
+  int32 cache_write_tokens = 4;
+  // One-hour subset of cache_write_tokens.
+  int32 cache_write_1h_tokens = 5;
 }
 
 message Choice {

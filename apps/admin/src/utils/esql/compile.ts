@@ -86,11 +86,6 @@ function compilePredicate(
     return
   }
 
-  if (node.field === 'output' && node.op === 'contains') {
-    appendQuery(params, String(node.value))
-    return
-  }
-
   if ((node.op === ':' || node.op === '=') && node.field === 'status') {
     params.statusCode = normalizeStatus(node.value)
     return

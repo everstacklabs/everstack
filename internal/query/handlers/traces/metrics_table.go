@@ -105,10 +105,12 @@ func validateMetricsTable(groupBy string, metrics []string, sortBy string) error
 // MetricsTableRowResult is one group of a metrics table. Values holds only the
 // metrics the group has samples for.
 type MetricsTableRowResult struct {
-	Key            string             `json:"key"`
-	Provider       string             `json:"provider"`
-	Values         map[string]float64 `json:"values"`
-	PreviousValues map[string]float64 `json:"previous_values"`
+	CostCoverage         *MetricCostCoverage `json:"cost_coverage,omitempty"`
+	PreviousCostCoverage *MetricCostCoverage `json:"previous_cost_coverage,omitempty"`
+	Key                  string              `json:"key"`
+	Provider             string              `json:"provider"`
+	Values               map[string]float64  `json:"values"`
+	PreviousValues       map[string]float64  `json:"previous_values"`
 }
 
 // MetricsTableResult is a metrics table.
@@ -181,7 +183,7 @@ func (h *MetricsTableHandler) Handle(ctx context.Context, q query.Query) (interf
 		logger.WithFields("error", err.Error()).Error("failed to query metrics table")
 		return nil, err
 	}
-	var previous map[string]map[string]float64
+	var previous map[string]metricTableValues
 	if tq.Compare {
 		previous, err = queryTableValues(ctx, h.conn, previousWindow(window), tq.GroupBy, tq.Metrics, keys, filters)
 		if err != nil {
@@ -191,12 +193,13 @@ func (h *MetricsTableHandler) Handle(ctx context.Context, q query.Query) (interf
 	}
 
 	for _, row := range ranked.Rows {
-		out := MetricsTableRowResult{Key: row.Key, Provider: row.Provider, Values: current[row.Key]}
+		out := MetricsTableRowResult{Key: row.Key, Provider: row.Provider, Values: current[row.Key].values, CostCoverage: current[row.Key].coverage}
 		if out.Values == nil {
 			out.Values = map[string]float64{}
 		}
 		if tq.Compare {
-			out.PreviousValues = previous[row.Key]
+			out.PreviousValues = previous[row.Key].values
+			out.PreviousCostCoverage = previous[row.Key].coverage
 			if out.PreviousValues == nil {
 				out.PreviousValues = map[string]float64{}
 			}
@@ -206,10 +209,15 @@ func (h *MetricsTableHandler) Handle(ctx context.Context, q query.Query) (interf
 	return result, nil
 }
 
+type metricTableValues struct {
+	values   map[string]float64
+	coverage *MetricCostCoverage
+}
+
 // queryTableValues reads every metric for the given groups, one grouped query
 // per population, and returns values by group then metric. A metric a group
 // has no samples for is left out, unless an empty bucket of it is a real 0.
-func queryTableValues(ctx context.Context, conn clickhouse.Conn, w metricsWindow, groupBy string, metrics, keys []string, f metricsFilters) (map[string]map[string]float64, error) {
+func queryTableValues(ctx context.Context, conn clickhouse.Conn, w metricsWindow, groupBy string, metrics, keys []string, f metricsFilters) (map[string]metricTableValues, error) {
 	byLevel := map[metricLevel][]string{}
 	for _, m := range metrics {
 		_, def, _ := resolveMetric(m)
@@ -221,7 +229,7 @@ func queryTableValues(ctx context.Context, conn clickhouse.Conn, w metricsWindow
 	}
 	sort.Slice(levels, func(i, j int) bool { return levels[i] < levels[j] })
 
-	out := map[string]map[string]float64{}
+	out := map[string]metricTableValues{}
 	for _, level := range levels {
 		names := byLevel[level]
 		col, ok := resolveDimension(level, groupBy)
@@ -229,14 +237,19 @@ func queryTableValues(ctx context.Context, conn clickhouse.Conn, w metricsWindow
 			return nil, fmt.Errorf("dimension %s is not available for these metrics", groupBy)
 		}
 		selects := []string{col + " AS key"}
+		withCoverage := false
 		for i, name := range names {
+			withCoverage = withCoverage || isCostMetric(name)
 			_, def, _ := resolveMetric(name)
 			selects = append(selects,
 				fmt.Sprintf("%s AS v%d", def.Expr, i),
 				fmt.Sprintf("toFloat64(%s) AS n%d", presenceExpr(name), i))
 		}
 
-		inner, args := samplesSQL(level, w)
+		if withCoverage {
+			selects = append(selects, costCoverageColumns)
+		}
+		inner, args := samplesSQL(level, w, selects...)
 		conds, filterArgs := f.conditions(level, w)
 		args = append(args, filterArgs...)
 		conds = append(conds, fmt.Sprintf("%s IN (%s)", col, buildPlaceholders(len(keys))))
@@ -257,19 +270,32 @@ func queryTableValues(ctx context.Context, conn clickhouse.Conn, w metricsWindow
 		for i := range values {
 			dest[i+1] = &values[i]
 		}
+		var coverage MetricCostCoverage
+		if withCoverage {
+			dest = coverage.scanTargets(dest)
+		}
 		for rows.Next() {
 			if err := rows.Scan(dest...); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("failed to scan metrics table row: %w", err)
 			}
-			if out[key] == nil {
-				out[key] = map[string]float64{}
+			group := out[key]
+			if group.values == nil {
+				group.values = map[string]float64{}
 			}
+			if withCoverage {
+				rowCoverage := coverage
+				group.coverage = &rowCoverage
+			}
+			out[key] = group
 			for i, name := range names {
 				_, def, _ := resolveMetric(name)
 				value, samples := values[2*i], values[2*i+1]
+				if isCostMetric(name) && !coverage.available(name) {
+					continue
+				}
 				if samples > 0 || def.ZeroFilled {
-					out[key][name] = value
+					group.values[name] = value
 				}
 			}
 		}

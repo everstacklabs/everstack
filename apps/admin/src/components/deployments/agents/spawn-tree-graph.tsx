@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { GitFork } from 'lucide-react'
 import { useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { Iconify } from '@everstack/ui/icons'
@@ -120,10 +122,9 @@ export function SpawnTreeGraph({ nodes, onNodeClick, selectedNodeId }: SpawnTree
 
     if (nodes.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-                <Iconify.Icon icon="lucide:git-branch" className="mb-2 h-8 w-8 opacity-40" />
-                <p className="text-sm">No spawn tree for this session</p>
-            </div>
+            <ListEmpty compact icon={GitFork} title="No child runs">
+                Sub-agents appear here when this session spawns them.
+            </ListEmpty>
         )
     }
 

@@ -1,20 +1,26 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
-import { ArrowRight, Plus } from 'lucide-react'
+import { ArrowRight, Plus, MessagesSquare } from 'lucide-react'
 import { useSessions } from '@/hooks/deployments/use-agents'
 import { SessionStatus } from '@/server/agents'
 import { Button } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
+import { cn } from '@/lib/utils'
+import { replayMask } from '@/lib/replay-privacy'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import { QUIET_BUTTON } from '@/components/layout/shell/toolbar-controls'
 
 const { Sheet, SheetContent, SheetHeader, SheetTitle, SheetBody } = ui
 
-const STATUS_LABEL: Record<number, { label: string; className: string }> = {
-    [SessionStatus.CREATED]: { label: 'Created', className: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
-    [SessionStatus.RUNNING]: { label: 'Running', className: 'bg-success-surface-strong text-success' },
-    [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', className: 'bg-warning-surface-strong text-warning' },
-    [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Approval', className: 'bg-warning-surface-strong text-warning' },
-    [SessionStatus.COMPLETED]: { label: 'Done', className: 'bg-brand-secondary-400/20 text-brand-secondary-300' },
-    [SessionStatus.FAILED]: { label: 'Failed', className: 'bg-danger-surface-strong text-danger' },
-    [SessionStatus.CANCELLED]: { label: 'Cancelled', className: 'bg-gray-500/20 text-gray-400 light:text-gray-600' },
+// Colour only where someone must act (waiting, approval, failed).
+const STATUS_WORD: Record<number, { label: string; tone: 'ok' | 'warn' | 'bad' | 'idle'; busy?: boolean }> = {
+    [SessionStatus.CREATED]: { label: 'Created', tone: 'idle' },
+    [SessionStatus.RUNNING]: { label: 'Running', tone: 'idle', busy: true },
+    [SessionStatus.WAITING_FOR_INPUT]: { label: 'Waiting', tone: 'warn' },
+    [SessionStatus.WAITING_FOR_APPROVAL]: { label: 'Approval', tone: 'warn' },
+    [SessionStatus.COMPLETED]: { label: 'Done', tone: 'idle' },
+    [SessionStatus.FAILED]: { label: 'Failed', tone: 'bad' },
+    [SessionStatus.CANCELLED]: { label: 'Cancelled', tone: 'idle' },
 }
 
 function formatRelativeTime(ts: { seconds?: bigint; nanos?: number } | string | undefined): string {
@@ -53,68 +59,71 @@ export function ChatSessionSwitcher({ agentId, currentSessionId, onSwitch, onNew
 
     return (
         <Sheet open={open} onOpenChange={setOpen}>
-            <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                className="text-xs text-brand-main-300 hover:text-white light:hover:text-brand-main-50 gap-1"
-                onClick={() => setOpen(true)}
-            >
+            <button type="button" className={QUIET_BUTTON} onClick={() => setOpen(true)}>
                 Sessions
-                <ArrowRight className="w-3 h-3" />
-            </Button>
+                <ArrowRight />
+            </button>
             <SheetContent
                 side="right"
-                className="w-full sm:max-w-[420px] max-h-[100vh] overflow-hidden border-brand-main-700 bg-brand-main-900"
+                className="w-full sm:max-w-[420px] max-h-[100vh] overflow-hidden"
             >
                 <SheetHeader>
-                    <SheetTitle className="text-sm text-white light:text-brand-main-50">Sessions</SheetTitle>
+                    <SheetTitle className="text-sm text-brand-main-50">Sessions</SheetTitle>
                 </SheetHeader>
                 <SheetBody className="py-4 flex h-full min-h-0 flex-col gap-3">
-                    <button
-                        type="button"
-                        onClick={() => { onNewSession(); setOpen(false) }}
-                        className="flex items-center gap-2 w-full rounded-md border border-brand-main-700 bg-brand-main-800/60 px-3 py-2 text-xs text-brand-secondary-300 hover:bg-brand-main-800 transition-colors"
-                    >
-                        <Plus className="w-3.5 h-3.5" />
-                        New Session
-                    </button>
-
-                    <div className="text-[11px] text-brand-main-400 px-1">
-                        {sortedSessions.length} session{sortedSessions.length === 1 ? '' : 's'}
+                    <div className="flex items-center justify-between gap-3 px-1">
+                        <span className="text-xs tabular-nums text-brand-main-400">
+                            {sortedSessions.length} session{sortedSessions.length === 1 ? '' : 's'}
+                        </span>
+                        <Button
+                            type="button"
+                            size="sm"
+                            className="h-7"
+                            onClick={() => { onNewSession(); setOpen(false) }}
+                        >
+                            <Plus />
+                            New session
+                        </Button>
                     </div>
 
-                    <div className="min-h-0 flex-1 overflow-y-auto pr-1 space-y-1">
+                    <div className="min-h-0 flex-1 overflow-y-auto">
                         {sortedSessions.length === 0 && (
-                            <div className="px-3 py-4 text-xs text-brand-main-400 text-center">No sessions</div>
+                            <ListEmpty compact icon={MessagesSquare} title="No sessions">
+                                Start a conversation to see it here.
+                            </ListEmpty>
                         )}
                         {sortedSessions.map((s) => {
                             const isCurrent = s.id === currentSessionId
-                            const status = STATUS_LABEL[s.status] ?? STATUS_LABEL[SessionStatus.CREATED]
+                            const status = STATUS_WORD[s.status] ?? STATUS_WORD[SessionStatus.CREATED]
                             const label = s.summary || s.id.slice(0, 12)
                             return (
                                 <button
                                     type="button"
                                     key={s.id}
+                                    aria-current={isCurrent || undefined}
                                     onClick={() => { onSwitch(s.id); setOpen(false) }}
-                                    className={`flex w-full flex-col gap-1 rounded-md border px-3 py-2 text-left text-xs transition-colors ${
-                                        isCurrent
-                                            ? 'border-brand-secondary-500/40 bg-brand-secondary-600/10 text-white light:text-brand-main-50'
-                                            : 'border-brand-main-700/60 text-brand-main-200 hover:bg-brand-main-800/70'
-                                    } light:text-brand-main-50`}
+                                    className={cn(
+                                        'flex w-full flex-col gap-1 border-t border-[var(--es-edge)] px-3 py-2.5 text-left outline-none transition-colors first:border-t-0 hover:bg-[var(--es-hover)] focus-visible:bg-[var(--es-hover)]',
+                                        isCurrent && 'bg-[var(--es-press)]',
+                                    )}
                                 >
-                                    <span className="truncate">{label}</span>
-                                    <div className="flex items-center gap-2 text-brand-main-400">
-                                        <span className={`shrink-0 px-1 py-0.5 rounded text-[9px] font-medium ${status.className}`}>
+                                    <span
+                                        className={cn('truncate text-[13px]', isCurrent ? 'font-medium text-brand-main-50' : 'text-brand-main-100')}
+                                        {...replayMask}
+                                    >
+                                        {label}
+                                    </span>
+                                    <span className="flex items-center gap-3 text-xs text-brand-main-400">
+                                        <StateWord tone={status.tone} busy={status.busy} className="text-xs">
                                             {status.label}
-                                        </span>
+                                        </StateWord>
                                         {(s.turnCount ?? 0) > 0 && (
-                                            <span>{s.turnCount} turn{s.turnCount === 1 ? '' : 's'}</span>
+                                            <span className="tabular-nums">{s.turnCount} turn{s.turnCount === 1 ? '' : 's'}</span>
                                         )}
                                         {s.updatedAt && (
-                                            <span>{formatRelativeTime(s.updatedAt)}</span>
+                                            <span className="tabular-nums">{formatRelativeTime(s.updatedAt)}</span>
                                         )}
-                                    </div>
+                                    </span>
                                 </button>
                             )
                         })}

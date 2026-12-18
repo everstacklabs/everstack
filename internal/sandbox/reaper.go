@@ -36,9 +36,9 @@ func (r *Reaper) run(ctx context.Context) {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 
-	// Immediate startup sweep
-	r.sweep()
-
+	// The gateway calls TriggerRecoverySweep once it has attached the DB,
+	// recovered billing windows and verified the backend. A constructor-time
+	// sweep can destroy a restored VM before this manager even knows its role.
 	for {
 		select {
 		case <-ctx.Done():
@@ -50,6 +50,8 @@ func (r *Reaper) run(ctx context.Context) {
 }
 
 func (r *Reaper) sweep() {
+	r.manager.startupMu.RLock()
+	defer r.manager.startupMu.RUnlock()
 	logger.Info("sandbox_reaper: sweep started")
 	defer logger.Info("sandbox_reaper: sweep completed")
 
@@ -97,37 +99,9 @@ func (r *Reaper) sweep() {
 					continue
 				}
 
-				// If stop failed (e.g. snapshot failure), check if the container is
-				// still alive. If not, mark as stopped (not terminated) for persistent
-				// troopers so they can be revived. Only force-terminate ephemeral sandboxes.
-				if _, statusErr := r.manager.backend.Status(ctx, inst.ID); statusErr != nil {
-					if inst.Persistent {
-						logger.WithFields("sandbox_id", inst.ID).
-							Warn("sandbox_reaper: stop failed and container is gone for persistent trooper; marking stopped")
-						r.manager.db.ExecContext(ctx,
-							`UPDATE sandbox_instances SET lifecycle_state = 'stopped', status = 'stopped', stopped_at = NOW(), updated_at = NOW() WHERE id = $1`,
-							inst.ID)
-						// Update agent lifecycle_status so frontend shows sleeping state
-						if inst.AgentID != "" {
-							r.manager.db.ExecContext(ctx,
-								`UPDATE agent_definitions SET lifecycle_status = 'sleeping', updated_at = NOW() WHERE id = $1`,
-								inst.AgentID)
-						}
-						r.manager.mu.Lock()
-						inst.LifecycleState = LifecycleStopped
-						inst.Status = StatusStopped
-						r.manager.mu.Unlock()
-						continue
-					}
-					logger.WithFields("sandbox_id", inst.ID).
-						Warn("sandbox_reaper: stop failed and container is gone; force-terminating")
-					if termErr := r.manager.TerminateSandbox(ctx, inst.ID); termErr != nil {
-						logger.WithFields("sandbox_id", inst.ID, "error", termErr.Error()).
-							Warn("sandbox_reaper: force-terminate also failed")
-					}
-					continue
-				}
-
+				// StopSandbox already accepts authoritative absence. A timeout,
+				// rejected claim or ledger failure must not be converted into
+				// an unmetered stop or forced destruction.
 				logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
 					Warn("sandbox_reaper: failed to stop expired sandbox")
 			}
@@ -138,18 +112,20 @@ func (r *Reaper) sweep() {
 	// Persistent troopers do NOT auto-terminate when stopped — they remain
 	// revivable until explicitly terminated by the user.
 	if r.manager.db != nil {
-		var stoppedIDs []string
+		var stoppedIDs []cleanupCandidate
 		err := r.manager.db.SelectContext(ctx, &stoppedIDs, `
-			SELECT id FROM sandbox_instances
+			SELECT id, lifecycle_state, updated_at, reconcile_locked_at, billing_started_at, billing_ended_at FROM sandbox_instances
 			WHERE lifecycle_state = 'stopped'
 			  AND persistent = false
 			  AND revivable_until IS NOT NULL
 			  AND revivable_until < NOW()
-			LIMIT 50`)
+			  AND (reconcile_locked_at IS NULL OR reconcile_locked_at < NOW() - make_interval(secs => $1))
+			LIMIT 50`, stuckTransitionAfter.Seconds())
 		if err == nil && len(stoppedIDs) > 0 {
 			logger.WithFields("count", len(stoppedIDs)).Info("sandbox_reaper: terminating expired stopped sandboxes")
-			for _, sbxID := range stoppedIDs {
-				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
+			for _, cand := range stoppedIDs {
+				sbxID := cand.ID
+				if err := r.manager.terminateSandbox(ctx, sbxID, &cand); err != nil {
 					logger.WithFields("sandbox_id", sbxID, "error", err.Error()).
 						Warn("sandbox_reaper: failed to terminate expired stopped sandbox")
 				}
@@ -167,10 +143,10 @@ func (r *Reaper) sweep() {
 		// reviving but doesn't see status-failed rows in other states.
 		var failed []cleanupCandidate
 		err = r.manager.db.SelectContext(ctx, &failed, `
-			SELECT id, lifecycle_state, updated_at, reconcile_locked_at FROM sandbox_instances
+			SELECT id, lifecycle_state, updated_at, reconcile_locked_at, billing_started_at, billing_ended_at FROM sandbox_instances
 			WHERE (
 			        lifecycle_state = 'failed'
-			    OR  (status = 'failed' AND lifecycle_state NOT IN ('terminated','running','stopped'))
+			    OR  (status = 'failed' AND lifecycle_state IN ('pending','creating',''))
 			)
 			  -- A row under a live reconciler lease is being worked on.
 			  AND (reconcile_locked_at IS NULL OR reconcile_locked_at < NOW() - make_interval(secs => $1))
@@ -182,20 +158,8 @@ func (r *Reaper) sweep() {
 				if r.manager.holdForAttentionIfWorkspaceStored(ctx, cand) {
 					continue
 				}
-				if err := r.manager.TerminateSandbox(ctx, sbxID); err != nil {
-					// Backend call probably fails because the actual
-					// VM/pod is long gone. Force the DB row to
-					// terminated so the dashboard health tile clears
-					// even when backend cleanup is impossible.
-					logger.WithFields("sandbox_id", sbxID, "error", err.Error()).
-						Warn("sandbox_reaper: TerminateSandbox failed; force-marking row terminated")
-					_, _ = r.manager.db.ExecContext(ctx,
-						`UPDATE sandbox_instances
-						 SET lifecycle_state = 'terminated',
-						     status = 'terminated',
-						     updated_at = NOW(),
-						     destroyed_at = COALESCE(destroyed_at, NOW())
-						 WHERE id = $1`, sbxID)
+				if err := r.manager.terminateSandbox(ctx, sbxID, &cand); err != nil {
+					logger.WithFields("sandbox_id", sbxID, "error", err.Error()).Warn("sandbox_reaper: termination incomplete; retaining compute window for retry")
 				}
 			}
 		}
@@ -219,15 +183,18 @@ func (r *Reaper) sweep() {
 		}
 
 		// Retry stuck terminating
-		var stuckTerminating []string
+		var stuckTerminating []cleanupCandidate
 		err = r.manager.db.SelectContext(ctx, &stuckTerminating, `
-			SELECT id FROM sandbox_instances
+			SELECT id, lifecycle_state, updated_at, reconcile_locked_at, billing_started_at, billing_ended_at FROM sandbox_instances
 			WHERE lifecycle_state = 'terminating'
 			  AND updated_at < NOW() - INTERVAL '10 minutes'
-			LIMIT 50`)
+			  AND (reconcile_locked_at IS NULL OR reconcile_locked_at < NOW() - make_interval(secs => $1))
+			LIMIT 50`, stuckTransitionAfter.Seconds())
 		if err == nil && len(stuckTerminating) > 0 {
-			for _, sbxID := range stuckTerminating {
-				_ = r.manager.TerminateSandbox(ctx, sbxID)
+			for _, cand := range stuckTerminating {
+				if err := r.manager.terminateSandbox(ctx, cand.ID, &cand); err != nil {
+					logger.WithFields("sandbox_id", cand.ID, "error", err.Error()).Warn("sandbox_reaper: retrying termination failed")
+				}
 			}
 		}
 	}
@@ -252,6 +219,8 @@ type cleanupCandidate struct {
 	State     string       `db:"lifecycle_state"`
 	UpdatedAt time.Time    `db:"updated_at"`
 	LockedAt  sql.NullTime `db:"reconcile_locked_at"`
+	Started   sql.NullTime `db:"billing_started_at"`
+	Ended     sql.NullTime `db:"billing_ended_at"`
 }
 
 // listStuckTransitions returns stopping/reviving rows idle past
@@ -262,7 +231,7 @@ type cleanupCandidate struct {
 func (m *SandboxManager) listStuckTransitions(ctx context.Context) ([]cleanupCandidate, error) {
 	var out []cleanupCandidate
 	err := m.db.SelectContext(ctx, &out, `
-		SELECT id, lifecycle_state, updated_at, reconcile_locked_at FROM sandbox_instances
+		SELECT id, lifecycle_state, updated_at, reconcile_locked_at, billing_started_at, billing_ended_at FROM sandbox_instances
 		WHERE lifecycle_state IN ('stopping', 'reviving')
 		  AND GREATEST(updated_at, COALESCE(reconcile_locked_at, updated_at)) < NOW() - make_interval(secs => $1)
 		LIMIT 50`, stuckTransitionAfter.Seconds())
@@ -326,6 +295,16 @@ func (m *SandboxManager) holdForAttentionIfWorkspaceStored(ctx context.Context, 
 func (m *SandboxManager) parkForAttention(ctx context.Context, c cleanupCandidate, detail string) {
 	const parkSet = `lifecycle_state = 'error', status = 'error', error = $5, error_reason = $6, error_at = NOW()`
 
+	// A held workspace has no further automatic cleanup. Before parking it,
+	// close a confirmed loss against the observed start. If the backend is
+	// unreachable, leave the transition retryable rather than billing forever.
+	if c.Started.Valid && (c.Ended.Valid || m.backendConfirmsAbsent(ctx, c.ID)) {
+		if err := m.CloseMissingCompute(ctx, c.ID, "missing_during_cleanup", c.Started.Time, time.Now().UTC()); err != nil {
+			logger.WithFields("sandbox_id", c.ID, "error", err.Error()).Warn("sandbox_reaper: could not settle held sandbox")
+			return
+		}
+		c.Started.Valid = false
+	}
 	if c.State == LifecycleStopping {
 		if _, statusErr := m.backend.Status(ctx, c.ID); statusErr == nil {
 			ok, err := m.guardedLifecycleUpdate(ctx, c, `lifecycle_state = 'running', status = 'running', desired_state = 'running',
@@ -345,6 +324,10 @@ func (m *SandboxManager) parkForAttention(ctx context.Context, c cleanupCandidat
 			m.mu.Unlock()
 			return
 		}
+	}
+
+	if c.Started.Valid {
+		return
 	}
 
 	ok, err := m.guardedLifecycleUpdate(ctx, c, parkSet,

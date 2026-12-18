@@ -115,7 +115,7 @@ func TestSessionForID_FailedCreatorRetries(t *testing.T) {
 // resolveOrCreateSession is responsible for generating one when the
 // client didn't supply one.
 func TestSessionForID_EmptyIDIsError(t *testing.T) {
-	_, err := sessionForID("", sessionCreateParams{})
+	_, _, err := sessionForID("", sessionCreateParams{})
 	if err == nil {
 		t.Fatalf("expected error for empty id")
 	}

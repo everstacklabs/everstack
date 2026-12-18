@@ -1,13 +1,17 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"sync"
 
+	"github.com/everstacklabs/everstack/internal/billingmeter"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
 )
 
 const embedBatchConcurrencyLimit = 10
@@ -122,7 +126,22 @@ spawnLoop:
 				Input: t,
 			}
 
-			resp, err := provider.Embed(ctx, req)
+			callCtx := ctx
+			var observed *inferenceusage.Recorder
+			run := inferenceusage.ScopedRecorder(ctx)
+			if run != nil {
+				callCtx, observed = inferenceusage.Capture(ctx)
+			}
+			resp, err := provider.Embed(callCtx, req)
+			// A managed provider already notified the scope. Preserve usage on
+			// self-hosted routes too, including a partial result on error.
+			if run != nil && observed.Len() == 0 && resp.Usage != nil && resp.Usage.PromptTokens > 0 {
+				call := observed.FromUsage(cmp.Or(resp.Usage.Provider, route.ProviderName), cmp.Or(resp.Model, resolvedModel),
+					metrics.TokenUsage{Input: resp.Usage.PromptTokens}, false)
+				call.Estimated = resp.Usage.Estimated
+				call.Modality = billingmeter.MetricEmbeddings
+				run.Add(call)
+			}
 			if err != nil {
 				errOnce.Do(func() {
 					firstErr = fmt.Errorf("embedding request failed: %w", err)

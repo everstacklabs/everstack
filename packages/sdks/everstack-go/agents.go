@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // AgentsResource provides agent operations.
@@ -469,7 +470,43 @@ func (r *SandboxProcessResource) ExecuteSessionCommand(
 		url.PathEscape(sandboxID),
 		url.PathEscape(sessionID),
 	)
+	if async, _ := body["run_async"].(bool); !async {
+		// A synchronous exec answers only when the command ends, so the call
+		// has to outlast the command's own timeout.
+		ctx = withMinRequestTimeout(ctx, execRequestTimeout(body["timeout_seconds"]))
+	}
 	return resp, r.t.Request(ctx, "POST", path, body, nil, &resp)
+}
+
+// The gateway runs a synchronous exec for timeout_seconds (60 s when unset, at
+// most an hour) and replies when it ends; the request needs that plus a margin.
+const (
+	execDefaultSeconds = 60
+	execMaxSeconds     = 3600
+	execGrace          = time.Minute
+)
+
+func execRequestTimeout(v any) time.Duration {
+	seconds := 0.0
+	switch n := v.(type) {
+	case int:
+		seconds = float64(n)
+	case int32:
+		seconds = float64(n)
+	case int64:
+		seconds = float64(n)
+	case float32:
+		seconds = float64(n)
+	case float64:
+		seconds = n
+	}
+	if seconds <= 0 {
+		seconds = execDefaultSeconds
+	}
+	if seconds > execMaxSeconds {
+		seconds = execMaxSeconds
+	}
+	return time.Duration(seconds*float64(time.Second)) + execGrace
 }
 
 // GetCommandStatus retrieves a process session command's status.

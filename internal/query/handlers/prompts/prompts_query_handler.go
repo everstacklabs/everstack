@@ -42,6 +42,10 @@ type PromptVersionReadModel struct {
 	CreatedAt     string `db:"created_at" json:"created_at"`
 }
 
+// promptVersionColumns feeds PromptVersionReadModel from `prompt_versions`.
+const promptVersionColumns = `id, prompt_id, tenant_id, version, messages, config, labels,
+	commit_message, created_by, created_at`
+
 // promptSelect joins version count / latest version / label map onto prompts.
 const promptSelect = `
 	SELECT p.id, p.tenant_id, p.name, p.description, p.tags,
@@ -52,12 +56,12 @@ const promptSelect = `
 	FROM prompts p
 	LEFT JOIN (
 		SELECT prompt_id, MAX(version) AS latest_version, COUNT(*) AS version_count
-		FROM prompt_versions GROUP BY prompt_id
+		FROM prompt_versions WHERE tenant_id = $1 GROUP BY prompt_id
 	) v ON v.prompt_id = p.id
 	LEFT JOIN (
 		SELECT pv.prompt_id, jsonb_object_agg(elem, pv.version) AS labels
 		FROM prompt_versions pv, jsonb_array_elements_text(pv.labels) AS elem
-		GROUP BY pv.prompt_id
+		WHERE pv.tenant_id = $1 GROUP BY pv.prompt_id
 	) l ON l.prompt_id = p.id
 `
 
@@ -211,7 +215,7 @@ func (h *ListPromptsQueryHandler) Handle(ctx context.Context, q query.Query) (in
 		return []PromptReadModel{}, nil
 	}
 
-	queryStr := promptSelect + ` WHERE p.tenant_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC`
+	queryStr := promptSelect + ` WHERE p.tenant_id = $1 AND p.archived_at IS NULL ORDER BY p.updated_at DESC, p.id`
 	args := []interface{}{qry.TenantID}
 	argIndex := 2
 
@@ -259,7 +263,7 @@ func (h *ListPromptVersionsQueryHandler) Handle(ctx context.Context, q query.Que
 		return []PromptVersionReadModel{}, nil
 	}
 
-	queryStr := `SELECT * FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2 ORDER BY version DESC`
+	queryStr := `SELECT ` + promptVersionColumns + ` FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2 ORDER BY version DESC`
 	args := []interface{}{qry.PromptID, qry.TenantID}
 	argIndex := 3
 
@@ -307,7 +311,7 @@ func (h *GetPromptVersionQueryHandler) Handle(ctx context.Context, q query.Query
 		return nil, nil
 	}
 
-	queryStr := `SELECT * FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2`
+	queryStr := `SELECT ` + promptVersionColumns + ` FROM prompt_versions WHERE prompt_id = $1 AND tenant_id = $2`
 	args := []interface{}{qry.PromptID, qry.TenantID}
 
 	switch {

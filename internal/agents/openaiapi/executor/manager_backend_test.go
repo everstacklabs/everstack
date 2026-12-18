@@ -40,6 +40,9 @@ func TestManagerBackendUsesInstanceAsSandboxTenantScope(t *testing.T) {
 	if cfg.TenantID != owner.InstanceID || inst.InstanceID != owner.InstanceID {
 		t.Fatalf("sandbox scope tenant=%q instance=%q, want %q", cfg.TenantID, inst.InstanceID, owner.InstanceID)
 	}
+	if !cfg.AgentSession || !inst.Config.AgentSession {
+		t.Fatal("executor sandbox lost agent provenance")
+	}
 	if cfg.TenantID == owner.OrganizationID {
 		t.Fatal("organization ID leaked into sandbox tenant scope")
 	}

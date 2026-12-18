@@ -26,6 +26,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -55,9 +56,16 @@ func NewTracesHandler(conn clickhouse.Conn) *TracesHandler {
 	return &TracesHandler{conn: conn}
 }
 
-// SetByteRecorder wires a per-tenant processed-bytes meter. When set, each
-// ingest reports its decompressed body size for usage billing. Optional; nil
-// leaves metering off.
+// Only a non-empty, fully persisted export has an exact billable byte
+// count. A partial export has one shared envelope, so its full payload
+// would include rejected records. Never meter a failed, retryable write.
+func recordIngestBytes(record func(string, int), tenantID string, bytes, accepted, rejected int) {
+	if record != nil && accepted > 0 && rejected == 0 {
+		record(tenantID, bytes)
+	}
+}
+
+// SetByteRecorder wires an optional meter of accepted decompressed bytes.
 func (h *TracesHandler) SetByteRecorder(fn func(tenantID string, byteCount int)) {
 	h.recordBytes = fn
 }
@@ -91,12 +99,6 @@ func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	// Meter decompressed ingest bytes per tenant (post-decompression,
-	// pre-enrichment) for usage billing. Buffered + flushed by the meter.
-	if h.recordBytes != nil {
-		h.recordBytes(tenantID, len(body))
-	}
-
 	req := &coltracepb.ExportTraceServiceRequest{}
 	contentType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
 	switch contentType {
@@ -122,6 +124,11 @@ func (h *TracesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		logger.WithError(err).WithFields(map[string]interface{}{"tenant_id": tenantID}).Error("otlp/http: failed to insert spans")
 		http.Error(w, "failed to persist spans", http.StatusInternalServerError)
 		return
+	}
+
+	recordIngestBytes(h.recordBytes, tenantID, len(body), accepted, rejected)
+	if accepted > 0 {
+		onboarding.Mark(r.Context(), tenantID, onboarding.T1, nil)
 	}
 
 	resp := &coltracepb.ExportTraceServiceResponse{}

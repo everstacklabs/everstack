@@ -8,9 +8,13 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/agents/openaiapi/executor"
 	"github.com/everstacklabs/everstack/internal/storage"
 	"github.com/everstacklabs/everstack/internal/storageauth"
+	"github.com/everstacklabs/everstack/pkg/tenant"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/stretchr/testify/require"
 )
 
 type fakeUploader struct {
@@ -175,4 +179,37 @@ func TestDeleteAllUsesLifecycleForEveryRetainedObject(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestSharedQuotaFencesOrganizationScopedArtifactWrites(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	db := sqlx.NewDb(raw, "sqlmock")
+	selected := scope()
+	selected.InstanceID = uuid.NewString()
+	remove, err := storage.RegisterManagedQuota(db, storage.ManagedQuotaConfig{
+		ManagedGateway: true, Instances: []string{selected.InstanceID},
+		Lookup: func(context.Context, string) (*tenant.Config, error) {
+			t.Fatal("an organization is not an instance quota identity")
+			return nil, nil
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(remove)
+	writer := &fakeUploader{}
+	server := NewFixedStore(db, &fakeObjects{}, writer, &fakeLifecycle{}, "bucket", "cfg")
+	content := []byte("new")
+	_, err = server.UploadInput(authctx(), selected, "new.txt", "text/plain", content)
+	require.ErrorIs(t, err, storage.ErrQuotaUnavailable)
+	_, err = server.Export(authctx(), executor.ExportRequest{
+		Ownership:      executor.Ownership{OrganizationID: selected.OrganizationID, InstanceID: selected.InstanceID},
+		LocalSessionID: selected.SessionID, SandboxID: selected.SandboxID, Filename: "new.txt", Content: content, SHA256: digest(content),
+	})
+	require.ErrorIs(t, err, storage.ErrQuotaUnavailable)
+	require.Zero(t, writer.calls)
+	_, err = server.UploadInput(authctx(), scope(), "new.txt", "text/plain", content)
+	require.NoError(t, err)
+	require.Equal(t, 1, writer.calls)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

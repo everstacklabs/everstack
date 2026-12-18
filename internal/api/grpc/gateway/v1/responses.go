@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,15 +11,16 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/billingmeter"
-	"github.com/everstacklabs/everstack/internal/functions/toolloop"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cacheexec"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
-	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"github.com/jmoiron/sqlx"
 	"go.opentelemetry.io/otel/attribute"
@@ -408,8 +410,22 @@ func (s *Server) authorizePreviousResponse(ctx context.Context, previousResponse
 }
 
 // CreateResponse implements the Responses API create endpoint.
-func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewaypb.CreateResponseRequest], stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
+func (s *Server) CreateResponse(ctx context.Context, req *connect.Request[gatewaypb.CreateResponseRequest], stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) (retErr error) {
+	if client := req.Header().Get("x-everstack-client"); client != "" {
+		ctx = contextkeys.WithConsoleClient(ctx, client)
+	}
+	defer func() {
+		if retErr == nil {
+			onboarding.MarkModelResponse(ctx, "/v1/responses")
+		}
+	}()
 	logger.Debug("gateway: processing create response request")
+
+	// A function tool the model could never be offered is the caller's
+	// mistake; say so before anything is spent on the request.
+	if err := validateResponseTools(req.Msg); err != nil {
+		return err
+	}
 
 	// Convert proto to gateway request
 	gwReq := convertProtoToResponseRequest(req.Msg)
@@ -489,7 +505,8 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 	var streamModel string
 	var streamID string
 	var lastSnapshot gw.CreateResponseResponse
-	err := provider.CreateResponseStream(responsesAttempt(ctx), req, func(resp gw.CreateResponseResponse) error {
+	attemptCtx, observed := inferenceusage.Capture(responsesAttempt(ctx))
+	err := provider.CreateResponseStream(attemptCtx, req, func(resp gw.CreateResponseResponse) error {
 		if resp.ID != "" {
 			lastSnapshot = resp
 		}
@@ -508,6 +525,8 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 		}
 		return nil
 	})
+	s.recordNativeResponse(ctx, observed, providerName, cmp.Or(streamModel, req.Model), streamUsage, false)
+
 	if err != nil {
 		return responsesConnectError(err)
 	}
@@ -520,37 +539,28 @@ func (s *Server) handleStreamingResponse(ctx context.Context, provider gw.Respon
 		s.storeResponse(ctx, streamID, &lastSnapshot)
 	}
 
-	// Record usage metrics from the final streaming chunk. Use the provider that
-	// actually served this Responses request (chosen by capability), not a
-	// model->provider re-resolve.
-	if streamUsage != nil {
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			providerName,
-			streamModel,
-			streamUsage.InputTokens,
-			streamUsage.OutputTokens,
-			streamUsage.CacheReadCount(),
-			streamUsage.CacheWriteCount(),
-		)
-		s.recordUsageMetrics(
-			int64(streamUsage.InputTokens),
-			int64(streamUsage.OutputTokens),
-			costDetails.EstimatedUSD,
-			0, false,
-		)
-	}
 	return nil
 }
 
 // handleUnaryResponse handles non-streaming Responses API.
 func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesProvider, providerName string, req gw.CreateResponseRequest, stream *connect.ServerStream[gatewaypb.CreateResponseResponse]) error {
-	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(ctx, req,
+	attemptCtx, observed := inferenceusage.Capture(ctx)
+	// The cache deliberately discards failed responses. Keep just the
+	// usage and model in case an unmetered provider reports a partial result.
+	var partial gw.CreateResponseResponse
+	resp, cacheOutcome, err := cacheexec.ExecuteResponseWithCacheOutcome(attemptCtx, req,
 		func(callCtx context.Context, callReq gw.CreateResponseRequest) (gw.CreateResponseResponse, error) {
-			return provider.CreateResponse(responsesAttempt(callCtx), callReq)
+			reply, callErr := provider.CreateResponse(responsesAttempt(callCtx), callReq)
+			reply.Provider = providerName
+			if callErr != nil {
+				partial.Model, partial.Usage = reply.Model, reply.Usage
+			}
+			return reply, callErr
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
+		s.recordNativeResponse(ctx, observed, providerName, cmp.Or(partial.Model, req.Model), partial.Usage, false)
 		return responsesConnectError(err)
 	}
 	cacheType := "miss"
@@ -565,30 +575,7 @@ func (s *Server) handleUnaryResponse(ctx context.Context, provider gw.ResponsesP
 		"semantic_stored", cacheOutcome.SemanticStored,
 	).Debug("gateway: responses unary cache outcome")
 
-	// Record usage metrics. Use the provider that actually served this Responses
-	// request (chosen by capability), not a model->provider re-resolve.
-	if resp.Usage != nil {
-		costDetails := metrics.CalculateCostWithCacheTokens(
-			providerName,
-			resp.Model,
-			resp.Usage.InputTokens,
-			resp.Usage.OutputTokens,
-			resp.Usage.CacheReadCount(),
-			resp.Usage.CacheWriteCount(),
-		)
-		estimatedCost := costDetails.EstimatedUSD
-		cacheSavings := 0.0
-		if cacheOutcome.Hit {
-			estimatedCost = 0
-			cacheSavings = costDetails.EstimatedUSD
-		}
-		s.recordUsageMetrics(
-			int64(resp.Usage.InputTokens),
-			int64(resp.Usage.OutputTokens),
-			estimatedCost,
-			cacheSavings, cacheOutcome.Hit,
-		)
-	}
+	s.recordNativeResponse(ctx, observed, cmp.Or(resp.Provider, providerName), cmp.Or(resp.Model, req.Model), resp.Usage, cacheOutcome.Hit)
 
 	// Store the response, unless the caller asked not to.
 	if shouldStoreResponse(req) {
@@ -657,8 +644,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		},
 		// Each turn is a unary provider.Chat call, or a provider stream when
 		// the caller asked for one (streamAgenticTurn sets Stream itself).
-		Stream:     false,
-		ToolChoice: req.ToolChoice,
+		Stream: false,
+	}
+	// A tool choice only means something next to tools the model is offered,
+	// and providers refuse one sent without any.
+	if len(tools) > 0 {
+		chatReq.ToolChoice = req.ToolChoice
 	}
 
 	// Apply configurable conversation truncation for the fallback agentic loop.
@@ -693,6 +684,18 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		return err
 	}
 
+	// Server-side function execution is scoped to the authenticated request
+	// tenant, as on the chat path.
+	toolLoopTenantID := contextkeys.ExtractTenantID(ctx)
+	// A request that offers no tools has no calls to hold, and is spared
+	// the listing.
+	var hold *streamToolHold
+	if req.Stream && len(tools) > 0 {
+		hold = s.newStreamToolHold(ctx, toolLoopTenantID)
+	}
+
+	var requestUsage modelRequestUsage
+	defer requestUsage.report(ctx, s, trace.SpanFromContext(ctx))
 	// Execute the agentic loop
 	maxIterations := 10 // Prevent infinite loops
 	for i := 0; i < maxIterations; i++ {
@@ -708,22 +711,26 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 		var err error
 		// metered is the turn's usage as the metering seam settled it, for
 		// the license-side record.
-		var metered turnUsage
+		var metered []inferenceusage.Call
 		if req.Stream {
 			chatResp, metered, err = s.streamAgenticTurn(ctx, chatReq, response, responseStreamSender{
 				snapshot: func() error { return stream.Send(convertResponseToProto(response)) },
 				delta: func(d *gatewaypb.ResponseDelta) error {
 					return stream.Send(&gatewaypb.CreateResponseResponse{Id: response.ID, Object: "response", Delta: d})
 				},
-			})
+			}, hold)
 		} else {
-			chatResp, cacheHit, err = s.processChatCompletionInternal(ctx, chatReq)
-			metered = turnUsage{model: chatResp.Model, usage: chatResp.Usage}
+			attemptCtx, observed := inferenceusage.Capture(ctx)
+			chatResp, cacheHit, err = s.processChatCompletionInternal(attemptCtx, chatReq)
+			metered = observed.FinishChat(chatResp.Usage.Provider, cmp.Or(chatResp.Model, chatReq.Model), &chatResp.Usage, cacheHit)
 		}
 		// Record usage metrics for this agentic loop iteration. A turn that
 		// broke off (client gone, upstream error) was still metered, on its
 		// reported usage or its estimate, and is recorded the same way.
-		s.recordTurnUsage(ctx, metered, cacheHit)
+		requestUsage.calls.Add(metered...)
+		if err == nil {
+			response.Usage = appendResponseUsage(response.Usage, &chatResp.Usage)
+		}
 		if err != nil {
 			response.Status = "failed"
 			response.Error = &gw.ResponseError{
@@ -770,19 +777,37 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 					}
 				}
 
-				// Execute tool calls using the tool loop manager
+				// The gateway runs the calls only when every one of them is
+				// an enabled function of the request's tenant (see
+				// toolloop.CanExecuteToolLoop for the rule, including name
+				// collisions and mixed turns). Anything else is the caller's
+				// to run: Codex and every other Responses client declare
+				// their own tools, and executing those here reported them
+				// to the model as unknown functions and called it again.
+				// The scope is the authenticated request tenant, never the
+				// process-wide license organization; with no tenant on the
+				// request nothing executes.
+				// A streamed call the client has been shown is the
+				// client's, whatever the gate would now say (a function of
+				// that name may have been enabled since the stream began):
+				// a streamed turn runs only if every call of it was held.
+				runnable := !req.Stream || callsStillWithheld(response.Output, choice.Message.ToolCalls)
 				var toolMessages []gw.Message
-				if s.toolLoop != nil && s.toolLoop.IsEnabled() {
+				if runnable && s.CanExecuteToolLoop(ctx, toolLoopTenantID, &chatResp) {
 					var err error
-					toolMessages, err = s.toolLoop.ExecuteToolLoop(ctx, &toolloop.ExecutionContext{
-						RequestID:     responseID,
-						TenantID:      s.GetOrganizationID(),
-						CorrelationID: responseID,
-					}, &chatResp)
-
+					toolMessages, err = s.ExecuteToolLoop(ctx, toolLoopTenantID, responseID, responseID, &chatResp)
 					if err != nil {
 						logger.WithFields("error", err.Error()).Warn("gateway: tool execution failed")
 					}
+				}
+				if len(toolMessages) > 0 {
+					// The gateway ran these calls: the client is not shown
+					// them (it would run them again), the store keeps them.
+					markServerExecuted(response.Output, choice.Message.ToolCalls)
+				} else {
+					// The client's calls: shown now, with everything the
+					// model generated for them.
+					revealWithheld(response.Output)
 				}
 				if len(toolMessages) > 0 {
 					// ExecuteToolLoop returns messages in correct order:
@@ -797,11 +822,12 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 							for _, content := range tm.Content {
 								if content.Text != nil {
 									toolOutputItem := gw.ResponseOutputItem{
-										ID:     generateItemID(),
-										Type:   "function_call_output",
-										Status: "completed",
-										CallID: tm.ToolCallID,
-										Output: *content.Text,
+										ID:             generateItemID(),
+										Type:           "function_call_output",
+										Status:         "completed",
+										CallID:         tm.ToolCallID,
+										Output:         *content.Text,
+										ServerExecuted: true,
 									}
 									response.Output = append(response.Output, toolOutputItem)
 								}
@@ -817,18 +843,24 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 						}
 					}
 
+					// The choice applied to the turn that made these calls.
+					// Kept, "required" or a named function would make every
+					// later turn call a tool again, up to the iteration cap
+					// (the chat tool loop clears it for the same reason).
+					chatReq.ToolChoice = nil
+
 					// Continue the loop to get the model's response to the tool results
 					continue
 				}
-				// The tool loop is off, or ran nothing: the caller runs the
-				// tools. The response ends here with its function_call items,
-				// as OpenAI's does; calling the model again without the tool
-				// results would only make it repeat the calls.
+				// The calls are not the gateway's (or the tool loop is off):
+				// the caller runs the tools. The response ends here with its
+				// function_call items, as OpenAI's does; calling the model
+				// again without the tool results would only make it repeat
+				// the calls.
 			}
 
 			// No tool calls, or tool calls left to the caller: we're done.
 			response.Status = "completed"
-			response.Usage = responseUsageFromChat(&chatResp.Usage)
 			save()
 			return stream.Send(convertResponseToProto(response))
 		}
@@ -843,36 +875,144 @@ func (s *Server) handleAgenticResponse(ctx context.Context, req gw.CreateRespons
 	return stream.Send(convertResponseToProto(response))
 }
 
-// turnUsage is one turn's usage and the model it is priced for.
-type turnUsage struct {
-	model string
-	usage gw.Usage
+// streamToolHold keeps a streamed turn's function calls from the client while
+// the gateway may still run them. Ownership is decided once the turn ends
+// (toolloop.CanExecuteToolLoop), but a stream announces calls as they are
+// generated, and a call the client has been shown must never also run here.
+//
+// Every streamed call is held, unannounced, until its name is complete (its
+// first arguments fragment, or the end of the turn): a name can stream in
+// pieces, and a call announced under part of its name would be classified
+// and shown wrongly. Then it stays held only if it is one of the tenant's
+// enabled functions, as listed when the request began. As soon as one call
+// of the turn is not, the whole turn is the client's and every call of it is
+// shown. A streamed turn is executed only if all its calls are still held
+// when it is decided (callsStillWithheld). A tenant with no functions holds
+// nothing beyond the name, so a client that runs its own tools (the Codex
+// CLI) streams as before.
+type streamToolHold struct {
+	owned map[string]bool
+	// unknown: the tenant's functions could not be listed, so every call
+	// is held until its turn is decided.
+	unknown bool
 }
 
-// recordTurnUsage makes the license-side usage record of one turn of the
-// chat-based loop (license monitor, trial tokens, and through the monitor's
-// syncer the instance's usage totals). A turn that used nothing is not
-// recorded.
-func (s *Server) recordTurnUsage(ctx context.Context, t turnUsage, cacheHit bool) {
-	u := t.usage
-	if u.PromptTokens <= 0 && u.CompletionTokens <= 0 {
-		return
+// newStreamToolHold returns the hold for one streamed request, or nil when
+// the gateway can run nothing for it.
+func (s *Server) newStreamToolHold(ctx context.Context, tenantID string) *streamToolHold {
+	if s.toolLoop == nil || !s.toolLoop.IsEnabled() || tenantID == "" {
+		return nil
 	}
-	cost := metrics.CalculateCostWithCacheTokens(
-		s.getProviderForModel(ctx, t.model),
-		t.model,
-		u.PromptTokens,
-		u.CompletionTokens,
-		u.CacheReadCount(),
-		u.CacheWriteCount(),
-	)
-	estimatedCost := cost.EstimatedUSD
-	cacheSavings := 0.0
-	if cacheHit {
-		estimatedCost = 0
-		cacheSavings = cost.EstimatedUSD
+	names, err := s.toolLoop.ListEnabledFunctionNames(ctx, tenantID)
+	if err != nil {
+		logger.WithFields("error", err.Error()).Warn("gateway: could not list the tenant's functions; streamed tool calls are held until each turn ends")
+		return &streamToolHold{unknown: true}
 	}
-	s.recordUsageMetrics(int64(u.PromptTokens), int64(u.CompletionTokens), estimatedCost, cacheSavings, cacheHit)
+	if len(names) == 0 {
+		return nil
+	}
+	owned := make(map[string]bool, len(names))
+	for _, name := range names {
+		owned[name] = true
+	}
+	return &streamToolHold{owned: owned}
+}
+
+// keeps reports whether a call with this complete name stays held: it may be
+// the gateway's to run.
+func (h *streamToolHold) keeps(name string) bool {
+	return h != nil && (h.unknown || h.owned[name])
+}
+
+// callsStillWithheld reports whether every one of calls is a function_call
+// item the client has not been shown.
+func callsStillWithheld(items []gw.ResponseOutputItem, calls []gw.ToolCall) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	withheld := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.Type == "function_call" && item.Withheld {
+			withheld[item.CallID] = true
+		}
+	}
+	for _, tc := range calls {
+		if !withheld[tc.ID] {
+			return false
+		}
+	}
+	return true
+}
+
+// revealWithheld shows every withheld item of items.
+func revealWithheld(items []gw.ResponseOutputItem) {
+	for i := range items {
+		items[i].Withheld = false
+	}
+}
+
+// markServerExecuted marks the function_call items of calls, which the
+// gateway ran, as server-executed.
+func markServerExecuted(items []gw.ResponseOutputItem, calls []gw.ToolCall) {
+	ran := make(map[string]bool, len(calls))
+	for _, tc := range calls {
+		ran[tc.ID] = true
+	}
+	for i := range items {
+		if items[i].Type == "function_call" && ran[items[i].CallID] {
+			items[i].ServerExecuted = true
+			items[i].Withheld = false
+		}
+	}
+}
+
+// A native Responses provider may report usage on a final snapshot and
+// then fail to deliver it. Record that same settlement on either exit.
+func (s *Server) recordNativeResponse(ctx context.Context, observed *inferenceusage.Recorder, provider, model string, u *gw.ResponseUsage, cacheHit bool) {
+	var r modelRequestUsage
+	for _, call := range observed.Calls() {
+		if call.Modality == billingmeter.MetricResponses {
+			r.calls.Add(call)
+		}
+	}
+	if len(r.calls.Calls()) == 0 && u != nil {
+		r.calls.Add(observed.FromUsage(provider, model, modelusage.FromResponse(u), cacheHit))
+	}
+	r.report(ctx, s, trace.SpanFromContext(ctx))
+}
+
+// Only provider-reported usage belongs in the public response. The monitor
+// can also see a separate estimate for an interrupted stream.
+func appendResponseUsage(total *gw.ResponseUsage, u *gw.Usage) *gw.ResponseUsage {
+	next := responseUsageFromChat(u)
+	if total == nil {
+		return next
+	}
+	if next == nil {
+		return total
+	}
+	total.InputTokens += next.InputTokens
+	total.OutputTokens += next.OutputTokens
+	total.TotalTokens += next.TotalTokens
+	add := func(a, b *gw.ResponseUsageDetails) *gw.ResponseUsageDetails {
+		if a == nil {
+			return b
+		}
+		if b == nil {
+			return a
+		}
+		a.CachedTokens += b.CachedTokens
+		a.CacheWriteTokens += b.CacheWriteTokens
+		a.CacheWrite1hTokens += b.CacheWrite1hTokens
+		a.ReasoningTokens += b.ReasoningTokens
+		a.TextTokens += b.TextTokens
+		a.ImageTokens += b.ImageTokens
+		a.AudioTokens += b.AudioTokens
+		return a
+	}
+	total.InputTokensDetails = add(total.InputTokensDetails, next.InputTokensDetails)
+	total.OutputTokensDetails = add(total.OutputTokensDetails, next.OutputTokensDetails)
+	return total
 }
 
 // responsesAttempt tags a provider attempt of the Responses path for the
@@ -919,14 +1059,14 @@ type responseStreamSender struct {
 // accumulated as a ChatCompletionResponse, so the rest of the loop (usage,
 // tool execution, history) is the same for both paths. On error, items left
 // in progress are marked incomplete; an item nobody was sent is dropped.
-func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender) (gw.ChatCompletionResponse, turnUsage, error) {
+func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletionRequest, response *gw.CreateResponseResponse, send responseStreamSender, hold *streamToolHold) (gw.ChatCompletionResponse, []inferenceusage.Call, error) {
 	router := s.routerFor(ctx)
 	if router == nil {
-		return gw.ChatCompletionResponse{}, turnUsage{}, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
+		return gw.ChatCompletionResponse{}, nil, gw.ErrNotImplemented("responses stream: no providers configured for this tenant")
 	}
 	provider, route, err := router.ResolveWithContext(ctx, chatReq.Model)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, turnUsage{}, err
+		return gw.ChatCompletionResponse{}, nil, err
 	}
 	if route.ModelName != "" {
 		chatReq.Model = route.ModelName
@@ -945,13 +1085,52 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 	var acc gw.ChatCompletionResponse
 	var toolCalls []gw.ToolCall
 	var toolItems []int // output index of each entry in toolCalls
+	// named[i]: toolCalls[i]'s name is complete (see streamToolHold), and
+	// the call has been classified.
+	var named []bool
+	// clientTurn: a call of this turn is not the gateway's, so the turn is
+	// the client's and every named call of it is shown.
+	clientTurn := false
+	// revealNamedInOrder shows the turn's calls in output order, up to the
+	// first call whose name is not complete yet: a call is never shown
+	// before one the client has not seen, which would move the output
+	// indexes it already has. It reports whether it showed anything.
+	revealNamedInOrder := func() bool {
+		shown := false
+		for j, idx := range toolItems {
+			if !named[j] {
+				break
+			}
+			if response.Output[idx].Withheld {
+				response.Output[idx].Withheld = false
+				shown = true
+			}
+		}
+		return shown
+	}
+	// settle classifies call i once its name is complete and reports
+	// whether that showed the client something new.
+	settle := func(i int) bool {
+		if named[i] {
+			return false
+		}
+		named[i] = true
+		if !clientTurn && hold.keeps(toolCalls[i].Function.Name) {
+			return false
+		}
+		if clientTurn {
+			// Already the client's: show what is now in order.
+			return revealNamedInOrder()
+		}
+		clientTurn = true
+		return revealNamedInOrder()
+	}
 	finishReason := ""
 
 	// The metering seam reports what it settled, which for a stream that
 	// broke off before its usage chunk is its estimate. Settling happens
 	// before ChatStream returns, on this goroutine.
-	var settled *billingmeter.SettledUsage
-	attemptCtx := billingmeter.WithSettleObserver(responsesAttempt(ctx), func(u billingmeter.SettledUsage) { settled = &u })
+	attemptCtx, observed := inferenceusage.Capture(responsesAttempt(ctx))
 	err = provider.ChatStream(attemptCtx, chatReq, func(chunk gw.ChatResponseChunk) error {
 		if chunk.Model != "" {
 			acc.Model = chunk.Model
@@ -978,10 +1157,13 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 				case newPart:
 					structural = true
 				case grown != "":
+					// The index is the trailing text part's position in
+					// the content the client sees, which leaves out the
+					// provider-native parts (see clientVisiblePart).
 					deltas = append(deltas, &gatewaypb.ResponseDelta{
 						ItemId:       msg.ID,
-						OutputIndex:  int32(msgIdx),
-						ContentIndex: int32(len(msg.Content) - 1),
+						OutputIndex:  clientOutputIndex(response.Output, msgIdx),
+						ContentIndex: int32(clientVisibleParts(msg.Content) - 1),
 						ContentDelta: grown,
 					})
 				}
@@ -996,16 +1178,25 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 						}
 					}
 					if i < 0 {
+						// A new call: the calls before it have their
+						// whole names.
+						for j := range toolCalls {
+							if settle(j) {
+								structural = true
+							}
+						}
 						toolCalls = append(toolCalls, gw.ToolCall{ID: tc.ID, Type: tc.Type})
 						toolItems = append(toolItems, len(response.Output))
+						named = append(named, false)
+						// Held until its name is complete.
 						response.Output = append(response.Output, gw.ResponseOutputItem{
-							ID:     tc.ID,
-							Type:   "function_call",
-							Status: "in_progress",
-							CallID: tc.ID,
+							ID:       tc.ID,
+							Type:     "function_call",
+							Status:   "in_progress",
+							CallID:   tc.ID,
+							Withheld: true,
 						})
 						i = len(toolCalls) - 1
-						structural = true
 					}
 				} else if len(toolCalls) > 0 {
 					// Argument fragments after the first carry no id: they
@@ -1026,16 +1217,26 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 				if tc.Function.Name != "" {
 					toolCalls[i].Function.Name += tc.Function.Name
 					item.Name = toolCalls[i].Function.Name
-					structural = true
+					if !item.Withheld {
+						structural = true
+					}
 				}
 				if tc.Function.Arguments != "" {
 					toolCalls[i].Function.Arguments += tc.Function.Arguments
 					item.Arguments = toolCalls[i].Function.Arguments
-					deltas = append(deltas, &gatewaypb.ResponseDelta{
-						ItemId:         item.ID,
-						OutputIndex:    int32(toolItems[i]),
-						ArgumentsDelta: tc.Function.Arguments,
-					})
+					// The first arguments fragment completes the name.
+					// A call shown by it goes out in a snapshot, which
+					// holds these arguments; a held call's arguments go
+					// out whole if it is ever shown.
+					if settle(i) {
+						structural = true
+					} else if !item.Withheld {
+						deltas = append(deltas, &gatewaypb.ResponseDelta{
+							ItemId:         item.ID,
+							OutputIndex:    clientOutputIndex(response.Output, toolItems[i]),
+							ArgumentsDelta: tc.Function.Arguments,
+						})
+					}
 				}
 			}
 		}
@@ -1056,21 +1257,14 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 	}
 	// Unmetered providers (self-hosted) settle nothing: their reported
 	// usage, if any arrived, is the turn's usage.
-	metered := turnUsage{model: acc.Model, usage: acc.Usage}
-	if settled != nil {
-		metered = turnUsage{model: settled.Model, usage: gw.Usage{
-			PromptTokens:     settled.InputTokens,
-			CompletionTokens: settled.OutputTokens,
-			TotalTokens:      settled.InputTokens + settled.OutputTokens,
-		}}
-		if settled.CacheReadTokens > 0 || settled.CacheWriteTokens > 0 {
-			metered.usage.PromptDetails = &gw.TokenDetails{CacheReadTokens: settled.CacheReadTokens, CacheWriteTokens: settled.CacheWriteTokens}
-		}
-	}
+	metered := observed.FinishChat(provider.Name(), acc.Model, &acc.Usage, false)
 	if err != nil {
 		if !sent {
 			response.Output = response.Output[:start]
 		} else {
+			// A turn that broke off is never executed: its calls are the
+			// client's to see, incomplete, as before withholding existed.
+			revealWithheld(response.Output[start:])
 			for i := start; i < len(response.Output); i++ {
 				response.Output[i].Status = "incomplete"
 			}
@@ -1078,6 +1272,10 @@ func (s *Server) streamAgenticTurn(ctx context.Context, chatReq gw.ChatCompletio
 		return gw.ChatCompletionResponse{}, metered, err
 	}
 
+	// A call that never streamed arguments has its name complete now.
+	for i := range toolCalls {
+		settle(i)
+	}
 	for i := start; i < len(response.Output); i++ {
 		response.Output[i].Status = "completed"
 	}
@@ -1135,22 +1333,24 @@ func responseUsageFromChat(usage *gw.Usage) *gw.ResponseUsage {
 	}
 	if details := usage.PromptDetails; details != nil {
 		responseUsage.InputTokensDetails = &gw.ResponseUsageDetails{
-			CachedTokens:     usage.CacheReadCount(),
-			CacheWriteTokens: usage.CacheWriteCount(),
-			TextTokens:       details.TextTokens,
-			AudioTokens:      details.AudioTokens,
-			ImageTokens:      details.ImageTokens,
-			ReasoningTokens:  details.ReasoningTokens,
+			CachedTokens:       usage.CacheReadCount(),
+			CacheWriteTokens:   usage.CacheWriteCount(),
+			CacheWrite1hTokens: usage.CacheWrite1hCount(),
+			TextTokens:         details.TextTokens,
+			AudioTokens:        details.AudioTokens,
+			ImageTokens:        details.ImageTokens,
+			ReasoningTokens:    details.ReasoningTokens,
 		}
 	}
 	if details := usage.CompletionDetails; details != nil {
 		responseUsage.OutputTokensDetails = &gw.ResponseUsageDetails{
-			CachedTokens:     details.CachedTokens,
-			CacheWriteTokens: details.CacheWriteTokens,
-			TextTokens:       details.TextTokens,
-			AudioTokens:      details.AudioTokens,
-			ImageTokens:      details.ImageTokens,
-			ReasoningTokens:  details.ReasoningTokens,
+			CachedTokens:       details.CachedTokens,
+			CacheWriteTokens:   details.CacheWriteTokens,
+			CacheWrite1hTokens: details.CacheWrite1hTokens,
+			TextTokens:         details.TextTokens,
+			AudioTokens:        details.AudioTokens,
+			ImageTokens:        details.ImageTokens,
+			ReasoningTokens:    details.ReasoningTokens,
 		}
 	}
 	return responseUsage
@@ -1158,6 +1358,7 @@ func responseUsageFromChat(usage *gw.Usage) *gw.ResponseUsage {
 
 // processChatCompletionInternal is a wrapper to call the internal chat completion.
 func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatCompletionRequest) (gw.ChatCompletionResponse, bool, error) {
+	var partial gw.ChatCompletionResponse
 	resp, cacheOutcome, err := cacheexec.ExecuteChatWithCacheOutcome(ctx, req,
 		func(callCtx context.Context, callReq gw.ChatCompletionRequest) (gw.ChatCompletionResponse, error) {
 			router := s.routerFor(callCtx)
@@ -1174,12 +1375,17 @@ func (s *Server) processChatCompletionInternal(ctx context.Context, req gw.ChatC
 				callReq.Model = route.ModelName
 			}
 
-			return provider.Chat(responsesAttempt(callCtx), callReq)
+			reply, err := provider.Chat(responsesAttempt(callCtx), callReq)
+			reply.Usage.Provider = provider.Name()
+			if err != nil {
+				partial.Model, partial.Usage = reply.Model, reply.Usage
+			}
+			return reply, err
 		},
 	)
 	annotateResponsesCacheTrace(ctx, cacheOutcome, req.Model)
 	if err != nil {
-		return gw.ChatCompletionResponse{}, false, err
+		return partial, false, err
 	}
 	cacheType := "miss"
 	if cacheOutcome.Hit {
@@ -1344,6 +1550,14 @@ func appendResponseInputMessages(msgs []gw.Message, inputs []gw.ResponseInput) [
 			msgs = appendFunctionCall(msgs, input.CallID, input.Name, input.Arguments, input.ExtraContent)
 		case "function_call_output":
 			msgs = appendFunctionCallOutput(msgs, input.CallID, input.Output)
+		default:
+			// A reasoning item (Codex replays them every turn) carries
+			// state minted by the upstream that produced it, which this
+			// gateway never hands out, so it is not carried to the model.
+			// Neither is any other item the chat representation cannot
+			// hold. Accepted and dropped; only the type is logged.
+			logger.WithFields("item_type", input.Type).
+				Debug("responses: input item not carried to the model")
 		}
 	}
 	return msgs
@@ -1464,6 +1678,81 @@ func (s *Server) ListResponses(ctx context.Context, req *connect.Request[gateway
 
 // Helper functions
 
+// responseToolKind is how the Responses handler treats one entry of the
+// request's tools.
+type responseToolKind int
+
+const (
+	// responseToolFunction is a function the model may call.
+	responseToolFunction responseToolKind = iota
+	// responseToolHosted is a tool of another type (web_search, namespace,
+	// custom, ...). It is accepted and, like the builtin tools, not offered
+	// to the model by the chat-backed loop.
+	responseToolHosted
+	// responseToolInvalid is a function tool without a name.
+	responseToolInvalid
+)
+
+// classifyResponseTool decides how a tool entry is handled. The function
+// message is optional on the wire: a caller may send only a type, and the
+// flat OpenAI shape ({"type":"function","name":...}) decodes to exactly that
+// when it reaches the handler without the REST transform, because unknown
+// JSON fields are discarded.
+func classifyResponseTool(tool *gatewaypb.Tool) responseToolKind {
+	if tool.GetFunction().GetName() != "" {
+		// Named: forwarded with whatever type the caller gave, as before.
+		return responseToolFunction
+	}
+	if typ := tool.GetType(); typ != "" && typ != "function" {
+		return responseToolHosted
+	}
+	return responseToolInvalid
+}
+
+// validateResponseTools refuses a function tool that has no name, naming its
+// position, instead of dropping it or sending the provider a tool it will
+// reject.
+func validateResponseTools(msg *gatewaypb.CreateResponseRequest) error {
+	for i, tool := range msg.GetTools() {
+		if classifyResponseTool(tool) == responseToolInvalid {
+			return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf(
+				"tools[%d]: a function tool needs a name; send {\"type\":\"function\",\"name\":...,\"parameters\":...} or {\"type\":\"function\",\"function\":{\"name\":...}}", i))
+		}
+	}
+	return nil
+}
+
+// responseToolChoice converts the proto tool choice into the value the chat
+// providers take, in the shapes the Chat Completions conversion produces
+// (see toGatewayRequest): the mode as a string, or
+// {"type":"function","function":{"name":...}} for one function.
+//
+// Anything else is no choice at all (nil): an unset or empty message, a mode
+// other than the three the providers know, and a specific tool that is not a
+// named function (a hosted tool, which is not offered to the model either).
+// Requests like those were accepted before the choice was honoured, so they
+// stay accepted rather than failing upstream.
+func responseToolChoice(tc *gatewaypb.ToolChoice) interface{} {
+	switch choice := tc.GetChoice().(type) {
+	case *gatewaypb.ToolChoice_Mode:
+		switch choice.Mode {
+		case "auto", "none", "required":
+			return choice.Mode
+		}
+	case *gatewaypb.ToolChoice_SpecificTool:
+		tool := choice.SpecificTool
+		name := tool.GetFunction().GetName()
+		if typ := tool.GetType(); name == "" || (typ != "" && typ != "function") {
+			return nil
+		}
+		return map[string]interface{}{
+			"type":     "function",
+			"function": map[string]interface{}{"name": name},
+		}
+	}
+	return nil
+}
+
 func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.CreateResponseRequest {
 	req := gw.CreateResponseRequest{
 		Model:                 msg.Model,
@@ -1484,7 +1773,10 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 	}
 
 	// Convert inputs
-	for _, input := range msg.Input {
+	for _, input := range msg.GetInput() {
+		if input == nil {
+			continue
+		}
 		gwInput := gw.ResponseInput{
 			Type:         input.Type,
 			Role:         convertProtoRole(input.Role),
@@ -1501,22 +1793,34 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 		req.Input = append(req.Input, gwInput)
 	}
 
-	// Convert tools
-	for _, tool := range msg.Tools {
-		def := gw.ToolDefinition{Type: tool.GetType()}
-		if fn := tool.GetFunction(); fn != nil {
-			def.Function = gw.ToolFunctionDef{
-				Name:        fn.Name,
-				Description: fn.Description,
-				Parameters:  protoStructToMap(fn.Parameters),
-				Strict:      fn.Strict,
-			}
+	// Convert tools. Only a function tool is offered to the model. A hosted
+	// tool listed here (the OpenAI Responses API lists web_search, namespace
+	// and the rest next to the functions) is kept by type with the builtin
+	// tools, so both spellings of it are handled alike.
+	var hosted []string
+	for _, tool := range msg.GetTools() {
+		switch classifyResponseTool(tool) {
+		case responseToolFunction:
+			fn := tool.GetFunction()
+			req.Tools = append(req.Tools, gw.ToolDefinition{
+				Type: tool.GetType(),
+				Function: gw.ToolFunctionDef{
+					Name:        fn.GetName(),
+					Description: fn.GetDescription(),
+					Parameters:  protoStructToMap(fn.GetParameters()),
+					Strict:      fn.Strict,
+				},
+			})
+		case responseToolHosted:
+			hosted = append(hosted, tool.GetType())
 		}
-		req.Tools = append(req.Tools, def)
 	}
 
 	// Convert builtin tools
-	for _, bt := range msg.BuiltinTools {
+	for _, bt := range msg.GetBuiltinTools() {
+		if bt == nil {
+			continue
+		}
 		gwBT := gw.BuiltInToolConfig{
 			Type: bt.Type,
 		}
@@ -1579,6 +1883,21 @@ func convertProtoToResponseRequest(msg *gatewaypb.CreateResponseRequest) gw.Crea
 		}
 		req.BuiltinTools = append(req.BuiltinTools, gwBT)
 	}
+	for _, typ := range hosted {
+		req.BuiltinTools = append(req.BuiltinTools, gw.BuiltInToolConfig{Type: typ})
+	}
+	if len(hosted) > 0 {
+		// The chat-backed loop offers the model function tools only. A
+		// hosted tool (web_search, tool_search, ...) is accepted and kept by
+		// type, but the model is not offered it. So is a namespace or custom
+		// tool from a native caller; on the OpenAI-compatible surface those
+		// arrive as functions (httpmw.ResponsesToolNames). Codex lists these
+		// on every request, so this is not logged above debug.
+		logger.WithFields("tool_types", hosted).
+			Debug("responses: tools that are not functions are not offered to the model")
+	}
+
+	req.ToolChoice = responseToolChoice(msg.GetToolChoice())
 
 	// Convert text config
 	if msg.Text != nil && msg.Text.Format != nil {
@@ -1640,6 +1959,9 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 
 	// Convert output items
 	for _, item := range resp.Output {
+		if !clientVisibleItem(item) {
+			continue
+		}
 		protoItem := &gatewaypb.ResponseOutputItem{
 			Id:           item.ID,
 			Type:         item.Type,
@@ -1652,6 +1974,14 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 			Output:       item.Output,
 		}
 		for _, content := range item.Content {
+			// Only text reaches a Responses client. A provider-native part
+			// (an Anthropic thinking block, the OpenAI output sequence) stays
+			// on the stored item, where the next turn and previous_response_id
+			// replay it, but no client could parse it: the Codex CLI rejects a
+			// message whose content holds an unknown type.
+			if !clientVisiblePart(content) {
+				continue
+			}
 			protoItem.Content = append(protoItem.Content, convertContentPartToProto(content))
 		}
 		if item.WebSearch != nil {
@@ -1691,22 +2021,24 @@ func convertResponseToProto(resp *gw.CreateResponseResponse) *gatewaypb.CreateRe
 		}
 		if resp.Usage.InputTokensDetails != nil {
 			protoResp.Usage.InputTokensDetails = &gatewaypb.ResponseUsageDetails{
-				CachedTokens:     int32(resp.Usage.InputTokensDetails.CachedTokens),
-				CacheWriteTokens: int32(resp.Usage.InputTokensDetails.CacheWriteTokens),
-				TextTokens:       int32(resp.Usage.InputTokensDetails.TextTokens),
-				AudioTokens:      int32(resp.Usage.InputTokensDetails.AudioTokens),
-				ImageTokens:      int32(resp.Usage.InputTokensDetails.ImageTokens),
-				ReasoningTokens:  int32(resp.Usage.InputTokensDetails.ReasoningTokens),
+				CachedTokens:        int32(resp.Usage.InputTokensDetails.CachedTokens),
+				CacheWriteTokens:    int32(resp.Usage.InputTokensDetails.CacheWriteTokens),
+				CacheWrite_1HTokens: int32(resp.Usage.InputTokensDetails.CacheWrite1hTokens),
+				TextTokens:          int32(resp.Usage.InputTokensDetails.TextTokens),
+				AudioTokens:         int32(resp.Usage.InputTokensDetails.AudioTokens),
+				ImageTokens:         int32(resp.Usage.InputTokensDetails.ImageTokens),
+				ReasoningTokens:     int32(resp.Usage.InputTokensDetails.ReasoningTokens),
 			}
 		}
 		if resp.Usage.OutputTokensDetails != nil {
 			protoResp.Usage.OutputTokensDetails = &gatewaypb.ResponseUsageDetails{
-				CachedTokens:     int32(resp.Usage.OutputTokensDetails.CachedTokens),
-				CacheWriteTokens: int32(resp.Usage.OutputTokensDetails.CacheWriteTokens),
-				TextTokens:       int32(resp.Usage.OutputTokensDetails.TextTokens),
-				AudioTokens:      int32(resp.Usage.OutputTokensDetails.AudioTokens),
-				ImageTokens:      int32(resp.Usage.OutputTokensDetails.ImageTokens),
-				ReasoningTokens:  int32(resp.Usage.OutputTokensDetails.ReasoningTokens),
+				CachedTokens:        int32(resp.Usage.OutputTokensDetails.CachedTokens),
+				CacheWriteTokens:    int32(resp.Usage.OutputTokensDetails.CacheWriteTokens),
+				CacheWrite_1HTokens: int32(resp.Usage.OutputTokensDetails.CacheWrite1hTokens),
+				TextTokens:          int32(resp.Usage.OutputTokensDetails.TextTokens),
+				AudioTokens:         int32(resp.Usage.OutputTokensDetails.AudioTokens),
+				ImageTokens:         int32(resp.Usage.OutputTokensDetails.ImageTokens),
+				ReasoningTokens:     int32(resp.Usage.OutputTokensDetails.ReasoningTokens),
 			}
 		}
 	}
@@ -1766,9 +2098,9 @@ func convertRoleToProto(role gw.MessageRole) gatewaypb.Role {
 
 func convertProtoContentPart(cp *gatewaypb.ContentPart) gw.ContentPart {
 	part := gw.ContentPart{
-		Type: cp.Type,
+		Type: cp.GetType(),
 	}
-	switch data := cp.Data.(type) {
+	switch data := cp.GetData().(type) {
 	case *gatewaypb.ContentPart_Text:
 		part.Text = &data.Text
 	case *gatewaypb.ContentPart_ImageUrl:
@@ -1779,6 +2111,54 @@ func convertProtoContentPart(cp *gatewaypb.ContentPart) gw.ContentPart {
 		part.ToolCallID = &data.ToolCallId
 	}
 	return part
+}
+
+// clientVisibleItem reports whether an output item is shown to a client: a
+// call the gateway ran (and its output) and a call still withheld are not.
+func clientVisibleItem(item gw.ResponseOutputItem) bool {
+	return !item.ServerExecuted && !item.Withheld
+}
+
+// clientOutputIndex is item i's position in the output the client sees,
+// which leaves out the items clientVisibleItem hides.
+func clientOutputIndex(output []gw.ResponseOutputItem, i int) int32 {
+	n := 0
+	for j := 0; j < i && j < len(output); j++ {
+		if clientVisibleItem(output[j]) {
+			n++
+		}
+	}
+	return int32(n)
+}
+
+// clientVisiblePart reports whether a content part of an output item may be
+// sent to a Responses client: text, the one kind of message content the
+// Responses API defines for output (output_text) and the only kind every
+// client accepts. The Codex CLI's ContentItem takes input_text, input_image,
+// input_audio and output_text and rejects the whole message on anything else.
+// Provider-native parts (Anthropic thinking and redacted_thinking blocks, the
+// OpenAI Responses output sequence, Mistral native chunks) are not text, even
+// where they carry readable text, and are never shown.
+func clientVisiblePart(cp gw.ContentPart) bool {
+	if cp.Text == nil {
+		return false
+	}
+	switch cp.Type {
+	case "", "text", "output_text", "input_text":
+		return true
+	}
+	return false
+}
+
+// clientVisibleParts counts the parts of content a client is shown.
+func clientVisibleParts(content []gw.ContentPart) int {
+	n := 0
+	for _, cp := range content {
+		if clientVisiblePart(cp) {
+			n++
+		}
+	}
+	return n
 }
 
 func convertContentPartToProto(cp gw.ContentPart) *gatewaypb.ContentPart {

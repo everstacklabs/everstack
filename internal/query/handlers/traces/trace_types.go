@@ -4,24 +4,26 @@ import "time"
 
 // EverstackTrace represents a trace in Everstack format
 type EverstackTrace struct {
-	ID           string                `json:"id"`
-	Timestamp    time.Time             `json:"timestamp"`
-	Name         *string               `json:"name,omitempty"`
-	Input        interface{}           `json:"input,omitempty"`
-	Output       interface{}           `json:"output,omitempty"`
-	SessionID    *string               `json:"sessionId,omitempty"`
-	Release      *string               `json:"release,omitempty"`
-	Version      *string               `json:"version,omitempty"`
-	UserID       *string               `json:"userId,omitempty"`
-	Metadata     interface{}           `json:"metadata,omitempty"`
-	Tags         []string              `json:"tags,omitempty"`
-	Public       *bool                 `json:"public,omitempty"`
-	Environment  *string               `json:"environment,omitempty"`
-	HTMLPath     string                `json:"htmlPath"`
-	Latency      float64               `json:"latency"` // in seconds
-	TotalCost    float64               `json:"totalCost"`
-	Observations []EverstackObservation `json:"observations"`
-	Scores       []EverstackScore       `json:"scores"`
+	ID                string                 `json:"id"`
+	Timestamp         time.Time              `json:"timestamp"`
+	Name              *string                `json:"name,omitempty"`
+	Input             interface{}            `json:"input,omitempty"`
+	Output            interface{}            `json:"output,omitempty"`
+	SessionID         *string                `json:"sessionId,omitempty"`
+	Release           *string                `json:"release,omitempty"`
+	Version           *string                `json:"version,omitempty"`
+	UserID            *string                `json:"userId,omitempty"`
+	Metadata          interface{}            `json:"metadata,omitempty"`
+	Tags              []string               `json:"tags,omitempty"`
+	Public            *bool                  `json:"public,omitempty"`
+	Environment       *string                `json:"environment,omitempty"`
+	HTMLPath          string                 `json:"htmlPath"`
+	Latency           float64                `json:"latency"` // in seconds
+	TotalCost         float64                `json:"totalCost"`
+	PricedSpanCount   uint32                 `json:"pricedSpanCount"`
+	UnpricedSpanCount uint32                 `json:"unpricedSpanCount"`
+	Observations      []EverstackObservation `json:"observations"`
+	Scores            []EverstackScore       `json:"scores"`
 }
 
 // EverstackObservation represents a span/observation in Everstack format
@@ -39,7 +41,7 @@ type EverstackObservation struct {
 	Version             *string                `json:"version,omitempty"`
 	Metadata            interface{}            `json:"metadata,omitempty"`
 	Output              interface{}            `json:"output,omitempty"`
-	Usage               *EverstackUsage         `json:"usage,omitempty"`
+	Usage               *EverstackUsage        `json:"usage,omitempty"`
 	Level               string                 `json:"level"` // DEBUG, DEFAULT, WARNING, ERROR
 	StatusMessage       *string                `json:"statusMessage,omitempty"`
 	ParentObservationID *string                `json:"parentObservationId,omitempty"`

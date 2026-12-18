@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSession } from '@/hooks/auth/use-auth'
@@ -106,9 +108,9 @@ export function OpenAIToolPicker({
           !mcp.error &&
           !options.length &&
           open && (
-            <p className="text-muted-foreground">
-              No enabled tools are available.
-            </p>
+            <ListEmpty compact icon={Wrench} title="No enabled tools">
+              Enable a tool to make it available for this session.
+            </ListEmpty>
           )}
       </div>
     </details>

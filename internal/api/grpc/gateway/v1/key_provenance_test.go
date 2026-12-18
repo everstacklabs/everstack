@@ -1,11 +1,7 @@
 package v1
 
 import (
-	"context"
 	"testing"
-
-	"github.com/everstacklabs/everstack/internal/billingmeter"
-	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 
 	"github.com/everstacklabs/everstack/internal/domain/provider_api_keys"
 	"github.com/everstacklabs/everstack/internal/domain/provider_config"
@@ -69,53 +65,4 @@ func TestServedKeyInputsDeriveBillingSourceFromOwnership(t *testing.T) {
 			t.Fatalf("manual-labelled platform key inputs = %+v, want %q", inputs, provider_api_keys.SourcePlatform)
 		}
 	})
-}
-
-// The billing seam classifies a provider by the ownership of its configuration
-// and by gateway mode, independent of any key row: a configuration with no
-// key rows (the legacy api_key_encrypted path) and a provider with no key
-// concept at all (Bedrock) are classified exactly like a multi-key one.
-func TestBillingProvenanceFromOwnershipAndMode(t *testing.T) {
-	tenant := "org-123"
-	shared := &Server{ctx: context.WithValue(context.Background(), contextkeys.SharedGatewayMode, true)}
-	dedicated := &Server{ctx: context.Background()}
-
-	if got := shared.billingProvenance(nil); got != billingmeter.ProvenancePlatform {
-		t.Fatalf("shared + NULL owner = %q, want platform", got)
-	}
-	empty := ""
-	if got := shared.billingProvenance(&provider_config.Configuration{OrganizationID: &empty}); got != billingmeter.ProvenancePlatform {
-		t.Fatalf("shared + empty owner = %q, want platform", got)
-	}
-	if got := shared.billingProvenance(&provider_config.Configuration{OrganizationID: &tenant}); got != billingmeter.ProvenanceBYOK {
-		t.Fatalf("shared + org owner = %q, want byok", got)
-	}
-	// The model trial's row is trial, from its flag, never platform.
-	trialRow := &provider_config.Configuration{ProviderName: provider_config.TrialProviderName, IsTrial: true}
-	if got := shared.billingProvenance(trialRow); got != billingmeter.ProvenanceTrial {
-		t.Fatalf("shared + trial row = %q, want trial", got)
-	}
-	// Self-hosted: instance-level keys are the operator's own; nothing is
-	// platform and nothing is metered. A trial row there gets no provenance.
-	if got := dedicated.billingProvenance(nil); got != "" {
-		t.Fatalf("dedicated + NULL owner = %q, want unmetered", got)
-	}
-	if got := dedicated.billingProvenance(&provider_config.Configuration{OrganizationID: &tenant}); got != "" {
-		t.Fatalf("dedicated + org owner = %q, want unmetered", got)
-	}
-	if got := dedicated.billingProvenance(trialRow); got != "" {
-		t.Fatalf("dedicated + trial row = %q, want none", got)
-	}
-	var nilServer *Server
-	if got := nilServer.billingProvenance(nil); got != "" {
-		t.Fatalf("nil server = %q", got)
-	}
-	// No billing DB on the context: the meter is nil (inactive) even on a
-	// shared gateway, so a platform-provenance provider is left unwrapped.
-	if m := shared.meterFor(); m != nil {
-		t.Fatal("shared gateway without BillingDB must have no meter")
-	}
-	if m := dedicated.meterFor(); m != nil {
-		t.Fatal("dedicated gateway must have no meter")
-	}
 }

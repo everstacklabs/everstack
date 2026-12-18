@@ -14,7 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // pgx driver for sqlx.Connect("pgx", ...)
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib" // pgx driver for sqlx.Connect("pgx", ...)
 	"github.com/jmoiron/sqlx"
 )
 
@@ -45,20 +46,44 @@ func New(t testing.TB, label string) *sqlx.DB {
 		admin.Close()
 	})
 
-	scratch := dsn
-	if i := strings.LastIndex(dsn, "/"); i > 0 {
-		rest, query := dsn[i+1:], ""
-		if j := strings.Index(rest, "?"); j >= 0 {
-			query = rest[j:]
-		}
-		scratch = dsn[:i+1] + name + query
-	}
-	db, err := sqlx.Connect("pgx", scratch)
+	db, err := sqlx.Connect("pgx", databaseDSN(dsn, name))
 	if err != nil {
 		t.Fatalf("pgscratch: connect scratch: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
 	return db
+}
+
+func databaseDSN(dsn, name string) string {
+	if i := strings.LastIndex(dsn, "/"); i > 0 {
+		rest, query := dsn[i+1:], ""
+		if j := strings.Index(rest, "?"); j >= 0 {
+			query = rest[j:]
+		}
+		return dsn[:i+1] + name + query
+	}
+	return dsn
+}
+
+// Reopen returns a second pool on the same scratch database as db. A non-nil
+// tracer sees every statement the new pool runs. The pool closes on cleanup.
+func Reopen(t testing.TB, db *sqlx.DB, tracer pgx.QueryTracer) *sqlx.DB {
+	t.Helper()
+	var name string
+	if err := db.Get(&name, "SELECT current_database()"); err != nil {
+		t.Fatalf("pgscratch: current database: %v", err)
+	}
+	cfg, err := pgx.ParseConfig(databaseDSN(os.Getenv(EnvDSN), name))
+	if err != nil {
+		t.Fatalf("pgscratch: parse scratch connection: %v", err)
+	}
+	cfg.Tracer = tracer
+	reopened := sqlx.NewDb(stdlib.OpenDB(*cfg), "pgx")
+	if err := reopened.Ping(); err != nil {
+		t.Fatalf("pgscratch: connect scratch: %v", err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	return reopened
 }
 
 // MustExec runs each statement and fails the test on the first error.

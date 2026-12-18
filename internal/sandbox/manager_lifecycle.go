@@ -108,6 +108,19 @@ func (m *SandboxManager) waitForLifecycleState(ctx context.Context, sandboxID, w
 	return fmt.Errorf("timed out waiting for sandbox %s to reach %s", sandboxID, want)
 }
 
+// Teardown must match the claimed durable state. A routing cache restored by
+// another gateway can omit the current run or carry an earlier billing start.
+func (m *SandboxManager) teardownInstance(ctx context.Context, id, state string) (*Instance, error) {
+	if m.db == nil {
+		return m.findInstanceBySandboxIDWithDBFallback(ctx, id)
+	}
+	return m.lookupSandboxInstanceRow(ctx, `
+		SELECT id, tenant_id, session_id, instance_id, container_id, backend, status,
+		       lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms,
+		       name, agent_id, persistent, config, image, short_code, agent_target
+		FROM sandbox_instances WHERE id=$1 AND lifecycle_state=$2`, id, state)
+}
+
 // StopSandbox stops a running sandbox: snapshots the workspace, destroys the container,
 // but preserves the host-side data dir (repo clone + snapshot) for revival.
 //
@@ -183,12 +196,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		return fmt.Errorf("failed to claim stop transition: %w", err)
 	}
 
-	// Find the instance to get session ID + container ID. After a gateway
-	// pod restart the in-memory cache is empty for any sandbox the gateway
-	// didn't directly create; fall back to the DB row so Stop still works.
-	// The actual VM lives on fcagent; the DB has enough metadata to drive
-	// the transition.
-	inst, err := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
+	inst, err := m.teardownInstance(ctx, sandboxID, LifecycleStopping)
 	if err != nil {
 		// Compensate: revert to running
 		m.compensateLifecycle(ctx, sandboxID, LifecycleRunning, LifecycleStopping)
@@ -222,29 +230,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 	snapshotCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	// Snapshot dispatch order:
-	//   1. Backend implements Snapshotter (K8s today; could add for
-	//      others if a backend has a dedicated fast path).
-	//   2. Universal exec-based snapshotter — runs `tar -czf` inside
-	//      the sandbox via Exec, then ReadFile pulls the archive out.
-	//      Works on ANY backend that has Exec + ReadFile (fcagent,
-	//      firecracker, kubernetes), so persistent troopers can
-	//      hibernate regardless of runtime and pool slots / pod
-	//      memory release as soon as Destroy fires.
-	//   3. Docker cp fallback — only for the legacy docker backend
-	//      where we manage containers directly. Kept so single-host
-	//      docker-compose dev setups still snapshot correctly.
-	var snapshotErr error
-	caps := CapabilitiesForBackend(m.backend)
-	switch {
-	case backendImplementsSnapshotter(m.backend):
-		snapshotter := m.backend.(Snapshotter)
-		snapshotErr = snapshotter.Snapshot(snapshotCtx, sandboxID, DefaultWorkDir, snapshotPath)
-	case caps.Features.DockerCPSnapshot:
-		snapshotErr = m.dockerSnapshot(snapshotCtx, inst.ContainerID, snapshotPath)
-	default:
-		snapshotErr = m.execSnapshot(snapshotCtx, sandboxID, snapshotPath)
-	}
+	snapshotErr := m.saveWorkspaceArchive(snapshotCtx, sandboxID, snapshotPath)
 
 	if snapshotErr != nil {
 		_ = os.Remove(snapshotPath)
@@ -253,7 +239,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		// Check if the container is still alive. If it's gone, the snapshot
 		// failure is expected (container already dead) — proceed to finalize
 		// without a snapshot rather than reverting to "running" and looping forever.
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr != nil {
+		if m.backendConfirmsAbsent(ctx, sandboxID) {
 			logger.WithFields("sandbox_id", sandboxID, "error", snapshotErr.Error()).
 				Warn("sandbox_manager: snapshot failed and container is gone; finalizing stop without snapshot")
 			goto finalize
@@ -281,7 +267,7 @@ func (m *SandboxManager) StopSandbox(ctx context.Context, sandboxID string) erro
 		if retryErr != nil {
 			// If backend no longer reports the sandbox, treat container as gone and
 			// continue finalization with the snapshot we already captured.
-			if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr != nil {
+			if m.backendConfirmsAbsent(ctx, sandboxID) {
 				logger.WithFields("sandbox_id", sandboxID).
 					Warn("sandbox_manager: destroy retries failed but sandbox no longer exists; continuing stop finalization")
 			} else {
@@ -314,7 +300,7 @@ finalize:
 		SET lifecycle_state = 'stopped', status = 'stopped', stopped_at = NOW(),
 		    workspace_snapshot_ref = $2, revivable_until = $3,
 		    billing_started_at = NULL, billing_ended_at = NULL
-		WHERE id = $1 AND lifecycle_state = 'stopping'`,
+		WHERE id = $1 AND lifecycle_state = 'stopping' AND billing_started_at IS NULL`,
 		sandboxID, snapshotPath, revivableParam)
 	if err != nil {
 		return fmt.Errorf("failed to finalize stop: %w", err)
@@ -325,7 +311,9 @@ finalize:
 
 	// Update in-memory state
 	m.mu.Lock()
-	if inst, ok := m.instances[sessionID]; ok {
+	if inst, ok := m.instances[sessionID]; ok && inst.ID == sandboxID {
+		inst.BillingStartedAt = time.Time{}
+		inst.BillingEndedAt = time.Time{}
 		inst.Status = StatusStopped
 		inst.LifecycleState = LifecycleStopped
 		inst.TrooperSnapshotRef = snapshotPath
@@ -372,6 +360,12 @@ finalize:
 // reconciler to converge the row to running (callers exec into the
 // sandbox immediately after), and returns the live instance.
 func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*Instance, error) {
+	timing := reviveTiming{started: time.Now()}
+	if ctx.Value(unlistedAgentWakeKey{}) == true {
+		if inst, ok := m.GetBySandboxID(sandboxID); ok && m.ProductionEnabled(inst.EffectiveTenantID()) {
+			return nil, ErrSessionOwnedElsewhere
+		}
+	}
 	if m.db == nil {
 		return nil, fmt.Errorf("lifecycle operations require a database connection")
 	}
@@ -417,6 +411,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'reviving', status = 'reviving'
 		WHERE id = $1 AND lifecycle_state = 'stopped'
+		  AND billing_started_at IS NULL
 		  AND (revivable_until IS NULL OR revivable_until > NOW())
 		RETURNING workspace_snapshot_ref`, sandboxID).Scan(&snapshotRef)
 	if err != nil {
@@ -425,16 +420,25 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		}
 		return nil, fmt.Errorf("failed to claim revive transition: %w", err)
 	}
-	// snapshotRef may be NULL when no snapshot was taken at stop time
-	// (snapshotting disabled or async stop that didn't snapshot). The
-	// snapshot-restore branch below handles empty as "no snapshot".
+	// Preflight a promised save before reserving a new machine or rotating
+	// its identity. Only an explicitly empty ref permits a fresh workspace.
+	fetchStart := time.Now()
 	snapshotPath := ""
-	if snapshotRef.Valid {
-		snapshotPath = snapshotRef.String
+	if snapshotRef.Valid && snapshotRef.String != "" {
+		path, downloaded, fetchErr := m.fetchWorkspaceRef(ctx, savedConfigForBilling.TenantID, sandboxID, snapshotRef.String)
+		if fetchErr != nil {
+			m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
+			return nil, fetchErr
+		}
+		if downloaded {
+			defer os.Remove(path)
+		}
+		snapshotPath = path
 	}
+	timing.workspace(fetchStart, snapshotPath)
 
 	// Get saved config from DB
-	savedConfig, sessionID, err := m.GetInstanceConfig(ctx, sandboxID)
+	savedConfig, owner, err := m.instanceConfigAndOwner(ctx, sandboxID)
 	if err != nil {
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to get saved config: %w", err)
@@ -457,6 +461,8 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		m.compensateLifecycle(ctx, sandboxID, LifecycleStopped, LifecycleReviving)
 		return nil, fmt.Errorf("failed to create container for revive: %w", err)
 	}
+	sessionID := savedConfig.SessionID
+	m.restoreProductionOwner(inst, owner)
 	// Preserve trooper metadata across revive. Backend.Create returns a fresh
 	// instance without manager-only fields like Persistent/AgentID.
 	if prevInst != nil {
@@ -477,43 +483,13 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	}
 	m.seedRouteFromInstance(inst)
 
-	// Phase 2b: Restore the workspace from snapshot tarball
-	//
-	// The snapshot is a gzipped tar created by `docker cp container:/workspace -`
-	// which produces entries rooted at `workspace/`. The container's /workspace is
-	// a tmpfs mount, so `docker cp - container:/` can fail when it tries to
-	// overwrite the mount point directory entry. Instead, we decompress and pipe
-	// directly into `docker exec tar` which extracts inside the running container,
-	// using --strip-components=1 to drop the leading `workspace/` prefix and write
-	// files directly into /workspace.
+	// Phase 2b: Restore the workspace using the backend's archive format.
 	if snapshotPath != "" {
-		if _, statErr := os.Stat(snapshotPath); statErr != nil {
-			logger.WithFields("sandbox_id", sandboxID, "snapshot", snapshotPath).
-				Warn("sandbox_manager: snapshot file missing, reviving without trooper restore")
-		} else {
-			restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
-			caps := CapabilitiesForBackend(m.backend)
-
-			// Mirror the snapshot dispatch so revive uses the same
-			// path the stop wrote with. Mismatched paths leave the
-			// archive irretrievable (e.g. fcagent stop wrote via
-			// execSnapshot, revive then tries dockerRestore which
-			// can't find the container).
-			var restoreErr error
-			switch {
-			case backendImplementsSnapshotter(m.backend):
-				snapshotter := m.backend.(Snapshotter)
-				restoreErr = snapshotter.Restore(restoreCtx, sandboxID, snapshotPath, DefaultWorkDir)
-			case caps.Features.DockerCPSnapshot:
-				restoreErr = m.dockerRestore(restoreCtx, inst.ContainerID, snapshotPath)
-			default:
-				restoreErr = m.execRestore(restoreCtx, sandboxID, snapshotPath)
-			}
-			if restoreErr != nil {
-				m.compensateRevive(ctx, sandboxID, inst)
-				return nil, fmt.Errorf("restore failed: %w", restoreErr)
-			}
+		restoreCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if restoreErr := m.restoreWorkspaceArchive(restoreCtx, sandboxID, snapshotPath); restoreErr != nil {
+			m.compensateRevive(ctx, sandboxID, inst)
+			return nil, fmt.Errorf("restore failed: %w", restoreErr)
 		}
 	}
 
@@ -546,16 +522,17 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 	billingStartedAt := time.Now().UTC()
 	inst.BillingStartedAt = billingStartedAt
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, savedConfig.TenantID)
 	res, err := m.db.ExecContext(ctx, `
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'running', status = 'running', container_id = $2,
 		    agent_target = COALESCE($3, agent_target),
 		    stopped_at = NULL, workspace_snapshot_ref = NULL,
-		    billing_started_at = $4, billing_ended_at = NULL,
- config=$5,workspace_run_id=gen_random_uuid()::text,
+		    billing_started_at = $4, billing_ended_at = NULL, billing_terms = $6::jsonb,
+		    config = $5, workspace_run_id = gen_random_uuid()::text,
 		    last_used_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND lifecycle_state = 'reviving'`,
-		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)), billingStartedAt, configJSON)
+		WHERE id = $1 AND lifecycle_state = 'reviving' AND billing_started_at IS NULL`,
+		sandboxID, inst.ContainerID, nullableString(strings.TrimSpace(inst.AgentTarget)), billingStartedAt, configJSON, inst.OpeningRates())
 	if err != nil {
 		return nil, fmt.Errorf("failed to finalize revive: %w", err)
 	}
@@ -590,7 +567,7 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 		`, sandboxID)
 	}
 
-	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: sandbox revived")
+	timing.log(sandboxID, inst.RunnerNode, "sandbox_manager: sandbox revived")
 	return inst, nil
 }
 
@@ -601,6 +578,12 @@ func (m *SandboxManager) ReviveSandbox(ctx context.Context, sandboxID string) (*
 // Idempotent like the legacy path: terminating an already-terminated
 // sandbox is a no-op success.
 func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string) error {
+	return m.terminateSandbox(ctx, sandboxID, nil)
+}
+
+// A reaper can resume abandoned work only if the observed state, age and
+// lease still match under the row lock. Manual repeats remain idempotent.
+func (m *SandboxManager) terminateSandbox(ctx context.Context, sandboxID string, candidate *cleanupCandidate) error {
 	if m.db == nil {
 		return fmt.Errorf("lifecycle operations require a database connection")
 	}
@@ -619,9 +602,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		prevState        string
 		sessionID        string
 		tenantID         string
-		backend          string
 		billingStartedAt sql.NullTime
-		configRaw        []byte
 		agentID          sql.NullString
 	)
 	tx, err := m.db.BeginTxx(ctx, nil)
@@ -630,13 +611,19 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	err = tx.QueryRowxContext(ctx, `
-		SELECT lifecycle_state, session_id, tenant_id, backend, billing_started_at, config, agent_id
-		FROM sandbox_instances
-		WHERE id = $1
-		FOR UPDATE`, sandboxID).Scan(&prevState, &sessionID, &tenantID, &backend, &billingStartedAt, &configRaw, &agentID)
+	query := `SELECT lifecycle_state, session_id, tenant_id, billing_started_at, agent_id
+		FROM sandbox_instances WHERE id=$1`
+	args := []any{sandboxID}
+	if candidate != nil {
+		query += ` AND lifecycle_state=$2 AND updated_at=$3 AND reconcile_locked_at IS NOT DISTINCT FROM $4`
+		args = append(args, candidate.State, candidate.UpdatedAt, candidate.LockedAt)
+	}
+	err = tx.QueryRowxContext(ctx, query+" FOR UPDATE", args...).Scan(&prevState, &sessionID, &tenantID, &billingStartedAt, &agentID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if candidate != nil {
+				return nil
+			}
 			// DB row can be missing when instance persistence failed or schema is stale.
 			// Fall back to best-effort runtime/backend cleanup so terminate remains usable.
 			return m.terminateWithoutLifecycleRow(ctx, sandboxID)
@@ -654,7 +641,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	// those are now also a no-op here. The reaper / orchestrator handles
 	// driving terminating → terminated; user-initiated retries should not
 	// race with that and lose data.
-	if prevState == LifecycleTerminated || prevState == LifecycleTerminating {
+	if prevState == LifecycleTerminated || (prevState == LifecycleTerminating && candidate == nil) {
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("failed to commit terminate no-op: %w", err)
 		}
@@ -663,13 +650,13 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		return nil
 	}
 
-	if prevState != LifecycleRunning && prevState != LifecycleStopped && prevState != LifecycleFailed {
+	if candidate == nil && prevState != LifecycleRunning && prevState != LifecycleStopped && prevState != LifecycleFailed {
 		return fmt.Errorf("%w: terminate requires running/stopped/failed state", ErrLifecycleTransitionRejected)
 	}
 
 	if _, err = tx.ExecContext(ctx, `
 		UPDATE sandbox_instances
-		SET lifecycle_state = 'terminating', status = 'terminating'
+		SET lifecycle_state = 'terminating', status = 'terminating', updated_at=NOW()
 		WHERE id = $1 AND lifecycle_state = $2`, sandboxID, prevState); err != nil {
 		return fmt.Errorf("failed to claim terminate transition: %w", err)
 	}
@@ -686,7 +673,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	// expected to be idempotent — backends should treat "already gone"
 	// as a no-op and not return an error in that case.
 	if destroyErr := m.backend.Destroy(ctx, sandboxID); destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return fmt.Errorf("failed to destroy sandbox during terminate: %w", destroyErr)
 		}
 		logger.WithFields("sandbox_id", sandboxID, "prev_state", prevState, "error", destroyErr.Error()).
@@ -694,12 +681,8 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 	}
 	terminatedAt := time.Now()
 	if billingStartedAt.Valid {
-		cfg, parseErr := parseInstanceConfig(configRaw)
-		if parseErr != nil {
-			return fmt.Errorf("parse sandbox config for usage metering on terminate: %w", parseErr)
-		}
 		if !m.recordUsageSnapshot(
-			ctx, sandboxID, sessionID, tenantID, backend, cfg,
+			ctx, sandboxID,
 			billingStartedAt.Time, terminatedAt,
 			EventSandboxTerminated, "terminated", 0, 0,
 		) {
@@ -715,7 +698,7 @@ func (m *SandboxManager) TerminateSandbox(ctx context.Context, sandboxID string)
 		UPDATE sandbox_instances
 		SET lifecycle_state = 'terminated', status = 'terminated', destroyed_at = NOW(),
 		    destroy_reason = 'terminated', billing_started_at = NULL, billing_ended_at = NULL
-		WHERE id = $1 AND lifecycle_state = 'terminating'`,
+		WHERE id = $1 AND lifecycle_state = 'terminating' AND billing_started_at IS NULL`,
 		sandboxID)
 	if err != nil {
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
@@ -818,6 +801,9 @@ func (m *SandboxManager) PurgeTerminatedSandbox(ctx context.Context, sandboxID s
 		"sandbox_executions",
 		"sandbox_crons",
 		"sandbox_webhooks",
+		"sandbox_traffic",
+		"sandbox_network_activity",
+		"sandbox_network_samples",
 	} {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM `+child+` WHERE sandbox_id = $1`, sandboxID); err != nil {
 			return fmt.Errorf("failed to delete from %s: %w", child, err)
@@ -884,9 +870,9 @@ func (m *SandboxManager) terminateWithoutLifecycleRow(ctx context.Context, sandb
 		m.captureNetworkBytes(ctx, runtimeInst)
 	}
 
-	// Best-effort container teardown. If status also fails, container is already gone.
+	// Best-effort container teardown. Keep billing open on uncertain status.
 	if destroyErr := m.backend.Destroy(ctx, resolvedID); destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, resolvedID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, resolvedID) {
 			return fmt.Errorf("failed to terminate sandbox %s: %w", resolvedID, destroyErr)
 		}
 		if !foundRuntime {
@@ -1118,6 +1104,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
@@ -1125,7 +1112,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		DestroyedAt    sql.NullTime   `db:"destroyed_at"`
 	}
 	const q = `
-		SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, instance_id, destroyed_at
+		SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at
 		FROM sandbox_instances WHERE id = $1`
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, fmt.Errorf("sandbox %s row lookup failed: %w", sandboxID, err)
@@ -1140,6 +1127,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           *cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
@@ -1159,7 +1147,7 @@ func (m *SandboxManager) findInstanceBySandboxIDWithDBFallback(ctx context.Conte
 func (m *SandboxManager) compensateLifecycle(ctx context.Context, sandboxID, targetState string, expectedCurrent ...string) {
 	q := `
 		UPDATE sandbox_instances
-		SET lifecycle_state = $2
+		SET lifecycle_state = $2, status = $2
 		WHERE id = $1`
 	args := []interface{}{sandboxID, targetState}
 	if len(expectedCurrent) > 0 {
@@ -1204,12 +1192,20 @@ func (m *SandboxManager) resolveRevivableUntil(tenantID string) time.Time {
 	return time.Now().Add(ResolveStopRetention("free"))
 }
 
-// backendImplementsSnapshotter returns true if the manager's backend
-// has a native Snapshotter implementation. Just a typed wrapper so the
-// dispatch reads cleanly.
-func backendImplementsSnapshotter(b Backend) bool {
-	_, ok := b.(Snapshotter)
-	return ok
+// Use the same archive format on stop and revive. A dedicated transport
+// streams large workspaces without the file API's in-memory size limits.
+func (m *SandboxManager) saveWorkspaceArchive(ctx context.Context, id, path string) error {
+	if s, ok := m.backend.(Snapshotter); ok {
+		return s.Snapshot(ctx, id, DefaultWorkDir, path)
+	}
+	return m.execSnapshot(ctx, id, path)
+}
+
+func (m *SandboxManager) restoreWorkspaceArchive(ctx context.Context, id, path string) error {
+	if s, ok := m.backend.(Snapshotter); ok {
+		return s.Restore(ctx, id, path, DefaultWorkDir)
+	}
+	return m.execRestore(ctx, id, path)
 }
 
 // execSnapshot captures the workspace from inside the sandbox by running
@@ -1294,69 +1290,6 @@ func (m *SandboxManager) execRestore(ctx context.Context, sandboxID, snapshotPat
 	}
 	if res.ExitCode != 0 {
 		return fmt.Errorf("tar restore exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
-	return nil
-}
-
-// dockerSnapshot creates a tar.gz snapshot using `docker cp` piped to `gzip`.
-// This is the fallback when the backend doesn't implement Snapshotter.
-func (m *SandboxManager) dockerSnapshot(ctx context.Context, containerID string, destPath string) error {
-	cpCmd := exec.CommandContext(ctx, "docker", "cp", containerID+":"+DefaultWorkDir, "-")
-	gzCmd := exec.CommandContext(ctx, "gzip")
-
-	outFile, err := os.Create(destPath)
-	if err != nil {
-		return fmt.Errorf("failed to create snapshot file: %w", err)
-	}
-	defer outFile.Close()
-
-	pipe, err := cpCmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("failed to pipe docker cp: %w", err)
-	}
-	gzCmd.Stdin = pipe
-	gzCmd.Stdout = outFile
-
-	if err := cpCmd.Start(); err != nil {
-		return fmt.Errorf("docker cp start failed: %w", err)
-	}
-	if err := gzCmd.Start(); err != nil {
-		_ = cpCmd.Process.Kill()
-		return fmt.Errorf("gzip start failed: %w", err)
-	}
-
-	cpErr := cpCmd.Wait()
-	gzErr := gzCmd.Wait()
-	if cpErr != nil || gzErr != nil {
-		return fmt.Errorf("docker cp: %v, gzip: %v", cpErr, gzErr)
-	}
-	return nil
-}
-
-// dockerRestore restores a tar.gz snapshot into a container using docker exec + tar.
-func (m *SandboxManager) dockerRestore(ctx context.Context, containerID string, snapshotFile string) error {
-	gunzipCmd := exec.CommandContext(ctx, "gunzip", "-c", snapshotFile)
-	tarCmd := exec.CommandContext(ctx, "docker", "exec", "-i", containerID,
-		"tar", "xf", "-", "--strip-components=1", "-C", DefaultWorkDir, "--no-same-owner", "--no-same-permissions")
-
-	pipe, err := gunzipCmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("failed to pipe gunzip: %w", err)
-	}
-	tarCmd.Stdin = pipe
-
-	if err := gunzipCmd.Start(); err != nil {
-		return fmt.Errorf("gunzip start failed: %w", err)
-	}
-	if err := tarCmd.Start(); err != nil {
-		_ = gunzipCmd.Process.Kill()
-		return fmt.Errorf("docker exec tar start failed: %w", err)
-	}
-
-	gzErr := gunzipCmd.Wait()
-	tarErr := tarCmd.Wait()
-	if gzErr != nil || tarErr != nil {
-		return fmt.Errorf("gunzip: %v, tar: %v", gzErr, tarErr)
 	}
 	return nil
 }

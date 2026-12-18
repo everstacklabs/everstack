@@ -1,49 +1,81 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { Workflow, SearchX } from 'lucide-react'
+import { ListError } from '@/components/layout/shell/list-error'
+import { useMemo } from 'react'
+import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
+import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
 import { useWorkflows } from '@/hooks/deployments/use-workflows'
 import { WorkflowsTable } from '@/components/deployments/studio/list/workflows-table'
-import { Iconify } from '@everstack/ui/icons'
-import { Button, Loader } from '@everstack/ui/components'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { usePermissions } from '@/hooks/auth/use-permissions'
+
+const { Button } = ui
+
+// The list is the page. Search lives in the URL, so a filtered list can be
+// linked and survives Back; search and New workflow sit in the tab row.
+const studioSearchSchema = z.object({
+    q: z.string().optional().catch(undefined),
+})
 
 export const Route = createFileRoute('/deployments/studio/')({
     component: StudioListPage,
+    validateSearch: studioSearchSchema,
 })
 
 function StudioListPage() {
-    const { data: workflows = [], isLoading, error } = useWorkflows()
-    const navigate = useNavigate()
+    const { q = '' } = Route.useSearch()
+    const navigate = Route.useNavigate()
+    const { can } = usePermissions()
+    const { data: workflows = [], isLoading, error, refetch } = useWorkflows()
+    const create = can('resource:create') ? () => void navigate({ to: '/deployments/studio/new' }) : undefined
+    const setQuery = (value: string) => void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true })
+
+    const rows = useMemo(() => {
+        const term = q.trim().toLowerCase()
+        if (!term) return workflows
+        return workflows.filter(
+            (w) => w.name.toLowerCase().includes(term) || (w.description ?? '').toLowerCase().includes(term),
+        )
+    }, [workflows, q])
 
     return (
-        <div className='flex flex-col h-full w-full'>
-            <div className='min-h-0 h-full justify-center items-center overflow-hidden flex flex-col'>
+        <div className="flex h-full w-full flex-col">
+            <PageTabsTrailing>
+                {(workflows.length > 0 || q) && (
+                    <ToolbarSearch value={q} onChange={setQuery} placeholder="Search workflows" label="Search workflows" compact />
+                )}
+                {create && <PrimaryAction compact label="New workflow" className="h-7" onClick={create} />}
+            </PageTabsTrailing>
+
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {isLoading ? (
-                    <div className='flex-1 flex items-center justify-center text-white/70 light:text-black/70'>
-                        <Loader loaderText='Loading workflows...' />
-                    </div>
+                    <SkelRows count={5} label="Loading workflows" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
                 ) : error ? (
-                    <div className='flex-1 flex items-center justify-center text-danger'>
-                        Error loading workflows: {error.message}
-                    </div>
+                    <ListError title="Couldn't load workflows" error={error} onRetry={refetch} />
                 ) : workflows.length === 0 ? (
-                    <div className='flex-1 flex flex-col h-full items-center justify-center pb-24'>
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="heroicons:rectangle-group" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No workflows yet</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed mb-4">
-                            Create visual workflows to orchestrate your AI gateway pipeline with drag-and-drop nodes.
-                        </p>
-                        <Button variant='default' onClick={() => navigate({ to: '/deployments/studio/new' })}>
-                            <div className='flex items-center gap-2'>
-                                <Iconify.Icon icon="heroicons:plus" className='size-4' />
-                                Create Workflow
-                            </div>
-                        </Button>
-                    </div>
+                    <ListEmpty
+                        icon={Workflow}
+                        title="No workflows yet"
+                    >
+                        A workflow chains agents, models and tools into steps. Test it here, then run it from an agent or a trigger.
+                    </ListEmpty>
+                ) : rows.length === 0 ? (
+                    <ListEmpty
+                        icon={SearchX}
+                        title="No workflows match"
+                        action={
+                            <Button variant="outline" onClick={() => setQuery('')}>
+                                Show all workflows
+                            </Button>
+                        }
+                    >
+                        Nothing here has those words in its name or description.
+                    </ListEmpty>
                 ) : (
-                    <WorkflowsTable workflows={workflows} />
+                    <WorkflowsTable workflows={rows} />
                 )}
             </div>
         </div>

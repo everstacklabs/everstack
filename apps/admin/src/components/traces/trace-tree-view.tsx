@@ -6,12 +6,14 @@
  * SPAN_INDENT per level; connector lines run through the centre of each
  * ancestor's chevron slot and turn into each child with a rounded elbow.
  */
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Loader2, GitFork } from 'lucide-react'
 import type { Span, SpanTreeNode } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { cn } from '@everstack/utils/functions/cn'
+import { getActiveOrgId } from '@/lib/active-org'
 import { getTraceTree } from '@/server/traces'
 import { Route } from '@/routes/observability/traces'
 import { replayMask } from '@/lib/replay-privacy'
@@ -22,12 +24,14 @@ import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { BAR_TONE_CLASS, TONE_CLASS, kindStyle, traceKindStyle, type KindStyle } from '@/utils/trace-kind-style'
 import { getProviderName } from '@/utils/extract-provider-name'
-import { getSpanCostUSD } from '@/utils/span-metrics'
+import { formatTraceCost, rollUpCosts } from '@/utils/trace-cost'
 import { categoryLabels } from '@/utils/span-display-helpers'
+import { getAttr } from '@/utils/traces-common'
 import { useTracesStore } from '@/stores/traces-store'
 import { ui } from '@everstack/ui'
 import { ProviderLogo } from './trace-detail-sections'
-import { fmtCost, fmtDuration } from './trace-grid'
+import { meaningTint } from './trace-viz'
+import { fmtDuration } from './trace-grid'
 import { DETAIL_GUTTER, RULER_H, SPAN_BAR_H, SPAN_INDENT, SPAN_NAME_COL, SPAN_ROW_H } from './trace-detail-layout'
 
 const { Tooltip } = ui
@@ -132,19 +136,6 @@ function rowSubtitle(span: Span, title: string): string | undefined {
     return cfg.subtitle && !title.includes(cfg.subtitle) ? cfg.subtitle : undefined
 }
 
-/** Own cost plus every descendant's, by span id. */
-function rollUpCosts(root: SpanTreeNode | null | undefined): Map<string, number> {
-    const out = new Map<string, number>()
-    const walk = (node: SpanTreeNode): number => {
-        let total = node.span ? getSpanCostUSD(node.span as Span) : 0
-        for (const child of node.children ?? []) total += walk(child)
-        if (node.span?.spanId) out.set(node.span.spanId, total)
-        return total
-    }
-    if (root) walk(root)
-    return out
-}
-
 // ---- ruler ------------------------------------------------------------------
 
 function Ruler({ total }: { total: number }) {
@@ -239,7 +230,7 @@ function SpanRow({
     /** The next visible row is this span's child. */
     childrenBelow: boolean
     /** This span's cost plus its descendants'. */
-    cost: number
+    cost: number | undefined
     showDuration: boolean
     showMetadata: boolean
     rowHeight: number
@@ -259,7 +250,13 @@ function SpanRow({
     const width = windowTotal > 0 ? Math.min(100 - left, (ms / windowTotal) * 100) : 0
     const label = fmtDuration(ms)
     const placement = showDuration ? labelPlacement(label, left, width, laneWidth) : null
-    const share = windowTotal > 0 ? `${Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10)}% of trace` : undefined
+    const sharePct = windowTotal > 0 ? Math.max(0.1, Math.round((ms / windowTotal) * 1000) / 10) : undefined
+    const share = sharePct != null ? `${sharePct}% of trace` : undefined
+    const kindLabel = kind.label
+    const tipName = span.spanName || title
+    // The tooltip already leads with the raw name, so skip a subtitle that only repeats it.
+    const tipSubtitle = subtitle && subtitle !== tipName ? subtitle : undefined
+    const errorText = failed ? span.statusMessage || getAttr(span, 'error.message') || 'Failed' : undefined
     // The name line's centre: the row's centre, or higher when a metadata line sits under it.
     const elbowY = showMetadata ? (rowHeight - NAME_LINE_H - META_LINE_H) / 2 + NAME_LINE_H / 2 : rowHeight / 2
     const nodeName = span.spanAttributes?.['span.node']
@@ -277,7 +274,7 @@ function SpanRow({
             className={cn(
                 'relative grid cursor-pointer items-center transition-colors',
                 selected
-                    ? 'bg-white/[0.05] shadow-[inset_2px_0_0_var(--color-brand-main-300)] light:bg-black/[0.04]'
+                    ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]'
                     : 'hover:bg-[var(--es-hover)]',
                 dim && !selected && 'opacity-50',
             )}
@@ -353,12 +350,37 @@ function SpanRow({
                     {provider && <ProviderLogo provider={provider} className='ml-0.5' />}
                     <Tooltip
                         content={
-                            <span className='flex flex-col gap-0.5'>
-                                <span className='font-mono text-[11.5px]'>{span.spanName || title}</span>
-                                <span className='text-[11px] opacity-70'>
-                                    {categoryLabels[cfg.category] ?? kind.label} · {label}
-                                    {share ? ` · ${share}` : ''}
+                            // The kind's tile and label in its colour, a bar for its share
+                            // of the trace, and a red line when it failed.
+                            <span data-slot='span-tooltip' className='flex min-w-52 max-w-xs flex-col px-2.5 py-2 text-white light:text-brand-main-50'>
+                                <span className='flex min-w-0 items-start gap-1.5'>
+                                    <span className={cn('grid size-[18px] shrink-0 place-items-center rounded-[5px]', TONE_CLASS[kind.tone])}>
+                                        <Icon className='size-[11px]' strokeWidth={2.2} aria-hidden />
+                                    </span>
+                                    {/* Wraps rather than truncates: the row already truncates, so hover is the only place to read the full name. */}
+                                    <span className='min-w-0 pt-px font-mono text-[11.5px] leading-4 wrap-anywhere'>{tipName}</span>
                                 </span>
+                                <span className='mt-1.5 text-[11px]'>
+                                    <span className={cn('font-medium', meaningTint[kind.tone].text)}>{kindLabel}</span>
+                                    <span className='opacity-70'>
+                                        {tipSubtitle ? ` · ${tipSubtitle}` : ''} · {label}
+                                        {share ? ` · ${share}` : ''}
+                                    </span>
+                                </span>
+                                {sharePct != null && (
+                                    <span className='mt-1.5 h-1 overflow-hidden rounded-[2px] bg-[var(--es-control-bg)]'>
+                                        <span
+                                            className={cn('block h-full rounded-[2px]', BAR_TONE_CLASS[kind.tone])}
+                                            style={{ width: `${Math.min(100, sharePct)}%` }}
+                                        />
+                                    </span>
+                                )}
+                                {errorText && (
+                                    <span className={cn('mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px]', meaningTint.error.text)}>
+                                        <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', meaningTint.error.dot)} />
+                                        <span className='line-clamp-2 break-words'>{errorText}</span>
+                                    </span>
+                                )}
                             </span>
                         }
                     >
@@ -393,7 +415,7 @@ function SpanRow({
                     <>
                         <span
                             data-bar
-                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? 'bg-danger-solid/85' : BAR_TONE_CLASS[kind.tone])}
+                            className={cn('absolute top-1/2 -translate-y-1/2 rounded-[3px]', failed ? meaningTint.error.bar : BAR_TONE_CLASS[kind.tone])}
                             style={{ left: `${left}%`, width: `max(3px, ${width}%)`, height: SPAN_BAR_H }}
                         />
                         {placement && (
@@ -420,10 +442,10 @@ function SpanRow({
 
             <span
                 data-slot='span-cost'
-                className={cn('text-right text-[11.5px] tabular-nums', cost > 0 ? 'text-brand-main-300' : 'text-brand-main-500')}
+                className={cn('text-right text-[11.5px] tabular-nums', cost != null ? 'text-brand-main-300' : 'text-brand-main-500')}
                 style={{ paddingRight: DETAIL_GUTTER }}
             >
-                {cost > 0 ? fmtCost(cost) : '–'}
+                {cost != null ? formatTraceCost(cost) : '–'}
             </span>
         </div>
     )
@@ -466,9 +488,29 @@ function collectParentIds(node: SpanTreeNode | null | undefined, out: string[] =
 }
 
 export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
-    ({ traceId, searchQuery, onAllExpandedChange }, ref) => {
+    (props, ref) => {
         const navigate = Route.useNavigate()
         const selectedSpanId = Route.useSearch({ select: (s) => s.span as string | undefined })
+        return (
+            <TraceTree
+                {...props}
+                ref={ref}
+                selectedSpanId={selectedSpanId}
+                onSelectSpan={(span) => void navigate({ search: (prev) => ({ ...prev, span }) })}
+            />
+        )
+    },
+)
+
+interface TraceTreeProps extends TraceTreeViewProps {
+    selectedSpanId?: string
+    onSelectSpan: (span: string) => void
+}
+
+// The tree can also be embedded in a review. Its parent owns selection
+// so the review can inspect a span without changing its queue URL.
+export const TraceTree = forwardRef<TraceTreeViewRef, TraceTreeProps>(
+    ({ traceId, searchQuery, onAllExpandedChange, selectedSpanId, onSelectSpan }, ref) => {
         const scrollRef = useRef<HTMLDivElement | null>(null)
         const [laneWidth, setLaneWidth] = useState(0)
         const observerRef = useRef<ResizeObserver | null>(null)
@@ -488,7 +530,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         const rowHeight = showMetadata ? SPAN_ROW_H_META : SPAN_ROW_H
 
         const { data: treeRoot, isLoading, error } = useQuery({
-            queryKey: ['trace-tree', traceId],
+            queryKey: ['trace-tree', getActiveOrgId(), traceId],
             queryFn: () => getTraceTree(traceId),
             enabled: !!traceId,
         })
@@ -565,16 +607,9 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         }
         if (!treeRoot || rows.length === 0) {
             return (
-                <div className='flex h-64 flex-col items-center justify-center gap-1 px-6 text-center text-[13px] text-brand-main-400'>
-                    {searchActive ? (
-                        <>
-                            <span>No spans match this search</span>
-                            <span className='text-xs text-brand-main-450'>Searches span name, type, status and attributes.</span>
-                        </>
-                    ) : (
-                        'No spans in this trace'
-                    )}
-                </div>
+                <ListEmpty icon={GitFork} title={searchActive ? 'No matching spans' : 'No spans'}>
+                    {searchActive ? 'Search by span name, type, status or attribute.' : 'This trace has no recorded spans.'}
+                </ListEmpty>
             )
         }
 
@@ -604,7 +639,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
                                     indent={indent}
                                     continues={continues[item.index] ?? []}
                                     childrenBelow={(rows[item.index + 1]?.depth ?? -1) > row.depth}
-                                    cost={costs.get(row.spanId) ?? 0}
+                                    cost={costs.get(row.spanId)}
                                     showDuration={showDuration}
                                     showMetadata={showMetadata}
                                     rowHeight={rowHeight}
@@ -615,7 +650,7 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
                                             return next
                                         })
                                     }
-                                    onSelect={() => navigate({ search: (prev) => ({ ...prev, span: row.spanId }) })}
+                                    onSelect={() => onSelectSpan(row.spanId)}
                                 />
                             </div>
                         )
@@ -625,4 +660,5 @@ export const TraceTreeView = forwardRef<TraceTreeViewRef, TraceTreeViewProps>(
         )
     },
 )
+TraceTree.displayName = 'TraceTree'
 TraceTreeView.displayName = 'TraceTreeView'

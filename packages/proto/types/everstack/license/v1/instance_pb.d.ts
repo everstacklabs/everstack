@@ -6,6 +6,7 @@ import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1"
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
 import type { FeatureFlag, FeatureFlagJson, LicenseStatus, LicenseStatusJson, LicenseType, LicenseTypeJson, UsageLimits, UsageLimitsJson } from "./license_pb.js";
+import type { InstanceUsageBatch, InstanceUsageBatchJson } from "../../usage/v1/inference_pb.js";
 
 /**
  * Describes the file everstack/license/v1/instance.proto.
@@ -1028,6 +1029,29 @@ export declare type UsageReport = Message<"everstack.license.v1.UsageReport"> & 
    * @generated from field: int64 cumulative_browser_runtime_cost_micros = 37;
    */
   cumulativeBrowserRuntimeCostMicros: bigint;
+
+  /**
+   * The start of this counter generation. Stable across retries, different
+   * after a gateway restart or a monthly counter reset. Absent on old clients.
+   *
+   * @generated from field: google.protobuf.Timestamp counter_started_at = 38;
+   */
+  counterStartedAt?: Timestamp;
+
+  /**
+   * Activation-scoped measurements. The monthly totals above remain the
+   * source for license limits, independent of the subscription anchor.
+   *
+   * @generated from field: everstack.usage.v1.InstanceUsageBatch measured_usage = 39;
+   */
+  measuredUsage?: InstanceUsageBatch;
+
+  /**
+   * Gauges and lifetime meters that could not be observed in this report.
+   *
+   * @generated from field: repeated string unavailable_metrics = 40;
+   */
+  unavailableMetrics: string[];
 };
 
 /**
@@ -1256,6 +1280,29 @@ export declare type UsageReportJson = {
    * @generated from field: int64 cumulative_browser_runtime_cost_micros = 37;
    */
   cumulativeBrowserRuntimeCostMicros?: string;
+
+  /**
+   * The start of this counter generation. Stable across retries, different
+   * after a gateway restart or a monthly counter reset. Absent on old clients.
+   *
+   * @generated from field: google.protobuf.Timestamp counter_started_at = 38;
+   */
+  counterStartedAt?: TimestampJson;
+
+  /**
+   * Activation-scoped measurements. The monthly totals above remain the
+   * source for license limits, independent of the subscription anchor.
+   *
+   * @generated from field: everstack.usage.v1.InstanceUsageBatch measured_usage = 39;
+   */
+  measuredUsage?: InstanceUsageBatchJson;
+
+  /**
+   * Gauges and lifetime meters that could not be observed in this report.
+   *
+   * @generated from field: repeated string unavailable_metrics = 40;
+   */
+  unavailableMetrics?: string[];
 };
 
 /**

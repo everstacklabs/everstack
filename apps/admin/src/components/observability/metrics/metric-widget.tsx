@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { ui } from '@everstack/ui'
+import { SkelBlock } from '@everstack/ui/rows'
 import { cn } from '@everstack/utils/functions/cn'
 import {
   useMetricSeries,
@@ -26,7 +27,7 @@ import { formatByUnit, formatMaybe, formatPerMinute } from './format'
 import { KpiChartCard } from './kpi-chart-card'
 import { MetricMultiChart } from './metric-multi-chart'
 import { isEmptyModel, seriesModel, type ChartLine } from './series-model'
-import { readStat, statDef, type StatId } from './stats'
+import { statSummary, statDef, type StatId } from './stats'
 import {
   DeltaPill,
   WidgetError,
@@ -101,15 +102,6 @@ function kpiColor(metric: MetricId, mode: ChartMode): string {
   return semantic(mode).info
 }
 
-/**
- * The dashboard is always asked for the previous period, so headline values
- * always carry a delta. A placeholder without a previous message (a response
- * still loading for new filters) would mark everything "new"; skip it.
- */
-function showDelta(isPlaceholder: boolean, hasPrevious: boolean): boolean {
-  return hasPrevious || !isPlaceholder
-}
-
 function minutesOf(w: { start: string; end: string } | undefined): number {
   return w ? windowMs(w) / 60_000 : 0
 }
@@ -126,13 +118,9 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
 
   const d = dash.data
   const minutes = minutesOf(d?.window)
-  const value = readStat(spec.metric, d?.response.dashboard, minutes)
-  const previous = d?.response.previous
-    ? readStat(spec.metric, d.response.previous, minutes)
-    : undefined
-  const badge = showDelta(dash.isPlaceholderData, !!d?.response.previous)
-    ? deltaBadge(value, previous, def.lowerIsBetter)
-    : null
+  const { value, badge, partial, unpriced } = statSummary(
+    spec.metric, d?.response.dashboard, d?.response.previous, minutes, dash.isPlaceholderData,
+  )
 
   const model = useMemo(
     () =>
@@ -170,9 +158,9 @@ function KpiWidgetView({ spec, ctx }: { spec: KpiWidget; ctx: WidgetContext }) {
 
   return (
     <KpiChartCard
-      title={spec.title}
+      title={partial ? spec.title + ' (partial)' : spec.title}
       info={widgetInfo(spec)}
-      value={formatMaybe(def.unit, value)}
+      value={unpriced ? 'Unpriced' : value == null ? undefined : formatMaybe(def.unit, value)}
       valueState={d ? 'ready' : dash.isError ? 'error' : 'loading'}
       badge={badge}
       chartState={widgetState({
@@ -556,23 +544,20 @@ function DashboardStatTile({ id, ctx }: { id: StatId; ctx: WidgetContext }) {
   const dash = useMetricsDashboard(ctx.filters)
   const d = dash.data
   const minutes = minutesOf(d?.window)
-  const value = readStat(id, d?.response.dashboard, minutes)
-  const previous = d?.response.previous ? readStat(id, d.response.previous, minutes) : undefined
+  const { value, badge, partial, unpriced } = statSummary(
+    id, d?.response.dashboard, d?.response.previous, minutes, dash.isPlaceholderData,
+  )
   const text =
     id === 'requests_per_min' && typeof value === 'number'
       ? formatPerMinute(value)
       : formatMaybe(def.unit, value)
   return (
     <StatTile
-      label={def.label}
+      label={partial ? def.label + ' (partial)' : def.label}
       info={def.definition}
       state={d ? 'ready' : dash.isError ? 'error' : 'loading'}
-      value={text}
-      badge={
-        showDelta(dash.isPlaceholderData, !!d?.response.previous)
-          ? deltaBadge(value, previous, def.lowerIsBetter)
-          : null
-      }
+      value={unpriced ? 'Unpriced' : text}
+      badge={badge}
       onRetry={() => void dash.refetch()}
     />
   )
@@ -604,7 +589,7 @@ function StatTile({
         <WidgetTitle title={label} info={info} />
         <div className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
           {state === 'loading' ? (
-            <div className="h-5 w-16 bg-brand-main-800/60 rounded animate-pulse" />
+            <SkelBlock className="h-5 w-16" />
           ) : state === 'error' ? (
             <WidgetError compact onRetry={onRetry} />
           ) : (
@@ -614,7 +599,7 @@ function StatTile({
               </span>
               <DeltaPill badge={badge} />
               {sub && (
-                <span className="text-[10px] text-white/35 light:text-black/35">{sub}</span>
+                <span className="text-[10px] text-brand-main-450">{sub}</span>
               )}
             </>
           )}

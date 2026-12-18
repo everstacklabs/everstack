@@ -442,7 +442,7 @@ func TestChatStreamReportsPromptUsageFromMessageStart(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte(strings.Join([]string{
-			`data: {"type":"message_start","message":{"id":"msg_stream","model":"claude-fable-5-1","usage":{"input_tokens":5000,"cache_read_input_tokens":45000,"cache_creation_input_tokens":200}}}`,
+			`data: {"type":"message_start","message":{"id":"msg_stream","model":"claude-fable-5-1","usage":{"input_tokens":5000,"cache_read_input_tokens":45000,"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_1h_input_tokens":75}}}}`,
 			`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
 			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"partial"}}`,
 			"",
@@ -455,6 +455,9 @@ func TestChatStreamReportsPromptUsageFromMessageStart(t *testing.T) {
 	pending := &billingmeter.PendingOutput{}
 	err := p.ChatStream(billingmeter.WithPendingOutput(context.Background(), pending), gw.ChatCompletionRequest{Model: "claude-fable-5-1"},
 		func(gw.ChatResponseChunk) error { return nil })
+	if details, ok := pending.PromptDetails(); !ok || details.Model != "claude-fable-5-1" || details.CacheWrite1hTokens != 75 {
+		t.Fatalf("interrupted prompt lost price information: %+v", details)
+	}
 	prompt, cacheRead, cacheWrite, ok := pending.PromptUsage()
 	if !ok || prompt != 50200 || cacheRead != 45000 || cacheWrite != 200 {
 		t.Fatalf("prompt usage = %d/%d/%d ok=%v, want 50200 inclusive, 45000 read, 200 write", prompt, cacheRead, cacheWrite, ok)
@@ -467,5 +470,45 @@ func TestChatStreamReportsPromptUsageFromMessageStart(t *testing.T) {
 	}
 	if got := pending.ReasoningChars(); got != len("partial") {
 		t.Fatalf("pending reasoning = %d", got)
+	}
+}
+
+// Snapshot identifiers and the one-hour write subset must survive both
+// adapters. All prompt tokens may be cached, including a zero-output stream.
+func TestServedModelAndCacheWriteLifetime(t *testing.T) {
+	const message = `{"id":"msg_test","model":"claude-x-20261212","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":0,"cache_read_input_tokens":700,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":180,"ephemeral_1h_input_tokens":120}}}`
+	for _, stream := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: " + `{"type":"message_start","message":` + message + "}\n\ndata: " + `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0}}` + "\n\ndata: " + `{"type":"message_stop"}` + "\n\n"))
+			} else {
+				_, _ = w.Write([]byte(message))
+			}
+		}))
+		p := NewProvider(Config{APIKey: "test", BaseURL: srv.URL})
+		p.client = srv.Client()
+		req := gw.ChatCompletionRequest{Model: "claude-x", Stream: stream}
+		var usage *gw.Usage
+		var model string
+		var err error
+		if stream {
+			err = p.ChatStream(context.Background(), req, func(chunk gw.ChatResponseChunk) error {
+				if chunk.Usage != nil {
+					usage = chunk.Usage
+					model = chunk.Model
+				}
+				return nil
+			})
+		} else {
+			var resp gw.ChatCompletionResponse
+			resp, err = p.Chat(context.Background(), req)
+			model, usage = resp.Model, &resp.Usage
+		}
+		srv.Close()
+		wire, _ := json.Marshal(usage)
+		if err != nil || model != "claude-x-20261212" || usage == nil || usage.PromptTokens != 1000 || usage.CacheReadCount() != 700 || usage.CacheWriteCount() != 300 || !strings.Contains(string(wire), `"cache_write_1h_tokens":120`) {
+			t.Errorf("stream=%v got model=%q usage=%s error=%v", stream, model, wire, err)
+		}
 	}
 }

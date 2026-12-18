@@ -3,7 +3,7 @@
 /* eslint-disable */
 
 import type { GenFile, GenService } from "@bufbuild/protobuf/codegenv1";
-import type { CancelEvalRunRequestSchema, CancelEvalRunResponseSchema, CompareEvalRunsRequestSchema, CompareEvalRunsResponseSchema, CreateDatasetItemBatchRequestSchema, CreateDatasetItemBatchResponseSchema, CreateDatasetItemRequestSchema, CreateDatasetItemResponseSchema, CreateDatasetRequestSchema, CreateDatasetResponseSchema, CreateDatasetVersionRequestSchema, CreateDatasetVersionResponseSchema, CreateEvalRunRequestSchema, CreateEvalRunResponseSchema, CreateEvalScheduleRequestSchema, CreateEvalScheduleResponseSchema, CreatePlaygroundRequestSchema, CreatePlaygroundResponseSchema, CreateSamplingEvalRuleRequestSchema, CreateSamplingEvalRuleResponseSchema, CreateScoreConfigRequestSchema, CreateScoreConfigResponseSchema, DeleteDatasetItemRequestSchema, DeleteDatasetItemResponseSchema, DeleteDatasetRequestSchema, DeleteDatasetResponseSchema, DeleteEvalRunRequestSchema, DeleteEvalRunResponseSchema, DeleteEvalScheduleRequestSchema, DeleteEvalScheduleResponseSchema, DeletePlaygroundRequestSchema, DeletePlaygroundResponseSchema, DeleteSamplingEvalRuleRequestSchema, DeleteSamplingEvalRuleResponseSchema, DeleteScoreConfigRequestSchema, DeleteScoreConfigResponseSchema, GenerateDatasetItemsRequestSchema, GenerateDatasetItemsResponseSchema, GenerateRedTeamDatasetRequestSchema, GenerateRedTeamDatasetResponseSchema, GenerateScorerRequestSchema, GenerateScorerResponseSchema, GetDatasetItemRequestSchema, GetDatasetItemResponseSchema, GetDatasetRequestSchema, GetDatasetResponseSchema, GetDatasetVersionRequestSchema, GetDatasetVersionResponseSchema, GetEvalRunItemsRequestSchema, GetEvalRunItemsResponseSchema, GetEvalRunRequestSchema, GetEvalRunResponseSchema, GetEvalRunSummaryRequestSchema, GetEvalRunSummaryResponseSchema, GetEvalScheduleRequestSchema, GetEvalScheduleResponseSchema, GetPlaygroundRequestSchema, GetPlaygroundResponseSchema, GetSamplingEvalRuleRequestSchema, GetSamplingEvalRuleResponseSchema, GetScoreConfigRequestSchema, GetScoreConfigResponseSchema, ListBuiltinMetricsRequestSchema, ListBuiltinMetricsResponseSchema, ListComparisonRowsRequestSchema, ListComparisonRowsResponseSchema, ListDatasetItemsRequestSchema, ListDatasetItemsResponseSchema, ListDatasetsRequestSchema, ListDatasetsResponseSchema, ListDatasetVersionsRequestSchema, ListDatasetVersionsResponseSchema, ListEvalRunsRequestSchema, ListEvalRunsResponseSchema, ListEvalSchedulesRequestSchema, ListEvalSchedulesResponseSchema, ListPlaygroundsRequestSchema, ListPlaygroundsResponseSchema, ListSamplingEvalRulesRequestSchema, ListSamplingEvalRulesResponseSchema, ListScoreConfigsRequestSchema, ListScoreConfigsResponseSchema, RetryEvalRunRequestSchema, RetryEvalRunResponseSchema, RunSamplingEvalRuleNowRequestSchema, RunSamplingEvalRuleNowResponseSchema, ScoreOutputRequestSchema, ScoreOutputResponseSchema, SetBaselineRequestSchema, SetBaselineResponseSchema, UpdateDatasetItemRequestSchema, UpdateDatasetItemResponseSchema, UpdateDatasetRequestSchema, UpdateDatasetResponseSchema, UpdateEvalScheduleRequestSchema, UpdateEvalScheduleResponseSchema, UpdatePlaygroundRequestSchema, UpdatePlaygroundResponseSchema, UpdateSamplingEvalRuleRequestSchema, UpdateSamplingEvalRuleResponseSchema, UpdateScoreConfigRequestSchema, UpdateScoreConfigResponseSchema } from "./datasets_pb.js";
+import type { CancelEvalRunRequestSchema, CancelEvalRunResponseSchema, CompareEvalRunsRequestSchema, CompareEvalRunsResponseSchema, CreateDatasetItemBatchRequestSchema, CreateDatasetItemBatchResponseSchema, CreateDatasetItemRequestSchema, CreateDatasetItemResponseSchema, CreateDatasetRequestSchema, CreateDatasetResponseSchema, CreateDatasetVersionRequestSchema, CreateDatasetVersionResponseSchema, CreateEvalRunRequestSchema, CreateEvalRunResponseSchema, CreateEvalScheduleRequestSchema, CreateEvalScheduleResponseSchema, CreatePlaygroundRequestSchema, CreatePlaygroundResponseSchema, CreateSamplingEvalRuleRequestSchema, CreateSamplingEvalRuleResponseSchema, CreateScoreConfigRequestSchema, CreateScoreConfigResponseSchema, DeleteDatasetItemRequestSchema, DeleteDatasetItemResponseSchema, DeleteDatasetRequestSchema, DeleteDatasetResponseSchema, DeleteEvalRunRequestSchema, DeleteEvalRunResponseSchema, DeleteEvalScheduleRequestSchema, DeleteEvalScheduleResponseSchema, DeleteEvaluationRequestSchema, DeleteEvaluationResponseSchema, DeletePlaygroundRequestSchema, DeletePlaygroundResponseSchema, DeleteSamplingEvalRuleRequestSchema, DeleteSamplingEvalRuleResponseSchema, DeleteScoreConfigRequestSchema, DeleteScoreConfigResponseSchema, GenerateDatasetItemsRequestSchema, GenerateDatasetItemsResponseSchema, GenerateRedTeamDatasetRequestSchema, GenerateRedTeamDatasetResponseSchema, GenerateScorerRequestSchema, GenerateScorerResponseSchema, GetDatasetItemRequestSchema, GetDatasetItemResponseSchema, GetDatasetQualityRequestSchema, GetDatasetQualityResponseSchema, GetDatasetRequestSchema, GetDatasetResponseSchema, GetDatasetVersionRequestSchema, GetDatasetVersionResponseSchema, GetEvalRunItemsRequestSchema, GetEvalRunItemsResponseSchema, GetEvalRunRequestSchema, GetEvalRunResponseSchema, GetEvalRunSummaryRequestSchema, GetEvalRunSummaryResponseSchema, GetEvalScheduleRequestSchema, GetEvalScheduleResponseSchema, GetEvaluationCheckRequestSchema, GetEvaluationCheckResponseSchema, GetEvaluationRequestSchema, GetEvaluationResponseSchema, GetPlaygroundPageRequestSchema, GetPlaygroundPageResponseSchema, GetPlaygroundRequestSchema, GetPlaygroundResponseSchema, GetReviewQualityRequestSchema, GetReviewQualityResponseSchema, GetSamplingEvalRuleRequestSchema, GetSamplingEvalRuleResponseSchema, GetScoreConfigRequestSchema, GetScoreConfigResponseSchema, GetTrafficQualityRequestSchema, GetTrafficQualityResponseSchema, ListBuiltinMetricsRequestSchema, ListBuiltinMetricsResponseSchema, ListComparisonRowsRequestSchema, ListComparisonRowsResponseSchema, ListDatasetItemsRequestSchema, ListDatasetItemsResponseSchema, ListDatasetsRequestSchema, ListDatasetsResponseSchema, ListDatasetVersionsRequestSchema, ListDatasetVersionsResponseSchema, ListEvalRunsRequestSchema, ListEvalRunsResponseSchema, ListEvalSchedulesRequestSchema, ListEvalSchedulesResponseSchema, ListEvaluationsRequestSchema, ListEvaluationsResponseSchema, ListPlaygroundsRequestSchema, ListPlaygroundsResponseSchema, ListSamplingEvalRulesRequestSchema, ListSamplingEvalRulesResponseSchema, ListScoreConfigsRequestSchema, ListScoreConfigsResponseSchema, ListScoreEvidenceRequestSchema, ListScoreEvidenceResponseSchema, RetryEvalRunRequestSchema, RetryEvalRunResponseSchema, RunSamplingEvalRuleNowRequestSchema, RunSamplingEvalRuleNowResponseSchema, SaveEvaluationRequestSchema, SaveEvaluationResponseSchema, ScoreOutputRequestSchema, ScoreOutputResponseSchema, SetBaselineRequestSchema, SetBaselineResponseSchema, StartEvaluationCheckRequestSchema, StartEvaluationCheckResponseSchema, UpdateDatasetItemRequestSchema, UpdateDatasetItemResponseSchema, UpdateDatasetRequestSchema, UpdateDatasetResponseSchema, UpdateEvalScheduleRequestSchema, UpdateEvalScheduleResponseSchema, UpdatePlaygroundRequestSchema, UpdatePlaygroundResponseSchema, UpdateSamplingEvalRuleRequestSchema, UpdateSamplingEvalRuleResponseSchema, UpdateScoreConfigRequestSchema, UpdateScoreConfigResponseSchema } from "./datasets_pb.js";
 
 /**
  * Describes the file everstack/datasets/v1/datasets_service.proto.
@@ -199,6 +199,54 @@ export declare const DatasetService: GenService<{
  */
 export declare const EvalService: GenService<{
   /**
+   * @generated from rpc everstack.datasets.v1.EvalService.SaveEvaluation
+   */
+  saveEvaluation: {
+    methodKind: "unary";
+    input: typeof SaveEvaluationRequestSchema;
+    output: typeof SaveEvaluationResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.GetEvaluation
+   */
+  getEvaluation: {
+    methodKind: "unary";
+    input: typeof GetEvaluationRequestSchema;
+    output: typeof GetEvaluationResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.ListEvaluations
+   */
+  listEvaluations: {
+    methodKind: "unary";
+    input: typeof ListEvaluationsRequestSchema;
+    output: typeof ListEvaluationsResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.DeleteEvaluation
+   */
+  deleteEvaluation: {
+    methodKind: "unary";
+    input: typeof DeleteEvaluationRequestSchema;
+    output: typeof DeleteEvaluationResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.StartEvaluationCheck
+   */
+  startEvaluationCheck: {
+    methodKind: "unary";
+    input: typeof StartEvaluationCheckRequestSchema;
+    output: typeof StartEvaluationCheckResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.GetEvaluationCheck
+   */
+  getEvaluationCheck: {
+    methodKind: "unary";
+    input: typeof GetEvaluationCheckRequestSchema;
+    output: typeof GetEvaluationCheckResponseSchema;
+  },
+  /**
    * @generated from rpc everstack.datasets.v1.EvalService.CreateEvalRun
    */
   createEvalRun: {
@@ -325,6 +373,62 @@ export declare const EvalService: GenService<{
     methodKind: "unary";
     input: typeof DeleteEvalScheduleRequestSchema;
     output: typeof DeleteEvalScheduleResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.GetPlaygroundPage
+   */
+  getPlaygroundPage: {
+    methodKind: "unary";
+    input: typeof GetPlaygroundPageRequestSchema;
+    output: typeof GetPlaygroundPageResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.GetDatasetQuality
+   */
+  getDatasetQuality: {
+    methodKind: "unary";
+    input: typeof GetDatasetQualityRequestSchema;
+    output: typeof GetDatasetQualityResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.GetTrafficQuality
+   */
+  getTrafficQuality: {
+    methodKind: "unary";
+    input: typeof GetTrafficQualityRequestSchema;
+    output: typeof GetTrafficQualityResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.GetReviewQuality
+   */
+  getReviewQuality: {
+    methodKind: "unary";
+    input: typeof GetReviewQualityRequestSchema;
+    output: typeof GetReviewQualityResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.ListRunScores
+   */
+  listRunScores: {
+    methodKind: "unary";
+    input: typeof ListScoreEvidenceRequestSchema;
+    output: typeof ListScoreEvidenceResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.ListTrafficScores
+   */
+  listTrafficScores: {
+    methodKind: "unary";
+    input: typeof ListScoreEvidenceRequestSchema;
+    output: typeof ListScoreEvidenceResponseSchema;
+  },
+  /**
+   * @generated from rpc everstack.datasets.v1.EvalService.ListReviewScores
+   */
+  listReviewScores: {
+    methodKind: "unary";
+    input: typeof ListScoreEvidenceRequestSchema;
+    output: typeof ListScoreEvidenceResponseSchema;
   },
   /**
    * @generated from rpc everstack.datasets.v1.EvalService.CreateSamplingEvalRule

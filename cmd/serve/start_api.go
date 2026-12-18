@@ -72,25 +72,19 @@ import (
 	"github.com/everstacklabs/everstack/internal/api/http/middleware"
 	http_mw "github.com/everstacklabs/everstack/internal/api/http/middleware/interceptors"
 	otlphttp "github.com/everstacklabs/everstack/internal/api/http/otlp"
-	"github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/api/service/registry"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
-	"github.com/everstacklabs/everstack/internal/auth/m2m"
 	selfhostedauth "github.com/everstacklabs/everstack/internal/auth/selfhosted"
 	"github.com/everstacklabs/everstack/internal/billingidentity"
-	"github.com/everstacklabs/everstack/internal/billingmeter"
 	"github.com/everstacklabs/everstack/internal/bots"
 	"github.com/everstacklabs/everstack/internal/bots/activity"
 	"github.com/everstacklabs/everstack/internal/catalogdistribution"
 	channelpkg "github.com/everstacklabs/everstack/internal/channels"
-	discordpkg "github.com/everstacklabs/everstack/internal/channels/discord"
-	slackpkg "github.com/everstacklabs/everstack/internal/channels/slack"
-	telegrampkg "github.com/everstacklabs/everstack/internal/channels/telegram"
+	channelworker "github.com/everstacklabs/everstack/internal/channels/worker"
 	"github.com/everstacklabs/everstack/internal/classificationrules"
 	"github.com/everstacklabs/everstack/internal/commands"
 	catalogCmdHandler "github.com/everstacklabs/everstack/internal/commands/handlers/catalog"
-	licenseCmd "github.com/everstacklabs/everstack/internal/commands/handlers/license"
 	internalcfg "github.com/everstacklabs/everstack/internal/config"
 	"github.com/everstacklabs/everstack/internal/cqrs"
 	"github.com/everstacklabs/everstack/internal/customcolumns"
@@ -102,12 +96,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/email"
 	"github.com/everstacklabs/everstack/internal/enterprise"
 	internalevents "github.com/everstacklabs/everstack/internal/events"
-	edgefeatures "github.com/everstacklabs/everstack/internal/features"
 	functioninvoker "github.com/everstacklabs/everstack/internal/functions/invoker"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/sandboxenv"
-	"github.com/everstacklabs/everstack/internal/functions/toolloop"
 	ingressgw "github.com/everstacklabs/everstack/internal/gateway"
 	ghpkg "github.com/everstacklabs/everstack/internal/github"
+	"github.com/everstacklabs/everstack/internal/hosting/pricing"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/interop"
 	issuepkg "github.com/everstacklabs/everstack/internal/issues"
 	issuealertspkg "github.com/everstacklabs/everstack/internal/issues/issuealerts"
@@ -130,22 +124,26 @@ import (
 	"github.com/everstacklabs/everstack/internal/memory"
 	"github.com/everstacklabs/everstack/internal/modelmetrics"
 	internalnet "github.com/everstacklabs/everstack/internal/net"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/providers/httpclient"
 	"github.com/everstacklabs/everstack/internal/providers/ratelimit"
 	"github.com/everstacklabs/everstack/internal/query"
-	licenseQuery "github.com/everstacklabs/everstack/internal/query/handlers/license"
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	sandboxapps "github.com/everstacklabs/everstack/internal/sandbox/apps"
 	"github.com/everstacklabs/everstack/internal/sandbox/browserpool"
 	sandboxdocker "github.com/everstacklabs/everstack/internal/sandbox/docker"
 	sandboxfcagent "github.com/everstacklabs/everstack/internal/sandbox/fcagent"
 	sandboxfirecracker "github.com/everstacklabs/everstack/internal/sandbox/firecracker"
+	"github.com/everstacklabs/everstack/internal/sandbox/gitplan"
 	sandboxk8s "github.com/everstacklabs/everstack/internal/sandbox/kubernetes"
 	sandboxlcwebhooks "github.com/everstacklabs/everstack/internal/sandbox/lcwebhooks"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	sandboxmetrics "github.com/everstacklabs/everstack/internal/sandbox/metrics"
 	"github.com/everstacklabs/everstack/internal/sandbox/previewtoken"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 	sandboxsnapshots "github.com/everstacklabs/everstack/internal/sandbox/snapshots"
 	"github.com/everstacklabs/everstack/internal/sandbox/volstore"
@@ -155,11 +153,10 @@ import (
 	servicescfg "github.com/everstacklabs/everstack/internal/services/config"
 	"github.com/everstacklabs/everstack/internal/services/encryption"
 	evalrunner "github.com/everstacklabs/everstack/internal/services/eval_runner"
-	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
-	"github.com/everstacklabs/everstack/internal/services/trial"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 	storagepkg "github.com/everstacklabs/everstack/internal/storage"
 	storagecredentials "github.com/everstacklabs/everstack/internal/storage/credentials"
+	managedstorage "github.com/everstacklabs/everstack/internal/storage/managed"
 	s3pkg "github.com/everstacklabs/everstack/internal/storage/s3"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	"github.com/everstacklabs/everstack/internal/telemetry/backfill"
@@ -170,8 +167,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/traceviews"
 	"github.com/everstacklabs/everstack/internal/trooper"
 	"github.com/everstacklabs/everstack/internal/usage"
-	licv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/license/v1"
-	"github.com/everstacklabs/everstack/ui"
 	"github.com/gorilla/mux"
 
 	"golang.org/x/net/http2"
@@ -185,13 +180,19 @@ import (
 
 // Package-level shutdown functions for OTEL cleanup
 var (
-	globalActivityRecorder     *activity.Recorder
-	globalOTELShutdown         func()
-	globalCollectorShutdown    func() error
-	globalAgentsShutdown       func(context.Context) error
-	globalFunctionsShutdown    func(context.Context) error
-	globalEventsShutdown       func(context.Context) error
-	globalSandboxProxyShutdown func(context.Context) error
+	globalActivityRecorder  *activity.Recorder
+	globalOTELShutdown      func()
+	globalCollectorShutdown func() error
+	globalAgentsShutdown    func(context.Context) error
+	globalFunctionsShutdown func(context.Context) error
+	// globalHostingBucketsShutdown stops the bucket cleanup worker. Nil when
+	// EVS_HOSTING_BUCKETS_ENABLED is off.
+	globalHostingBucketsShutdown func(context.Context) error
+	globalEventsShutdown         func(context.Context) error
+	globalSandboxLogsShutdown    func(context.Context) error
+	globalSandboxProxyShutdown   func(context.Context) error
+	globalHostingUsageShutdown   func(context.Context) error
+	globalHostingScopesShutdown  func(context.Context) error
 )
 
 // cookieSessionAuthDB is the DB pool used by cookieSessionAuthMiddleware
@@ -541,6 +542,23 @@ func authModeStartupError(mode string, injectedProvider, primaryDB bool) error {
 }
 
 func startAPI(ctx context.Context, config *validator.Config, configPath string, embeddedDefaults *EmbeddedDefaults, router *mux.Router, runtime *GatewayAPIRuntime) (*api.API, error) {
+	projectInstances, rolloutErr := hostingInstancesFromEnv()
+	if rolloutErr != nil {
+		return nil, rolloutErr
+	}
+	projectsEnabled := len(projectInstances) > 0
+	usageInstances, usageErr := hostingUsageInstancesFromEnv(projectInstances)
+	if usageErr != nil {
+		return nil, usageErr
+	}
+	scopesInstances, scopesErr := hostingScopesInstancesFromEnv(projectInstances)
+	if scopesErr != nil {
+		return nil, scopesErr
+	}
+	deploymentsNav, deploymentsErr := hostingDeploymentsFromEnv(scopesInstances)
+	if deploymentsErr != nil {
+		return nil, deploymentsErr
+	}
 	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
@@ -551,6 +569,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// In shared gateway mode (SharedDB provided), per-tenant API key secrets
 	// come from context so we skip the global secret check.
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
+	// Refuse a Community Edition binary in managed mode before anything starts.
+	if err := managedEditionStartupError(isManagedGateway(sharedMode)); err != nil {
+		return nil, err
+	}
 	if err := apikeylib.ValidateHashConfiguration(); err != nil {
 		return nil, err
 	}
@@ -571,9 +593,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 
-	// Only a self-hosted gateway serves one organization; see
-	// toolloop.SetSingleTenant for what that permits.
-	toolloop.SetSingleTenant(!managedGateway)
 	// Prometheus default registry (billing loss and stall signals) on its own
 	// listener, off the public API port. Opt-in via EVS_METRICS_ADDR.
 	metricsserver.StartFromEnv(ctx, "gateway")
@@ -581,10 +600,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// descend from this one, so the managed flag is process state rather than
 	// a context value.
 	enterprise.SetManagedGateway(managedGateway)
-	// Every spend-limit enforcement point (gRPC interceptor, metered REST,
-	// openai-agents, license middleware) asks the license monitor, which
-	// never blocks on a managed gateway: Cloud admission is the prepaid wallet.
-	licensemonitor.SetManagedGateway(managedGateway)
 	// A stdio MCP server is a child process of this gateway. On a managed
 	// gateway every tenant shares this process, so stdio is switched off
 	// process-wide before anything can construct an MCP transport; the
@@ -806,6 +821,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	entryaccess.LogMode()
 	if managedGateway {
 		ctx = entryaccess.WithAuthorizationDB(ctx, retentionPolicyDB)
+		// Learn which organizations enforce before the first request, and
+		// keep the list fresh. One bounded read here; it never blocks
+		// startup for longer, and readiness does not depend on it.
+		entryaccess.WatchEnforcingOrganizations(ctx, retentionPolicyDB)
 	}
 
 	// Owner-managed policy is read from shared platform metadata. Each request
@@ -816,6 +835,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// empty policy table in the tenant DB. A nil policy DB fails closed.
 		retentionStore = retentionsettings.NewStore(retentionPolicyDB, initRes.Primary.RW, managedGateway)
 		retention.SetResolver(retentionStore.Resolve, retentionStore.AnyEnabled)
+		go sandboxapps.RunPreviewRetention(ctx, initRes.Primary.RW, retentionStore.Resolve)
 		logger.InstallRetentionLogging()
 	}
 	if router != nil {
@@ -883,30 +903,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			logger.Info("entitlements: activity plan caps are ENFORCED")
 		} else {
 			logger.Info("entitlements: activity plan caps resolve in shadow mode (reported, not enforced)")
-		}
-	}
-
-	// Cloud spend limits (customer-set budgets in billing.spend_limits).
-	// Legacy platform_credit rows are evaluated for platform-key inference
-	// and stay shadow (counted in billing_spend_limit_evaluated_total and
-	// logged, never refused) unless EVS_SPEND_LIMIT_ENFORCEMENT=enforce. The
-	// v2 all_inference rows (organization and per API key, platform and BYOK;
-	// docs/design/spend-limits-v2.md) are evaluated in shadow whatever this
-	// switch says until per-organization enforcement ships. Self-hosted
-	// gateways enforce spend limits through the license monitor instead and
-	// ignore this switch.
-	if managedGateway {
-		rawSpend := os.Getenv("EVS_SPEND_LIMIT_ENFORCEMENT")
-		spendEnforce, spendErr := billingmeter.ParseSpendLimitEnforcement(rawSpend)
-		if spendErr != nil {
-			logger.WithFields("error", spendErr.Error(), "value", rawSpend).
-				Error("billing: invalid spend limit enforcement mode, keeping spend limits in shadow")
-		}
-		billingmeter.SetSpendLimitEnforcement(spendEnforce)
-		if spendEnforce {
-			logger.Info("billing: Cloud spend limits are ENFORCED for platform-key inference")
-		} else {
-			logger.Info("billing: Cloud spend limits resolve in shadow mode (reported, not enforced)")
 		}
 	}
 
@@ -1053,459 +1049,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			})
 		}
 
-		// In managed cloud mode, license/trial/activation is managed by the
-		// control plane. Skip the self-hosted enforcer, monitor, trial manager,
-		// fingerprint, and edge feature poller whether managed mode came from a
-		// pre-opened SharedDB or EVS_PLATFORM_DSN.
-		if managedGateway {
-			logger.Info("managed gateway mode: skipping self-hosted license/trial/activation")
-		} else if !shouldStartSelfHostedCloudLicensing(managedGateway) {
+		if !managedGateway && !shouldStartSelfHostedCloudLicensing(managedGateway) {
 			logger.Info("community edition: cloud license, trial, activation, and usage sync disabled")
-		} else {
-			// Load license policy from services config if available, else viper
-			lp := policy.FromGlobal()
-			if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-				// Check both root-level security config and nested services.security config
-				// for backward compatibility
-				var policyToUse *servicescfg.SecurityPolicy
-				if len(svcCfg.Security.Policy.BypassServices) > 0 || len(svcCfg.Security.Policy.BypassPrefixes) > 0 {
-					policyToUse = &svcCfg.Security.Policy
-				} else if len(svcCfg.Services.Security.Policy.BypassServices) > 0 || len(svcCfg.Services.Security.Policy.BypassPrefixes) > 0 {
-					policyToUse = &svcCfg.Services.Security.Policy
-				}
-
-				if policyToUse != nil {
-					// Build policy from services config
-					p := policy.NewDefaultPolicy()
-					if len(policyToUse.BypassServices) > 0 {
-						p.BypassServices = make(map[string]struct{}, len(policyToUse.BypassServices))
-						for _, s := range policyToUse.BypassServices {
-							p.BypassServices[s] = struct{}{}
-						}
-					}
-					if len(policyToUse.BypassPrefixes) > 0 {
-						p.BypassPrefixes = append([]string{}, policyToUse.BypassPrefixes...)
-					}
-					lp = p
-					logger.WithFields(
-						"bypass_services", len(p.BypassServices),
-						"bypass_prefixes", len(p.BypassPrefixes),
-					).Debug("License enforcement policy loaded from config")
-				}
-			}
-
-			sharedLE := enterprise.NewLicenseEnforcer(sys, lp)
-			if cfg, err := servicescfg.Load(""); err == nil && cfg != nil {
-				// Use new unified security config
-				le := cfg.Security.LicenseEnforcement
-				if le.CacheTTL > 0 {
-					sharedLE.SetCacheTTL(le.CacheTTL)
-				}
-				sharedLE.SetEnabled(le.Enabled)
-				sharedLE.SetDryRun(le.DryRun)
-				// Set License Service URL for remote validation using unified config method
-				if licenseURL := cfg.GetLicenseServiceURL(); licenseURL != "" {
-					sharedLE.SetLicenseServiceURL(licenseURL)
-				}
-				// Note: M2M provider setup is deferred until after signing key is loaded from database
-			}
-			// Note: sharedLE.Start() is deferred until after M2M provider is configured
-
-			// Generate device fingerprint early - used for:
-			// 1. Trial tracking (anonymous usage before activation)
-			// 2. Pre-activation usage reporting to License Service
-			// 3. Linking historical usage to instance on activation
-			// 4. License refresh validation (prevents token theft)
-			fingerprint := trial.GenerateFingerprint()
-			ctx = context.WithValue(ctx, contextkeys.DeviceFingerprint, fingerprint)
-			sharedLE.SetDeviceFingerprint(fingerprint) // Enable device fingerprint validation on refresh
-			logger.WithFields("fingerprint", fingerprint[:8]+"...").Debug("Device fingerprint generated")
-
-			// Initialize trial manager for anonymous trial mode.
-			// This allows a SELF-HOSTED gateway to run without a license with
-			// limited usage: try the EE binary before buying a licence.
-			//
-			// Never on a managed gateway. The trial's allowances are
-			// instance-wide (one bucket of requests and tokens for the whole
-			// process), so on a shared cloud gateway every tenant draws down
-			// the same bucket and the first to fill it throttles the rest.
-			// Nobody there is trialling anything either: cloud tenants have
-			// plans, resolved from tenant_config, not from a licence.
-			trialMgr, trialErr := newTrialManager(ctx, managedGateway, redisClient)
-			if trialErr != nil {
-				logger.WithError(trialErr).Warn("Failed to initialize trial manager")
-			}
-			if trialMgr != nil {
-				sharedLE.SetTrialManager(trialMgr)
-				if trialMgr.IsActive() && !trialMgr.IsExpired() {
-					logger.Info("Trial mode initialized - gateway will allow limited usage without license")
-				}
-			}
-			ctx = context.WithValue(ctx, contextkeys.LicenseEnforcer, sharedLE)
-			// Request contexts are built fresh per request and never inherit the
-			// startup context, so also register the process-global backstop that
-			// enterprise.LicenseEnforcerFromContext falls back to.
-			enterprise.SetGlobalLicenseEnforcer(sharedLE)
-
-			// Initialize license monitor for usage tracking and feature gates
-			// Use PersistentMonitor with Redis for operational caching (rate limiting, UI display)
-			svcCfg, err := servicescfg.Load("")
-			var licenseServiceURL string
-			if err != nil {
-				logger.WithError(err).Warn("Failed to load services config for license monitor")
-			} else if svcCfg != nil {
-				licenseServiceURL = svcCfg.GetLicenseServiceURL()
-			}
-
-			baseMonitor := enterprise.NewLicenseMonitor(sharedLE, enterprise.MonitorConfig{
-				CheckInterval:     1 * time.Hour,
-				WarnBefore:        7 * 24 * time.Hour,
-				LicenseServiceURL: licenseServiceURL,
-			})
-
-			// Wire up features callback: when enforcer fetches license, update monitor with available features
-			sharedLE.SetFeaturesCallback(func(features map[string]*enterprise.FeatureRelease) {
-				baseMonitor.SetAvailableFeatures(features)
-			})
-
-			// Wire up spend limit config callback: when JWT is refreshed, push spend limit config to monitor
-			sharedLE.SetSpendLimitConfigCallback(func(amount float64, action string, enabled bool) {
-				if baseMonitor == nil {
-					return
-				}
-				baseMonitor.SetSpendLimitConfig(amount, action, enabled)
-			})
-
-			// Note: License refresh is deferred until after M2M provider is configured
-			// (will be triggered after signing key is loaded and M2M provider is set up)
-
-			// Wrap in PersistentMonitor for Redis-based usage persistence
-			persistentMonitor := enterprise.NewPersistentMonitor(baseMonitor, redisClient, enterprise.StorageConfig{
-				InstanceID:   fingerprint, // Use fingerprint as instance ID until activated
-				SyncInterval: 10 * time.Second,
-			})
-
-			// Initialize usage syncer to report usage to license service
-			// This enables spend limit tracking and billing usage reporting
-			persistentMonitor.SetRedisClient(redisClient)
-			persistentMonitor.InitUsageSyncer(licenseServiceURL)
-
-			// Wire resource count provider so the syncer can include per-instance
-			// snapshots in every usage report. The billing service uses these to
-			// build historical charts.
-			if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-				countsDB := initRes.Primary.RW
-				persistentMonitor.SetSyncerCountsProvider(func(cctx context.Context) enterprise.ResourceCounts {
-					c := collectResourceCounts(cctx, countsDB)
-					return enterprise.ResourceCounts{
-						Agents:            c.Agents,
-						PersistentAgents:  c.PersistentAgents,
-						ConcurrentRunning: c.ConcurrentRunning,
-						DatasetItems:      c.DatasetItems,
-						EvalRunsMonthly:   c.EvalRunsMonthly,
-						AnnotationQueues:  c.AnnotationQueues,
-						ChannelBindings:   c.ChannelBindings,
-						MessagesMonthly:   c.MessagesMonthly,
-						StorageBytes:      c.StorageBytes,
-						NetworkRxBytes:    c.NetworkRxBytes,
-						NetworkTxBytes:    c.NetworkTxBytes,
-					}
-				})
-			}
-
-			// Wire up limits update callback to receive authoritative limits from License Service
-			// The License Service returns limits with each usage report, allowing it to control trial limits
-			persistentMonitor.SetLimitsUpdateCallback(func(limitsAny, _ any, exceeded bool) {
-				// Update trial manager with authoritative limits from License Service
-				if limits, ok := limitsAny.(*licv1.EnforcementLimits); ok && limits != nil && trialMgr != nil {
-					if limits.IsTrial {
-						expiresAt := limits.GetTrialExpiresAt().AsTime()
-						trialMgr.UpdateLimitsFromService(
-							limits.GetDailyRequestLimit(),
-							limits.GetMonthlyRequestLimit(),
-							limits.GetRpmLimit(),
-							limits.GetMonthlyTokenLimit(),
-							expiresAt,
-							exceeded,
-						)
-					} else if exceeded {
-						trialMgr.SetLimitsExceeded()
-					}
-				}
-
-				if exceeded {
-					logger.Warn("license: usage limits exceeded - blocking new requests")
-				}
-			})
-
-			// Note: M2M config for usage syncer is deferred until after signing key is loaded from database
-
-			persistentMonitor.Start(ctx)
-
-			ctx = context.WithValue(ctx, contextkeys.LicenseMonitor, persistentMonitor)
-			// Same backstop as the enforcer above: without this, every
-			// enterprise.LicenseMonitorFromContext call on a request path got
-			// the no-op monitor and licensed instances fell back to CE limits.
-			enterprise.SetGlobalLicenseMonitor(persistentMonitor)
-			// Inject license service URL into context for GetPlans endpoint
-			ctx = context.WithValue(ctx, contextkeys.LicenseServiceURL, licenseServiceURL)
-
-			// Initialize edge manifest poller.
-			// The poller auto-starts when EVS_MANIFEST_PUBLIC_KEY is set.
-			// Edge defaults are baked into the binary — users don't configure these.
-			publicKeys := edgefeatures.LoadPublicKeysFromEnv()
-			if len(publicKeys) > 0 {
-				edgeCfg := edgefeatures.PollerConfig{
-					EdgeURL:      edgefeatures.DefaultEdgeURL(),
-					PollInterval: edgefeatures.DefaultPollInterval(),
-					CacheDir:     edgefeatures.DefaultCacheDir(),
-				}
-				// Allow YAML config to override baked-in defaults (internal use only)
-				if config != nil && config.Features != nil && config.Features.Edge.URL != "" {
-					edgeCfg.EdgeURL = config.Features.Edge.URL
-				}
-				if config != nil && config.Features != nil && config.Features.Edge.PollInterval > 0 {
-					edgeCfg.PollInterval = config.Features.Edge.PollInterval
-				}
-				if config != nil && config.Features != nil && config.Features.Edge.CacheDir != "" {
-					edgeCfg.CacheDir = config.Features.Edge.CacheDir
-				}
-
-				manifestPoller := edgefeatures.NewManifestPoller(edgeCfg, publicKeys)
-
-				// Subscribe: when manifest features change, update the license monitor
-				manifestPoller.Subscribe(func(resolved map[string]*edgefeatures.ResolvedFeature) {
-					monitorFeatures := make(map[string]*enterprise.FeatureRelease, len(resolved))
-					for key, f := range resolved {
-						monitorFeatures[key] = &enterprise.FeatureRelease{
-							Name:        f.Name,
-							Description: f.Description,
-							Status:      f.Status,
-							Categories:  f.Categories,
-						}
-					}
-					baseMonitor.SetAvailableFeatures(monitorFeatures)
-				})
-
-				manifestPoller.Start(ctx)
-				logger.WithFields("edge_url", edgeCfg.EdgeURL, "poll_interval", edgeCfg.PollInterval).Info("edge manifest poller started")
-			}
-		} // end else (!managedGateway) — self-hosted license/trial/activation
-	}
-
-	// Instance activation: ensure a pending row and start async activation manager
-	// Skip in every managed cloud topology — the control plane manages instance lifecycle.
-	var instanceMgr enterprise.InstanceManager
-	if shouldStartSelfHostedCloudLicensing(managedGateway) && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-		actCfg := enterprise.InstanceConfig{}
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-			actCfg.PlatformURL = svcCfg.GetLicenseServiceURL()
-			actCfg.InstanceSalt = svcCfg.Activation.InstanceSalt
-			actCfg.ActivateInterval = svcCfg.Activation.Interval
-			actCfg.ActivateTimeout = svcCfg.Activation.Timeout
-		}
-		if fp, ok := ctx.Value(contextkeys.DeviceFingerprint).(string); ok && fp != "" {
-			actCfg.DeviceFingerprint = fp
-		}
-		instanceMgr = enterprise.NewInstanceManager(initRes.Primary.RW, actCfg)
-		// Inject command bus if available for license command dispatching
-		if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.CommandBus != nil {
-			instanceMgr.SetCommandBus(sys.CommandBus)
 		}
 
-		// Ensure M2M signing key exists before starting M2M providers
-		// This auto-generates and encrypts a signing key on first startup if not present
-		// Priority: 1) Environment variable EVS_M2M_SIGNING_KEY, 2) Database (auto-generated)
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-			// Only auto-generate if environment variable is not set
-			if svcCfg.Security.M2M.Enabled && svcCfg.Security.M2M.Simple.SigningKey == "" {
-				signingKey, err := instanceMgr.EnsureM2MSigningKey(ctx)
-				if err != nil {
-					logger.WithError(err).Warn("m2m: failed to ensure signing key, M2M authentication may not work")
-				} else {
-					// Inject the signing key into the environment so subsequent config loads pick it up
-					// This is a runtime-only injection and doesn't persist to .envrc
-					base64Key := base64.StdEncoding.EncodeToString(signingKey)
-					os.Setenv("EVS_M2M_SIGNING_KEY", base64Key)
-					logger.WithFields("key_length", len(signingKey)).Info("m2m: auto-generated signing key loaded from database")
-
-					// Note: This auto-generated key is for INTERNAL gateway M2M (gateway ↔ local services).
-					// For License Service M2M, we use the activation-derived signing key which is
-					// stored in instance_states during activation. The syncer uses SetCredentials()
-					// to configure M2M with the instance_id and activation-derived key.
-				}
-			}
-
-			// Now that signing key is loaded, reload config to pick up the environment variable
-			// and then set up M2M providers for all components
-			svcCfg, err = servicescfg.Load("")
-			if err != nil {
-				logger.WithError(err).Warn("m2m: failed to reload config after signing key setup")
-			}
-
-			// Debug: Check if signing key was picked up
-			if svcCfg != nil && svcCfg.Security.M2M.Enabled {
-				signingKeyLen := 0
-				signingKeyB64 := svcCfg.Security.M2M.Simple.SigningKey
-				if signingKeyB64 != "" {
-					decoded, err := base64.StdEncoding.DecodeString(signingKeyB64)
-					if err == nil {
-						signingKeyLen = len(decoded)
-					} else {
-						logger.WithFields("b64_len", len(signingKeyB64)).Warn("m2m: failed to decode signing key")
-					}
-				}
-				logger.WithFields("signing_key_length", signingKeyLen, "m2m_enabled", svcCfg.Security.M2M.Enabled, "has_signing_key_b64", signingKeyB64 != "").Debug("m2m: config reloaded")
-			}
-
-			m2mConfigured := false
-			if svcCfg != nil && svcCfg.Security.M2M.Enabled {
-				m2mCfgRaw := svcCfg.Security.M2M.ToM2MConfig()
-				if m2mCfgRaw != nil {
-					logger.WithFields("has_simple_config", m2mCfgRaw.SimpleConfig != nil, "provider", m2mCfgRaw.Provider).Debug("license_enforcer: creating M2M config")
-
-					// Set up M2M provider for license enforcer
-					m2mAuthCfg, err := m2m.ConfigFromServices(&m2m.ServicesM2MConfig{
-						Enabled:         true,
-						Provider:        m2mCfgRaw.Provider,
-						SimpleConfig:    convertSimpleConfig(m2mCfgRaw.SimpleConfig),
-						OIDCConfig:      convertOIDCConfig(m2mCfgRaw.OIDCConfig),
-						Clients:         convertClients(m2mCfgRaw.Clients),
-						OIDCClients:     convertClients(m2mCfgRaw.OIDCClients),
-						PublicEndpoints: m2mCfgRaw.PublicEndpoints,
-						EndpointScopes:  m2mCfgRaw.EndpointScopes,
-						ScopePolicy:     convertScopePolicy(m2mCfgRaw.ScopePolicy),
-					})
-					if err == nil {
-						// Use "gateway" client for license enforcement (needs instance:read, instance:write)
-						m2mProvider, err := m2m.NewTokenProvider(m2mAuthCfg, "gateway")
-						if err == nil {
-							// Set M2M provider on shared license enforcer
-							enterprise.LicenseEnforcerFromContext(ctx).SetM2MProvider(m2mProvider)
-							logger.Info("license_enforcer: M2M provider configured for gateway client")
-							m2mConfigured = true
-						} else {
-							logger.WithError(err).Warn("license_enforcer: failed to create M2M provider")
-						}
-					} else {
-						logger.WithError(err).Warn("license_enforcer: failed to create M2M config")
-					}
-
-					// Configure M2M on the usage syncer now that signing key is loaded
-					if pm, ok := enterprise.LicenseMonitorFromContext(ctx).(enterprise.PersistentMonitor); ok {
-						pm.SetSyncerM2MConfig(m2mAuthCfg)
-					}
-				}
-			}
-
-			// Start license enforcer now that M2M is configured (or if M2M is disabled)
-			{
-				le := enterprise.LicenseEnforcerFromContext(ctx)
-				if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-					le.SetDB(initRes.Primary.RW)
-				}
-				// Offline license file for air-gapped installs (verified
-				// against the compiled-in vendor keyring; hot-reloaded).
-				if licenseFile := os.Getenv("EVS_LICENSE_FILE"); licenseFile != "" {
-					le.SetLicenseFile(licenseFile)
-				}
-				le.Start(ctx.Done())
-				if m2mConfigured {
-					logger.Info("license_enforcer: started with M2M authentication")
-				} else {
-					logger.Info("license_enforcer: started without M2M authentication (will use trial mode)")
-				}
-
-				// Refresh the license monitor now that the enforcer has fetched fresh state.
-				enterprise.LicenseMonitorFromContext(ctx).Refresh()
-				logger.Debug("license_monitor: refreshed after enforcer fetch")
-			}
-		}
-
-		// Note: No need to create pending records - activation is done via Admin UI
-		// which calls ActivateGatewayInstance -> StoreActivation to create the record
-		instanceMgr.Start(ctx)
-
-		// Check for instance data tampering/loss: if device was previously activated
-		// but local instance data is missing, emit an audit event for tracking.
-		// Uses device fingerprint (not activation token) to detect this scenario.
-		go func() {
-			deviceStatus, err := instanceMgr.CheckInstanceDataOnStartup(ctx)
-			if err != nil {
-				logger.WithError(err).Debug("instance data check: failed to verify device status")
-				return
-			}
-			if deviceStatus != nil && deviceStatus.IsBound() {
-				// Device was previously activated but local data is missing
-				// Dispatch event for audit trail (async, non-blocking)
-				if sys, sysErr := cqrs.GetSystemFromContext(ctx); sysErr == nil && sys != nil && sys.CommandBus != nil {
-					fingerprint := ""
-					if fp, ok := ctx.Value(contextkeys.DeviceFingerprint).(string); ok {
-						fingerprint = fp
-					}
-					cmd := licenseCmd.NewInstanceDataMissingCommand(
-						fingerprint, // Use device fingerprint as identifier (activation token is gone)
-						deviceStatus.BoundInstanceID,
-						fingerprint,
-						"", // traceID
-					)
-					if dispatchErr := sys.CommandBus.Dispatch(ctx, cmd); dispatchErr != nil {
-						logger.WithError(dispatchErr).Warn("instance data check: failed to dispatch audit event")
-					} else {
-						logger.Info("instance data check: audit event dispatched for missing instance data")
-					}
-				}
-				logger.Warn("license: instance data missing but device was previously activated - operating in free mode until re-activated")
-			}
-		}()
-
-		// Inject instance manager into context for Gateway service
-		ctx = context.WithValue(ctx, contextkeys.InstanceManager, instanceMgr)
-		enterprise.SetGlobalInstanceManager(instanceMgr)
-
-		// If already activated, set the instance ID on the monitor
-		if info, err := instanceMgr.GetActiveInstance(ctx); err == nil && info != nil && info.InstanceID != "" {
-			monitor := enterprise.LicenseMonitorFromContext(ctx)
-
-			// Get tenant_id from enforcer's cached state (already fetched during Start())
-			tenantID := ""
-			if cached := enterprise.LicenseEnforcerFromContext(ctx).GetCached(); cached != nil && cached.TenantId != "" {
-				tenantID = cached.TenantId
-			}
-			monitor.SetOrganizationAndInstanceID(tenantID, info.InstanceID)
-			logger.WithFields("instance_id", info.InstanceID, "tenant_id", tenantID).Debug("license_monitor: set IDs from stored activation")
-
-			// Set M2M credentials for real-time spend limit updates and usage syncing
-			var signingKey []byte
-			if sys, err := cqrs.GetSystemFromContext(ctx); err == nil && sys != nil && sys.QueryBus != nil {
-				credsQuery := licenseQuery.GetInstanceCredentials{}
-				if resp, err := sys.QueryBus.Execute(ctx, credsQuery); err == nil && resp != nil {
-					var credsAny interface{} = resp
-					if qr, ok := resp.(*query.Response); ok && qr != nil {
-						credsAny = qr.Data
-					}
-					if creds, ok := credsAny.(*licenseQuery.InstanceCredentials); ok && creds != nil {
-						signingKey = creds.SigningKey
-					}
-				}
-			}
-
-			if len(signingKey) > 0 {
-				monitor.SetM2MCredentials(signingKey)
-			}
-			if pm, ok := monitor.(enterprise.PersistentMonitor); ok && info.RefreshToken != "" {
-				pm.SetSyncerCredentials(info.InstanceID, info.RefreshToken, signingKey)
-			}
-			logger.WithFields("has_signing_key", len(signingKey) > 0).Debug("license_monitor: set M2M credentials for spend tracking")
-		}
-
-		// Inject cloud public key for callback verification (if configured)
-		if svcCfg, err := servicescfg.Load(""); err == nil && svcCfg != nil {
-			if cloudPubKey := svcCfg.Services.Gateway.Callback.CloudPublicKey; cloudPubKey != "" {
-				ctx = context.WithValue(ctx, contextkeys.CloudPublicKey, cloudPubKey)
-				logger.Info("gateway: cloud callback public key configured")
-			}
-		}
 	}
 
 	// Thread validated configs via context for downstream behavior (SSE, streaming defaults).
@@ -1613,7 +1160,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// and SSE streams from the admin UI don't include API key headers.
 	// Gorilla mux matches routes in registration order, so these specific routes
 	// take priority over the generic /v1 prefix handler.
-	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
 	var openAIAgentsHandler http.Handler
 	var openAIAgentsService *openaiapi.Service
 	var openAIExecutorManager *openaiapiexe.Manager
@@ -1624,34 +1170,49 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		openAIAgentsHandler.ServeHTTP(w, r)
 	})
-	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
-	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
-	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
-	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
+	pushInstances := pushInstancesFromEnv(projectInstances)
+	bucketRollout, bucketErr := hostingBucketsFromEnv(projectInstances)
+	if bucketErr != nil {
+		return nil, bucketErr
+	}
+	var hostingDB *sqlx.DB
+	if initRes != nil && initRes.Primary != nil {
+		hostingDB = initRes.Primary.RW
+	}
+	siteInstances, sitesErr := placedSitesInstances(ctx, hostingDB, projectInstances)
+	if sitesErr != nil {
+		logger.WithError(sitesErr).Error("hosting: could not read placed Websites; placed sites outside EVS_HOSTING_PLACED_SITES_ENABLED lose their write refusal until restart")
+	}
+	var pushApps *sandboxapps.Service
+	var appServicesHandler http.Handler
 	// Snapshot handlers (POR-75: named sandbox snapshots)
 	var snapshotListHandler, snapshotCreateHandler, snapshotGetHandler, snapshotDeleteHandler http.Handler
 	// Lifecycle webhook handlers (POR-78: customer-facing outgoing webhooks)
 	var lcWebhookListHandler, lcWebhookCreateHandler, lcWebhookDeleteHandler, lcWebhookDeliveriesHandler, lcWebhookTestHandler http.Handler
 	var imageBuildHandler http.Handler
 	// Image build endpoint (POR-86)
-	router.HandleFunc("/v1/images/build", func(w http.ResponseWriter, r *http.Request) {
+	router.HandleFunc("/api/access/me", myAccess()).Methods(http.MethodGet)
+	registerRaw := func(template, permission string, h http.HandlerFunc) *mux.Route {
+		return router.Handle(template, withRawInstancePermission(retentionPolicyDB, template, permission, h, projectInstances))
+	}
+	registerRaw("/v1/images/build", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := imageBuildHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
 	// OTLP export config (POR-90)
 	var otlpGetHandler, otlpUpsertHandler, otlpTestHandler http.Handler
-	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/settings/otlp", "settings.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := otlpGetHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/settings/otlp", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/settings/otlp", "settings.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := otlpUpsertHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("PUT")
-	router.HandleFunc("/v1/settings/otlp/test", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/settings/otlp/test", "settings.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := otlpTestHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
@@ -1660,7 +1221,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Computer Use + LSP are served via ConnectRPC (see agents_service.proto).
 	// MCP setup endpoint (POR-95): GET /v1/mcp/config?client=claude
 	var mcpConfigHandler http.Handler
-	router.HandleFunc("/v1/mcp/config", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/mcp/config", "mcp.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := mcpConfigHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
@@ -1671,16 +1232,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Tenant-wide sandbox lifecycle SSE — distinct from the per-sandbox
 	// events stream above. Wired only when the reconciler flag is on.
 	var sandboxLifecycleEventsHandler http.Handler
-	var sandboxCommandHandler, sandboxExecuteCodeHandler, sandboxMetricsWatchHandler http.Handler
-	var sandboxPingHandler, sandboxCommandInterruptHandler, sandboxCommandStatusHandler, sandboxCommandLogsHandler http.Handler
-	var sandboxCreateCodeCtxHandler, sandboxListCodeCtxHandler, sandboxGetCodeCtxHandler, sandboxDeleteCodeCtxHandler, sandboxDeleteCodeCtxByLangHandler http.Handler
-	var sandboxInterruptCodeHandler http.Handler
-	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
-	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
-	var sandboxBulkUploadHandler http.Handler
-	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
-	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
-	var browserStreamHandler, browserStreamByIDHandler http.Handler
 	var userInputHandler, stopTurnHandler, agentCapabilitiesHandler http.Handler
 	var deployInvokeHandler, deployStreamHandler http.Handler
 	var deployInvoker *agentdeploy.Invoker
@@ -1688,474 +1239,74 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	sandboxNotReady := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
 	})
+	bindMachines := registerMachineRoutes(registerRaw)
 	// Computer Use (POR-91-94) is served by the gRPC Gateway via the ComputerUse /
 	// ComputerUseInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/computer/{op=**},
 	// GET .../computer), behind the AgentsService interceptor chain.
-	router.HandleFunc("/v1/sandbox/{session_id}/shell", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	router.HandleFunc("/v1/sandbox/{session_id}/logs/stream", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxLogsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	router.HandleFunc("/v1/sandbox/{session_id}/stats/stream", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxStatsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/events/stream", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxEventsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
 	// Tenant-wide lifecycle SSE — replaces 1.5–5s polling on the
 	// admin sandboxes page with NOTIFY-driven push updates.
-	router.HandleFunc("/v1/sandboxes/events", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandboxes/events", "sandboxes.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := sandboxLifecycleEventsHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
 			http.Error(w, `{"error":"sandbox lifecycle events not configured"}`, http.StatusServiceUnavailable)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{session_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFileSearchHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{session_id}/files", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFilesHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-
-	// Persistent shell sessions: list + kill. Same auth path as the
-	// shell WebSocket (same-origin cookie or signed SSH key). The
-	// session_id in the path is the SANDBOX session, not the shell
-	// session — shell session IDs are returned in the list body.
-	router.HandleFunc("/v1/sandbox/{session_id}/shell-sessions", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellSessionsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxKillShellSessionHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-
-	// Same persistent shell-session APIs, addressed by concrete sandbox
-	// instance ID/name/short-code. The sandboxes UI uses these so multiple
-	// sandboxes that share an agent/session lineage don't collapse onto the
-	// latest row for that session_id.
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell-sessions", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellSessionsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxKillShellSessionHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
 
 	// Customer-facing outgoing lifecycle webhooks.
-	router.HandleFunc("/v1/sandbox-webhooks", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookListHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox-webhooks", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookCreateHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks/{webhook_id}", "sandboxes.delete", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookDeleteHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}/deliveries", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks/{webhook_id}/deliveries", "sandboxes.view", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookDeliveriesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox-webhooks/{webhook_id}/test", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/sandbox-webhooks/{webhook_id}/test", "sandboxes.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := lcWebhookTestHandler; h != nil {
 			h.ServeHTTP(w, r)
 		}
 	}).Methods("POST")
 
-	// Sandbox SSH info — registered directly on the gorilla mux to bypass
-	// Dynamic resize (POR-83) is served by the gRPC Gateway via the
-	// ResizeSandbox RPC (POST /v1/sandbox/instances/{sandbox_id}/resize,
-	// google.api.http annotation in agents_service.proto) — auth + ownership
-	// enforced by the AgentsService interceptor chain. No manual route needed.
-
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/ssh-info", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxSSHInfoHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-
-	// Named sandbox snapshots.
-	router.HandleFunc("/v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotListHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotCreateHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// Restore a sandbox from archive (archived→running).
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/restore", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxRestoreHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// Recover a sandbox from the error state (re-enter convergence
-	// toward its desired state; Daytona's recover()).
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/recover", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxRecoverHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// Daytona-style lifecycle verbs (aliases over desired-state):
-	// start, stop, archive, and DELETE on the instance itself.
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/start", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxStartVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/stop", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxStopVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/archive", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxArchiveVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteVerbHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	// File system API (Daytona parity): list/upload/download/mkdir/
-	// delete/move/permissions inside the sandbox.
-	registerOptionalRoute := func(pattern, method string, h *http.Handler) {
-		router.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	registerOptional := func(pattern, method, permission string, h *http.Handler, instances projects.Instances) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if handler := *h; handler != nil {
 				handler.ServeHTTP(w, r)
 			} else {
 				sandboxNotReady.ServeHTTP(w, r)
 			}
-		}).Methods(method)
+		})
+		router.Handle(pattern, withRawInstancePermission(retentionPolicyDB, pattern, permission, next, instances)).Methods(method)
 	}
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", &sandboxFSListHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", &sandboxFSUploadHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", &sandboxFSDownloadHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", &sandboxFSMkdirHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", &sandboxFSDeleteHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", &sandboxFSMoveHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", &sandboxFSPermissionsHandler)
-	// Exec sessions (Daytona process API): persistent shell-state
-	// sessions with sync/async command execution and per-command logs.
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", &sandboxProcessSessionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", &sandboxProcessSessionsHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", &sandboxProcessSessionHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", &sandboxProcessExecHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", &sandboxProcessCommandHandler)
-	registerOptionalRoute("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", &sandboxProcessLogsHandler)
-	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotGetHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/snapshots/{snapshot_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := snapshotDeleteHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
+	hostingSets := hostingRouteInstances(projectInstances, pushInstances, usageInstances)
+	hostingSets["buckets"] = bucketRollout.Instances
+	hostingSets["sites"] = siteInstances
+	hostingSets["scopes"] = scopesInstances
+	hostingSets["deployments"] = deploymentsNav.instances
+	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingSets, registerOptional)
+	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
+		registerOptional(pattern, method, permission, h, projectInstances)
+	}
+	registerDatabaseRoutes(registerOptionalRoute, &appServicesHandler)
+	registerSnapshotRoutes(registerOptionalRoute, &snapshotListHandler, &snapshotCreateHandler, &snapshotGetHandler, &snapshotDeleteHandler)
 
 	// NOTE: POST /v1/sandbox/instances/{sandbox_id}/preview-url is served by the
 	// gRPC Gateway via GetSandboxPreviewUrl RPC (google.api.http annotation in
 	// agents_service.proto). No manual route registration needed.
 
-	// Sandbox shell by sandbox ID or name — allows CLI WebSocket shell access
-	// without needing to resolve a session ID first.
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/shell", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxShellByIDHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-
-	// Browser stream — WebSocket relay to the browser-streamer sidecar for live viewport streaming.
-	router.HandleFunc("/v1/sandbox/{session_id}/browser/stream", func(w http.ResponseWriter, r *http.Request) {
-		if h := browserStreamHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-	router.HandleFunc("/v1/sandbox/instances/{sandbox_id}/browser/stream", func(w http.ResponseWriter, r *http.Request) {
-		if h := browserStreamByIDHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	})
-
-	// Sandbox Execution API — SSE streaming routes (pre-middleware, same pattern as stats/logs).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxExecuteCodeHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics/watch", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMetricsWatchHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-
-	// Sandbox Execution API — JSON routes (pre-middleware for simplicity; they use sandbox-id-based auth).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/ping", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxPingHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandInterruptHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandStatusHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCommandLogsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/context", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCreateCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxListCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxGetCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteCodeCtxHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code/contexts", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteCodeCtxByLangHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/code", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxInterruptCodeHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/info", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFileInfoHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteFilesHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/permissions", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxFilePermissionsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/mv", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMoveFilesHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	// LSP endpoints (POR-84/85) are served by the gRPC Gateway via the
-	// SandboxLSP / SandboxLSPInfo RPCs (POST /v1/sandbox/instances/{sandbox_id}/lsp/{lang}/{op},
-	// GET .../lsp), behind the AgentsService interceptor chain.
-
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/search", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxSearchFilesExecdHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	// content-search and global-replace are served by the gRPC Gateway via the
-	// ContentSearch / GlobalReplace RPCs (POST /v1/sandbox/instances/{sandbox_id}/files/...,
-	// agents_service.proto) — auth + ownership via the AgentsService interceptor.
-	// Bulk upload stays a raw handler (multipart, not expressible as ConnectRPC).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/bulk-upload", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxBulkUploadHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/replace", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxReplaceFileHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/upload", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxUploadFileHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/files/download", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDownloadFileHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/directories", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxCreateDirsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/directories", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxDeleteDirsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("DELETE")
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/metrics", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxMetricsHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("GET")
-	// metrics/history and metrics/batch are served by the gRPC Gateway via the
-	// SandboxMetricsHistory / SandboxMetricsBatch RPCs (agents_service.proto),
-	// behind the AgentsService interceptor chain. The point-in-time /metrics and
-	// the SSE /metrics/watch stream stay raw (streaming).
-	router.HandleFunc("/v1/sandbox/{sandbox_id}/renew-expiration", func(w http.ResponseWriter, r *http.Request) {
-		if h := sandboxRenewExpirationHandler; h != nil {
-			h.ServeHTTP(w, r)
-		} else {
-			sandboxNotReady.ServeHTTP(w, r)
-		}
-	}).Methods("POST")
-
-	// User input (ask_user) endpoint — registered directly on the gorilla mux
-	// to bypass API key validation (admin UI doesn't send API key headers).
-	router.HandleFunc("/v1/agents/sessions/{session_id}/user-input", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/agents/sessions/{session_id}/user-input", "agents.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := userInputHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -2163,7 +1314,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 	// Turn stop endpoint — registered directly for admin UI compatibility.
-	router.HandleFunc("/v1/agents/sessions/{session_id}/turns/stop", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/agents/sessions/{session_id}/turns/stop", "agents.write", func(w http.ResponseWriter, r *http.Request) {
 		if h := stopTurnHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -2171,7 +1322,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 	// Agent capabilities endpoint — registered directly for admin UI compatibility.
-	router.HandleFunc("/v1/agents/capabilities", func(w http.ResponseWriter, r *http.Request) {
+	registerRaw("/v1/agents/capabilities", "agents.read", func(w http.ResponseWriter, r *http.Request) {
 		if h := agentCapabilitiesHandler; h != nil {
 			h.ServeHTTP(w, r)
 		} else {
@@ -2208,7 +1359,19 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}).Methods("POST")
 
-	apis, err := api.NewAPI(ctx, port, externalDomain, allowedHeaders, tlsConfig, router)
+	// Initialize registry BEFORE registering services so all services get proper interceptors
+	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
+	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
+	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
+	// still serves other people's tenants. Keying it off sharedMode alone left
+	// the Connect path injecting a local tenant into every unauthenticated
+	// request, which is how internal spans ended up stamped with an id that
+	// exists in no database. The HTTP router's equivalent was fixed in #449;
+	// this is the second injector.
+	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
+	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
+
+	apis, err := api.NewAPI(ctx, port, externalDomain, allowedHeaders, tlsConfig, router, serviceRegistry)
 	if err != nil {
 		return nil, err
 	}
@@ -2226,40 +1389,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	apis.SetDependencies(gatewayDependencyChecks(config, readinessPools, redisClient))
 	globalShutdownDrainTimeout = shutdownDrainTimeoutFromConfig(config)
 
-	// Initialize registry BEFORE registering services so all services get proper interceptors
-	serviceRegistry, cliDeviceTokens := newGatewayServiceRegistry(config, embeddedDefaults, cookieSessionAuthDB)
-	// isManagedGateway, not sharedMode: this gates LocalTenantInterceptor, and a
-	// cloud gateway handed a platform DSN rather than a pre-opened SharedDB
-	// still serves other people's tenants. Keying it off sharedMode alone left
-	// the Connect path injecting a local tenant into every unauthenticated
-	// request, which is how internal spans ended up stamped with an id that
-	// exists in no database. The HTTP router's equivalent was fixed in #449;
-	// this is the second injector.
-	serviceRegistry.SetManagedMode(isManagedGateway(sharedMode))
-	serviceRegistry.SetEntryAuthorizationDB(retentionPolicyDB)
 	if initRes != nil && initRes.Primary != nil {
 		serviceRegistry.SetDatabase(initRes.Primary, nil)
 		// Wire the central ReBAC enforcement point. No-op (nil) unless
 		// EVS_AUTHZ_ENABLED=true; defaults to shadow mode (log-only) so it can
 		// be validated against real traffic before EVS_AUTHZ_ENFORCE=true.
 		serviceRegistry.SetAuthzInterceptor(registry.BuildAuthzInterceptor(initRes.Primary.RW))
-	}
-	apis.SetRegistry(serviceRegistry)
-	// Provide shared license enforcer/policy to Connect interceptor registry.
-	// The registry expects concrete types — unwrap from the adapter in EE builds.
-	if reg := apis.GetRegistry(); reg != nil {
-		type enforcerUnwrapper interface {
-			Unwrap() *middleware.LicenseEnforcer
-		}
-		if u, ok := enterprise.LicenseEnforcerFromContext(ctx).(enforcerUnwrapper); ok {
-			reg.SetLicense(u.Unwrap(), policy.FromGlobal())
-		}
-		type monitorUnwrapper interface {
-			Unwrap() *licensemonitor.Monitor
-		}
-		if u, ok := enterprise.LicenseMonitorFromContext(ctx).(monitorUnwrapper); ok {
-			reg.SetLicenseMonitor(u.Unwrap())
-		}
 	}
 
 	if err := apis.RegisterService(ctx, everstackv1.CreateServer(apis.ListGrpcMethods, apis.ListGrpcServices)); err != nil {
@@ -2291,19 +1426,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	gwServer := gateway.CreateServerWithContext(ctx, config.Gateway, config.Features)
 
-	// Managed gateways: forward request and token counts (every provider
-	// attempt, platform and BYOK, counted at the dispatch seam) to billing's
-	// usage display. One elected replica reports per tick; see
-	// inferenceUsageReporter. Never on the request path.
 	if managedGateway && initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
-		if startsUsageReporter("inference", managedGateway, sharedMode) {
-			startInferenceUsageReporter(ctx, initRes.Primary.RW, cookieSessionAuthDB, managedInferenceUsageURL(embeddedDefaults))
-		}
-		// Plan-limit resource counts (agents, datasets, channels, storage),
-		// per organization, for Billing display only. Charges nothing.
-		if startsUsageReporter("resource", managedGateway, sharedMode) {
-			startOrgResourceUsageReporter(ctx, initRes.Primary.RW, cookieSessionAuthDB, managedResourceUsageURL(embeddedDefaults))
-		}
 		// A deleted instance's API keys stop authenticating at once and are
 		// revoked in the gateway DB within a minute (instance deletion runs
 		// in the services pod and cannot reach this table).
@@ -2541,20 +1664,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register ApiKey gRPC service with same context (for CQRS access)
 	apikeyServer := api_key.CreateServerWithContext(ctx)
-	// A managed gateway reports each key it creates to billing, so a spend
-	// limit can be set on a key before its first request. Without it billing
-	// still accepts limits on keys that have traffic, and refuses the rest.
-	if managedGateway {
-		if usageURL := managedBillingUsageURL(embeddedDefaults); usageURL == "" {
-			logger.Warn("api key: billing URL not configured; new keys are not registered with billing")
-		} else if billingClient, clientErr := newManagedBillingHTTPClient(); clientErr != nil {
-			logger.WithFields("error", clientErr.Error()).Warn("api key: M2M client unavailable; new keys are not registered with billing")
-		} else if registrar, regErr := newBillingKeyRegistrar(usageURL, billingClient); regErr != nil {
-			logger.WithFields("error", regErr.Error()).Warn("api key: new keys are not registered with billing")
-		} else {
-			apikeyServer.SetKeyRegistrar(registrar)
-		}
-	}
 	if err := apis.RegisterService(ctx, apikeyServer); err != nil {
 		return nil, err
 	}
@@ -2564,8 +1673,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// registered so the ConnectRPC path exists (avoids a 404 in the admin UI);
 	// handlers return CodeUnavailable until the Postgres connection is wired.
 	onboardingServer := onboardingsvc.CreateServer(ctx)
+	var milestones *onboarding.Store
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		onboardingServer.SetDB(initRes.Primary.RW)
+		onboardingAlertsGate := grpcmw.NewFeatureGateInterceptor(enterprise.LicenseMonitorFromContext(ctx), "alerts", "Alerts", enterprise.Edition())
+		milestones = onboarding.NewStore(initRes.Primary.RW, func(ctx context.Context) error {
+			return onboardingAlertsGate.CheckWithPlan(ctx, "GetOnboardingProgress")
+		}, onboarding.WithAlertsFallback(enterprise.Edition() != "ce" || enterprise.ManagedGateway()))
+		onboarding.SetDefault(milestones)
+		onboardingServer.SetMilestoneStore(milestones)
 	}
 	if err := apis.RegisterService(ctx, onboardingServer); err != nil {
 		return nil, err
@@ -2605,6 +1721,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		runtime.TelemetryBackfill = backfill.New(evalClickHouseConn, workflowsDB)
 	}
 	workflowsServer := workflows.CreateServerWithDeps(ctx, gwServer, gwServer.GetToolLoopManager(), workflowsDB)
+	workflowsServer.SetActions(apis.WorkflowActions())
 	if err := apis.RegisterService(ctx, workflowsServer); err != nil {
 		return nil, err
 	}
@@ -2748,6 +1865,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	stopTurnHandler = withRawDeviceTokenAuth(http.HandlerFunc(agentsServer.HandleStopSessionTurnHTTP), cliDeviceTokens, sessionRawAuthDB, retentionPolicyDB)
 	agentCapabilitiesHandler = http.HandlerFunc(agentsServer.HandleAgentCapabilitiesHTTP)
 
+	var ghApp *ghpkg.App
+	if agentsDB != nil {
+		// Legacy static app credentials (optional). Manifest mode does not need these env vars.
+		ghAppID := os.Getenv("EVS_GITHUB_APP_ID")
+		ghPrivateKey := os.Getenv("EVS_GITHUB_APP_PRIVATE_KEY")
+		ghWebhookSecret := os.Getenv("EVS_GITHUB_WEBHOOK_SECRET")
+		if ghAppID != "" && ghPrivateKey != "" && ghWebhookSecret != "" {
+			appID := int64(0)
+			if _, err := fmt.Sscanf(ghAppID, "%d", &appID); err == nil && appID > 0 {
+				appClient, err := ghpkg.NewApp(appID, ghPrivateKey, ghWebhookSecret)
+				if err != nil {
+					logger.WithError(err).Error("github: failed to initialize legacy GitHub App client")
+				} else {
+					ghApp = appClient
+					logger.WithFields("app_id", appID).Info("github: legacy static app credentials loaded")
+				}
+			} else {
+				logger.Warnf("github: invalid EVS_GITHUB_APP_ID: %s", ghAppID)
+			}
+		}
+	}
+
 	// Initialize sandbox backend if Docker or Kubernetes is available
 	var sandboxCronScheduler *sandbox.CronScheduler
 	var sandboxCfg *validator.SandboxFeaturesConfig
@@ -2755,6 +1894,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		sandboxCfg = &config.Features.Sandbox
 	}
 	sandboxMgr := initSandboxManager(sandboxCfg, managedGateway)
+	if projectsEnabled && sandboxMgr == nil {
+		return nil, errors.New("hosting projects require a sandbox manager")
+	}
+	// Hosting usage listens before SetDB lets any sandbox run settle.
+	usageLedger := listenHostingUsage(sandboxMgr, agentsDB, usageInstances)
+	var appServiceBilling func(context.Context, string) (bool, error)
 	if gwServer.UsesSandboxIsolationBackend() {
 		toolLoopMgr := gwServer.GetToolLoopManager()
 		switch {
@@ -2811,6 +1956,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			Namespace: getEnvOrDefault("EVS_BROWSER_POOL_NAMESPACE", ""),
 			Image:     getEnvOrDefault("EVS_BROWSER_POOL_IMAGE", ""),
 		}
+		if enabled, _ := envBoolValue("EVS_SANDBOX_APP_PREVIEWS_ENABLED"); projectsEnabled && enabled {
+			poolCfg.PreviewNamespace = os.Getenv("EVS_SANDBOX_APP_PREVIEW_NAMESPACE")
+			poolCfg.PreviewSeccompProfile = os.Getenv("EVS_SANDBOX_APP_PREVIEW_SECCOMP_PROFILE")
+		}
 		if v, err := strconv.Atoi(os.Getenv("EVS_BROWSER_POOL_MAX_PODS")); err == nil && v > 0 {
 			poolCfg.MaxPodsTotal = v
 		}
@@ -2844,7 +1993,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 						Warn("browser billing: failed to recover stale lease windows")
 				}
 				browserUsageMeter = meter
-				SetLiveBrowserUsageMeter(meter)
 				logger.Info("browser billing: durable lease meter initialized")
 			}
 		}
@@ -2866,11 +2014,69 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 	agentsServer.SetBrowserPool(browserPool)
 	workflowsServer.SetBrowserPool(browserPool)
+	globalSandboxLogsShutdown = nil
 	if sandboxMgr != nil {
+		if config != nil && config.Features != nil && config.Features.Sandbox.LogHistory.Enabled {
+			planDB := cookieSessionAuthDB
+			if planDB == nil {
+				planDB = agentsDB
+			}
+			historyCfg := config.Features.Sandbox.LogHistory
+			days := sandboxLogRetention(managedGateway, planDB, enterprise.LicenseMonitorFromContext(ctx), historyCfg)
+			if evalClickHouseConn == nil || retentionStore == nil {
+				logger.Warn("sandbox log history requires ClickHouse and retention policy storage")
+				agentsServer.SetSandboxLogHistory(nil, days)
+			} else if store := sandboxLogHistoryStore(ctx, evalClickHouseConn); store != nil {
+				options := loghistory.Options{
+					Allowed: func(ctx context.Context, id string) bool {
+						return !retention.Enabled(contextkeys.WithTenantID(ctx, id))
+					},
+					RetentionDays: days,
+				}
+				if !managedGateway {
+					options.DefaultRetentionDays = validator.MaxSandboxLogRetentionDays
+				}
+				recorder := loghistory.NewRecorder(store, options)
+				registerSandboxLogHistoryMetrics(recorder)
+				sandboxMgr.SetLogHistoryRecorder(recorder)
+				agentsServer.SetSandboxLogHistory(store, days)
+				globalSandboxLogsShutdown = recorder.Shutdown
+				if sharedMode {
+					context.AfterFunc(ctx, func() {
+						shutdownCtx, cancel := context.WithTimeout(context.Background(), eventsDrainTimeout)
+						defer cancel()
+						_ = recorder.Shutdown(shutdownCtx)
+					})
+				}
+			}
+		}
+
 		// Everstack-hosted compute exposes only the fixed machine catalog used
 		// by pricing. Self-hosted runtimes keep custom resource sizing because
 		// the customer owns the underlying infrastructure.
 		sandboxMgr.SetManagedMachineProfilesRequired(managedGateway)
+		if managedGateway && agentsDB != nil {
+			// Install before recovery can open a charge. Historical billing must
+			// keep resolving a removed installation without granting it access.
+			ownerDB := cookieSessionAuthDB
+			if ownerDB == nil {
+				ownerDB = agentsDB
+			}
+			sandboxMgr.SetComputeTierResolver(func(ctx context.Context, id string) (string, error) {
+				lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				owner, err := billingidentity.ResolveOrganization(lookup, ownerDB, id)
+				return owner.Tier, err
+			})
+		}
+		if managedGateway {
+			sandboxMgr.SetReleaseAccess(canManageAppVariables)
+		}
+		if projectsEnabled && agentsDB != nil {
+			sandboxMgr.SetProductionPolicy(&projects.Store{Instances: projectInstances, DB: agentsDB})
+		}
+		managedFirecracker := managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent")
+		sandboxMgr.SetCloudAuditMetadata(managedFirecracker)
 		if agentsDB != nil {
 			sandboxMgr.SetDB(agentsDB)
 			// Tell firecracker agents which rootfs images are still
@@ -2899,15 +2105,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				}
 			})
 		}
-		// Wire plan-tier-based idle retention resolver from the license monitor.
-		type monitorUnwrapper interface {
-			Unwrap() *licensemonitor.Monitor
-		}
-		if u, ok := enterprise.LicenseMonitorFromContext(ctx).(monitorUnwrapper); ok {
-			m := u.Unwrap()
-			sandboxMgr.SetRetentionResolver(licensemonitor.NewSandboxRetentionAdapter(m))
-			sandboxMgr.SetTrooperLimitResolver(licensemonitor.NewTrooperLimitAdapter(m))
-		}
 
 		// Per-tenant plan tier resolver — billing uses this to apply
 		// the configured SandboxPricingConfig.TierMultipliers discount.
@@ -2935,112 +2132,12 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				return organization.Tier
 			})
 
-			// Managed cloud has no instance-wide license monitor: each request
-			// belongs to a different tenant. Resolve the sandbox billing
-			// entitlement from active Stripe billing or the tenant's one-time
-			// starter credit, and establish the cumulative meter before
-			// allocation. Enterprise is covered by its negotiated contract.
-			if managedGateway {
-				// CONCURRENT_SANDBOXES and CONCURRENT_BROWSERS belong to the
-				// organization: count every tenant id it owns, and lock on
-				// the organization so its instances serialize together.
-				sandboxMgr.SetTenantScopeResolver(managedSandboxConcurrencyScope)
-				billingUsageURL := sharedSandboxBillingURL(managedBillingUsageURL(embeddedDefaults), managedGateway, sharedMode)
-				if browserPool != nil {
-					limitsByTier, limitsErr := loadBrowserTenantLimits(sandboxPlansConfigPath())
-					if limitsErr != nil {
-						logger.WithFields("error", limitsErr.Error()).
-							Warn("browser limits: failed to load plan limits; managed allocations will fail closed")
-					} else {
-						browserPool.SetLimitsResolver(func(limitCtx context.Context, tenantID string) (browserpool.TenantLimits, error) {
-							queryCtx, cancel := context.WithTimeout(limitCtx, 2*time.Second)
-							defer cancel()
-							organization, err := billingidentity.ResolveActiveOrganization(queryCtx, billingDB, tenantID)
-							if err != nil {
-								return browserpool.TenantLimits{}, fmt.Errorf("resolve organization browser plan: %w", err)
-							}
-							limits, ok := limitsByTier[organization.Tier]
-							if !ok {
-								return browserpool.TenantLimits{}, fmt.Errorf("browser limits are not configured for plan %q", organization.Tier)
-							}
-							if scope, scoped := managedSandboxConcurrencyScope(limitCtx, tenantID); scoped {
-								if scope.ShadowOnly {
-									limits.ShadowScopeTenantIDs = scope.Aliases
-								} else {
-									limits.ScopeTenantIDs = scope.Aliases
-								}
-							}
-							return limits, nil
-						}, true)
-					}
-				}
-				reporter := newSharedSandboxBillingReporter(tdb, billingDB, sandboxMgr, billingUsageURL)
-				if strings.TrimSpace(billingUsageURL) != "" {
-					billingHTTPClient, clientErr := newManagedBillingHTTPClient()
-					if clientErr != nil {
-						logger.WithFields("error", clientErr.Error()).
-							Warn("usage billing: M2M client unavailable; managed allocation will fail closed")
-						reporter.endpoint = ""
-					} else {
-						reporter.client = billingHTTPClient
-					}
-				}
-				if browserUsageMeter != nil {
-					reporter.SetBrowserUsage(browserUsageMeter)
-				}
-				if browserPool != nil && browserUsageMeter != nil {
-					browserPool.SetUsageRecorder(&sharedBrowserUsageRecorder{
-						db:       tdb,
-						reporter: reporter,
-						meter:    browserUsageMeter,
-						shadowDB: cookieSessionAuthDB,
-					}, true)
-				}
-				if !startsUsageReporter("sandbox", managedGateway, sharedMode) {
-					// The services-embedded gateway sees none of the plane's
-					// sandbox or browser usage (it lives in the standalone
-					// gateway's DB), so it files nothing under the plane
-					// source and refuses allocations it could not meter.
-					logger.Info("usage billing: sandbox and browser usage is reported by the standalone gateway; embedded gateway allocations fail closed")
-				} else if strings.TrimSpace(billingUsageURL) == "" {
-					logger.Warn("usage billing: internal endpoint missing; public-tier sandbox and browser allocation will fail closed")
-				} else {
-					go reporter.Run(ctx)
-					logger.WithFields("endpoint", billingUsageURL, "source_id", reporter.instanceID).
-						Info("usage billing: shared sandbox and browser reporter started")
-				}
-
-				// G1 shadow compute admission (prepaid-credits-v2 S4):
-				// dry-run only, evaluated in the background against the
-				// platform DB. Not installed without one (and never on
-				// self-hosted, which does not reach this branch).
-				if cookieSessionAuthDB != nil {
-					platformDB := cookieSessionAuthDB
-					sandboxMgr.SetComputeAdmissionShadow(func(tenantID, surface string) {
-						billingmeter.ShadowAdmitComputeTenant(platformDB, tenantID, surface)
-					})
-				}
-				sandboxMgr.SetSandboxBillingResolver(func(tenantID string) bool {
-					lookupCtx, cancel := context.WithTimeout(context.Background(), sharedSandboxBillingRequestTimeout)
-					defer cancel()
-					enabled, err := resolveSharedSandboxBilling(lookupCtx, billingDB, reporter, tenantID)
-					if err != nil {
-						logger.WithFields("tenant_id", tenantID, "error", err.Error()).
-							Warn("sandbox billing: entitlement lookup failed closed")
-						return false
-					}
-					return enabled
-				})
-			}
 		}
 		agentsServer.SetSandboxManager(sandboxMgr)
 		workflowsServer.SetSandboxManager(sandboxMgr)
 		if cliServer != nil {
 			cliServer.SetSandboxManager(sandboxMgr)
 		}
-		// Register the manager for live sandbox network accrual in the usage
-		// syncer's resource-count provider (set up earlier; reads this atomically).
-		SetLiveSandboxManager(sandboxMgr)
 
 		// Start the persistent-shell idle reaper. The reaper walks
 		// every running sandbox once per Interval, asks the fcagent
@@ -3121,6 +2218,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					// measurement return 0 (under-billing, logged not errored).
 					agentsServer.SetVolumeStore(objectStore, bucket)
 					if vm := agents.NewVolumeUsageMeter(agentsDB, objectStore, bucket, sandboxMgr.EffectiveDiskRateUSD); vm != nil {
+						agentsServer.SetVolumeUsageMeter(vm)
 						go vm.Run(ctx)
 						logger.WithFields("bucket", bucket).Info("sandbox: volume usage meter started")
 					}
@@ -3147,6 +2245,13 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				"See docs/deployment/sandbox-r2-snapshots.md")
 		}
 
+		// Git import jobs can be claimed as soon as the reconciler starts.
+		sandboxMgr.SetGitHubApp(ghApp)
+		sandboxMgr.SetPrivateRepoPolicy(gitplan.ForTenant)
+		if cookieSessionAuthDB != nil {
+			sandboxMgr.SetGitHubTenantKeyResolver(ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB))
+		}
+
 		// Sandbox lifecycle reconciler — phase 1 + phase 2.
 		// Flag-gated by EVS_SANDBOX_RECONCILER_ENABLED. When enabled,
 		// CreateSandbox writes a pending row and returns in <50ms; a
@@ -3154,6 +2259,20 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// through creating → running. See docs/design/sandbox-reconciler.md.
 		// Existing sync sandboxMgr.GetOrCreate path stays as the fallback
 		// until phase 3 cutover.
+		appsEnabled, _ := envBoolValue("EVS_SANDBOX_APPS_ENABLED")
+		appCanary := strings.TrimSpace(os.Getenv("EVS_SANDBOX_APPS_CANARY_TENANT"))
+		if appCanary != "" {
+			if appsEnabled {
+				return nil, errors.New("set either sandbox app canary tenant or global app enablement, not both")
+			}
+			appsEnabled = true
+		}
+		if projectsEnabled && !appsEnabled {
+			return nil, errors.New("hosting projects require sandbox app hosting")
+		}
+		if appsEnabled && (!reconcilerEnabled() || agentsDB == nil || sandboxMgr.PortDialer() == nil) {
+			return nil, errors.New("sandbox apps require the lifecycle reconciler, database and guest tunnel")
+		}
 		if reconcilerEnabled() && agentsDB != nil {
 			repo := sandboxlc.NewRepository(agentsDB)
 			// The reconciler drives the MANAGER's executor methods, not
@@ -3209,11 +2328,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// reconciler — scans running rows, writes desired_state=
 			// 'sleeping' on idle ones, and lets the reconciler converge.
 			// Decoupled so policy changes don't touch the state machine.
-			idle := sandboxlc.NewIdleChecker(agentsDB, repo)
+			idle := sandboxlc.NewIdleChecker(agentsDB)
+			idle.AppsEnabled = appsEnabled
+			idle.AppCanaryTenant = appCanary
 			// Persistent troopers and keep-warm sandboxes have idle
 			// policy the SQL pass can't express (active-session and
 			// trigger checks); the manager supplies those candidates.
 			idle.SpecialCandidates = sandboxMgr.IdleSleepCandidatesSpecial
+			// A coding agent still printing in a terminal counts as work.
+			idle.KeepAwake = sandboxMgr.CodingAgentKeepsAwake
 			go func() {
 				if err := idle.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					logger.WithError(err).Error("sandbox_idle_checker: stopped with error")
@@ -3275,14 +2398,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		// Wire sandbox cleanup and plan tier resolver into session manager
 		if mgr := agentsServer.GetSessionManager(); mgr != nil {
 			mgr.SetSandboxCleanup(sandboxMgr.Destroy)
-			// Wire plan-tier resolver for session hibernation timeouts
-			type monitorUnwrapper2 interface {
-				Unwrap() *licensemonitor.Monitor
-			}
-			if u, ok := enterprise.LicenseMonitorFromContext(ctx).(monitorUnwrapper2); ok {
-				adapter := licensemonitor.NewTrooperLimitAdapter(u.Unwrap())
-				mgr.SetPlanTierResolver(adapter.ResolvePlanTier)
-			}
 		}
 		// Delay startup recovery until the server and sandbox backend have had a
 		// chance to finish booting. On restart, this prevents reconciliation from
@@ -3347,42 +2462,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		rawTenantVerified := func(h http.HandlerFunc) http.Handler {
 			return withRawDeviceTokenAuth(agentsServer.RequireVerifiedTenant(h), cliDeviceTokens, rawAuthDB, retentionPolicyDB)
 		}
-		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
-		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
+		bindMachines(agentsServer, rawSandboxOwned)
 		sandboxLifecycleEventsHandler = rawTenantVerified(agentsServer.HandleSandboxEvents)
-		sandboxLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxLogsHTTP)
-		sandboxStatsHandler = rawSandboxOwned(agentsServer.HandleSandboxStatsHTTP)
-		sandboxEventsHandler = rawSandboxOwned(agentsServer.HandleSandboxEventsHTTP)
-		sandboxFilesHandler = rawSandboxOwned(agentsServer.HandleSandboxFilesHTTP)
-		sandboxFileSearchHandler = rawSandboxOwned(agentsServer.HandleSearchSandboxFilesHTTP)
-		sandboxSSHInfoHandler = rawSandboxOwned(agentsServer.HandleSandboxSSHInfoHTTP)
-		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
-		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
-		sandboxRestoreHandler = rawSandboxOwned(agentsServer.HandleRestoreFromArchive)
-		sandboxRecoverHandler = rawSandboxOwned(agentsServer.HandleRecoverSandbox)
-		sandboxStartVerbHandler = rawSandboxOwned(agentsServer.HandleStartSandbox)
-		sandboxStopVerbHandler = rawSandboxOwned(agentsServer.HandleStopSandboxVerb)
-		sandboxArchiveVerbHandler = rawSandboxOwned(agentsServer.HandleArchiveSandbox)
-		sandboxDeleteVerbHandler = rawSandboxOwned(agentsServer.HandleDeleteSandboxVerb)
-		sandboxFSListHandler = rawSandboxOwned(agentsServer.HandleSandboxFSList)
-		sandboxFSUploadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSUpload)
-		sandboxFSDownloadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDownload)
-		sandboxFSMkdirHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMkdir)
-		sandboxFSDeleteHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDelete)
-		sandboxFSMoveHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMove)
-		sandboxFSPermissionsHandler = rawSandboxOwned(agentsServer.HandleSandboxFSPermissions)
-		sandboxProcessSessionsHandler = rawSandboxOwned(agentsServer.HandleProcessSessions)
-		sandboxProcessSessionHandler = rawSandboxOwned(agentsServer.HandleProcessSessionDelete)
-		sandboxProcessExecHandler = rawSandboxOwned(agentsServer.HandleProcessSessionExec)
-		sandboxProcessCommandHandler = rawSandboxOwned(agentsServer.HandleProcessCommandStatus)
-		sandboxProcessLogsHandler = rawSandboxOwned(agentsServer.HandleProcessCommandLogs)
+		bindHosting(agentsServer, rawTenantVerified, rawSandboxOwned)
+		appServicesHandler = rawTenantVerified(agentsServer.HandleAppServices)
 		imageBuildHandler = rawTenantVerified(agentsServer.HandleBuildImage)
 		otlpGetHandler = rawTenantVerified(agentsServer.HandleGetOTLPConfig)
 		otlpUpsertHandler = rawTenantVerified(agentsServer.HandleUpsertOTLPConfig)
 		otlpTestHandler = rawTenantVerified(agentsServer.HandleTestOTLPConfig)
 		mcpConfigHandler = http.HandlerFunc(agentsServer.HandleMCPConfig)
 		// Volumes (POR-77) migrated to ConnectRPC — no raw handler wiring.
-		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
 
 		// Lifecycle webhooks (POR-78)
 		if agentsDB != nil {
@@ -3403,39 +2492,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			snapshotGetHandler = rawTenantVerified(agentsServer.HandleGetSnapshot)
 			snapshotDeleteHandler = rawTenantVerified(agentsServer.HandleDeleteSnapshot)
 		}
-		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
-
-		// Wire sandbox execution API handlers. These run commands and read and
-		// write files inside a sandbox, so every one goes through
-		// rawSandboxOwned. The instance a cookie session resolves to is now
-		// selected by the request host (cookie_session_auth.go), which is what
-		// the earlier decision to leave these unwired was waiting on.
-		sandboxCommandHandler = rawSandboxOwned(agentsServer.HandleSandboxCommand)
-		sandboxExecuteCodeHandler = rawSandboxOwned(agentsServer.HandleExecuteCode)
-		sandboxMetricsWatchHandler = rawSandboxOwned(agentsServer.HandleSandboxMetricsStream)
-		sandboxPingHandler = rawSandboxOwned(agentsServer.HandleSandboxPing)
-		sandboxCommandInterruptHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandInterrupt)
-		sandboxCommandStatusHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandStatus)
-		sandboxCommandLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandLogs)
-		sandboxCreateCodeCtxHandler = rawSandboxOwned(agentsServer.HandleCreateCodeContext)
-		sandboxListCodeCtxHandler = rawSandboxOwned(agentsServer.HandleListCodeContexts)
-		sandboxGetCodeCtxHandler = rawSandboxOwned(agentsServer.HandleGetCodeContext)
-		sandboxDeleteCodeCtxHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContext)
-		sandboxDeleteCodeCtxByLangHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContextsByLang)
-		sandboxInterruptCodeHandler = rawSandboxOwned(agentsServer.HandleInterruptCode)
-		sandboxFileInfoHandler = rawSandboxOwned(agentsServer.HandleFileInfo)
-		sandboxDeleteFilesHandler = rawSandboxOwned(agentsServer.HandleDeleteFiles)
-		sandboxFilePermissionsHandler = rawSandboxOwned(agentsServer.HandleFilePermissions)
-		sandboxMoveFilesHandler = rawSandboxOwned(agentsServer.HandleMoveFiles)
-		sandboxSearchFilesExecdHandler = rawSandboxOwned(agentsServer.HandleSearchFilesExecd)
-		sandboxBulkUploadHandler = rawSandboxOwned(agentsServer.HandleBulkUpload)
-		sandboxReplaceFileHandler = rawSandboxOwned(agentsServer.HandleReplaceFileContent)
-		sandboxUploadFileHandler = rawSandboxOwned(agentsServer.HandleUploadFile)
-		sandboxDownloadFileHandler = rawSandboxOwned(agentsServer.HandleDownloadFile)
-		sandboxCreateDirsHandler = rawSandboxOwned(agentsServer.HandleCreateDirectories)
-		sandboxDeleteDirsHandler = rawSandboxOwned(agentsServer.HandleDeleteDirectories)
-		sandboxMetricsHandler = rawSandboxOwned(agentsServer.HandleSandboxMetrics)
-		sandboxRenewExpirationHandler = rawSandboxOwned(agentsServer.HandleRenewExpiration)
 
 		// Metrics history (POR-81)
 		if agentsDB != nil {
@@ -3528,6 +2584,15 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// ephemeral key is generated (tokens valid only within this process
 			// lifetime -- fine for short-lived preview URLs).
 			previewSecret := []byte(strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_TOKEN_SECRET")))
+			publicPort := strings.TrimSpace(os.Getenv("EVS_SANDBOX_PREVIEW_PUBLIC_PORT"))
+			if publicPort != "" {
+				gatewayCfg.PublicPreviewOnly = true
+				key, err := publicPreviewSigningKey(previewSecret, apikeylib.GetSecret())
+				if err != nil {
+					return nil, err
+				}
+				previewSecret = key
+			}
 			if pvSigner, pvErr := previewtoken.NewSigner(previewSecret); pvErr == nil {
 				agentsServer.SetPreviewSigner(pvSigner)
 				gatewayCfg.PreviewSigner = pvSigner
@@ -3536,19 +2601,127 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 				logger.WithError(pvErr).Warn("gateway: preview token signer failed; signed preview URLs disabled")
 			}
 
+			var appService *sandboxapps.Service
+			if appsEnabled {
+				if !gatewayCfg.PublicPreviewOnly || !gatewayCfg.TLS.Enabled || gatewayCfg.PreviewSigner == nil {
+					return nil, errors.New("sandbox apps require the signed public preview listener with TLS")
+				}
+				appService = &sandboxapps.Service{
+					CanaryTenant: appCanary,
+					Cipher:       credentialCipher,
+					DB:           agentsDB, Dialer: sandboxMgr.PortDialer(), Runtime: sandboxMgr, GitHub: sandboxMgr, History: sandboxMgr,
+					Domain: previewurl.Config{BaseDomain: gatewayCfg.BaseDomain, TLSEnabled: true, ListenPort: publicPort},
+				}
+				if projectsEnabled && browserPool.PreviewsEnabled() && appService.Dialer != nil {
+					appService.Previews = browserPool
+				}
+				if managedGateway {
+					appService.AllowVariables = canManageAppVariables
+				}
+				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_VARIABLES_ENABLED"); enabled {
+					appService.Transport, _ = sandboxMgr.Backend().(sandbox.ReleaseTransport)
+					if !appService.VariablesEnabled() {
+						return nil, errors.New("app variables require a credential cipher and a local or mutual TLS Firecracker runner")
+					}
+				}
+				if enabled, _ := envBoolValue("EVS_SANDBOX_APP_WORKERS_ENABLED"); projectsEnabled && enabled {
+					appService.Workers = true
+					if !appService.WorkersEnabled() {
+						return nil, errors.New("app workers require EVS_SANDBOX_APP_VARIABLES_ENABLED and its Firecracker runner")
+					}
+				}
+				if managedGateway && cookieSessionAuthDB != nil && retentionStore != nil {
+					store := ghpkg.NewStore(agentsDB)
+					store.SetSharedGateway(true)
+					appService.LivePush = &sandboxapps.PushDeploys{GitHub: store, Retention: retentionStore.Resolve, Accounts: cookieSessionAuthDB}
+				}
+				if projectsEnabled {
+					appService.Projects = &projects.Store{Instances: projectInstances, DB: agentsDB, Accounts: cookieSessionAuthDB, Domain: appService.Domain}
+					projects.RegisterProductGuard(appService.Projects)
+					projects.RegisterBucketGuard(&appService.Projects.Guards)
+					if len(pushInstances) > 0 && appService.LivePush != nil {
+						appService.Push = appService.LivePush
+						appService.Projects.PushEnabled = appService.PushEnabled
+						pushApps = appService
+					}
+					if evalClickHouseConn != nil {
+						appService.Projects.IssueTracer = telemetry.GetGlobalTracerProvider().Tracer("everstack-hosting")
+					}
+				}
+				if err := configureAppServices(appService, cookieSessionAuthDB, appServiceBilling); err != nil {
+					return nil, err
+				}
+				gatewayCfg.AppLookup = appService.Resolve
+			}
 			gw, err := ingressgw.New(gatewayCfg, lookup, webhookHandler, nil)
 			if err != nil {
+				if appsEnabled {
+					return nil, fmt.Errorf("create public app gateway: %w", err)
+				}
 				logger.WithError(err).Error("gateway: failed to create")
 			} else {
+				gw.Proxy().SetPortDialer(sandboxMgr.PortDialer())
+				if projectsEnabled {
+					gw.Proxy().SetUpgradeGuard(agentsServer.GuardPreviewStream)
+				}
+				if managedGateway && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent") {
+					gw.Proxy().EnableAccessLog()
+				}
+				agentsServer.SetSandboxApps(appService)
+				if projectsEnabled && appService != nil && appService.Projects != nil {
+					agentsServer.HostingPrices = pricing.NewCache(agentsDB)
+					go agentsServer.HostingPrices.Run(ctx, func(error) {
+						logger.Warn("hosting: could not refresh the tentative price book")
+					})
+				}
+				// The ledger must listen before the release controllers start below.
+				var usageAccounts *sqlx.DB
+				if managedGateway {
+					usageAccounts = cookieSessionAuthDB
+				}
+				stopUsage, usageErr := installHostingUsage(ctx, agentsServer, appService, usageLedger, usageAccounts,
+					agentsServer.HostingPrices, usageInstances, func(error) {
+						logger.Warn("hosting: usage collection is behind and will retry")
+					})
+				if usageErr != nil {
+					return nil, usageErr
+				}
+				globalHostingUsageShutdown = stopUsage
+				stopScopes, scopesErr := installHostingScopes(ctx, agentsServer, appService, scopesInstances, deploymentsNav)
+				if scopesErr != nil {
+					return nil, scopesErr
+				}
+				globalHostingScopesShutdown = stopScopes
+				if appService != nil {
+					go appService.Run(ctx)
+				}
 				if pausedTenants != nil {
 					gw.SetTenantActiveFn(pausedTenants.ActiveFn())
 				}
-				globalSandboxProxyShutdown = gw.Shutdown
+				var requests *projects.RequestRecorder
+				if appService != nil && appService.Projects != nil {
+					requests = appService.Projects.NewRequestRecorder()
+					gw.Proxy().SetAppTrafficRecorder(requests.RecordRequest)
+				}
+				var traffic *sandbox.TrafficRecorder
+				if db := sandboxMgr.DB(); db != nil {
+					traffic = sandbox.NewTrafficRecorder(db)
+					gw.Proxy().SetTrafficRecorder(traffic)
+				}
+				globalSandboxProxyShutdown = func(ctx context.Context) error {
+					err := gw.Shutdown(ctx)
+					requests.Stop()
+					traffic.Stop()
+					return err
+				}
 
 				// Extract port from listen address for URL construction
 				listenPort := ""
 				if _, p, err := net.SplitHostPort(gatewayCfg.ListenAddr); err == nil {
 					listenPort = p
+				}
+				if publicPort != "" {
+					listenPort = publicPort
 				}
 				agentsServer.SetPortExposureConfig(gatewayCfg.BaseDomain, gatewayCfg.TLS.Enabled, listenPort)
 
@@ -3665,37 +2838,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		} else {
 			ghStore := ghpkg.NewStore(agentsDB)
 			ghStore.SetSharedGateway(isManagedGateway(sharedMode))
-			var ghApp *ghpkg.App
-
-			// Sandboxes on a managed instance carry the instance id; GitHub
-			// rows are keyed by the owning organization. Resolve through the
-			// same tenant_config table host resolution reads.
-			if sandboxMgr != nil && cookieSessionAuthDB != nil {
-				sandboxMgr.SetGitHubTenantKeyResolver(ghpkg.NewInstanceOrgResolver(cookieSessionAuthDB))
-			}
-
-			// Legacy static app credentials (optional). Manifest mode does not need these env vars.
-			ghAppID := os.Getenv("EVS_GITHUB_APP_ID")
-			ghPrivateKey := os.Getenv("EVS_GITHUB_APP_PRIVATE_KEY")
-			ghWebhookSecret := os.Getenv("EVS_GITHUB_WEBHOOK_SECRET")
-			if ghAppID != "" && ghPrivateKey != "" && ghWebhookSecret != "" {
-				appID := int64(0)
-				if _, err := fmt.Sscanf(ghAppID, "%d", &appID); err == nil && appID > 0 {
-					appClient, err := ghpkg.NewApp(appID, ghPrivateKey, ghWebhookSecret)
-					if err != nil {
-						logger.WithError(err).Error("github: failed to initialize legacy GitHub App client")
-					} else {
-						ghApp = appClient
-						if sandboxMgr != nil {
-							sandboxMgr.SetGitHubApp(ghApp)
-						}
-						logger.WithFields("app_id", appID).Info("github: legacy static app credentials loaded")
-					}
-				} else {
-					logger.Warnf("github: invalid EVS_GITHUB_APP_ID: %s", ghAppID)
-				}
-			}
-
 			agentsServer.SetGitHubApp(ghApp, ghStore)
 			issuesGitHubStore, issuesGitHubApp = ghStore, ghApp
 			ghpkg.LogAPIBaseOverride()
@@ -3710,14 +2852,18 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if manifestAuthDB == nil {
 				manifestAuthDB = agentsDB
 			}
-			manifestStart := middleware.NewAPIKeyInterceptorWithSessionDB(false, manifestAuthDB).
-				WithAPIKeyValidation(http.HandlerFunc(manifestHandler.Start))
+			manifestAuth := middleware.NewAPIKeyInterceptorWithSessionDB(false, manifestAuthDB)
+			manifestAuth.SetEntryAuthorizationDB(retentionPolicyDB)
+			manifestStart := manifestAuth.WithAPIKeyValidation(withRawPermission(retentionPolicyDB, "/integrations/github/manifest/start", "settings.write", http.HandlerFunc(manifestHandler.Start)))
 			router.Handle("/integrations/github/manifest/start", manifestStart).Methods("GET")
 			router.HandleFunc("/integrations/github/callback", manifestHandler.Callback).Methods("GET")
 
 			// Dynamic per-tenant webhook path for manifest-created apps.
 			// Example: /webhooks/github/<webhook_key>
 			webhookHandler := ghpkg.NewWebhookHandler(ghApp, ghStore)
+			if pushApps != nil {
+				webhookHandler.OnPush = pushApps.WakePush
+			}
 			router.Handle("/webhooks/github/{webhook_key}", webhookHandler).Methods("POST")
 
 			// Legacy static webhook path (optional compatibility mode).
@@ -3911,6 +3057,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// a server that answers Unavailable rather than nothing at all, which is a
 	// far better signal than a 404 for a service that is supposed to exist.
 	hostingServer, hostingEnabled := buildHostingServer(ctx, initRes, embeddedDefaults)
+	if err := (placedSites{Agents: agentsServer, Sites: hostingServer, Ready: hostingEnabled, Instances: siteInstances,
+		Platform: retentionPolicyDB, Cipher: credentialCipher, Retention: retentionResolver(retentionStore)}).wire(); err != nil {
+		logger.WithError(err).Warn("hosting: Websites stay outside projects")
+	}
 	if hostingEnabled && managedGateway {
 		// A deleted instance's hosted sites are taken down by the
 		// deleted-instance sweep (its HOSTED_SITES quota is freed).
@@ -3920,10 +3070,11 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		return nil, err
 	}
 	if !hostingEnabled {
-		logger.Info("hosting: evs.run control plane registered but disabled (set EVS_HOSTING_R2_ENDPOINT and EVS_HOSTING_R2_BUCKET to enable)")
+		logger.Info("hosting: evs.run control plane registered but disabled (configure a Sites Worker or S3 backend)")
 	}
 
 	// ─── Eval Runner (started after memory + sandbox init) ──────────
+	evalrunner.ConfigureGatewayPort(int(config.Server.Config.Port))
 	var evalRunner *evalrunner.Runner
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		evalOpts := evalrunner.RunnerOpts{
@@ -3941,22 +3092,21 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 		// Code scorers run user code: sandbox-only. When no sandbox manager
 		// exists, code scorers fail closed by design (no in-process fallback).
-		evalOpts.AllowUnsandboxedScorers = false
-		evalRunner = evalrunner.Start(ctx, evalOpts)
 		if pausedTenants != nil {
-			evalRunner.SetTenantActiveFn(pausedTenants.ActiveFn())
+			evalOpts.TenantActive = pausedTenants.ActiveFn()
 		}
+		evalRunner = evalrunner.Start(ctx, evalOpts)
 		logger.Info("Eval runner started")
 
 		// Start eval scheduler for cron-based eval runs
-		evalScheduler := evalrunner.StartScheduler(ctx, initRes.Primary.RW)
-		if pausedTenants != nil {
-			evalScheduler.SetTenantActiveFn(pausedTenants.ActiveFn())
-		}
+		scheduledEvals := datasets.CreateEvalServerWithContext(ctx)
+		scheduledEvals.SetDB(initRes.Primary.RW)
+		evalrunner.StartScheduler(ctx, initRes.Primary.RW, scheduledEvals.LaunchScheduledEvaluation, evalOpts.TenantActive)
 	}
 
 	// ─── Channel Connectors (Discord, Slack, Telegram) ──────────────
 	var channelMgr *channelpkg.ChannelManager
+	var channelRedis *redis.Client
 	// channelConfigStore stays nil without agentsDB; the alerts server then
 	// refuses channel targets rather than skipping the ownership check.
 	var channelConfigStore *channelpkg.PostgresStore
@@ -3978,14 +3128,40 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		// Register platform connector factories
-		channelMgr.RegisterFactory(channelpkg.PlatformDiscord, discordpkg.Factory)
-		channelMgr.RegisterFactory(channelpkg.PlatformSlack, slackpkg.Factory)
-		channelMgr.RegisterFactory(channelpkg.PlatformTelegram, telegrampkg.Factory)
+		workers := &channelworker.Supervisor{
+			Socket: os.Getenv("EVS_CHANNEL_SOCKET"),
+			Group:  os.Getenv("EVS_CHANNEL_WORKER_GROUP"),
+			Redis:  agentsRedis,
+		}
+		if address := os.Getenv("EVS_CHANNEL_REDIS_ADDRESS"); address != "" {
+			channelRedis, err = channelworker.NewCoordinator(address, os.Getenv("EVS_CHANNEL_REDIS_CERT_DIR"))
+			if err != nil {
+				logger.WithError(err).Error("channels: invalid private coordinator settings")
+			}
+			workers.Redis = channelRedis
+		} else if workers.Group != "" && agentsRedis == nil {
+			// The bootstrap chart caches responses in memory. Its rolling
+			// upgrades still overlap and must coordinate provider ownership.
+			if config.Cache != nil {
+				channelRedis, err = cache.NewRedisTransport(config.Cache.Redis)
+				if err != nil {
+					logger.WithError(err).Error("channels: invalid coordination settings")
+				}
+				workers.Redis = channelRedis
+			}
+			if workers.Redis == nil {
+				logger.Error("channels: Redis unavailable, connectors suspended")
+			}
+		}
+		workers.Register(channelMgr)
 
 		// Start connectors in background
 		go func() {
 			if err := channelMgr.Start(ctx); err != nil {
 				logger.WithError(err).Error("channels: failed to start channel manager")
+			}
+			if workers.Group != "" {
+				channelMgr.ReconcileConfigs(5 * time.Second)
 			}
 		}()
 
@@ -4031,6 +3207,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 
 		alertNotifier := alertpkg.NewNotificationRouter(alertStore, channelMgr, alertDashboardURL)
+		alertNotifier.SetDestinationCipher(credentialCipher)
 		alertNotifier.SetEmailSender(emailSender)
 		alertEvaluator := alertpkg.NewEvaluator(alertStore, evalClickHouseConn, alertNotifier)
 
@@ -4047,6 +3224,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		)
 		tenantAlerts := alertpkg.GateFromCheck(alertsGate.CheckWithPlan)
 		alertEvaluator.SetGate(tenantAlerts)
+		go alertpkg.DeliverIncidentTransitions(ctx, alertStore, alertNotifier)
 		go func() {
 			if err := alertEvaluator.Start(ctx); err != nil {
 				logger.WithError(err).Error("alerts: failed to start evaluator")
@@ -4054,6 +3232,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}()
 
 		alertsServer := alertssvc.CreateServer(ctx, alertStore, alertEvaluator)
+		alertsServer.SetDestinationCipher(credentialCipher)
 		alertsServer.SetFeatureGate(alertsGate.CheckWithPlan)
 		if channelConfigStore != nil {
 			alertsServer.SetChannelConfigs(channelConfigStore)
@@ -4121,21 +3300,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		}
 	}
 
-	// Paused managed instances: stop what they still run on this replica
-	// (sandboxes, persistent agents, channel connectors) and restore agents
-	// and channels once they are resumed (docs/design/instance-over-limit.md).
-	if pausedTenants != nil {
-		var workloads pausedTenantWorkloads
-		if sandboxMgr != nil {
-			workloads = sandboxMgr
-		}
-		var connectors pausedTenantConnectors
-		if channelMgr != nil {
-			connectors = channelMgr
-		}
-		startPausedTenantSweep(ctx, pausedTenants, workloads, connectors)
-	}
-
 	// ─── Storage service (created early so voice + workflows can use it) ──
 	storageServer := storagesvc.CreateServerWithSecurityDeps(ctx, nil, initRes.Primary.RW, storageCredentialStore, nil)
 	managedStorage, err := buildManagedStorageRuntime(
@@ -4174,6 +3338,23 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}
 	}
+	// Private Hosting buckets. Off (the default) does nothing at all. The
+	// shared Storage limit is registered here, before ordinary Storage
+	// starts reconciling uploads, so both count against one plan limit.
+	var bucketCell *managedstorage.Cell
+	if managedStorage != nil {
+		bucketCell = &managedStorage.cell
+	}
+	stopBuckets, err := hostingBuckets{
+		Rollout: bucketRollout, Managed: managedGateway, Agents: agentsServer,
+		Gateway: agentsDB, Platform: retentionPolicyDB, Writers: []*sqlx.DB{initRes.Primary.RW, agentsDB},
+		Cell: bucketCell, Cipher: credentialCipher, Retention: retentionResolver(retentionStore),
+		Report: func(error) { logger.Warn("hosting: bucket cleanup needs attention") },
+	}.wire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	globalHostingBucketsShutdown = stopBuckets
 	storageUploadReconciler := storagepkg.NewUploadReconciler(
 		storagepkg.NewPostgresUploadLifecycle(initRes.Primary.RW),
 		storageServer,
@@ -4222,6 +3403,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			if channelMgr != nil {
 				_ = channelMgr.Stop(shutdownCtx)
 			}
+			if channelRedis != nil {
+				_ = channelRedis.Close()
+			}
 			if sandboxCronScheduler != nil {
 				sandboxCronScheduler.Stop()
 			}
@@ -4253,8 +3437,14 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	}
 
 	// Register MCP Gateway gRPC service (Connect)
+	var managedMCP *mcp.Registry
+	var hydrateMCP func(context.Context, string) error
 	if agentsDB != nil {
 		mcpRegistry := mcp.NewRegistry(nil)
+		if pausedTenants != nil {
+			mcpRegistry.SetTenantActiveFn(pausedTenants.ActiveFn())
+			managedMCP = mcpRegistry
+		}
 		// A stdio MCP server is a child process of this gateway, started
 		// with this process's environment and privileges. On a managed
 		// gateway every tenant shares that process, so tenant-configured
@@ -4301,6 +3491,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		})
 		mcpHealth.Start()
 		mcpServer := mcpsvc.CreateServer(ctx, agentsDB, mcpRegistry, mcpHealth)
+		hydrateMCP = mcpServer.HydrateRegistryForTenant
 		if err := apis.RegisterService(ctx, mcpServer); err != nil {
 			return nil, err
 		}
@@ -4328,7 +3519,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			}
 		}(mcpServer, ctx)
 		// Register OAuth REST endpoints via the API router for correct priority
-		apis.HandleFunc("/mcp/oauth/initiate", mcpServer.HandleOAuthInitiate())
+		apis.HandleFunc("/mcp/oauth/initiate", withRawPermission(retentionPolicyDB, "/mcp/oauth/initiate", "mcp.write", mcpServer.HandleOAuthInitiate()).ServeHTTP)
 		apis.HandleFunc("/mcp/oauth/callback", mcpServer.HandleOAuthCallback())
 		logger.Info("mcp: service registered")
 
@@ -4390,29 +3581,45 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			interopStore := interop.NewStore(agentsDB)
 			agentsServer.SetInteropStore(interopStore)
 
+			var mcpTraces mcpserverprovider.TraceQuerier
+			if sys, err := cqrs.GetSystemFromContext(ctx); err == nil {
+				mcpTraces = sys.QueryBus
+			}
 			mcpToolProvider := mcpserverprovider.New(mcpserverprovider.Deps{
-				MemStore:     memStore,
-				MemEmbedder:  memEmbedder,
-				MemModel:     memDefaultModel,
-				MemDim:       memDefaultDim,
-				HTTPClient:   http.DefaultClient,
-				WebSearchURL: os.Getenv("EVS_SEARXNG_URL"),
-				JinaAPIKey:   os.Getenv("EVS_JINA_API_KEY"),
-				AgentsDB:     agentsDB,
-				Runner:       agentRunner,
-				ADK:          adkRuntime,
-				ToolSettings: interopStore,
+				PublicBaseURL: authExternalURL(config.Server),
+				Onboarding:    milestones,
+				Models:        gwServer,
+				Sandboxes:     agentsServer,
+				AgentCommands: agentsServer,
+				Traces:        mcpTraces,
+				WriteTools:    interopStore,
+				MemStore:      memStore,
+				MemEmbedder:   memEmbedder,
+				MemModel:      memDefaultModel,
+				MemDim:        memDefaultDim,
+				HTTPClient:    http.DefaultClient,
+				WebSearchURL:  os.Getenv("EVS_SEARXNG_URL"),
+				JinaAPIKey:    os.Getenv("EVS_JINA_API_KEY"),
+				AgentsDB:      agentsDB,
+				Runner:        agentRunner,
+				ADK:           adkRuntime,
+				ToolSettings:  interopStore,
 				// ADKEnabled deliberately unset: ADK is ungated (universal), so the
 				// provider exposes run_adk_agent whenever the runtime exists.
 			})
 			mcpAuth := mcpserverauth.NewAPIKeyAuthenticator(initRes.Primary.RW, nil)
 			mcpInbound := mcpserver.New(mcpToolProvider, mcpAuth.ForSurface(apikeylib.SurfaceMCP), nil)
+			mcpInbound.OnInitialize = func(ctx context.Context, tenantID, apiKeyID, clientName string) {
+				if apiKeyID != "" {
+					onboarding.Mark(ctx, tenantID, onboarding.AgentConnected, map[string]any{"client": clientName})
+				}
+			}
 			apis.HandleFunc("/mcp", mcpInbound.ServeHTTP)
 			logger.Info("mcp: inbound server mounted at /mcp (authenticate with an Everstack API key as a Bearer token)")
 
 			// Admin control-plane endpoints for the interop UI (first-party,
 			// tenant resolved from request context).
-			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).Mount(apis)
+			interop.NewHandlers(interopStore, sharedMode, adkRuntime != nil).WithMCPCatalog(mcpToolProvider).Mount(apis)
 			bots.NewHandlers(bots.NewStore(agentsDB), apikeyServer, interopStore).Mount(apis)
 
 			// A2A server: expose deployed Everstack agents as A2A agents so
@@ -4434,6 +3641,28 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 		} else {
 			logger.Warn("mcp: inbound server not mounted (no primary DB for API-key auth)")
 		}
+	}
+
+	// Release per-instance connections and caches on every gateway replica.
+	// Saved configuration stays in the DB and is available again on resume.
+	if pausedTenants != nil {
+		var workloads pausedTenantWorkloads
+		if sandboxMgr != nil {
+			workloads = sandboxMgr
+		}
+		var connectors pausedTenantConnectors
+		if channelMgr != nil {
+			connectors = channelMgr
+		}
+		sweeper := newPausedTenantSweeper(pausedTenants, workloads, connectors)
+		sweeper.release = func(id string) {
+			gwServer.ReleaseTenantProviders(id)
+			if managedMCP != nil {
+				managedMCP.ReleaseTenant(id)
+			}
+		}
+		sweeper.hydrate = hydrateMCP
+		sweeper.start(ctx)
 	}
 
 	// Register Events gRPC service (Connect) — gated by audit_logs feature
@@ -4585,10 +3814,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			// via RunSamplingEvalRuleNow.
 			if evalRunner != nil {
 				evalRunner.SetScoreRecorder(scoreRecorder)
-				samplingScheduler := evalrunner.StartSamplingScheduler(ctx, evalRunner)
-				if pausedTenants != nil {
-					samplingScheduler.SetTenantActiveFn(pausedTenants.ActiveFn())
-				}
+				evalrunner.StartSamplingScheduler(ctx, evalRunner)
 				logger.Info("sampling eval scheduler enabled (online eval on production traces)")
 			}
 			logger.Info("autoscorer: outcome scoring pipeline enabled for agent turns")
@@ -4661,15 +3887,16 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		storageAPIKeyInterceptor := middleware.NewAPIKeyInterceptorWithSessionDB(false, initRes.Primary.RW)
 		withStorageHTTPAuth = storageAPIKeyInterceptor.WithAPIKeyValidation
+		storageAPIKeyInterceptor.SetEntryAuthorizationDB(retentionPolicyDB)
 	} else {
 		withStorageHTTPAuth = func(handler http.Handler) http.Handler {
 			return middleware.WithAPIKeyValidation(handler, false)
 		}
 	}
 	// HTTP upload proxy — bypasses presigned URLs to avoid browser CORS issues with R2/S3
-	apis.HandleFunc("/api/v1/storage/upload", withStorageHTTPAuth(storageServer.UploadProxyHandler()).ServeHTTP)
+	apis.HandleFunc("/api/v1/storage/upload", withStorageHTTPAuth(withRawPermission(retentionPolicyDB, "/api/v1/storage/upload", "storage.write", storageServer.UploadProxyHandler())).ServeHTTP)
 	// HTTP sync endpoint — imports existing bucket objects into the database
-	apis.HandleFunc("/api/v1/storage/sync", withStorageHTTPAuth(storageServer.SyncHandler()).ServeHTTP)
+	apis.HandleFunc("/api/v1/storage/sync", withStorageHTTPAuth(withRawPermission(retentionPolicyDB, "/api/v1/storage/sync", "storage.write", storageServer.SyncHandler())).ServeHTTP)
 
 	// Register Datasets gRPC service (Connect) - gated by evaluations feature
 	datasetServer := datasets.CreateDatasetServerWithContext(ctx)
@@ -4737,6 +3964,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 	// Register Annotations gRPC service (Connect) - gated by evaluations feature
 	annotationsServer := annotations.CreateServerWithContext(ctx)
+	annotationsServer.SetSamplingRunner(evalRunner)
 	if initRes != nil && initRes.Primary != nil && initRes.Primary.RW != nil {
 		annotationsServer.SetDB(initRes.Primary.RW)
 	}
@@ -4837,7 +4065,9 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 			http.Error(w, `{"error":"authentication required"}`, http.StatusUnauthorized)
 			return
 		}
-		sseChat.ServeHTTP(w, r)
+		if entryaccess.PermitHTTP(w, r, retentionPolicyDB, "streaming chat", "inference.write") {
+			sseChat.ServeHTTP(w, r)
+		}
 	})
 	apis.RegisterHandlerOnPrefix(path, h)
 	router.Handle(path, h)
@@ -4875,106 +4105,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	// Ensure reflection is enabled even if no defaults.server proxy config was provided
 	if !reflectionEnabled {
 		apis.EnableServerReflection()
-	}
-
-	// License Service proxy for spend limits and other license management endpoints
-	// This allows the Admin UI to call the license service through the gateway
-	// The proxy uses M2M authentication with the new provider-agnostic M2M system
-	if licenseURL := ctx.Value(contextkeys.LicenseServiceURL); licenseURL != nil && licenseURL.(string) != "" {
-		licenseURLStr := licenseURL.(string)
-
-		// Create M2M provider for the "portal" client (for user-facing admin operations)
-		// The portal client has appropriate scopes for spend limit operations
-		var m2mProvider m2m.TokenProvider
-		if proxySvcCfg, err := servicescfg.Load(""); err == nil && proxySvcCfg != nil && proxySvcCfg.Security.M2M.Enabled {
-			// Debug: Check signing key availability
-			signingKeyLen := 0
-			signingKeyB64 := proxySvcCfg.Security.M2M.Simple.SigningKey
-			if signingKeyB64 != "" {
-				decoded, err := base64.StdEncoding.DecodeString(signingKeyB64)
-				if err == nil {
-					signingKeyLen = len(decoded)
-				}
-			}
-			logger.WithFields("signing_key_length", signingKeyLen, "has_signing_key_b64", signingKeyB64 != "").Debug("license_proxy: checking M2M config")
-
-			m2mCfgRaw := proxySvcCfg.Security.M2M.ToM2MConfig()
-			if m2mCfgRaw != nil {
-				logger.WithFields("has_simple_config", m2mCfgRaw.SimpleConfig != nil, "provider", m2mCfgRaw.Provider).Debug("license_proxy: creating M2M config")
-
-				m2mAuthCfg, err := m2m.ConfigFromServices(&m2m.ServicesM2MConfig{
-					Enabled:         true,
-					Provider:        m2mCfgRaw.Provider,
-					SimpleConfig:    convertSimpleConfig(m2mCfgRaw.SimpleConfig),
-					OIDCConfig:      convertOIDCConfig(m2mCfgRaw.OIDCConfig),
-					Clients:         convertClients(m2mCfgRaw.Clients),
-					OIDCClients:     convertClients(m2mCfgRaw.OIDCClients),
-					PublicEndpoints: m2mCfgRaw.PublicEndpoints,
-					EndpointScopes:  m2mCfgRaw.EndpointScopes,
-					ScopePolicy:     convertScopePolicy(m2mCfgRaw.ScopePolicy),
-				})
-				if err == nil {
-					// Use "portal" client for admin UI operations (has license:read, license:write scopes)
-					m2mProvider, err = m2m.NewTokenProvider(m2mAuthCfg, "portal")
-					if err != nil {
-						logger.WithError(err).Warn("license_proxy: failed to create M2M provider")
-					} else {
-						logger.Info("license_proxy: created M2M provider for portal client")
-					}
-				} else {
-					logger.WithError(err).Warn("license_proxy: failed to create M2M config")
-				}
-			}
-		}
-
-		// Create M2M authenticated proxy handler
-		licensePrefixes := []string{
-			"/everstack.license.v1.LicenseService/",
-		}
-
-		for _, prefix := range licensePrefixes {
-			// Create M2M authenticated transport (portal service credentials).
-			var transport http.RoundTripper = http.DefaultTransport
-			if m2mProvider != nil {
-				transport = m2m.NewHTTPClient(m2mProvider, 30*time.Second).Transport
-			} else {
-				logger.Warn("license_proxy: no M2M provider available, requests may fail")
-			}
-			// SECURITY: this proxy forwards browser requests with SERVICE
-			// credentials. It only forwards the admin-UI procedures
-			// (licenseProxyAllowedProcedures); everything else, in particular
-			// GenerateActivationToken and license CRUD, is refused here.
-			// Callers are authenticated per procedure and organization_id /
-			// instance_id are pinned to the license this gateway holds.
-			licensedIdentity := func() (string, string) { return enterprise.LicensedIdentity(ctx) }
-			apis.RegisterHandlerPrefixes(newLicenseProxyHandler(licenseURLStr, transport, licensedIdentity), prefix)
-			apis.AddExternalServicePrefixes(prefix)
-		}
-		logger.WithFields("url", licenseURLStr).Info("License service proxy registered with M2M authentication")
-	}
-
-	// Billing service proxy for the instance console's own read-only billing
-	// views (free model requests, apps/admin/src/server/billing.ts). Managed
-	// gateways only: it rides the same billing host and gateway M2M client as
-	// the usage reporters and key registrar. SECURITY: the proxy forwards
-	// browser requests with SERVICE credentials, so it only forwards
-	// GetModelTrial, requires a cookie session the host middleware scoped to
-	// this request's instance (one shared process serves every tenant), and
-	// names that scope's organization itself; the request body's
-	// organization_id is discarded.
-	if managedGateway {
-		if billingBase := billingServiceBaseURL(managedBillingUsageURL(embeddedDefaults)); billingBase == "" {
-			logger.Warn("billing_proxy: billing URL not configured; free-request status is not available to the console")
-		} else if billingProxyClient, clientErr := newManagedBillingHTTPClient(); clientErr != nil {
-			logger.WithFields("error", clientErr.Error()).Warn("billing_proxy: M2M client unavailable; free-request status is not available to the console")
-		} else if billingProxy, proxyErr := newBillingProxyHandler(billingBase, billingProxyClient.Transport); proxyErr != nil {
-			logger.WithFields("error", proxyErr.Error()).Warn("billing_proxy: not registered; free-request status is not available to the console")
-		} else {
-			billingPrefix := "/everstack.billing.v1.BillingService/"
-			apis.RegisterHandlerPrefixes(billingProxy, billingPrefix)
-			apis.AddExternalServicePrefixes(billingPrefix)
-			logger.WithFields("url", billingBase).Info("Billing service proxy registered for GetModelTrial")
-		}
 	}
 
 	// Auth Service proxy for managed (cloud) instances.
@@ -5066,21 +4196,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	registerTenantReadiness(router, cookieSessionAuthDB, primaryDB, managedGateway)
 
 	// SPA catch-all MUST be last — use a MatcherFunc to exclude known API paths
-	spaHandler := ui.NewSPAHandler()
-	router.PathPrefix("/").MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {
-		// Don't match paths handled by explicit routes (OAuth, webhooks, etc.)
-		p := r.URL.Path
-		if strings.HasPrefix(p, "/mcp/oauth/") {
-			return false
-		}
-		if strings.HasPrefix(p, "/api/auth/") {
-			return false
-		}
-		if strings.HasPrefix(p, "/oauth/") || p == "/.well-known/oauth-authorization-server" {
-			return false
-		}
-		return true
-	}).Handler(spaHandler)
+	mountSPAFallback(router)
 
 	// Watch the config file and hot-reload gateway/features without restart
 	startConfigWatcher(ctx, configPath, gwServer)
@@ -5090,23 +4206,6 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 
 func supportsCatalogProjection(primary *database.Conn) bool {
 	return primary != nil && primary.RW != nil && primary.Type == database.TypePostgres
-}
-
-func newTrialManager(ctx context.Context, managedGateway bool, redisClient *cache.RedisClient) (*trial.Manager, error) {
-	if managedGateway {
-		return nil, nil
-	}
-
-	var rawRedisClient *redis.Client
-	if redisClient != nil {
-		rawRedisClient = redisClient.Client()
-	}
-
-	trialMgr := trial.NewManager(trial.DefaultConfig(), trial.NewHybridStorage(rawRedisClient))
-	if err := trialMgr.Initialize(ctx); err != nil {
-		return nil, err
-	}
-	return trialMgr, nil
 }
 
 // shouldStartSelfHostedCloudLicensing reports whether this process should wire
@@ -5263,69 +4362,6 @@ func authExternalURL(server *validator.ServerConfig) string {
 		parsed.Host = net.JoinHostPort(parsed.Hostname(), strconv.Itoa(port))
 	}
 	return strings.TrimRight(parsed.String(), "/")
-}
-
-// Helper functions for M2M config conversion
-
-func convertSimpleConfig(cfg *servicescfg.M2MSimpleConfig) *m2m.ServicesSimpleConfig {
-	if cfg == nil {
-		return nil
-	}
-	// The signing key in the config is base64-encoded, but the M2M package expects
-	// the raw bytes as a string. We need to keep it as the base64 string here because
-	// the m2m.ConfigFromServices function will decode it.
-	return &m2m.ServicesSimpleConfig{
-		SigningKey: cfg.SigningKey,
-		Issuer:     cfg.Issuer,
-		Audience:   cfg.Audience,
-		TokenTTL:   cfg.TokenTTL,
-	}
-}
-
-func convertOIDCConfig(cfg *servicescfg.M2MOIDCConfig) *m2m.ServicesOIDCConfig {
-	if cfg == nil {
-		return nil
-	}
-	return &m2m.ServicesOIDCConfig{
-		IssuerURL:       cfg.IssuerURL,
-		TokenURL:        cfg.TokenURL,
-		JWKSURL:         cfg.JWKSURL,
-		Audience:        cfg.Audience,
-		Scopes:          cfg.Scopes,
-		SkipIssuerCheck: cfg.SkipIssuerCheck,
-	}
-}
-
-func convertClients(clients map[string]servicescfg.M2MClientCredentials) map[string]m2m.ServicesClientCredentials {
-	if clients == nil {
-		return nil
-	}
-	result := make(map[string]m2m.ServicesClientCredentials, len(clients))
-	for name, cred := range clients {
-		result[name] = m2m.ServicesClientCredentials{
-			ClientID:     cred.ClientID,
-			ClientSecret: cred.ClientSecret,
-			Scopes:       cred.Scopes,
-		}
-	}
-	return result
-}
-
-func convertScopePolicy(policy *servicescfg.M2MScopePolicyConfig) *m2m.ServicesScopePolicyConfig {
-	if policy == nil {
-		return nil
-	}
-	result := &m2m.ServicesScopePolicyConfig{
-		AutoDerive:     policy.AutoDerive,
-		ActionPatterns: make([]m2m.ServicesActionPattern, len(policy.ActionPatterns)),
-	}
-	for i, p := range policy.ActionPatterns {
-		result.ActionPatterns[i] = m2m.ServicesActionPattern{
-			Prefix: p.Prefix,
-			Action: p.Action,
-		}
-	}
-	return result
 }
 
 // getEnvOrDefault returns the environment variable value or the default.
@@ -5952,18 +4988,6 @@ func initSandboxManager(cfg *validator.SandboxFeaturesConfig, sharedMode bool) *
 			fcaCfg.Service = v
 		}
 		fcaCfg.Port = getEnvIntOrDefault("EVS_SANDBOX_FIRECRACKER_AGENT_PORT", fcaCfg.Port)
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_CLIENT_CERT")); v != "" {
-			fcaCfg.TLS.ClientCert = v
-		}
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_CLIENT_KEY")); v != "" {
-			fcaCfg.TLS.ClientKey = v
-		}
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_SERVER_CA")); v != "" {
-			fcaCfg.TLS.ServerCA = v
-		}
-		if v := strings.TrimSpace(os.Getenv("EVS_SANDBOX_FIRECRACKER_AGENT_TLS_SERVER_NAME")); v != "" {
-			fcaCfg.TLS.ServerName = v
-		}
 		if fcaCfg.Service == "" {
 			err = fmt.Errorf("firecracker-agent backend requires features.sandbox.firecracker_agent.service or EVS_SANDBOX_FIRECRACKER_AGENT_SERVICE")
 			break
@@ -6277,4 +5301,157 @@ func sandboxPricingConfigPresent(src validator.SandboxPricingConfig) bool {
 		src.DiskGBPerHourUSD != 0 ||
 		src.PlatformFeePerHourUSD != 0 ||
 		len(src.TierMultipliers) > 0
+}
+
+// Direct sandbox routes must be installed before the gateway prefix, but
+// handlers cannot be bound until the manager and authentication are ready.
+func registerMachineRoutes(registerRaw func(string, string, http.HandlerFunc) *mux.Route) func(*agents.Server, func(http.HandlerFunc) http.Handler) {
+	var sandboxShellHandler, sandboxShellByIDHandler, sandboxLogsHandler, sandboxStatsHandler, sandboxEventsHandler, sandboxFilesHandler, sandboxFileSearchHandler, sandboxSSHInfoHandler http.Handler
+	var sandboxLogHistoryHandler http.Handler
+	var sandboxShellSessionsHandler, sandboxKillShellSessionHandler, sandboxRestoreHandler, sandboxRecoverHandler http.Handler
+	var sandboxStartVerbHandler, sandboxStopVerbHandler, sandboxArchiveVerbHandler, sandboxDeleteVerbHandler http.Handler
+	var sandboxFSListHandler, sandboxFSUploadHandler, sandboxFSDownloadHandler, sandboxFSMkdirHandler, sandboxFSDeleteHandler, sandboxFSMoveHandler, sandboxFSPermissionsHandler http.Handler
+	var sandboxProcessSessionsHandler, sandboxProcessSessionHandler, sandboxProcessExecHandler, sandboxProcessCommandHandler, sandboxProcessLogsHandler http.Handler
+	var sandboxCommandHandler, sandboxExecuteCodeHandler, sandboxMetricsWatchHandler http.Handler
+	var sandboxPingHandler, sandboxCommandInterruptHandler, sandboxCommandStatusHandler, sandboxCommandLogsHandler http.Handler
+	var sandboxCreateCodeCtxHandler, sandboxListCodeCtxHandler, sandboxGetCodeCtxHandler, sandboxDeleteCodeCtxHandler, sandboxDeleteCodeCtxByLangHandler http.Handler
+	var sandboxInterruptCodeHandler http.Handler
+	var sandboxFileInfoHandler, sandboxDeleteFilesHandler, sandboxFilePermissionsHandler, sandboxMoveFilesHandler http.Handler
+	var sandboxSearchFilesExecdHandler, sandboxReplaceFileHandler, sandboxUploadFileHandler, sandboxDownloadFileHandler http.Handler
+	var sandboxBulkUploadHandler http.Handler
+	var sandboxCreateDirsHandler, sandboxDeleteDirsHandler http.Handler
+	var sandboxMetricsHandler, sandboxRenewExpirationHandler http.Handler
+	var browserStreamHandler, browserStreamByIDHandler http.Handler
+	register := func(path, method, permission string, h *http.Handler) {
+		route := registerRaw(path, permission, func(w http.ResponseWriter, r *http.Request) {
+			if *h == nil {
+				http.Error(w, `{"error":"sandbox not available"}`, http.StatusServiceUnavailable)
+				return
+			}
+			(*h).ServeHTTP(w, agents.WithMachinePermission(r, path, permission))
+		})
+		if method != "" {
+			route.Methods(method)
+		}
+	}
+	register("/v1/sandbox/{session_id}/shell", "", "sandboxes.write", &sandboxShellHandler)
+	register("/v1/sandbox/{session_id}/logs/stream", "", "sandboxes.read", &sandboxLogsHandler)
+	register("/v1/sandbox/{sandbox_id}/logs/history", "GET", "sandboxes.read", &sandboxLogHistoryHandler)
+	register("/v1/sandbox/{session_id}/stats/stream", "", "sandboxes.read", &sandboxStatsHandler)
+	register("/v1/sandbox/{sandbox_id}/events/stream", "", "sandboxes.read", &sandboxEventsHandler)
+	register("/v1/sandbox/{session_id}/files/search", "GET", "sandboxes.read", &sandboxFileSearchHandler)
+	register("/v1/sandbox/{session_id}/files", "GET", "sandboxes.read", &sandboxFilesHandler)
+	register("/v1/sandbox/{session_id}/shell-sessions", "GET", "sandboxes.view", &sandboxShellSessionsHandler)
+	register("/v1/sandbox/{session_id}/shell-sessions/{shell_session_id}", "DELETE", "sandboxes.delete", &sandboxKillShellSessionHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/shell-sessions", "GET", "sandboxes.view", &sandboxShellSessionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/shell-sessions/{shell_session_id}", "DELETE", "sandboxes.delete", &sandboxKillShellSessionHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/ssh-info", "GET", "sandboxes.read", &sandboxSSHInfoHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/restore", "POST", "sandboxes.write", &sandboxRestoreHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/recover", "POST", "sandboxes.write", &sandboxRecoverHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/start", "POST", "sandboxes.write", &sandboxStartVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/stop", "POST", "sandboxes.write", &sandboxStopVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/archive", "POST", "sandboxes.write", &sandboxArchiveVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}", "DELETE", "sandboxes.delete", &sandboxDeleteVerbHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/shell", "", "sandboxes.write", &sandboxShellByIDHandler)
+	register("/v1/sandbox/{session_id}/browser/stream", "", "sandboxes.write", &browserStreamHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/browser/stream", "", "sandboxes.write", &browserStreamByIDHandler)
+	register("/v1/sandbox/{sandbox_id}/command", "POST", "sandboxes.write", &sandboxCommandHandler)
+	register("/v1/sandbox/{sandbox_id}/code", "POST", "sandboxes.write", &sandboxExecuteCodeHandler)
+	register("/v1/sandbox/{sandbox_id}/metrics/watch", "GET", "sandboxes.read", &sandboxMetricsWatchHandler)
+	register("/v1/sandbox/{sandbox_id}/ping", "GET", "sandboxes.read", &sandboxPingHandler)
+	register("/v1/sandbox/{sandbox_id}/command", "DELETE", "sandboxes.delete", &sandboxCommandInterruptHandler)
+	register("/v1/sandbox/{sandbox_id}/command/status/{cmd_id}", "GET", "sandboxes.read", &sandboxCommandStatusHandler)
+	register("/v1/sandbox/{sandbox_id}/command/{cmd_id}/logs", "GET", "sandboxes.read", &sandboxCommandLogsHandler)
+	register("/v1/sandbox/{sandbox_id}/code/context", "POST", "sandboxes.write", &sandboxCreateCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts", "GET", "sandboxes.view", &sandboxListCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "GET", "sandboxes.read", &sandboxGetCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts/{context_id}", "DELETE", "sandboxes.delete", &sandboxDeleteCodeCtxHandler)
+	register("/v1/sandbox/{sandbox_id}/code/contexts", "DELETE", "sandboxes.delete", &sandboxDeleteCodeCtxByLangHandler)
+	register("/v1/sandbox/{sandbox_id}/code", "DELETE", "sandboxes.delete", &sandboxInterruptCodeHandler)
+	register("/v1/sandbox/{sandbox_id}/files/info", "GET", "sandboxes.read", &sandboxFileInfoHandler)
+	register("/v1/sandbox/{sandbox_id}/files", "DELETE", "sandboxes.delete", &sandboxDeleteFilesHandler)
+	register("/v1/sandbox/{sandbox_id}/files/permissions", "POST", "sandboxes.write", &sandboxFilePermissionsHandler)
+	register("/v1/sandbox/{sandbox_id}/files/mv", "POST", "sandboxes.write", &sandboxMoveFilesHandler)
+	register("/v1/sandbox/{sandbox_id}/files/search", "GET", "sandboxes.read", &sandboxSearchFilesExecdHandler)
+	register("/v1/sandbox/{sandbox_id}/files/bulk-upload", "POST", "sandboxes.write", &sandboxBulkUploadHandler)
+	register("/v1/sandbox/{sandbox_id}/files/replace", "POST", "sandboxes.write", &sandboxReplaceFileHandler)
+	register("/v1/sandbox/{sandbox_id}/files/upload", "POST", "sandboxes.write", &sandboxUploadFileHandler)
+	register("/v1/sandbox/{sandbox_id}/files/download", "GET", "sandboxes.read", &sandboxDownloadFileHandler)
+	register("/v1/sandbox/{sandbox_id}/directories", "POST", "sandboxes.write", &sandboxCreateDirsHandler)
+	register("/v1/sandbox/{sandbox_id}/directories", "DELETE", "sandboxes.delete", &sandboxDeleteDirsHandler)
+	register("/v1/sandbox/{sandbox_id}/metrics", "GET", "sandboxes.read", &sandboxMetricsHandler)
+	register("/v1/sandbox/{sandbox_id}/renew-expiration", "POST", "sandboxes.write", &sandboxRenewExpirationHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/list", "GET", "sandboxes.view", &sandboxFSListHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/upload", "POST", "sandboxes.write", &sandboxFSUploadHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/download", "GET", "sandboxes.read", &sandboxFSDownloadHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/mkdir", "POST", "sandboxes.write", &sandboxFSMkdirHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/delete", "POST", "sandboxes.delete", &sandboxFSDeleteHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/move", "POST", "sandboxes.write", &sandboxFSMoveHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/fs/permissions", "POST", "sandboxes.write", &sandboxFSPermissionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions", "POST", "sandboxes.write", &sandboxProcessSessionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions", "GET", "sandboxes.view", &sandboxProcessSessionsHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}", "DELETE", "sandboxes.delete", &sandboxProcessSessionHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/exec", "POST", "sandboxes.write", &sandboxProcessExecHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}", "GET", "sandboxes.read", &sandboxProcessCommandHandler)
+	register("/v1/sandbox/instances/{sandbox_id}/process/sessions/{exec_session_id}/commands/{command_id}/logs", "GET", "sandboxes.read", &sandboxProcessLogsHandler)
+
+	return func(agentsServer *agents.Server, rawSandboxOwned func(http.HandlerFunc) http.Handler) {
+		sandboxShellHandler = http.HandlerFunc(agentsServer.HandleSandboxShell)
+		sandboxShellByIDHandler = http.HandlerFunc(agentsServer.HandleSandboxShellByIDOrName)
+		sandboxLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxLogsHTTP)
+		sandboxLogHistoryHandler = rawSandboxOwned(agentsServer.HandleSandboxLogHistoryHTTP)
+		sandboxStatsHandler = rawSandboxOwned(agentsServer.HandleSandboxStatsHTTP)
+		sandboxEventsHandler = rawSandboxOwned(agentsServer.HandleSandboxEventsHTTP)
+		sandboxFilesHandler = rawSandboxOwned(agentsServer.HandleSandboxFilesHTTP)
+		sandboxFileSearchHandler = rawSandboxOwned(agentsServer.HandleSearchSandboxFilesHTTP)
+		sandboxSSHInfoHandler = rawSandboxOwned(agentsServer.HandleSandboxSSHInfoHTTP)
+		sandboxShellSessionsHandler = http.HandlerFunc(agentsServer.HandleListSandboxShellSessions)
+		sandboxKillShellSessionHandler = http.HandlerFunc(agentsServer.HandleKillSandboxShellSession)
+		sandboxRestoreHandler = rawSandboxOwned(agentsServer.HandleRestoreFromArchive)
+		sandboxRecoverHandler = rawSandboxOwned(agentsServer.HandleRecoverSandbox)
+		sandboxStartVerbHandler = rawSandboxOwned(agentsServer.HandleStartSandbox)
+		sandboxStopVerbHandler = rawSandboxOwned(agentsServer.HandleStopSandboxVerb)
+		sandboxArchiveVerbHandler = rawSandboxOwned(agentsServer.HandleArchiveSandbox)
+		sandboxDeleteVerbHandler = rawSandboxOwned(agentsServer.HandleDeleteSandboxVerb)
+		sandboxFSListHandler = rawSandboxOwned(agentsServer.HandleSandboxFSList)
+		sandboxFSUploadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSUpload)
+		sandboxFSDownloadHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDownload)
+		sandboxFSMkdirHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMkdir)
+		sandboxFSDeleteHandler = rawSandboxOwned(agentsServer.HandleSandboxFSDelete)
+		sandboxFSMoveHandler = rawSandboxOwned(agentsServer.HandleSandboxFSMove)
+		sandboxFSPermissionsHandler = rawSandboxOwned(agentsServer.HandleSandboxFSPermissions)
+		sandboxProcessSessionsHandler = rawSandboxOwned(agentsServer.HandleProcessSessions)
+		sandboxProcessSessionHandler = rawSandboxOwned(agentsServer.HandleProcessSessionDelete)
+		sandboxProcessExecHandler = rawSandboxOwned(agentsServer.HandleProcessSessionExec)
+		sandboxProcessCommandHandler = rawSandboxOwned(agentsServer.HandleProcessCommandStatus)
+		sandboxProcessLogsHandler = rawSandboxOwned(agentsServer.HandleProcessCommandLogs)
+		browserStreamHandler = http.HandlerFunc(agentsServer.HandleBrowserStream)
+		browserStreamByIDHandler = http.HandlerFunc(agentsServer.HandleBrowserStreamByIDOrName)
+		sandboxCommandHandler = rawSandboxOwned(agentsServer.HandleSandboxCommand)
+		sandboxExecuteCodeHandler = rawSandboxOwned(agentsServer.HandleExecuteCode)
+		sandboxMetricsWatchHandler = rawSandboxOwned(agentsServer.HandleSandboxMetricsStream)
+		sandboxPingHandler = rawSandboxOwned(agentsServer.HandleSandboxPing)
+		sandboxCommandInterruptHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandInterrupt)
+		sandboxCommandStatusHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandStatus)
+		sandboxCommandLogsHandler = rawSandboxOwned(agentsServer.HandleSandboxCommandLogs)
+		sandboxCreateCodeCtxHandler = rawSandboxOwned(agentsServer.HandleCreateCodeContext)
+		sandboxListCodeCtxHandler = rawSandboxOwned(agentsServer.HandleListCodeContexts)
+		sandboxGetCodeCtxHandler = rawSandboxOwned(agentsServer.HandleGetCodeContext)
+		sandboxDeleteCodeCtxHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContext)
+		sandboxDeleteCodeCtxByLangHandler = rawSandboxOwned(agentsServer.HandleDeleteCodeContextsByLang)
+		sandboxInterruptCodeHandler = rawSandboxOwned(agentsServer.HandleInterruptCode)
+		sandboxFileInfoHandler = rawSandboxOwned(agentsServer.HandleFileInfo)
+		sandboxDeleteFilesHandler = rawSandboxOwned(agentsServer.HandleDeleteFiles)
+		sandboxFilePermissionsHandler = rawSandboxOwned(agentsServer.HandleFilePermissions)
+		sandboxMoveFilesHandler = rawSandboxOwned(agentsServer.HandleMoveFiles)
+		sandboxSearchFilesExecdHandler = rawSandboxOwned(agentsServer.HandleSearchFilesExecd)
+		sandboxBulkUploadHandler = rawSandboxOwned(agentsServer.HandleBulkUpload)
+		sandboxReplaceFileHandler = rawSandboxOwned(agentsServer.HandleReplaceFileContent)
+		sandboxUploadFileHandler = rawSandboxOwned(agentsServer.HandleUploadFile)
+		sandboxDownloadFileHandler = rawSandboxOwned(agentsServer.HandleDownloadFile)
+		sandboxCreateDirsHandler = rawSandboxOwned(agentsServer.HandleCreateDirectories)
+		sandboxDeleteDirsHandler = rawSandboxOwned(agentsServer.HandleDeleteDirectories)
+		sandboxMetricsHandler = rawSandboxOwned(agentsServer.HandleSandboxMetrics)
+		sandboxRenewExpirationHandler = rawSandboxOwned(agentsServer.HandleRenewExpiration)
+	}
 }

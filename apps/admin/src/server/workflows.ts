@@ -80,7 +80,7 @@ export type CreateWorkflowParams = {
         sourceHandle?: string
         targetHandle?: string
     }>
-    viewport?: { x: number; y: number; zoom: number }
+    viewport?: { x: number; y: number; zoom: number; nodeDesign?: string }
 }
 
 export type UpdateWorkflowParams = {
@@ -102,7 +102,7 @@ export type UpdateWorkflowParams = {
         sourceHandle?: string
         targetHandle?: string
     }>
-    viewport?: { x: number; y: number; zoom: number }
+    viewport?: { x: number; y: number; zoom: number; nodeDesign?: string }
     enabled?: boolean
 }
 
@@ -149,6 +149,7 @@ export async function createWorkflow(params: CreateWorkflowParams): Promise<Crea
             x: params.viewport.x,
             y: params.viewport.y,
             zoom: params.viewport.zoom,
+            nodeDesign: params.viewport.nodeDesign,
         })
     }
 
@@ -187,6 +188,7 @@ export async function updateWorkflow(params: UpdateWorkflowParams): Promise<Upda
             x: params.viewport.x,
             y: params.viewport.y,
             zoom: params.viewport.zoom,
+            nodeDesign: params.viewport.nodeDesign,
         })
     }
 
@@ -227,11 +229,12 @@ export type SaveWorkflowDraftParams = {
         sourceHandle?: string
         targetHandle?: string
     }>
-    viewport?: { x: number; y: number; zoom: number }
+    viewport?: { x: number; y: number; zoom: number; nodeDesign?: string }
 }
 
 export async function saveWorkflowDraft(params: SaveWorkflowDraftParams): Promise<SaveWorkflowDraftResponse> {
     const req: SaveWorkflowDraftRequest = create(SaveWorkflowDraftRequestSchema, {
+        replaceGraph: params.nodes !== undefined && params.edges !== undefined,
         tenantId: params.tenantId,
         id: params.id,
         name: params.name,
@@ -245,6 +248,7 @@ export async function saveWorkflowDraft(params: SaveWorkflowDraftParams): Promis
             x: params.viewport.x,
             y: params.viewport.y,
             zoom: params.viewport.zoom,
+            nodeDesign: params.viewport.nodeDesign,
         })
     }
 
@@ -265,4 +269,8 @@ export type {
     Workflow, WorkflowNode, WorkflowEdge, WorkflowViewport,
     WorkflowVersionEntry, WorkflowChangeDetail, GetWorkflowAtVersionResponse,
     SaveWorkflowDraftResponse, PublishWorkflowResponse, UnpublishWorkflowResponse,
+}
+
+export async function listWorkflowActions() {
+    return (await workflowsClient.listWorkflowActions({})).actions
 }

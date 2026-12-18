@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv1";
 import type { Message } from "@bufbuild/protobuf";
-import type { OnboardingState, OnboardingStateJson } from "./onboarding_pb.js";
+import type { GetOnboardingProgressRequestSchema, GetOnboardingProgressResponseSchema, MarkOnboardingEventRequestSchema, MarkOnboardingEventResponseSchema, OnboardingState, OnboardingStateJson } from "./onboarding_pb.js";
 
 /**
  * Describes the file everstack/onboarding/v1/onboarding_service.proto.
@@ -145,6 +145,26 @@ export declare const UpdateOnboardingStateResponseSchema: GenMessage<UpdateOnboa
  * @generated from service everstack.onboarding.v1.OnboardingService
  */
 export declare const OnboardingService: GenService<{
+  /**
+   * GetOnboardingProgress returns latched milestones and edition-specific steps.
+   *
+   * @generated from rpc everstack.onboarding.v1.OnboardingService.GetOnboardingProgress
+   */
+  getOnboardingProgress: {
+    methodKind: "unary";
+    input: typeof GetOnboardingProgressRequestSchema;
+    output: typeof GetOnboardingProgressResponseSchema;
+  },
+  /**
+   * MarkOnboardingEvent accepts the trace_opened console event.
+   *
+   * @generated from rpc everstack.onboarding.v1.OnboardingService.MarkOnboardingEvent
+   */
+  markOnboardingEvent: {
+    methodKind: "unary";
+    input: typeof MarkOnboardingEventRequestSchema;
+    output: typeof MarkOnboardingEventResponseSchema;
+  },
   /**
    * GetOnboardingState returns the stored state for the caller's tenant, or a
    * zero-value state if nothing has been persisted yet.

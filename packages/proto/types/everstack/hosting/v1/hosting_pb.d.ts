@@ -305,6 +305,13 @@ export declare type PublishSiteRequest = Message<"everstack.hosting.v1.PublishSi
    * @generated from field: everstack.hosting.v1.SiteAccess access = 4;
    */
   access: SiteAccess;
+
+  /**
+   * Refuse to replace an existing site when creating from the dashboard.
+   *
+   * @generated from field: bool create_only = 5;
+   */
+  createOnly: boolean;
 };
 
 /**
@@ -333,6 +340,13 @@ export declare type PublishSiteRequestJson = {
    * @generated from field: everstack.hosting.v1.SiteAccess access = 4;
    */
   access?: SiteAccessJson;
+
+  /**
+   * Refuse to replace an existing site when creating from the dashboard.
+   *
+   * @generated from field: bool create_only = 5;
+   */
+  createOnly?: boolean;
 };
 
 /**
@@ -1191,6 +1205,13 @@ export declare type HostingCapabilitiesResponse = Message<"everstack.hosting.v1.
    * @generated from field: string base_domain = 5;
    */
   baseDomain: string;
+
+  /**
+   * Optional suffix between the site slug and the first dot on a shared zone.
+   *
+   * @generated from field: string host_label_suffix = 6;
+   */
+  hostLabelSuffix: string;
 };
 
 /**
@@ -1221,6 +1242,13 @@ export declare type HostingCapabilitiesResponseJson = {
    * @generated from field: string base_domain = 5;
    */
   baseDomain?: string;
+
+  /**
+   * Optional suffix between the site slug and the first dot on a shared zone.
+   *
+   * @generated from field: string host_label_suffix = 6;
+   */
+  hostLabelSuffix?: string;
 };
 
 /**
@@ -2040,6 +2068,284 @@ export declare type VerifyCodeResponseJson = {
  * Use `create(VerifyCodeResponseSchema)` to create a new message.
  */
 export declare const VerifyCodeResponseSchema: GenMessage<VerifyCodeResponse, VerifyCodeResponseJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.SiteVersion
+ */
+export declare type SiteVersion = Message<"everstack.hosting.v1.SiteVersion"> & {
+  /**
+   * @generated from field: int32 version = 1;
+   */
+  version: number;
+
+  /**
+   * @generated from field: int64 total_bytes = 2;
+   */
+  totalBytes: bigint;
+
+  /**
+   * @generated from field: int32 file_count = 3;
+   */
+  fileCount: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp finalized_at = 4;
+   */
+  finalizedAt?: Timestamp;
+
+  /**
+   * @generated from field: bool deletion_pending = 5;
+   */
+  deletionPending: boolean;
+};
+
+/**
+ * @generated from message everstack.hosting.v1.SiteVersion
+ */
+export declare type SiteVersionJson = {
+  /**
+   * @generated from field: int32 version = 1;
+   */
+  version?: number;
+
+  /**
+   * @generated from field: int64 total_bytes = 2;
+   */
+  totalBytes?: string;
+
+  /**
+   * @generated from field: int32 file_count = 3;
+   */
+  fileCount?: number;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp finalized_at = 4;
+   */
+  finalizedAt?: TimestampJson;
+
+  /**
+   * @generated from field: bool deletion_pending = 5;
+   */
+  deletionPending?: boolean;
+};
+
+/**
+ * Describes the message everstack.hosting.v1.SiteVersion.
+ * Use `create(SiteVersionSchema)` to create a new message.
+ */
+export declare const SiteVersionSchema: GenMessage<SiteVersion, SiteVersionJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.ListSiteVersionsRequest
+ */
+export declare type ListSiteVersionsRequest = Message<"everstack.hosting.v1.ListSiteVersionsRequest"> & {
+  /**
+   * @generated from field: string slug = 1;
+   */
+  slug: string;
+
+  /**
+   * Exclusive cursor. Zero starts at the latest finalized version.
+   *
+   * @generated from field: int32 before_version = 2;
+   */
+  beforeVersion: number;
+};
+
+/**
+ * @generated from message everstack.hosting.v1.ListSiteVersionsRequest
+ */
+export declare type ListSiteVersionsRequestJson = {
+  /**
+   * @generated from field: string slug = 1;
+   */
+  slug?: string;
+
+  /**
+   * Exclusive cursor. Zero starts at the latest finalized version.
+   *
+   * @generated from field: int32 before_version = 2;
+   */
+  beforeVersion?: number;
+};
+
+/**
+ * Describes the message everstack.hosting.v1.ListSiteVersionsRequest.
+ * Use `create(ListSiteVersionsRequestSchema)` to create a new message.
+ */
+export declare const ListSiteVersionsRequestSchema: GenMessage<ListSiteVersionsRequest, ListSiteVersionsRequestJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.ListSiteVersionsResponse
+ */
+export declare type ListSiteVersionsResponse = Message<"everstack.hosting.v1.ListSiteVersionsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.hosting.v1.SiteVersion versions = 1;
+   */
+  versions: SiteVersion[];
+
+  /**
+   * @generated from field: int32 current_version = 2;
+   */
+  currentVersion: number;
+
+  /**
+   * @generated from field: int32 next_before_version = 3;
+   */
+  nextBeforeVersion: number;
+};
+
+/**
+ * @generated from message everstack.hosting.v1.ListSiteVersionsResponse
+ */
+export declare type ListSiteVersionsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.hosting.v1.SiteVersion versions = 1;
+   */
+  versions?: SiteVersionJson[];
+
+  /**
+   * @generated from field: int32 current_version = 2;
+   */
+  currentVersion?: number;
+
+  /**
+   * @generated from field: int32 next_before_version = 3;
+   */
+  nextBeforeVersion?: number;
+};
+
+/**
+ * Describes the message everstack.hosting.v1.ListSiteVersionsResponse.
+ * Use `create(ListSiteVersionsResponseSchema)` to create a new message.
+ */
+export declare const ListSiteVersionsResponseSchema: GenMessage<ListSiteVersionsResponse, ListSiteVersionsResponseJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.RollbackSiteRequest
+ */
+export declare type RollbackSiteRequest = Message<"everstack.hosting.v1.RollbackSiteRequest"> & {
+  /**
+   * @generated from field: string slug = 1;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: int32 version = 2;
+   */
+  version: number;
+
+  /**
+   * @generated from field: int32 expected_current_version = 3;
+   */
+  expectedCurrentVersion: number;
+};
+
+/**
+ * @generated from message everstack.hosting.v1.RollbackSiteRequest
+ */
+export declare type RollbackSiteRequestJson = {
+  /**
+   * @generated from field: string slug = 1;
+   */
+  slug?: string;
+
+  /**
+   * @generated from field: int32 version = 2;
+   */
+  version?: number;
+
+  /**
+   * @generated from field: int32 expected_current_version = 3;
+   */
+  expectedCurrentVersion?: number;
+};
+
+/**
+ * Describes the message everstack.hosting.v1.RollbackSiteRequest.
+ * Use `create(RollbackSiteRequestSchema)` to create a new message.
+ */
+export declare const RollbackSiteRequestSchema: GenMessage<RollbackSiteRequest, RollbackSiteRequestJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.RollbackSiteResponse
+ */
+export declare type RollbackSiteResponse = Message<"everstack.hosting.v1.RollbackSiteResponse"> & {
+  /**
+   * @generated from field: everstack.hosting.v1.Site site = 1;
+   */
+  site?: Site;
+};
+
+/**
+ * @generated from message everstack.hosting.v1.RollbackSiteResponse
+ */
+export declare type RollbackSiteResponseJson = {
+  /**
+   * @generated from field: everstack.hosting.v1.Site site = 1;
+   */
+  site?: SiteJson;
+};
+
+/**
+ * Describes the message everstack.hosting.v1.RollbackSiteResponse.
+ * Use `create(RollbackSiteResponseSchema)` to create a new message.
+ */
+export declare const RollbackSiteResponseSchema: GenMessage<RollbackSiteResponse, RollbackSiteResponseJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.DeleteSiteVersionRequest
+ */
+export declare type DeleteSiteVersionRequest = Message<"everstack.hosting.v1.DeleteSiteVersionRequest"> & {
+  /**
+   * @generated from field: string slug = 1;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: int32 version = 2;
+   */
+  version: number;
+};
+
+/**
+ * @generated from message everstack.hosting.v1.DeleteSiteVersionRequest
+ */
+export declare type DeleteSiteVersionRequestJson = {
+  /**
+   * @generated from field: string slug = 1;
+   */
+  slug?: string;
+
+  /**
+   * @generated from field: int32 version = 2;
+   */
+  version?: number;
+};
+
+/**
+ * Describes the message everstack.hosting.v1.DeleteSiteVersionRequest.
+ * Use `create(DeleteSiteVersionRequestSchema)` to create a new message.
+ */
+export declare const DeleteSiteVersionRequestSchema: GenMessage<DeleteSiteVersionRequest, DeleteSiteVersionRequestJson>;
+
+/**
+ * @generated from message everstack.hosting.v1.DeleteSiteVersionResponse
+ */
+export declare type DeleteSiteVersionResponse = Message<"everstack.hosting.v1.DeleteSiteVersionResponse"> & {
+};
+
+/**
+ * @generated from message everstack.hosting.v1.DeleteSiteVersionResponse
+ */
+export declare type DeleteSiteVersionResponseJson = {
+};
+
+/**
+ * Describes the message everstack.hosting.v1.DeleteSiteVersionResponse.
+ * Use `create(DeleteSiteVersionResponseSchema)` to create a new message.
+ */
+export declare const DeleteSiteVersionResponseSchema: GenMessage<DeleteSiteVersionResponse, DeleteSiteVersionResponseJson>;
 
 /**
  * SiteStatus is the lifecycle state of a hosted site.

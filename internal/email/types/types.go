@@ -18,6 +18,7 @@ const (
 	EmailTypeInstanceOverLimit         EmailType = "instance_over_limit"
 	EmailTypeInstanceOverLimitReminder EmailType = "instance_over_limit_reminder"
 	EmailTypeInstancesPaused           EmailType = "instances_paused"
+	EmailTypeInstanceIdlePaused        EmailType = "instance_idle_paused"
 	// Billing lifecycle: plan started (including $0 plans), plan changed,
 	// cancellation scheduled or withdrawn, plan ended, credit top-up receipt, and a refund or dispute against credit.
 	EmailTypeSubscriptionStarted EmailType = "subscription_started"

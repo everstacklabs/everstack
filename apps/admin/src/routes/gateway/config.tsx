@@ -1,17 +1,14 @@
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useCallback } from 'react'
 import yaml from 'js-yaml'
 import { z } from 'zod'
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Loader,
-  Alert,
-  AlertDescription,
-} from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { Iconify } from '@everstack/ui/icons'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageViews } from '@/components/layout/shell/page-views'
+import { GatewayConfigSaveActions } from './-config-save-actions'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 import { useRuntimeConfigSection } from '@/hooks/gateway/use-runtime-config'
 import { useAuthMode } from '@/hooks/auth/use-auth'
 import {
@@ -80,12 +77,15 @@ function configToYaml<T>(config: T): T {
 }
 
 const configSearchSchema = z.object({
-  tab: z.enum(CONFIG_SECTIONS as [ConfigSectionName, ...ConfigSectionName[]]).catch('rate_limit'),
+  tab: z.enum(CONFIG_SECTIONS as [ConfigSectionName, ...ConfigSectionName[]]).optional().catch(undefined),
 })
+
+const MEMORY_KEYS = ['tab'] as const
 
 export const Route = createFileRoute('/gateway/config')({
   component: GatewayConfigPage,
   validateSearch: configSearchSchema,
+  beforeLoad: restorePageMemory('gateway-config', MEMORY_KEYS, (s) => configSearchSchema.safeParse(s).success),
 })
 
 // Sections that have a dedicated nav surface elsewhere or are not yet
@@ -96,27 +96,13 @@ const HIDDEN_SECTIONS_BASE = new Set<ConfigSectionName>(['mcp_gateway'])
 // Sections that have no effect for managed-cloud tenants and would only
 // mislead them. Sandbox backend is picked once at gateway pod boot from
 // EVS_SANDBOX_BACKEND (set in our helm values to firecracker-agent for
-// every cloud pod) — there is no per-tenant override path. Showing the
+// every cloud pod); there is no per-tenant override path. Showing the
 // tab lets a tenant click around resource limits and ports that nothing
 // reads, then hit Save and assume it took effect.
 const HIDDEN_SECTIONS_CLOUD = new Set<ConfigSectionName>([
   ...HIDDEN_SECTIONS_BASE,
   'sandbox',
 ])
-
-const SECTION_ICONS: Record<ConfigSectionName, string> = {
-  rate_limit: 'mdi:speedometer',
-  load_balancer: 'mdi:scale-balance',
-  features: 'mdi:toggle-switch',
-  agents: 'mdi:robot-outline',
-  functions: 'mdi:function-variant',
-  mcp_gateway: 'mdi:transit-connection-variant',
-  sandbox: 'mdi:cube-outline',
-  cache: 'mdi:database',
-  fastpath: 'mdi:lightning-bolt',
-  telemetry: 'mdi:chart-timeline',
-  cors: 'mdi:web',
-}
 
 // Maps UI section names to their backend API section names.
 // These tabs are UI-only splits that read/write the same `features` backend section.
@@ -235,18 +221,14 @@ function ConfigSection<T extends ConfigSectionName>({
   )
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-48">
-        <Loader loaderText="Loading configuration..." />
-      </div>
-    )
+    return <SkelRows count={3} label="Loading configuration" lines={2} trail="icon" />
   }
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-48 text-danger">
-        <Iconify.Icon icon="mdi:alert-circle" className="h-5 w-5 mr-2" />
-        Failed to load configuration
+      <div className="flex items-center gap-2 px-1 py-4 text-sm text-danger">
+        <Iconify.Icon icon="lucide:triangle-alert" className="size-4" />
+        Could not load this section&apos;s configuration.
       </div>
     )
   }
@@ -396,7 +378,7 @@ function getSectionDescription(section: ConfigSectionName): string {
     case 'fastpath':
       return 'Configure low-latency request path with auth caching, exact/semantic response caching, and connection pooling'
     case 'telemetry':
-      return 'Forwarding traces and logs to your own collector — coming soon'
+      return 'Forwarding traces and logs to your own collector. Coming soon.'
     case 'cors':
       return 'Configure Cross-Origin Resource Sharing policies'
     default:
@@ -405,16 +387,17 @@ function getSectionDescription(section: ConfigSectionName): string {
 }
 
 function GatewayConfigPage() {
-  const { tab } = Route.useSearch()
+  const search = Route.useSearch()
+  const tab: ConfigSectionName = search.tab ?? 'rate_limit'
   const navigate = Route.useNavigate()
   const sectionStates = useSectionStates()
   const { data: authMode } = useAuthMode()
   const isSelfHosted = authMode?.mode === 'self_hosted'
   const hiddenSections = isSelfHosted ? HIDDEN_SECTIONS_BASE : HIDDEN_SECTIONS_CLOUD
+  useRememberPage('gateway-config', { tab: search.tab }, MEMORY_KEYS)
 
   // Bookmarked/external links to a now-hidden tab (e.g. ?tab=sandbox in
-  // cloud) would render a blank pane because TabsContent filters out the
-  // section. Redirect once on mount to the default tab.
+  // cloud) would render a blank pane. Redirect once to the default tab.
   useEffect(() => {
     if (hiddenSections.has(tab)) {
       navigate({
@@ -425,74 +408,77 @@ function GatewayConfigPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, hiddenSections])
 
+  // The sections scroll on a narrow row; keep the open one in sight, also
+  // when the page opens on a section past the edge. The row is portalled
+  // into the shell, so on a first load it can mount a few frames later.
+  useEffect(() => {
+    let frame = 0
+    let tries = 0
+    const reveal = () => {
+      const el = document.getElementById(`config-section-${tab}`)
+      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      else if (tries++ < 30) frame = requestAnimationFrame(reveal)
+    }
+    reveal()
+    return () => cancelAnimationFrame(frame)
+  }, [tab])
+
+  const sections = (Object.keys(CONFIG_SECTION_LABELS) as ConfigSectionName[]).filter(
+    (s) => !hiddenSections.has(s),
+  )
+
   return (
-    <div className="flex flex-col w-full px-6 py-6 max-w-6xl mx-auto">
-      {isSelfHosted && (
-        <Alert className="mb-6 bg-brand-secondary-700/20 border-brand-secondary-600/40 text-brand-secondary-300">
-          <Iconify.Icon
-            icon="mdi:information"
-            className="h-4 w-4 text-brand-secondary-300"
-          />
-          <AlertDescription className="text-brand-secondary-300">
-            <strong className="font-semibold">Important:</strong> In self-hosted
-            deployments, CLI YAML remains the primary source of truth. Changes
-            made here will be overridden by CLI configuration on restart.
-          </AlertDescription>
-        </Alert>
-      )}
-      <Tabs
-        value={tab}
-        onValueChange={(value) =>
-          navigate({
-            search: (prev) => ({ ...prev, tab: value as ConfigSectionName }),
-            replace: true,
-          })
-        }
-        className="!flex-row items-start gap-6 w-full"
-      >
-        <TabsList className="!inline-flex flex-col w-44 shrink-0 bg-brand-main-800/50 border border-brand-main-600 rounded p-1 !h-fit gap-0.5 sticky top-6">
-          {(Object.keys(CONFIG_SECTION_LABELS) as ConfigSectionName[])
-            .filter((s) => !hiddenSections.has(s))
-            .map(
-            (section) => (
-              <TabsTrigger
-                key={section}
-                value={section}
-                className="relative flex items-center gap-2 w-full justify-start data-[state=active]:bg-brand-secondary-600/20 data-[state=active]:text-brand-secondary-300 data-[state=active]:border-brand-secondary-500/30 text-brand-secondary-100 hover:text-white light:hover:text-brand-main-50 transition-colors py-1.5 px-2.5 text-sm"
-              >
-                <Iconify.Icon
-                  icon={SECTION_ICONS[section]}
-                  className="h-4 w-4 shrink-0"
-                />
+    <div className="flex w-full flex-col">
+      <PageToolbar>
+        <PageViews<ConfigSectionName>
+          label="Configuration sections"
+          value={tab}
+          onChange={(value) => navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true })}
+          // Ten sections outgrow the row beside Save; they scroll rather than wrap.
+          className="min-w-0 overflow-x-auto scrollbar-hide"
+          idPrefix="config-section"
+          tabs={sections.map((section) => ({
+            key: section,
+            label: (
+              <>
                 {CONFIG_SECTION_LABELS[section]}
                 {sectionStates[section].hasChanges && (
-                  <Iconify.Icon
-                    icon="ph:dot-outline"
-                    className="absolute top-0 right-0 h-5 w-5 text-brand-secondary-400"
-                  />
+                  <>
+                    <span aria-hidden className="size-1.5 self-center rounded-full bg-warning-solid" />
+                    <span className="sr-only">(modified)</span>
+                  </>
                 )}
-              </TabsTrigger>
+              </>
             ),
-          )}
-        </TabsList>
+          }))}
+        />
 
-        <div className="flex-1 min-w-0">
-          {(Object.keys(CONFIG_SECTION_LABELS) as ConfigSectionName[])
-            .filter((s) => !hiddenSections.has(s))
-            .map(
-            (section) => (
-              <TabsContent
-                key={section}
-                value={section}
-                forceMount
-                className="mt-0 data-[state=inactive]:hidden"
-              >
-                <ConfigSection section={section} />
-              </TabsContent>
-            ),
-          )}
-        </div>
-      </Tabs>
+      </PageToolbar>
+      <PageTabsTrailing><GatewayConfigSaveActions /></PageTabsTrailing>
+
+      {isSelfHosted && (
+        <p className="flex items-start gap-2 px-4 py-2 text-xs text-brand-main-300 es-rule-b">
+          <Iconify.Icon icon="lucide:info" className="mt-px size-3.5 shrink-0 text-brand-main-400" />
+          <span>
+            <strong className="font-medium text-brand-main-100">CLI YAML stays the source of truth on self-hosted gateways.</strong>{' '}
+            Changes made here are overridden by the CLI configuration on restart.
+          </span>
+        </p>
+      )}
+
+      <div className="p-4">
+        {/* Every section stays mounted, so unsaved edits survive switching. */}
+        {sections.map((section) => (
+          <div
+            key={section}
+            role="tabpanel"
+            aria-labelledby={`config-section-${section}`}
+            hidden={section !== tab}
+          >
+            <ConfigSection section={section} />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

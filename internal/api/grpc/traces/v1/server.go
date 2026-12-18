@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"hash/fnv"
 	"math"
 	"net/http"
@@ -26,6 +25,8 @@ import (
 	traceshandler "github.com/everstacklabs/everstack/internal/query/handlers/traces"
 	"github.com/everstacklabs/everstack/internal/query/handlers/traces/enhanced"
 	"github.com/everstacklabs/everstack/internal/semanticmappings"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
+	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 	"github.com/everstacklabs/everstack/internal/telemetry/scores"
 	"github.com/everstacklabs/everstack/internal/telemetry/traceoverlays"
 	"github.com/everstacklabs/everstack/internal/traceviews"
@@ -218,6 +219,7 @@ func (s *Server) ListTraces(
 		"", // userID
 		"", // traceID for tracking
 	)
+	listQuery.ExcludeOperational = !includeOperational
 	listQuery.Limit = limit
 	listQuery.Offset = offset
 	listQuery.CustomAttrColumns = ccAttrCols
@@ -265,8 +267,10 @@ func (s *Server) ListTraces(
 		response, ok := result.(*query.Response)
 		if !ok {
 			logger.WithFields("result_type", result).Error("invalid result type from ListTracesQuery")
+			return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
 		} else if traces, ok := response.Data.([]query.TraceReadModel); !ok {
 			logger.WithFields("result_type", response.Data).Error("invalid data type in query response")
+			return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
 		} else {
 			logger.WithFields("trace_count", len(traces)).Debug("sending initial traces batch to client")
 			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
@@ -297,6 +301,7 @@ func (s *Server) ListTraces(
 			return connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		logger.WithError(err).Error("failed to fetch initial traces")
+		return connect.NewError(connect.CodeInternal, errors.New("could not load traces"))
 	}
 
 	// Tail loop: poll every 1s for new traces (matching batch timeout)
@@ -314,86 +319,55 @@ func (s *Server) ListTraces(
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			// Keep buffer size manageable
-			if len(sent) > 500 {
-				// Clear half the oldest entries
-				count := 0
-				for k := range sent {
-					delete(sent, k)
-					count++
-					if count >= 250 {
-						break
+			// Preserve all filters and aggregate over the original range. Freeze
+			// the upper bound while draining the pages of this activity window.
+			tail := *listQuery
+			tail.EndTime = time.Now()
+			tail.ActiveSince = tail.EndTime.Add(-time.Minute)
+			tail.Limit = 500
+			next := make(map[string]uint64)
+			for ; ctx.Err() == nil; tail.Offset += tail.Limit {
+				result, err := sys.QueryBus.Execute(ctx, &tail)
+				if err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+					return connect.NewError(connect.CodeInternal, errors.New("could not refresh traces"))
+				}
+				response, ok := result.(*query.Response)
+				if !ok || response == nil {
+					return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
+				}
+				traces, ok := response.Data.([]query.TraceReadModel)
+				if !ok {
+					return connect.NewError(connect.CodeInternal, errors.New("invalid trace query response"))
+				}
+
+				ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
+				for _, trace := range traces {
+					id := trace.TraceID
+					if id == "" {
+						continue
+					}
+					fp := traceFingerprint(&trace)
+					next[id] = fp
+					if prev, ok := sent[id]; ok && prev == fp {
+						continue
+					}
+					pbTrace := toProtoTrace(&trace)
+					if pbTrace.IsOperational && !includeOperational {
+						continue
+					}
+					resolveCustomColumns(ccDefs, pbTrace, ccScores[id])
+					if err := stream.Send(pbTrace); err != nil {
+						return err
 					}
 				}
-			}
-
-			// Aggregate over the SAME range as the initial batch, restricted to
-			// traces touched in the last 60s. Passing the 60s mark as the range
-			// start instead would re-aggregate long-running traces over only
-			// their most recent spans, so a live row's span count and duration
-			// would shrink on every tick. See ListTracesQuery.ActiveSince.
-			correlationID := req.Msg.GetCorrelationId()
-			tailQuery := traceshandler.NewListTracesQuery(
-				contextkeys.GetTenantID(ctx),
-				from,
-				time.Time{}, // no 'to' for live mode
-				req.Msg.GetModel(),
-				req.Msg.GetProvider(),
-				req.Msg.GetStatusCode(),
-				correlationID,
-				"",
-				"",
-			)
-			tailQuery.Limit = 100
-			tailQuery.ActiveSince = time.Now().Add(-60 * time.Second)
-			tailQuery.CustomAttrColumns = ccAttrCols
-			tailQuery.SemanticMappings = semMappings
-			tailQuery.ClassificationRules = classRules
-			applyTraceFilterClauses(tailQuery, req.Msg.GetFilters())
-
-			result, err := sys.QueryBus.Execute(ctx, tailQuery)
-			if err != nil {
-				if len(req.Msg.GetFilters()) > 0 {
-					return connect.NewError(connect.CodeInvalidArgument, err)
+				if len(traces) < tail.Limit {
+					break
 				}
-				continue
 			}
-
-			response, ok := result.(*query.Response)
-			if !ok {
-				continue
-			}
-
-			traces, ok := response.Data.([]query.TraceReadModel)
-			if !ok {
-				continue
-			}
-
-			ccScores := s.scoresByTraceForPage(ctx, traces, ccDefs)
-
-			for _, trace := range traces {
-				if trace.TraceID == "" {
-					continue
-				}
-
-				// Skip only if nothing about the trace has changed since we
-				// last sent it. The client upserts by trace id, so a re-send is
-				// an update of the existing row, not a duplicate.
-				fp := traceFingerprint(&trace)
-				if prev, ok := sent[trace.TraceID]; ok && prev == fp {
-					continue
-				}
-
-				pbTrace := toProtoTrace(&trace)
-				if pbTrace.IsOperational && !includeOperational {
-					continue
-				}
-				resolveCustomColumns(ccDefs, pbTrace, ccScores[trace.TraceID])
-				if err := stream.Send(pbTrace); err != nil {
-					return err
-				}
-				sent[trace.TraceID] = fp
-			}
+			sent = next
 		}
 	}
 }
@@ -657,6 +631,7 @@ func toProtoTrace(trace *query.TraceReadModel) *tracespb.Trace {
 		SessionId:       trace.SessionID,
 		ThreadId:        trace.ThreadID,
 		TotalCost:       trace.TotalCost,
+		PricedSpanCount: trace.PricedSpanCount, UnpricedSpanCount: trace.UnpricedSpanCount,
 		ModelParameters: trace.ModelParameters,
 		TokenBreakdown:  buildListTokenBreakdown(trace),
 		Metadata:        parseMetadataJSON(trace.Metadata),
@@ -692,6 +667,8 @@ func traceFingerprint(t *query.TraceReadModel) uint64 {
 	put(t.ErrorCount)
 	put(uint64(t.TotalTokens))
 	put(math.Float64bits(t.TotalCost))
+	put(uint64(t.PricedSpanCount))
+	put(uint64(t.UnpricedSpanCount))
 	_, _ = h.Write([]byte(t.RootStatus))
 	_, _ = h.Write([]byte(t.ServedModel))
 	_, _ = h.Write([]byte(t.SessionID))
@@ -706,7 +683,7 @@ func traceFingerprint(t *query.TraceReadModel) uint64 {
 func isOperationalTrace(t *query.TraceReadModel) bool {
 	hasModel := t.LLMModel != "" || t.ServedModel != "" || t.RequestedModel != ""
 	hasTokens := t.TotalTokens > 0 || t.InputTokens > 0 || t.OutputTokens > 0
-	return !hasModel && !hasTokens && t.TotalCost <= 0 && len(t.TraceKinds) == 0
+	return !hasModel && !hasTokens && t.TotalCost <= 0 && t.PricedSpanCount == 0 && t.UnpricedSpanCount == 0 && len(t.TraceKinds) == 0
 }
 
 const (
@@ -924,6 +901,15 @@ func (s *Server) loadCustomTraceParts(ctx context.Context, traceID string) *cust
 	return parts
 }
 
+func (p *customTraceParts) usage() modelusage.Total {
+	calls := make([]modelusage.Span, 0, len(p.observations))
+	for _, obs := range p.observations {
+		span := customObservationToSpan(obs)
+		calls = append(calls, modelusage.Span{ID: span.SpanId, Parent: span.ParentSpanId, Name: span.SpanName, Attrs: span.SpanAttributes})
+	}
+	return modelusage.Attribute(calls)
+}
+
 func (s *Server) customOnlyTrace(ctx context.Context, traceID string) *tracespb.Trace {
 	parts := s.loadCustomTraceParts(ctx, traceID)
 	if parts == nil {
@@ -947,24 +933,10 @@ func (s *Server) customOnlyTrace(ctx context.Context, traceID string) *tracespb.
 			trace.Status = "error"
 			trace.ErrorCount++
 		}
-		if obs.InputTokens != nil && trace.TokenBreakdown == nil {
-			trace.TokenBreakdown = &tracespb.TokenBreakdown{}
-		}
-		if trace.TokenBreakdown != nil {
-			if obs.InputTokens != nil {
-				trace.TokenBreakdown.InputTokens += *obs.InputTokens
-			}
-			if obs.OutputTokens != nil {
-				trace.TokenBreakdown.OutputTokens += *obs.OutputTokens
-			}
-			if obs.TotalTokens != nil {
-				trace.TokenBreakdown.TotalTokens += *obs.TotalTokens
-			}
-		}
-		if obs.TotalCost != nil {
-			trace.TotalCost += *obs.TotalCost
-		}
 	}
+	u := parts.usage()
+	trace.TotalCost, trace.PricedSpanCount, trace.UnpricedSpanCount = u.USD, u.Priced, u.Unpriced
+	trace.TokenBreakdown = buildListTokenBreakdown(&query.TraceReadModel{InputTokens: u.Input, OutputTokens: u.Output, TotalTokens: u.Tokens, CachedTokens: u.Cached, ReasoningTokens: u.Reasoning})
 	if parts.overlay != nil {
 		applyOverlayToTrace(trace, parts.overlay)
 	}
@@ -1020,10 +992,9 @@ func (s *Server) customOnlyRichTrace(ctx context.Context, traceID string) *trace
 		if richObs.Latency != nil && *richObs.Latency > trace.Latency {
 			trace.Latency = *richObs.Latency
 		}
-		if richObs.TotalCost != nil {
-			trace.TotalCost += *richObs.TotalCost
-		}
 	}
+	u := parts.usage()
+	trace.TotalCost, trace.PricedSpanCount, trace.UnpricedSpanCount = u.USD, u.Priced, u.Unpriced
 	if parts.overlay != nil {
 		applyOverlayToRichTrace(trace, parts.overlay)
 	}
@@ -1115,7 +1086,7 @@ func customObservationToSpan(obs *traceoverlays.Observation) *tracespb.Span {
 		attrs["llm.tokens.total"] = fmt.Sprintf("%d", *obs.TotalTokens)
 	}
 	if obs.TotalCost != nil {
-		attrs["llm.cost.total"] = fmt.Sprintf("%f", *obs.TotalCost)
+		attrs["llm.cost.total"] = strconv.FormatFloat(*obs.TotalCost, 'f', -1, 64)
 	}
 	return &tracespb.Span{
 		TraceId:        obs.TraceID,
@@ -1256,6 +1227,15 @@ func customObservationToEnhancedObservation(obs *traceoverlays.Observation) *tra
 	return pb
 }
 
+func observationTokens(a map[string]string) (input, output, total *int64) {
+	u := modelusage.Tokens(a)
+	if !u.HasUsage || !u.Valid {
+		return nil, nil, nil
+	}
+	in, out, sum := int64(u.Input), int64(u.Output), int64(u.Total)
+	return &in, &out, &sum
+}
+
 func spanToEnhancedObservation(span *query.SpanReadModel) *tracespb.EnhancedObservation {
 	name := span.SpanName
 	obsType := getObservationType(span.SpanAttributes)
@@ -1292,25 +1272,17 @@ func spanToEnhancedObservation(span *query.SpanReadModel) *tracespb.EnhancedObse
 	if node := span.SpanAttributes["span.node"]; node != "" {
 		pb.Node = &node
 	}
-	if model := firstNonEmpty(span.SpanAttributes["llm.response.model"], span.SpanAttributes["llm.request.model"], span.SpanAttributes["llm.model"]); model != "" {
+	if model := traceshandler.ModelFromAttrs(span.SpanAttributes); model != "" {
 		pb.Model = &model
 	}
-	if val, err := parseInt64(firstNonEmpty(span.SpanAttributes["llm.tokens.input"], span.SpanAttributes["agent.tokens.input"])); err == nil {
-		pb.InputTokens = &val
-	}
-	if val, err := parseInt64(firstNonEmpty(span.SpanAttributes["llm.tokens.output"], span.SpanAttributes["agent.tokens.output"])); err == nil {
-		pb.OutputTokens = &val
-	}
-	if val, err := parseInt64(firstNonEmpty(span.SpanAttributes["llm.tokens.total"], span.SpanAttributes["agent.tokens.total"])); err == nil {
-		pb.TotalTokens = &val
-	}
+	pb.InputTokens, pb.OutputTokens, pb.TotalTokens = observationTokens(span.SpanAttributes)
 	if val, err := parseFloat64(span.SpanAttributes["llm.cost.input"]); err == nil {
 		pb.InputCost = &val
 	}
 	if val, err := parseFloat64(span.SpanAttributes["llm.cost.output"]); err == nil {
 		pb.OutputCost = &val
 	}
-	if val, err := parseFloat64(span.SpanAttributes["llm.cost.total"]); err == nil {
+	if val, _, ok := modelusage.Price(span.SpanAttributes); ok {
 		pb.TotalCost = &val
 	}
 	inputData := firstNonEmpty(span.SpanAttributes["llm.request.messages"], span.SpanAttributes["trace.input"], span.SpanAttributes["input.value"])
@@ -1668,10 +1640,11 @@ func (s *Server) ListRichTraces(
 		// For list view, we only include summary data
 		// Full observations can be fetched via GetRichTrace
 		richTrace := &tracespb.RichTrace{
-			Id:        trace.TraceID,
-			Timestamp: timestamppb.New(trace.StartTime),
-			Latency:   float64(trace.TotalDuration) / 1e9, // Convert ns to seconds
-			TotalCost: trace.TotalCost,
+			Id:              trace.TraceID,
+			Timestamp:       timestamppb.New(trace.StartTime),
+			Latency:         float64(trace.TotalDuration) / 1e9, // Convert ns to seconds
+			TotalCost:       trace.TotalCost,
+			PricedSpanCount: trace.PricedSpanCount, UnpricedSpanCount: trace.UnpricedSpanCount,
 		}
 		if trace.UserID != "" {
 			userID := trace.UserID
@@ -1742,7 +1715,7 @@ func transformToRichTrace(traceID string, spans []query.SpanReadModel) *tracespb
 
 	// Calculate total latency and cost
 	var maxDuration int64
-	var totalCost float64
+	usage := traceshandler.AttributeSpans(spans)
 
 	observations := make([]*tracespb.RichObservation, 0, len(spans))
 	for i := range spans {
@@ -1753,13 +1726,10 @@ func transformToRichTrace(traceID string, spans []query.SpanReadModel) *tracespb
 			maxDuration = spans[i].Duration
 		}
 
-		if obs.TotalCost != nil {
-			totalCost += *obs.TotalCost
-		}
 	}
 
 	richTrace.Latency = float64(maxDuration) / 1e9 // Convert ns to seconds
-	richTrace.TotalCost = totalCost
+	richTrace.TotalCost, richTrace.PricedSpanCount, richTrace.UnpricedSpanCount = usage.USD, usage.Priced, usage.Unpriced
 	richTrace.Observations = observations
 
 	return richTrace
@@ -1789,7 +1759,7 @@ func transformToRichObservation(span *query.SpanReadModel) *tracespb.RichObserva
 	}
 
 	// Extract model
-	if model, ok := span.SpanAttributes["llm.model"]; ok {
+	if model := traceshandler.ModelFromAttrs(span.SpanAttributes); model != "" {
 		obs.Model = &model
 	}
 
@@ -1805,34 +1775,7 @@ func transformToRichObservation(span *query.SpanReadModel) *tracespb.RichObserva
 		obs.StatusMessage = &span.StatusMessage
 	}
 
-	// Extract token usage
-	inputTokens, ok := span.SpanAttributes["llm.tokens.input"]
-	if !ok {
-		inputTokens, ok = span.SpanAttributes["agent.tokens.input"]
-	}
-	if ok {
-		if val, err := parseInt64(inputTokens); err == nil {
-			obs.InputTokens = &val
-		}
-	}
-	outputTokens, ok := span.SpanAttributes["llm.tokens.output"]
-	if !ok {
-		outputTokens, ok = span.SpanAttributes["agent.tokens.output"]
-	}
-	if ok {
-		if val, err := parseInt64(outputTokens); err == nil {
-			obs.OutputTokens = &val
-		}
-	}
-	totalTokens, ok := span.SpanAttributes["llm.tokens.total"]
-	if !ok {
-		totalTokens, ok = span.SpanAttributes["agent.tokens.total"]
-	}
-	if ok {
-		if val, err := parseInt64(totalTokens); err == nil {
-			obs.TotalTokens = &val
-		}
-	}
+	obs.InputTokens, obs.OutputTokens, obs.TotalTokens = observationTokens(span.SpanAttributes)
 
 	// Extract costs
 	if inputCost, ok := span.SpanAttributes["llm.cost.input"]; ok {
@@ -1845,10 +1788,8 @@ func transformToRichObservation(span *query.SpanReadModel) *tracespb.RichObserva
 			obs.OutputCost = &val
 		}
 	}
-	if totalCost, ok := span.SpanAttributes["llm.cost.total"]; ok {
-		if val, err := parseFloat64(totalCost); err == nil {
-			obs.TotalCost = &val
-		}
+	if val, _, ok := modelusage.Price(span.SpanAttributes); ok {
+		obs.TotalCost = &val
 	}
 
 	return obs

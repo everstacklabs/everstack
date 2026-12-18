@@ -243,7 +243,7 @@ export function SavedViews({ path, search, onApply, className, quiet = false, su
                                                 <Bookmark className="size-3.5 shrink-0 text-brand-main-400" />
                                                 <span className="truncate">{v.name}</span>
                                                 {current && (
-                                                    <span className="shrink-0 rounded-[5px] bg-brand-secondary-500/15 px-1.5 py-px text-[11px] text-brand-secondary-200">
+                                                    <span className="shrink-0 rounded-[5px] bg-[var(--es-press)] px-1.5 py-px text-[11px] text-brand-main-100">
                                                         current
                                                     </span>
                                                 )}
@@ -255,10 +255,10 @@ export function SavedViews({ path, search, onApply, className, quiet = false, su
                                                 <Tooltip content={copiedId === v.id ? 'Copied' : 'Copy link'}>
                                                     <button
                                                         type="button"
-                                                        aria-label={`Copy link to ${v.name}`}
                                                         onClick={() => copyViewLink(v)}
                                                         className={cn(QUIET_ICON_BUTTON, 'size-6')}
                                                     >
+                                                        <span className="sr-only">Copy link to {v.name}</span>
                                                         {copiedId === v.id ? (
                                                             <Check className="size-3.5 text-success" />
                                                         ) : (
@@ -269,11 +269,11 @@ export function SavedViews({ path, search, onApply, className, quiet = false, su
                                                 <Tooltip content="Delete">
                                                     <button
                                                         type="button"
-                                                        aria-label={`Delete ${v.name}`}
                                                         disabled={remove.isPending}
                                                         onClick={() => remove.mutate(v.id)}
                                                         className={cn(QUIET_ICON_BUTTON, 'size-6 hover:text-danger')}
                                                     >
+                                                        <span className="sr-only">Delete {v.name}</span>
                                                         <Trash2 className="size-3.5" />
                                                     </button>
                                                 </Tooltip>
@@ -284,7 +284,7 @@ export function SavedViews({ path, search, onApply, className, quiet = false, su
                             </ul>
                         )}
                         <div className="border-t border-[var(--es-edge)] p-2">
-                            <label className="flex h-9 items-center gap-2 rounded-lg bg-[var(--es-control-bg)] pr-1.5 pl-2.5 shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--color-brand-secondary-500),0_0_0_4px_color-mix(in_srgb,var(--color-brand-secondary-500)_14%,transparent)]">
+                            <label className="flex h-9 items-center gap-2 rounded-lg bg-[var(--es-control-bg)] pr-1.5 pl-2.5 shadow-[0_0_0_0.5px_var(--es-edge-strong)] focus-within:shadow-[0_0_0_1px_var(--es-focus),0_0_0_4px_color-mix(in_srgb,var(--color-brand-main-50)_12%,transparent)]">
                                 <input
                                     ref={nameRef}
                                     type="text"

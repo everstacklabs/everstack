@@ -686,9 +686,10 @@ export declare type ScoreSourceJson = "SCORE_SOURCE_UNSPECIFIED" | "SCORE_SOURCE
 export declare const ScoreSourceSchema: GenEnum<ScoreSource, ScoreSourceJson>;
 
 /**
- * ScoreService provides APIs for submitting and querying evaluation scores
+ * Deprecated: compatibility types for older SDKs. Use TracesService for trace scores.
  *
  * @generated from service everstack.scores.v1.ScoreService
+ * @deprecated
  */
 export declare const ScoreService: GenService<{
   /**

@@ -2,15 +2,16 @@
 // session validators against Better Auth revocation. Tests import it; it
 // is never linked into a binary.
 //
-// Fixtures need EVS_SESSION_TEST_DSN: a superuser DSN whose database is
+// Fixtures use EVS_SESSION_TEST_DSN or EVS_TEST_PG_DSN. The database must be
 // "postgres" (for example postgres://postgres:pw@localhost:54322/postgres).
 // Each fixture creates its own scratch database and drops it on cleanup.
-// Without the variable the calling test is skipped.
+// Without either variable the calling test is skipped.
 package sessionlivetest
 
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
-	"github.com/everstacklabs/everstack/internal/database/migrations"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 )
 
 // DSNEnv names the environment variable holding the superuser DSN.
@@ -38,33 +39,6 @@ type Env struct {
 	DSN    string
 	UserID uuid.UUID
 	baUser string
-}
-
-// NewPlatform returns a scratch database shaped like the cloud platform DB:
-// cloud migrations (everstack.sessions with the identity link columns and
-// the sessions_identity_pair constraint) plus the real Better Auth DDL.
-func NewPlatform(t *testing.T) *Env {
-	t.Helper()
-	ctx := context.Background()
-	db, dsn := scratchDB(t, ctx)
-	root := repoRoot(t)
-	withRepoRoot(t, root, func() {
-		if err := migrations.EnsureForService(ctx, db, "postgres", "cloud"); err != nil {
-			t.Fatalf("cloud migrations: %v", err)
-		}
-	})
-	ddl, err := os.ReadFile(filepath.Join(root, "services/identity/migrations/postgres/better_auth_core_20260727120000/up.sql"))
-	if err != nil {
-		t.Fatalf("read identity migration: %v", err)
-	}
-	e := &Env{DB: db, DSN: dsn, UserID: uuid.New(), baUser: "ba_user_" + uuid.NewString()[:8]}
-	e.Exec(t, `CREATE SCHEMA IF NOT EXISTS identity`)
-	e.Exec(t, string(ddl))
-	e.Exec(t, `INSERT INTO everstack.users (id, external_id, email) VALUES ($1, $2, $3)`,
-		e.UserID, "ext-"+e.UserID.String(), e.UserID.String()+"@example.test")
-	e.Exec(t, `INSERT INTO identity."user" (id, name, email, "emailVerified") VALUES ($1, 'Test', $2, true)`,
-		e.baUser, e.baUser+"@example.test")
-	return e
 }
 
 // NewCE returns a scratch database shaped like a self-hosted (CE)
@@ -185,9 +159,18 @@ var scratchSeq atomic.Int64
 
 func scratchDB(t *testing.T, ctx context.Context) (*sqlx.DB, string) {
 	t.Helper()
-	adminDSN := strings.TrimSpace(os.Getenv(DSNEnv))
+	key := DSNEnv
+	adminDSN := strings.TrimSpace(os.Getenv(key))
 	if adminDSN == "" {
-		t.Skip(DSNEnv + " not set")
+		key = pgscratch.EnvDSN
+		adminDSN = strings.TrimSpace(os.Getenv(key))
+	}
+	if adminDSN == "" {
+		t.Skipf("set %s or %s", DSNEnv, pgscratch.EnvDSN)
+	}
+	u, err := url.Parse(adminDSN)
+	if err != nil || u.Path != "/postgres" || u.Query().Has("dbname") {
+		t.Fatalf("%s must name the postgres database", key)
 	}
 	admin, err := sqlx.ConnectContext(ctx, "pgx", adminDSN)
 	if err != nil {
@@ -198,12 +181,8 @@ func scratchDB(t *testing.T, ctx context.Context) (*sqlx.DB, string) {
 		_ = admin.Close()
 		t.Fatalf("create scratch database: %v", err)
 	}
-	slash := strings.LastIndex(adminDSN, "/")
-	if slash < 0 || !strings.HasPrefix(adminDSN[slash+1:], "postgres") {
-		_ = admin.Close()
-		t.Fatalf("%s must name the postgres database so the fixture can swap in %s", DSNEnv, name)
-	}
-	dsn := adminDSN[:slash+1] + name + strings.TrimPrefix(adminDSN[slash+1:], "postgres")
+	u.Path, u.RawPath = "/"+name, ""
+	dsn := u.String()
 	db, err := sqlx.ConnectContext(ctx, "pgx", dsn)
 	if err != nil {
 		t.Fatalf("connect scratch: %v", err)
@@ -233,21 +212,6 @@ func repoRoot(t *testing.T) string {
 		}
 		dir = parent
 	}
-}
-
-// withRepoRoot runs fn with the working directory at root; migrations
-// resolve their folders relative to it.
-func withRepoRoot(t *testing.T, root string, fn func()) {
-	t.Helper()
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(orig) }()
-	fn()
 }
 
 func firstWord(q string) string {

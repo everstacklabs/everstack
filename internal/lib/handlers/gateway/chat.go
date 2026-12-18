@@ -57,7 +57,14 @@ func HandleChat(ctx context.Context, router *Router, req ChatCompletionRequest) 
 	}
 	touchProviderLastUsed(ctx, route.ProviderName)
 
-	return provider.Chat(ctx, req)
+	resp, err := provider.Chat(ctx, req)
+	if err == nil || resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
+		resp.Usage.Provider = provider.Name()
+		if resp.Model == "" {
+			resp.Model = req.Model
+		}
+	}
+	return resp, err
 }
 
 // HandleChatStream executes a streaming chat completion using the routed provider.
@@ -71,7 +78,14 @@ func HandleChatStream(ctx context.Context, router *Router, req ChatCompletionReq
 	}
 	touchProviderLastUsed(ctx, route.ProviderName)
 
-	return provider.ChatStream(ctx, req, onChunk)
+	return provider.ChatStream(ctx, req, func(chunk ChatResponseChunk) error {
+		if chunk.Usage != nil {
+			u := *chunk.Usage
+			u.Provider = provider.Name()
+			chunk.Usage = &u
+		}
+		return onChunk(chunk)
+	})
 }
 
 // ProviderAdapter is a convenience shim for building providers from separate capabilities.

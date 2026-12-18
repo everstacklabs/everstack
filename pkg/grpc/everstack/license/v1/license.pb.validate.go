@@ -4001,6 +4001,35 @@ func (m *UpdateSpendUsageRequest) validate(all bool) error {
 
 	// no validation rules for IdempotencyKey
 
+	if all {
+		switch v := interface{}(m.GetObservedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, UpdateSpendUsageRequestValidationError{
+					field:  "ObservedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, UpdateSpendUsageRequestValidationError{
+					field:  "ObservedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetObservedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return UpdateSpendUsageRequestValidationError{
+				field:  "ObservedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return UpdateSpendUsageRequestMultiError(errors)
 	}
@@ -4110,6 +4139,42 @@ func (m *UpdateSpendUsageResponse) validate(all bool) error {
 	// no validation rules for LimitExceeded
 
 	// no validation rules for Action
+
+	for idx, item := range m.GetEffectiveLimits() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, UpdateSpendUsageResponseValidationError{
+						field:  fmt.Sprintf("EffectiveLimits[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, UpdateSpendUsageResponseValidationError{
+						field:  fmt.Sprintf("EffectiveLimits[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return UpdateSpendUsageResponseValidationError{
+					field:  fmt.Sprintf("EffectiveLimits[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for LimitsResolved
 
 	if len(errors) > 0 {
 		return UpdateSpendUsageResponseMultiError(errors)

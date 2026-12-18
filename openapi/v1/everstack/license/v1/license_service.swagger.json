@@ -487,6 +487,77 @@
       },
       "title": "InstanceSummary provides a summary of an instance for the licenses page"
     },
+    "v1InstanceUsageBatch": {
+      "type": "object",
+      "properties": {
+        "counterStartedUnixMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "firstRequest": {
+          "type": "string",
+          "format": "int64"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1InstanceUsageSample"
+          }
+        }
+      },
+      "description": "A gateway process begins a new request counter at activation. Intervals\nhave stable, zero-based request ordinals independent of calendar resets.\nAn empty batch signals a capable reporter with no new model activity."
+    },
+    "v1InstanceUsageSample": {
+      "type": "object",
+      "properties": {
+        "firstUnixMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "lastUnixMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "requests": {
+          "type": "string",
+          "format": "int64"
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "estimatedCostUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "cacheSavingsUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "cacheHits": {
+          "type": "string",
+          "format": "int64"
+        },
+        "cacheMisses": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedModelCalls": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedCachedCalls": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "Requests observed in one UTC second. Times describe the first and last\nactual requests in the sample. No prompt, model name or user data."
+    },
     "v1License": {
       "type": "object",
       "properties": {
@@ -946,6 +1017,18 @@
         "action": {
           "$ref": "#/definitions/v1SpendLimitAction",
           "title": "Action to take if limit exceeded"
+        },
+        "effectiveLimits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SpendLimit"
+          },
+          "title": "Current counters after commit, including instance overrides"
+        },
+        "limitsResolved": {
+          "type": "boolean",
+          "title": "Distinguish an empty set from an older server without this field"
         }
       }
     },
@@ -990,10 +1073,11 @@
         "USAGE_LIMITS_TYPE_CONCURRENT_BROWSERS",
         "USAGE_LIMITS_TYPE_BROWSER_SESSION_MAX_SECONDS",
         "USAGE_LIMITS_TYPE_CHANNELS",
-        "USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS"
+        "USAGE_LIMITS_TYPE_PERSISTENT_TROOPERS",
+        "USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS"
       ],
       "default": "USAGE_LIMITS_TYPE_UNSPECIFIED",
-      "description": " - USAGE_LIMITS_TYPE_STORAGE: Object storage allowance in bytes. Keep wire value 3 for older clients.\n - USAGE_LIMITS_TYPE_AGENTS: Agent-related limits (added for unified agent/trooper model)\n - USAGE_LIMITS_TYPE_HOSTING_STORAGE_BYTES: Catalog limits. Hosting storage is distinct from object storage."
+      "description": " - USAGE_LIMITS_TYPE_STORAGE: Object storage allowance in bytes. Keep wire value 3 for older clients.\n - USAGE_LIMITS_TYPE_AGENTS: Agent-related limits (added for unified agent/trooper model)\n - USAGE_LIMITS_TYPE_HOSTING_STORAGE_BYTES: Catalog limits. Hosting storage is distinct from object storage.\n - USAGE_LIMITS_TYPE_SANDBOX_LOG_RETENTION_DAYS: Days captured sandbox command output stays queryable in the Logs tab."
     },
     "v1UsageReport": {
       "type": "object",
@@ -1157,6 +1241,22 @@
         "cumulativeBrowserRuntimeCostMicros": {
           "type": "string",
           "format": "int64"
+        },
+        "counterStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The start of this counter generation. Stable across retries, different\nafter a gateway restart or a monthly counter reset. Absent on old clients."
+        },
+        "measuredUsage": {
+          "$ref": "#/definitions/v1InstanceUsageBatch",
+          "description": "Activation-scoped measurements. The monthly totals above remain the\nsource for license limits, independent of the subscription anchor."
+        },
+        "unavailableMetrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Gauges and lifetime meters that could not be observed in this report."
         }
       },
       "title": "UsageReport contains aggregated usage metrics for a reporting period"

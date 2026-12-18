@@ -35,7 +35,10 @@ func TestTokenManagerRoundTrip(t *testing.T) {
 	if since := time.Since(got.IssuedAt); since < 0 || since > time.Minute {
 		t.Fatalf("Verify() IssuedAt = %s, want about now", got.IssuedAt)
 	}
-	got.IssuedAt = time.Time{}
+	if left := time.Until(got.ExpiresAt); left > 90*24*time.Hour || left < 90*24*time.Hour-time.Minute {
+		t.Fatalf("Verify() ExpiresAt = %s, want about 90 days from now", got.ExpiresAt)
+	}
+	got.IssuedAt, got.ExpiresAt = time.Time{}, time.Time{}
 	if *got != want {
 		t.Fatalf("Verify() = %#v, want %#v", *got, want)
 	}

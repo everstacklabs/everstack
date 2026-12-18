@@ -35,8 +35,9 @@ func (p *ProxyExecutor) Mode() ExecutionMode {
 func (p *ProxyExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, config *FunctionConfig, args map[string]interface{}) (*ToolResult, error) {
 	if config.ProxyBaseURL == "" {
 		return &ToolResult{
-			Success: false,
-			Error:   "proxy base URL is not configured",
+			NotStarted: true,
+			Success:    false,
+			Error:      "proxy base URL is not configured",
 		}, fmt.Errorf("proxy base URL is not configured")
 	}
 
@@ -44,8 +45,9 @@ func (p *ProxyExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, 
 	targetURL, err := p.buildURL(config, args)
 	if err != nil {
 		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to build URL: %v", err),
+			NotStarted: true,
+			Success:    false,
+			Error:      fmt.Sprintf("failed to build URL: %v", err),
 		}, err
 	}
 
@@ -61,8 +63,9 @@ func (p *ProxyExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, 
 		body, err := p.buildBody(config, args)
 		if err != nil {
 			return &ToolResult{
-				Success: false,
-				Error:   fmt.Sprintf("failed to build body: %v", err),
+				NotStarted: true,
+				Success:    false,
+				Error:      fmt.Sprintf("failed to build body: %v", err),
 			}, err
 		}
 		if body != nil {
@@ -75,8 +78,9 @@ func (p *ProxyExecutor) Execute(ctx context.Context, execCtx *ExecutionContext, 
 	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
 	if err != nil {
 		return &ToolResult{
-			Success: false,
-			Error:   fmt.Sprintf("failed to create request: %v", err),
+			NotStarted: true,
+			Success:    false,
+			Error:      fmt.Sprintf("failed to create request: %v", err),
 		}, err
 	}
 

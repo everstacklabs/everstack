@@ -1,93 +1,57 @@
 ---
-title: Annotations
-description: Human review queues for evaluation scoring and quality control.
+title: Review
+description: Configure a queue, grade individual answers, correct a decision and measure agreement with automatic scorers.
 icon: MessageSquare
 ---
 
-Annotation queues bring human reviewers into the evaluation process. They provide a structured interface for people to score AI outputs, validate automated evaluations, and build labeled datasets for future use.
+Use **Evaluations → Review** to resolve uncertain results. A queue defines
+what to grade and who can review it. You can open a queue directly from a
+regression in [Compare](/getting-started/evaluations/running-evals) or a
+[live traffic flag](/getting-started/evaluations/live-traffic).
 
-## What annotation queues are
+## Create a queue
 
-An annotation queue is an ordered list of items waiting for human review. Each item presents the reviewer with the AI input, output, and any relevant context. The reviewer submits a score or label according to the queue's scoring criteria.
+1. Choose **New queue** and describe the decision reviewers should make.
+2. Select the scorers. To check an automatic measure, use the same scorer that graded the answer. For a separate question, create a human scorer with a yes/no, numeric or category grade.
+3. Leave **Anyone with review access** selected or choose team members. With named reviewers, use **Claim next available**, **Round robin** or **Random assignment**.
+4. Add completed responses from a run, live traces or examples from a dataset with linked traces. For a run, choose all completed answers or just those with a zero or false score. From a comparison you can send the rows that got worse for a specific measure.
 
-Queues act as a bridge between automated evaluation and human judgment. They are not a replacement for automated scorers but a complement for cases where human assessment is necessary.
+Changes to the assignment method apply to newly added responses. Unfinished
+reviews assigned to removed members return to the queue.
 
-## When human review adds value
+## Grade an answer
 
-**Use annotation queues when:**
+Read the input, the answer and the reference when present. Use the trace
+to inspect the surrounding request when available. Choose a grade for each
+measure, record your reasoning and add a reviewer note if you need to
+explain context. Choose **Submit and next**. Skip the answer if there is
+not enough information to grade it. Skips do not count as agreements.
 
-- Automated scorers cannot capture the quality dimension you care about (brand voice, cultural sensitivity, nuanced correctness)
-- You need a human-verified ground truth to calibrate or validate LLM-judge scorers
-- Compliance or regulatory requirements demand human oversight of AI outputs
-- You are building labeled datasets for fine-tuning or training custom scorers
-- Edge cases from production need expert review to determine the correct handling
+| Shortcut | Action |
+| --- | --- |
+| Y or N | Select yes or no for the first boolean grade. |
+| A displayed number key | Select the corresponding option for the first grade. |
+| Command + Enter or Ctrl + Enter | Save the review. |
+| S | Skip the current response. |
+| T | Open the linked trace, when available. |
 
-**Rely on automated scorers when:**
+To fix a mistake, reopen a completed review you can edit, change the
+grade and choose **Save correction**. If someone has already changed the
+review, reload it before applying another correction.
 
-- The quality dimension is well-defined and consistently measurable (format compliance, factual grounding, toxicity)
-- Volume is too high for human review to keep up
-- Speed matters more than perfect accuracy on every individual item
-- The scorer has been validated against human labels and performs reliably
+In [Playground](/getting-started/evaluations/playground), choose **Grade
+here** to review a draft answer without leaving the comparison. Select an
+eligible queue or create one. Saved grades also appear in Review.
 
-In most setups, automated scorers handle the bulk of evaluation while annotation queues catch the long tail of ambiguous or high-stakes cases.
+## Read agreement
 
-## Creating a queue
+**Quality → By people** compares human and automatic grades only when
+they refer to the same scorer and answer and have comparable values.
+Booleans and category labels must match. For scored choices, Quality uses the
+mapping saved with the answer. For numeric scores, both grades must fall on
+the same side of the original threshold. Without that threshold the numbers
+must match exactly.
 
-Navigate to **Evaluations > Annotation Queues** and create a new queue. You configure:
-
-- **Name and description** to clarify the review task for annotators
-- **Scoring criteria** defining what reviewers should evaluate and how they should score (numeric scale, categorical labels, or boolean pass/fail)
-- **Instructions** providing guidance, examples, and rubric details so reviewers score consistently
-
-Clear instructions are the single most important factor in annotation quality. Spend time writing them well, include concrete examples of good and bad outputs, and explain boundary cases explicitly.
-
-## Populating queues
-
-Queues can be populated from two sources.
-
-### From production traces
-
-Filter traces by time range, model, endpoint, or metadata, then push matching items into the queue. This is useful for reviewing a sample of live traffic, investigating quality issues flagged by automated scorers, or building labeled datasets from real-world usage.
-
-### From datasets
-
-Push existing dataset items into a queue for human labeling. This works well when you need human scores alongside automated scores for calibration, or when building a new dataset from scratch with human-generated labels.
-
-Items enter the queue in order and are distributed to reviewers as they become available.
-
-## The annotation interface
-
-Reviewers work through queue items one at a time. The interface shows:
-
-- The original input or prompt
-- The AI-generated output
-- Context documents or retrieval results, if available
-- The scoring criteria and instructions
-- A form for submitting the score
-
-Reviewers submit their score and move to the next item. The interface is designed to minimize friction so reviewers can maintain a consistent pace without excessive context-switching.
-
-## Submitting scores
-
-Scores are recorded against the item and associated with the reviewer. Each submission captures:
-
-- The score value (numeric, categorical, or boolean depending on queue configuration)
-- The reviewer identity
-- A timestamp
-- Optional notes or justification
-
-Annotation scores appear alongside automated scores in eval results, giving you a combined view of human and machine assessment.
-
-## Operational guidance
-
-- Write detailed, example-rich instructions for every queue. Vague criteria lead to inconsistent scores.
-- Use a small calibration round before full annotation. Have multiple reviewers score the same items, compare results, and refine instructions until agreement is high.
-- Route high-confidence automated results away from human review. Focus human attention on items where automated scorers are uncertain or disagree.
-- Review annotation throughput and quality periodically. If scores drift over time, refresh the instructions and run another calibration round.
-
-## Related pages
-
-- [Evaluations Overview](/getting-started/evaluations/overview)
-- [Scorers](/getting-started/evaluations/scorers)
-- [Running Evaluations](/getting-started/evaluations/running-evals)
-- [Evaluations API](/getting-started/evaluations/overview)
+The number of comparable grades can be lower than the number of completed
+reviews. A human-only measure has no automatic grade to compare against.
+Open **Scorers → History** to inspect individual decisions.

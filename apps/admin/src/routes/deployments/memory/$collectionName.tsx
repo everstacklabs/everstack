@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { CollectionDetail } from '@/components/deployments/memory/collection-detail'
+import { CollectionPage } from '@/components/deployments/memory/collection-page'
 
 export const Route = createFileRoute('/deployments/memory/$collectionName')({
     component: CollectionDetailPage,
@@ -7,5 +7,5 @@ export const Route = createFileRoute('/deployments/memory/$collectionName')({
 
 function CollectionDetailPage() {
     const { collectionName } = Route.useParams()
-    return <CollectionDetail collectionName={collectionName} />
+    return <CollectionPage key={collectionName} collectionName={collectionName} />
 }

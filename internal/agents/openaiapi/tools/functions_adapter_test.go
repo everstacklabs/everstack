@@ -24,11 +24,11 @@ func (l *adapterFunctionLookup) GetFunctionByID(_ context.Context, id, tenant st
 	return nil, sql.ErrNoRows
 }
 
-func (*adapterFunctionLookup) GetFunctionByName(context.Context, string, string, bool) (*functionsquery.FunctionReadModel, error) {
+func (*adapterFunctionLookup) GetFunctionByName(context.Context, string, string) (*functionsquery.FunctionReadModel, error) {
 	return nil, sql.ErrNoRows
 }
 
-func (*adapterFunctionLookup) ListEnabledFunctionNames(context.Context, string, bool) ([]string, error) {
+func (*adapterFunctionLookup) ListEnabledFunctionNames(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

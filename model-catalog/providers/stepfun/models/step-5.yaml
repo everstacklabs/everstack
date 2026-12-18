@@ -1,0 +1,40 @@
+# Verified 2026-12-12.
+# Source: https://platform.stepfun.ai/docs/en/guides/pricing/details.md
+name: "step-5"
+display_name: "Step 5"
+family: "step"
+status: "stable"
+release_date: "2026-12-01"
+
+cost:
+  input_per_1k: 0.001
+  output_per_1k: 0.0027
+  cache_read_per_1k: 0.0001
+
+limits:
+  max_tokens: 1000000
+  max_completion_tokens: 65536
+
+capabilities:
+  - chat
+  - function_calling
+  - vision
+  - reasoning
+
+modalities:
+  input: ["text","image","video"]
+  output: ["text"]
+notes: "StepFun's flagship model for agentic work, coding and professional tasks, with native text, image and video input and a 1M-token context window"
+structured_output: true
+parameters:
+  - key: "max_output_tokens"
+    display_name: "Max output tokens"
+    type: "integer"
+    min_value: 1
+    has_min_value: true
+    max_value: 65536
+    has_max_value: true
+  - key: "temperature"
+    display_name: "Temperature"
+    type: "number"
+added_in_version: "2.15.0"

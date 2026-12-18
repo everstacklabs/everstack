@@ -1,3 +1,6 @@
+import { Bug, FilterX } from 'lucide-react'
+import { replayMask } from '@/lib/replay-privacy'
+import { FloatingPanelContent } from '@/components/layout/shell/floating-panel'
 import { startTransition, useCallback, useEffect, useMemo, useRef } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
@@ -17,7 +20,7 @@ import {
   issueFilterDimensions,
 } from '@/components/observability/issues/issues-toolbar'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
-import { FilterChips, FilterMenu } from '@/components/layout/shell/toolbar-controls'
+import { FilterMenu } from '@/components/layout/shell/toolbar-controls'
 import { IssuesErrorState, IssuesListSkeleton, IssuesPageState } from '@/components/observability/issues/issue-states'
 import { shortcutBlocked } from '@/components/observability/issues/shortcuts'
 import { useIssuesWindow } from '@/components/observability/issues/use-issues-window'
@@ -50,7 +53,7 @@ export const Route = createFileRoute('/observability/issues')({
 })
 
 const EMPTY_ISSUES: Issue[] = []
-const NAV_KEYS = ['j', 'k', 'Escape']
+const NAV_KEYS = ['j', 'k', '/']
 
 function rangeLabel(range: string): string {
   const preset = RANGE_PRESETS.find((p) => p.key === range)
@@ -109,6 +112,7 @@ function IssuesPage() {
   const workspaceLabels = useMemo(() => (labelsQuery.data?.labels ?? []).map((l) => l.label), [labelsQuery.data])
 
   // ── The open issue ──
+  const focusSearchOnClose = useRef(false)
   const selected = search.issue
   const selectedIndex = selected ? issues.findIndex((i) => i.fingerprint === selected) : -1
   // Opening an issue adds a history entry, so Back closes it; moving between
@@ -128,10 +132,11 @@ function IssuesPage() {
   // j / k move through the list (k and j, as in the pane's tooltips), Esc
   // closes the open issue. j opens the first issue when none is open.
   useKeyboardKeys(NAV_KEYS, (key, event) => {
-    if (shortcutBlocked(event)) return
-    if (key === 'Escape') {
+    if (shortcutBlocked(event, 'issue')) return
+    if (key === '/') {
       if (!selected) return
       event.preventDefault()
+      focusSearchOnClose.current = true
       open(undefined)
       return
     }
@@ -180,7 +185,7 @@ function IssuesPage() {
     if (view === 'no-issues') {
       return (
         <IssuesPageState
-          icon="lucide:bug"
+          icon={Bug}
           title={`No issues in ${rangeLabel(search.range)}`}
           body="Issues group recurring failures by error signature, so one incident becomes one line you can triage. They appear on their own when gateway calls, agents or your SDK report errors."
         >
@@ -202,7 +207,7 @@ function IssuesPage() {
           : `No ${search.status === 'all' ? '' : `${statusName} `}issue in this window matches these filters.`
         : `There are no ${statusName} issues in this window, out of ${formatTotal(inWindow, truncated)} in total.`
       return (
-        <IssuesPageState icon="lucide:filter-x" title="No issues match these filters" body={message}>
+        <IssuesPageState icon={FilterX} title="No issues match these filters" body={message}>
           {filtered ? (
             <Button variant="outline" size="sm" className="h-8" onClick={() => filter(CLEARED_FILTERS)}>
               Clear filters
@@ -232,17 +237,7 @@ function IssuesPage() {
   return (
     <TooltipProvider>
       <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-        <PageTabsTrailing>
-          <IssuesViewControls
-            range={search.range}
-            from={search.from}
-            to={search.to}
-            isFetching={list.isFetching && !list.isPending}
-            onRangeChange={(range) => filter({ range, from: undefined, to: undefined })}
-            onCustomRangeChange={(r) => filter({ range: 'custom', from: r.start.toISOString(), to: r.end.toISOString() })}
-            onRefresh={refresh}
-          />
-        </PageTabsTrailing>
+
         <PageToolbar>
           <IssuesStatusTabs
             status={search.status}
@@ -250,22 +245,33 @@ function IssuesPage() {
             truncated={truncated}
             onChange={(status) => filter({ status })}
           />
-          <span className="ml-auto" />
-          <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
-          <FilterMenu dimensions={filterDimensions} />
-          <IssuesSortMenu value={search.sort} onChange={(sort) => filter({ sort })} />
         </PageToolbar>
-        <FilterChips
-          dimensions={filterDimensions}
-          onClearAll={() => filter({ ...CLEARED_FILTERS, q: search.q })}
-          className="shrink-0 px-4 py-1.5 es-rule-b"
-        />
-        <div className="flex min-h-0 flex-1">
+        <PageTabsTrailing>
+          <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+            <IssuesSearchInput value={search.q ?? ''} onChange={(q) => filter({ q: q || undefined })} />
+            <FilterMenu
+              compact
+              dimensions={filterDimensions}
+              onClearAll={() => filter({ ...CLEARED_FILTERS, q: search.q })}
+            />
+            <IssuesSortMenu value={search.sort} onChange={(sort) => filter({ sort })} />
+            <IssuesViewControls
+              range={search.range}
+              from={search.from}
+              to={search.to}
+              isFetching={list.isFetching && !list.isPending}
+              onRangeChange={(range) => filter({ range, from: undefined, to: undefined })}
+              onCustomRangeChange={(r) => filter({ range: 'custom', from: r.start.toISOString(), to: r.end.toISOString() })}
+              onRefresh={refresh}
+            />
+          </div>
+        </PageTabsTrailing>
+                <div className="flex min-h-0 flex-1">
           <IssueList
             issues={issues}
             selected={selected}
             sort={search.sort}
-            wide={!selected}
+            wide
             usersUnavailable={usersUnavailable}
             previousComplete={previousComplete}
             truncated={truncated}
@@ -276,8 +282,17 @@ function IssuesPage() {
             onSelect={(fingerprint) => open(fingerprint)}
             onPage={(p) => update({ page: p > 1 ? p : undefined })}
           />
-          {selected && (
-            <IssuePane
+          <ui.Sheet open={!!selected} onOpenChange={(next) => { if (!next) open(undefined) }}>
+            <FloatingPanelContent record="issue" aria-describedby={undefined}
+              onCloseAutoFocus={(event) => {
+                if (!focusSearchOnClose.current) return
+                event.preventDefault()
+                focusSearchOnClose.current = false
+                document.querySelector<HTMLInputElement>('input[aria-label="Search issues"]')?.focus()
+              }}
+            >
+              <ui.SheetTitle className="sr-only">Issue details</ui.SheetTitle>
+              {selected && <IssuePane
               fingerprint={selected}
               mode="split"
               context={contextSearch(search)}
@@ -291,8 +306,9 @@ function IssuesPage() {
                 onClose: () => open(undefined),
               }}
               onShow30Days={() => filter({ range: '30d', from: undefined, to: undefined })}
-            />
-          )}
+            />}
+            </FloatingPanelContent>
+          </ui.Sheet>
         </div>
       </div>
     </TooltipProvider>

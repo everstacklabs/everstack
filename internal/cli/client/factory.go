@@ -16,6 +16,7 @@ import (
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/channels/v1/channelsconnect"
 	cliv1 "github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/cli/v1/cliconnect"
+	"github.com/everstacklabs/everstack/pkg/grpc/everstack/controlplane/v1/controlplaneconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/datasets/v1/datasetsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/functions/v1/functionsconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
@@ -37,6 +38,8 @@ const defaultTimeout = 30 * time.Second
 
 // Options configure the client factory.
 type Options struct {
+	// UnaryInterceptor optionally wraps individual calls for CLI feedback.
+	UnaryInterceptor connect.UnaryInterceptorFunc
 	// APIURL is the base URL of the Everstack API (e.g. https://auth.everstack.ai).
 	APIURL string
 	// AccessToken is a Bearer JWT from device-auth.
@@ -105,6 +108,11 @@ func (f *Factory) CLI() cliconnect.CLIServiceClient {
 	return cliconnect.NewCLIServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
 }
 
+// ControlPlane returns a Connect client for the ControlPlaneService.
+func (f *Factory) ControlPlane() controlplaneconnect.ControlPlaneServiceClient {
+	return controlplaneconnect.NewControlPlaneServiceClient(f.httpClient, f.opts.APIURL, f.connectOptions()...)
+}
+
 // HTTPClient returns an authenticated client for REST, streaming, and
 // WebSocket-adjacent endpoints that do not use generated Connect clients.
 func (f *Factory) HTTPClient() *http.Client {
@@ -151,9 +159,11 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // connectOptions returns the standard set of Connect client options for this factory.
 func (f *Factory) connectOptions() []connect.ClientOption {
-	return []connect.ClientOption{
-		connect.WithInterceptors(f.authInterceptor()),
+	interceptors := []connect.Interceptor{f.authInterceptor()}
+	if f.opts.UnaryInterceptor != nil {
+		interceptors = append(interceptors, f.opts.UnaryInterceptor)
 	}
+	return []connect.ClientOption{connect.WithInterceptors(interceptors...)}
 }
 
 // authInterceptor injects authentication headers on every outbound call,

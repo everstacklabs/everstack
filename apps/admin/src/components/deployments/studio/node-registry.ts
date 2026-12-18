@@ -1,4 +1,9 @@
-import type { HandleDef, NodeTypeMeta, StudioNodeType } from './types'
+import {
+  BookOpen, Boxes, Braces, Cable, Clock3, Combine, Cpu, FilePenLine, ListFilter, OctagonX, Split, Workflow, Wrench,
+  Bell, Bot, Brain, Cloud, Code, Copy, Database, Gauge, GitBranch, GitFork,
+  Globe, Mic, Play, Scale, Send, Shield, ShieldAlert, ShieldCheck, Volume2, Webhook,
+} from 'lucide-react'
+import type { HandleDef, NodeTypeMeta, StudioNodeType, SwitchRule } from './types'
 
 // Default config factory functions for each node type
 export const defaultStartConfig = () => ({
@@ -184,13 +189,27 @@ export const defaultVoiceCloneConfig = () => ({
   speakerBoost: 0,
 })
 
+const input: HandleDef = { type: 'target', id: 'in', position: 'top' }
+const output: HandleDef = { type: 'source', id: 'out', position: 'bottom', label: 'Out' }
+const fallback: HandleDef = { type: 'source', id: 'fallback', position: 'bottom', label: 'Other' }
+const firstCase: SwitchRule = { id: 'case1', label: 'Match', source: '$input', operator: 'equals', value: '' }
+
+export const canRouteErrors = new Set<StudioNodeType>([
+  'agent', 'httpRequest', 'webhook', 'notify', 'memory', 'function', 'mcpTool', 'subWorkflow', 'workspace', 'setFields', 'merge', 'items',
+])
+
+export const pinnable = new Set<StudioNodeType>([
+  'agentTool', 'httpRequest', 'webhook', 'notify', 'function', 'provider', 'agent', 'memory',
+  'mcpTool', 'subWorkflow', 'workspace', 'stt', 'tts', 'voiceClone',
+])
+
 export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
   start: {
     type: 'start',
     label: 'Start',
     category: 'input',
     color: '#059669', // emerald-600
-    icon: 'lucide:play',
+    Icon: Play,
     handles: [{ type: 'source', id: 'out', position: 'bottom', label: 'Out' }],
     defaultConfig: defaultStartConfig(),
     maxInstances: 1,
@@ -200,7 +219,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Auth',
     category: 'middleware',
     color: '#2563eb', // blue-600
-    icon: 'lucide:shield',
+    Icon: Shield,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -212,7 +231,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Rate Limiter',
     category: 'middleware',
     color: '#d97706', // amber-600
-    icon: 'lucide:gauge',
+    Icon: Gauge,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -224,7 +243,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Cache',
     category: 'middleware',
     color: '#0891b2', // cyan-600
-    icon: 'lucide:database',
+    Icon: Database,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'hit', position: 'bottom', label: 'Hit' },
@@ -237,7 +256,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Router',
     category: 'processing',
     color: '#9333ea', // purple-600
-    icon: 'lucide:git-branch',
+    Icon: GitBranch,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -249,7 +268,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Load Balancer',
     category: 'processing',
     color: '#4f46e5', // indigo-600
-    icon: 'lucide:scale',
+    Icon: Scale,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -261,7 +280,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Input Guardrails',
     category: 'middleware',
     color: '#e11d48', // rose-600
-    icon: 'lucide:shield-alert',
+    Icon: ShieldAlert,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'pass', position: 'bottom', label: 'Pass' },
@@ -274,7 +293,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Output Guardrails',
     category: 'middleware',
     color: '#ea580c', // orange-600
-    icon: 'lucide:shield-check',
+    Icon: ShieldCheck,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'pass', position: 'bottom', label: 'Pass' },
@@ -287,19 +306,43 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Provider',
     category: 'ai',
     color: '#7c3aed', // violet-600
-    icon: 'lucide:cloud',
+    Icon: Cloud,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
     ],
     defaultConfig: defaultProviderConfig(),
   },
+  agentModel: {
+    type: 'agentModel', label: 'Chat model', category: 'agentResource', color: '#38bdf8', Icon: Cpu,
+    handles: [{ type: 'target', id: 'binding', position: 'right' }], defaultConfig: { model: '', attempts: 1 },
+  },
+  agentMemory: {
+    type: 'agentMemory', label: 'Agent memory', category: 'agentResource', color: '#a78bfa', Icon: Brain,
+    handles: [{ type: 'target', id: 'binding', position: 'right' }],
+    defaultConfig: { mode: 'history', turns: 5, collection: 'default', topK: 5, minScore: 0, storeResponses: false },
+  },
+  agentTool: {
+    type: 'agentTool', label: 'Agent tool', category: 'agentResource', color: '#fb923c', Icon: Wrench,
+    handles: [{ type: 'target', id: 'binding', position: 'left' }],
+    defaultConfig: { kind: 'workspace', name: '', description: '', inputs: [], settings: { action: '', arguments: {} } },
+  },
+  agentSkill: {
+    type: 'agentSkill', label: 'Skill', category: 'agentResource', color: '#2dd4bf', Icon: BookOpen,
+    handles: [{ type: 'target', id: 'binding', position: 'left' }], defaultConfig: { name: '' },
+  },
+  agentOutput: {
+    type: 'agentOutput', label: 'Output parser', category: 'agentResource', color: '#f472b6', Icon: Braces,
+    handles: [{ type: 'target', id: 'binding', position: 'left' }],
+    defaultConfig: { schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false } },
+  },
   agent: {
     type: 'agent',
     label: 'Agent',
+    description: 'Connect a model, memory, tools, skills, fallback and structured JSON output',
     category: 'ai',
     color: '#f59e0b', // amber-500
-    icon: 'lucide:bot',
+    Icon: Bot,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -311,7 +354,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Function',
     category: 'processing',
     color: '#0284c7', // sky-600
-    icon: 'lucide:code',
+    Icon: Code,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -323,7 +366,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'HTTP Request',
     category: 'processing',
     color: '#f59e0b', // amber-500
-    icon: 'lucide:globe',
+    Icon: Globe,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -335,7 +378,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Webhook',
     category: 'processing',
     color: '#8b5cf6', // violet-500
-    icon: 'lucide:webhook',
+    Icon: Webhook,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -347,7 +390,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Memory',
     category: 'ai',
     color: '#6366f1', // indigo-500
-    icon: 'lucide:brain',
+    Icon: Brain,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -359,7 +402,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'If/Else',
     category: 'logic',
     color: '#ec4899', // pink-500
-    icon: 'lucide:git-fork',
+    Icon: GitFork,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'true', position: 'bottom', label: 'True' },
@@ -372,7 +415,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'State',
     category: 'logic',
     color: '#d946ef', // fuchsia-500
-    icon: 'lucide:database',
+    Icon: Database,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
@@ -384,19 +427,64 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Notify',
     category: 'output',
     color: '#0891b2', // cyan-600
-    icon: 'lucide:bell',
+    Icon: Bell,
     handles: [
       { type: 'target', id: 'in', position: 'top' },
       { type: 'source', id: 'out', position: 'bottom', label: 'Out' },
     ],
     defaultConfig: defaultNotifyConfig(),
   },
+  setFields: {
+    type: 'setFields', label: 'Set fields', category: 'data', color: '#0d9488', Icon: FilePenLine,
+    description: 'Map data into typed variables',
+    handles: [input, output], defaultConfig: { fields: { message: '{{$input}}' } },
+  },
+  items: {
+    type: 'items', label: 'Transform list', category: 'data', color: '#0284c7', Icon: ListFilter,
+    description: 'Filter, map, sort, deduplicate, limit, count, sum or flatten',
+    handles: [input, output], defaultConfig: { operation: 'filter', source: '$input.items', field: '', operator: 'exists' },
+  },
+  merge: {
+    type: 'merge', label: 'Merge data', category: 'data', color: '#6366f1', Icon: Combine,
+    description: 'Combine objects, append, zip or join lists',
+    handles: [input, output], defaultConfig: { operation: 'append', left: '$input.items', right: '$prev.items' },
+  },
+  switch: {
+    type: 'switch', label: 'Switch', category: 'logic', color: '#db2777', Icon: Split,
+    description: 'Take the first matching branch or a fallback',
+    handles: [input, { ...output, id: firstCase.id, label: firstCase.label }, fallback], defaultConfig: { cases: [firstCase] },
+  },
+  wait: {
+    type: 'wait', label: 'Wait', category: 'logic', color: '#ca8a04', Icon: Clock3,
+    description: 'Delay the next step up to 60 seconds',
+    handles: [input, output], defaultConfig: { seconds: 1 },
+  },
+  stop: {
+    type: 'stop', label: 'Stop with error', category: 'logic', color: '#e11d48', Icon: OctagonX,
+    description: 'End a run with a custom failure message',
+    handles: [input], defaultConfig: { message: 'Stopped by workflow' },
+  },
+  mcpTool: {
+    type: 'mcpTool', label: 'MCP tool', category: 'integrations', color: '#16a34a', Icon: Cable,
+    description: 'Call a tool on a connected MCP server',
+    handles: [input, output], defaultConfig: { serverId: '', toolName: '', arguments: {} },
+  },
+  workspace: {
+    type: 'workspace', label: 'Everstack action', category: 'integrations', color: '#2563eb', Icon: Boxes,
+    description: 'Use workspace services, storage, datasets and more',
+    handles: [input, output], defaultConfig: { action: '', arguments: {} },
+  },
+  subWorkflow: {
+    type: 'subWorkflow', label: 'Run workflow', category: 'integrations', color: '#7c3aed', Icon: Workflow,
+    description: 'Call a published workflow once or loop over items',
+    handles: [input, output], defaultConfig: { workflowId: '', forEach: false, source: '$prev.items', input: '', concurrency: 1 },
+  },
   response: {
     type: 'response',
     label: 'Response',
     category: 'output',
     color: '#0d9488', // teal-600
-    icon: 'lucide:send',
+    Icon: Send,
     handles: [{ type: 'target', id: 'in', position: 'top' }],
     defaultConfig: defaultResponseConfig(),
     maxInstances: 1,
@@ -406,7 +494,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Text to Speech',
     category: 'ai',
     color: '#14b8a6', // teal-500
-    icon: 'lucide:volume-2',
+    Icon: Volume2,
     requiredTier: 'Pro',
     featureKey: 'voice',
     handles: [
@@ -420,7 +508,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Speech to Text',
     category: 'ai',
     color: '#f97316', // orange-500
-    icon: 'lucide:mic',
+    Icon: Mic,
     requiredTier: 'Pro',
     featureKey: 'voice',
     handles: [
@@ -434,7 +522,7 @@ export const NODE_REGISTRY: Record<StudioNodeType, NodeTypeMeta> = {
     label: 'Voice Clone',
     category: 'ai',
     color: '#a855f7', // purple-500
-    icon: 'lucide:copy',
+    Icon: Copy,
     requiredTier: 'Pro',
     featureKey: 'voice',
     handles: [
@@ -476,6 +564,16 @@ export const NODE_CATEGORIES: Array<{
     ),
   },
   {
+    category: 'integrations',
+    label: 'Integrations',
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'integrations'),
+  },
+  {
+    category: 'data',
+    label: 'Data',
+    nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'data'),
+  },
+  {
     category: 'logic',
     label: 'Logic',
     nodes: Object.values(NODE_REGISTRY).filter((n) => n.category === 'logic'),
@@ -489,32 +587,7 @@ export const NODE_CATEGORIES: Array<{
 
 // Get default config for a node type
 export function getDefaultConfig(type: StudioNodeType) {
-  const fns: Record<StudioNodeType, () => unknown> = {
-    start: defaultStartConfig,
-    auth: defaultAuthConfig,
-    rateLimiter: defaultRateLimiterConfig,
-    cache: defaultCacheConfig,
-    router: defaultRouterConfig,
-    loadBalancer: defaultLoadBalancerConfig,
-    inputGuardrails: defaultInputGuardrailsConfig,
-    outputGuardrails: defaultOutputGuardrailsConfig,
-    provider: defaultProviderConfig,
-    agent: defaultAgentConfig,
-    function: defaultFunctionConfig,
-    httpRequest: defaultHttpRequestConfig,
-    webhook: defaultWebhookConfig,
-    ifElse: defaultIfElseConfig,
-    state: defaultStateConfig,
-    notify: defaultNotifyConfig,
-    memory: defaultMemoryConfig,
-    response: defaultResponseConfig,
-    tts: defaultTTSConfig,
-    stt: defaultSTTConfig,
-    voiceClone: defaultVoiceCloneConfig,
-  }
-  const fn = fns[type]
-  if (!fn) return {}
-  return fn()
+  return structuredClone(NODE_REGISTRY[type]?.defaultConfig ?? {})
 }
 
 const STATE_CHANGE_HANDLES: HandleDef[] = [
@@ -538,6 +611,15 @@ export function getNodeHandles(
   ) {
     return STATE_CHANGE_HANDLES
   }
+  const options = config as { cases?: SwitchRule[]; onError?: string } | undefined
+  if (type === 'switch' && Array.isArray(options?.cases)) {
+    return [input, ...options.cases.filter((c) => c?.id).map((rule, i) => ({
+      ...output, id: rule.id, label: rule.label || 'Case ' + (i + 1),
+    })), fallback]
+  }
+  if (canRouteErrors.has(type) && options?.onError === 'branch') {
+    return [...meta.handles, { ...output, id: 'error', label: 'Error' }]
+  }
   return meta.handles
 }
 
@@ -552,14 +634,14 @@ export function pruneEdgesForNodeHandles<E extends { source: string; sourceHandl
   type: StudioNodeType,
   config: unknown,
 ): E[] {
-  if (type !== 'state') return edges
+  if (type !== 'state' && type !== 'switch' && !canRouteErrors.has(type)) return edges
   const valid = new Set(
     getNodeHandles(type, config)
       .filter((h) => h.type === 'source')
       .map((h) => h.id),
   )
   const next = edges.filter(
-    (e) => e.source !== nodeId || !e.sourceHandle || valid.has(e.sourceHandle),
+    (e) => e.source !== nodeId || !e.sourceHandle || (type === 'agent' && e.sourceHandle.startsWith('ai:')) || valid.has(e.sourceHandle),
   )
   return next.length === edges.length ? edges : next
 }
@@ -575,6 +657,12 @@ export function previewNodeConfig(
   edges: Array<{ source: string; sourceHandle?: string | null; source_handle?: string | null }>,
 ): Record<string, unknown> {
   const config = getDefaultConfig(type) as Record<string, unknown>
+  const outputs = edges.filter((edge) => edge.source === nodeId)
+    .map((edge) => edge.sourceHandle ?? edge.source_handle)
+  if (type === 'switch') {
+    config.cases = [...new Set(outputs)].filter((id) => id && id !== 'fallback').map((id) => ({ id, label: id }))
+  }
+  if (canRouteErrors.has(type) && outputs.includes('error')) config.onError = 'branch'
   if (type !== 'state') return config
   const branches = edges.some((e) => {
     if (e.source !== nodeId) return false

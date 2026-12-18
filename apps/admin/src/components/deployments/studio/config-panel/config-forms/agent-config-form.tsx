@@ -1,3 +1,9 @@
+import { MAX_AGENT_ATTACHMENTS } from '../../utils/agent-bindings'
+import { AgentConnections } from './agent-resources'
+import { useStudioStore } from '@/stores/studio-store'
+import { workflowResources } from '../../utils/draft'
+import { skillNames } from '../../utils/skills'
+import { hint, MappedText, small, Toggle } from '../fields'
 import {
   Input,
   Label,
@@ -11,7 +17,7 @@ import {
   Switch,
   Textarea,
 } from '@everstack/ui/components'
-import { Icon } from '@iconify/react'
+import { Clock3, MousePointerClick } from 'lucide-react'
 import { browserRuntimePricing } from '@everstack/admin-core'
 import { useAgents } from '@/hooks/deployments/use-agents'
 import { useFunctions } from '@/hooks/deployments/use-functions'
@@ -30,6 +36,21 @@ export function AgentConfigForm({ config, onChange }: Props) {
   const { data: functions = [], isLoading: functionsLoading } = useFunctions()
   const { data: gatewayModels = [], isLoading: modelsLoading } =
     useGatewayModels()
+  const shared = useStudioStore((s) => workflowResources(s.nodes)?.skills) ?? []
+  const openResources = useStudioStore((s) => s.openResources)
+  const connectResource = useStudioStore((s) => s.connectResource)
+  const nodeId = useStudioStore((s) => s.selectedNodeId)
+  const edges = useStudioStore((s) => s.edges)
+  const nodes = useStudioStore((s) => s.nodes)
+  const links = edges.filter((e) => e.source === nodeId)
+  const model = nodes.find((n) => n.id === links.find((e) => e.sourceHandle === 'ai:model')?.target)?.data.config
+  const overrideSampling = model && (('temperature' in model && model.temperature != null) || ('maxTokens' in model && model.maxTokens != null))
+  const hasMemory = links.some((e) => e.sourceHandle === 'ai:memory')
+  const skillLinks = links.filter((e) => e.sourceHandle === 'ai:skill')
+  const connectedSkills = new Set(skillLinks.map((edge) => {
+    const cfg = nodes.find((n) => n.id === edge.target)?.data.config
+    return cfg && 'name' in cfg ? cfg.name : ''
+  }))
   const selectedAgent = agents.find((agent) => agent.id === config.agentId)
   const selectedAgentConfig = selectedAgent?.config as
     | Record<string, unknown>
@@ -37,6 +58,10 @@ export function AgentConfigForm({ config, onChange }: Props) {
   const selectedAgentBrowser = selectedAgentConfig?.browser as
     | { enabled?: boolean; headless?: boolean }
     | undefined
+  const inherited = skillNames(config.useInline
+    ? ('skills' in config.inlineAgent ? config.inlineAgent.skills : undefined)
+    : selectedAgentConfig?.skills)
+  const chosen = config.skillNames ?? []
   const inlineBrowser = config.inlineAgent.browser ?? {
     enabled: false,
     headless: true,
@@ -63,6 +88,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
 
   return (
     <div className="space-y-4">
+      <AgentConnections />
       <div className="flex items-center justify-between">
         <Label className="text-sm text-brand-main-200">Use Inline Config</Label>
         <Switch
@@ -111,7 +137,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
               </div>
             </div>
           )}
-          {config.agentModel && (
+          {!model && config.agentModel && (
             <div className="space-y-1.5">
               <Label className="text-sm text-brand-main-200">Model</Label>
               <div className="text-sm text-brand-main-300 bg-brand-main-800 rounded px-3 py-1.5">
@@ -136,7 +162,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
               placeholder="Agent name"
             />
           </div>
-          <div className="space-y-1.5 w-full">
+          {!model && <div className="space-y-1.5 w-full">
             <Label className="text-sm text-brand-main-200">Model</Label>
             <Select
               value={config.inlineAgent.model}
@@ -180,7 +206,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
                 )}
               </SelectContent>
             </Select>
-          </div>
+          </div>}
           <div className="space-y-1.5">
             <Label className="text-sm text-brand-main-200">System Prompt</Label>
             <Textarea
@@ -199,6 +225,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
               rows={4}
             />
           </div>
+          {!overrideSampling && <>
           <div className="space-y-1.5">
             <Label className="text-sm text-brand-main-200">Temperature</Label>
             <Input
@@ -236,6 +263,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
               className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
             />
           </div>
+          </>}
           <div className="space-y-1.5">
             <Label className="text-sm text-brand-main-200">Tools</Label>
             {functionsLoading ? (
@@ -278,9 +306,8 @@ export function AgentConfigForm({ config, onChange }: Props) {
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2.5">
             <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center border border-brand-main-600 bg-brand-main-900 rounded">
-              <Icon
-                icon="lucide:mouse-pointer-click"
-                className="size-3.5 text-brand-secondary-300"
+              <MousePointerClick aria-hidden
+                className="size-3.5 text-brand-main-300"
               />
             </div>
             <div className="min-w-0">
@@ -347,7 +374,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
         )}
 
         <div className="flex items-center gap-2 border-t border-brand-main-600/70 pt-2 text-[11px] text-brand-main-400">
-          <Icon icon="lucide:clock-3" className="size-3.5" />
+          <Clock3 aria-hidden className="size-3.5" />
           <span>
             ${browserRuntimePricing.browserHour.toFixed(2)} per active browser
             hour beyond your plan's included hours ·{' '}
@@ -356,6 +383,33 @@ export function AgentConfigForm({ config, onChange }: Props) {
           </span>
         </div>
       </div>
+
+      <MappedText label="Agent input" value={config.inputTemplate ?? ''} rows={3}
+        onChange={(inputTemplate) => onChange({ ...config, inputTemplate })} placeholder="Use the latest user message" />
+      <section className="space-y-3 border-t border-[var(--es-edge)] pt-4">
+        <div className="flex items-center justify-between">
+          <Label className="text-sm text-brand-main-100">Skills</Label>
+          <button type="button" className={small} onClick={() => openResources('skills')}>Manage skills</button>
+        </div>
+        {(!config.useInline || inherited.length > 0) && <Toggle label="Inherit agent skills"
+          checked={config.inheritSkills !== false} onChange={(inheritSkills) => onChange({ ...config, inheritSkills })} />}
+        {config.inheritSkills !== false && inherited.length > 0 && <p className={hint}>Inherited · {inherited.join(', ')}</p>}
+        {shared.map((skill) => <div key={skill.name} className="space-y-1">
+          {connectedSkills.has(skill.name) && !chosen.includes(skill.name) ? <p className={hint}>{skill.name} · Connected</p>
+            : chosen.includes(skill.name) ? <Toggle label={skill.name} checked onChange={() => onChange({
+                ...config, skillNames: chosen.filter((name) => name !== skill.name),
+              })} />
+            : <button type="button" className={small} disabled={skillLinks.length >= MAX_AGENT_ATTACHMENTS}
+                onClick={() => nodeId && connectResource(nodeId, 'ai:skill', { skill: skill.name })}>Connect {skill.name}</button>}
+          {skill.description && <p className={hint}>{skill.description}</p>}
+        </div>)}
+        {chosen.filter((name) => !shared.some((s) => s.name === name)).map((name) =>
+          <button type="button" key={name} className="text-xs text-danger"
+            onClick={() => onChange({ ...config, skillNames: chosen.filter((n) => n !== name) })}>
+            Remove missing skill {name}
+          </button>)}
+        <p className={hint}>{shared.length ? 'Selected workflow skills override agent skills with the same name.' : 'Add a workflow skill to share instructions across agents.'} Agents load instructions on demand with use_skill.</p>
+      </section>
 
       <div className="text-xs font-medium text-brand-main-400 uppercase tracking-wider mt-6 mb-2">
         Advanced
@@ -416,6 +470,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
         </Select>
       </div>
 
+      {!hasMemory && <>
       <div className="text-xs font-medium text-brand-main-400 uppercase tracking-wider mt-6 mb-2">
         Memory (RAG)
       </div>
@@ -483,6 +538,7 @@ export function AgentConfigForm({ config, onChange }: Props) {
           </div>
         </>
       )}
+      </>}
     </div>
   )
 }

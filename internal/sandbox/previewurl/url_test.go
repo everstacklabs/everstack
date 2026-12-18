@@ -33,3 +33,12 @@ func TestPrivateURLUsesPath(t *testing.T) {
 		t.Fatalf("PrivateURL = %q, want %q", got, want)
 	}
 }
+
+func TestSubdomainIsALowercaseDNSLabel(t *testing.T) {
+	if got := Subdomain("sbx-1234567890", "xK3p9q2A", 3000); got != "xk3p9q2a-3000" {
+		t.Fatalf("browsers lowercase hosts, got %q", got)
+	}
+	if got := Subdomain("0d8e40AB-9ee2-e912", "", 8080); got != "sbx-b9ee2e912-8080" {
+		t.Fatalf("unexpected legacy label %q", got)
+	}
+}

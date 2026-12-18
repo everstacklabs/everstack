@@ -303,20 +303,6 @@ func (s *Server) bootstrapFromDatabase(ctx context.Context, providerRepo *provid
 	if err != nil {
 		return nil, err
 	}
-	// Platform key pool: instance-level rows merged AFTER the tenant's own
-	// configurations, only on a shared gateway and only for organizations on
-	// the platform-key allowlist. BYOK-first by construction: a provider the
-	// tenant configured is never replaced by the platform's key for it.
-	platformConfigs, err := s.platformProviderConfigs(ctx, providerRepo)
-	if err != nil {
-		return nil, err
-	}
-	configs = mergePlatformConfigs(configs, platformConfigs)
-	// Model trial: the trial row, served as openai for one model, for an
-	// eligible organization whose bundle has no openai row of its own
-	// (docs/design/free-trial-onboarding.md 3.1). Every request on it goes
-	// through the trial gate.
-	configs = mergeTrialConfig(configs, s.trialProviderConfig(ctx, providerRepo, configs))
 
 	reg := gw.NewRegistry()
 	modelMap := map[string]string{}

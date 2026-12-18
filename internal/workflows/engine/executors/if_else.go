@@ -25,6 +25,28 @@ func (e *IfElseExecutor) Execute(ctx context.Context, node *engine.GraphNode, ec
 	var result bool
 
 	switch conditionType {
+	case "compare":
+		var err error
+		result, err = condition(ec, node.Config)
+		if err != nil {
+			return engine.NodeResult{Error: err}
+		}
+		expression = node.GetConfigString("source")
+	case "jsonpath":
+		path := strings.TrimSpace(expression)
+		if !strings.HasPrefix(path, "$.") && !strings.HasPrefix(path, "$[") {
+			return fail("JSON path must start with $. or $[")
+		}
+		value, found := ec.Lookup("$input"+path[1:], nil)
+		result = found && value != nil && engine.Text(value) != "" && engine.Text(value) != "false" && engine.Text(value) != "0"
+	case "header":
+		key, value, contains := strings.Cut(expression, " contains ")
+		for k, v := range ec.Metadata {
+			if strings.EqualFold(k, strings.TrimSpace(key)) {
+				result = !contains || strings.Contains(v, strings.TrimSpace(value))
+				break
+			}
+		}
 	case "expression":
 		result = evaluateExpression(expression, ec)
 	case "hasResponse":
@@ -68,12 +90,27 @@ func evaluateExpression(expr string, ec *engine.ExecutionContext) bool {
 	}
 
 	// Check for operators
+	if strings.HasSuffix(expr, " exists") {
+		name := strings.TrimSpace(strings.TrimSuffix(expr, " exists"))
+		if strings.HasPrefix(name, "$") {
+			_, found := ec.Lookup(name, nil)
+			return found
+		}
+		_, found := ec.GetVariable(name)
+		return found
+	}
 	operators := []struct {
 		op   string
 		eval func(left, right string) bool
 	}{
+		{"!==", func(l, r string) bool { return l != r }},
+		{"===", func(l, r string) bool { return l == r }},
 		{"!=", func(l, r string) bool { return l != r }},
 		{"==", func(l, r string) bool { return l == r }},
+		{">=", func(l, r string) bool { ok, _ := compare(l, true, "gte", r); return ok }},
+		{"<=", func(l, r string) bool { ok, _ := compare(l, true, "lte", r); return ok }},
+		{">", func(l, r string) bool { ok, _ := compare(l, true, "gt", r); return ok }},
+		{"<", func(l, r string) bool { ok, _ := compare(l, true, "lt", r); return ok }},
 		{"contains", func(l, r string) bool { return strings.Contains(l, r) }},
 	}
 
@@ -82,18 +119,13 @@ func evaluateExpression(expr string, ec *engine.ExecutionContext) bool {
 		if len(parts) == 2 {
 			left := resolveValue(strings.TrimSpace(parts[0]), ec)
 			right := strings.TrimSpace(parts[1])
+			if strings.HasPrefix(right, "$") {
+				right = resolveValue(right, ec)
+			}
 			// Strip quotes from right side
 			right = strings.Trim(right, `"'`)
 			return op.eval(left, right)
 		}
-	}
-
-	// Check for "exists" operator
-	if strings.HasSuffix(expr, " exists") {
-		varName := strings.TrimSuffix(expr, " exists")
-		varName = strings.TrimSpace(varName)
-		_, ok := ec.GetVariable(varName)
-		return ok
 	}
 
 	// Treat as a variable name -- truthy if non-empty

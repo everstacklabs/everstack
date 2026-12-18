@@ -10,6 +10,8 @@ import (
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/query"
+	"github.com/everstacklabs/everstack/internal/telemetry/metrics"
+	"github.com/everstacklabs/everstack/internal/telemetry/modelusage"
 	"github.com/everstacklabs/everstack/internal/telemetry/otelstatus"
 )
 
@@ -241,14 +243,13 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 			t.NodeName,
 			t.ObservationType,
 			toInt64(t.Duration) as Duration,
-			greatest(toFloat64OrZero(t.SpanAttributes['cost.estimated_usd']), toFloat64OrZero(t.SpanAttributes['llm.cost.total'])) as cost,
-			toInt64OrZero(t.SpanAttributes['llm.usage.total_tokens']) as tokens,
+			mapFilter((k,v) -> k IN ('%s'),t.SpanAttributes) as measurements,
 			t.StatusCode
 		FROM otel_workflow_metadata wm
 		INNER JOIN otel_traces t ON wm.TraceId = t.TraceId
 		WHERE wm.WorkflowId = ? AND t.StepNumber IS NOT NULL %s
 		ORDER BY t.StepNumber ASC
-	`, tenantFilter)
+	`, strings.Join(modelusage.SelectKeys(), "','"), tenantFilter)
 
 	queryArgs := []interface{}{workflowID, tenantID}
 
@@ -261,26 +262,25 @@ func (h *WorkflowMetricsHandler) queryStepMetrics(ctx context.Context, workflowI
 	var steps []StepMetrics
 	for rows.Next() {
 		step := StepMetrics{}
-		var cost float64
-		var tokens int64
+		var measurements map[string]string
 
 		if err := rows.Scan(
 			&step.StepNumber,
 			&step.NodeName,
 			&step.ObservationType,
 			&step.DurationNs,
-			&cost,
-			&tokens,
+			&measurements,
 			&step.Status,
 		); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan step metrics row")
 			continue
 		}
 
-		if cost > 0 {
+		modelusage.Enrich(measurements, "catalog.read", metrics.CalculateUsageCost)
+		if cost, _, ok := modelusage.Price(measurements); ok {
 			step.Cost = &cost
 		}
-		if tokens > 0 {
+		if tokens := int64(modelusage.Tokens(measurements).Total); tokens > 0 {
 			step.Tokens = &tokens
 		}
 

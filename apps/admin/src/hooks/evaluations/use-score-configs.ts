@@ -10,33 +10,37 @@ import {
     type ScoreConfig,
     type BuiltinMetric,
 } from '@/server/datasets'
-import { useSession } from '@/hooks/auth'
+import { useOrganizationId } from './use-evaluation-org'
 
 const SCORE_CONFIGS_KEY = ['score-configs']
-
-function useOrganizationId(): string {
-    const { data: session } = useSession()
-    return session?.user?.organizations?.[0]?.id ?? ''
-}
 
 export function useScoreConfigs(): UseQueryResult<ScoreConfig[], Error> {
     const orgId = useOrganizationId()
     return useQuery({
         queryKey: [...SCORE_CONFIGS_KEY, orgId],
         queryFn: async () => {
-            const response = await listScoreConfigs({ tenantId: orgId })
-            return response.scoreConfigs ?? []
+            const scorers: ScoreConfig[] = []
+            for (;;) {
+                const page = await listScoreConfigs({
+                    tenantId: orgId,
+                    includeUses: true,
+                    limit: 200,
+                    offset: scorers.length,
+                })
+                scorers.push(...page.scoreConfigs)
+                if (!page.scoreConfigs.length || scorers.length >= page.total) return scorers
+            }
         },
         enabled: !!orgId,
         refetchOnWindowFocus: false,
     })
 }
 
-export function useCreateScoreConfig(): UseMutationResult<unknown, Error, Omit<CreateScoreConfigParams, 'tenantId'>> {
+export function useCreateScoreConfig() {
     const queryClient = useQueryClient()
     const orgId = useOrganizationId()
     return useMutation({
-        mutationFn: (params) => createScoreConfig({ ...params, tenantId: orgId }),
+        mutationFn: (params: Omit<CreateScoreConfigParams, 'tenantId'>) => createScoreConfig({ ...params, tenantId: orgId }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: SCORE_CONFIGS_KEY, refetchType: 'all' })
         },

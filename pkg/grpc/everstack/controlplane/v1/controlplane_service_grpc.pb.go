@@ -31,6 +31,7 @@ const (
 	ControlPlaneService_DeleteInstance_FullMethodName           = "/everstack.controlplane.v1.ControlPlaneService/DeleteInstance"
 	ControlPlaneService_GetInstanceLogs_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/GetInstanceLogs"
 	ControlPlaneService_PushConfig_FullMethodName               = "/everstack.controlplane.v1.ControlPlaneService/PushConfig"
+	ControlPlaneService_RenameInstanceAddress_FullMethodName    = "/everstack.controlplane.v1.ControlPlaneService/RenameInstanceAddress"
 	ControlPlaneService_SetCustomDomain_FullMethodName          = "/everstack.controlplane.v1.ControlPlaneService/SetCustomDomain"
 	ControlPlaneService_VerifyCustomDomain_FullMethodName       = "/everstack.controlplane.v1.ControlPlaneService/VerifyCustomDomain"
 	ControlPlaneService_RemoveCustomDomain_FullMethodName       = "/everstack.controlplane.v1.ControlPlaneService/RemoveCustomDomain"
@@ -70,6 +71,8 @@ type ControlPlaneServiceClient interface {
 	GetInstanceLogs(ctx context.Context, in *GetInstanceLogsRequest, opts ...grpc.CallOption) (*GetInstanceLogsResponse, error)
 	// PushConfig pushes a configuration section to a running instance.
 	PushConfig(ctx context.Context, in *PushConfigRequest, opts ...grpc.CallOption) (*PushConfigResponse, error)
+	// RenameInstanceAddress changes the managed prefix and retains the previous host.
+	RenameInstanceAddress(ctx context.Context, in *RenameInstanceAddressRequest, opts ...grpc.CallOption) (*RenameInstanceAddressResponse, error)
 	// SetCustomDomain registers a tenant-owned domain on an instance and
 	// returns the DNS records the user must create to verify ownership.
 	SetCustomDomain(ctx context.Context, in *SetCustomDomainRequest, opts ...grpc.CallOption) (*SetCustomDomainResponse, error)
@@ -227,6 +230,16 @@ func (c *controlPlaneServiceClient) PushConfig(ctx context.Context, in *PushConf
 	return out, nil
 }
 
+func (c *controlPlaneServiceClient) RenameInstanceAddress(ctx context.Context, in *RenameInstanceAddressRequest, opts ...grpc.CallOption) (*RenameInstanceAddressResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenameInstanceAddressResponse)
+	err := c.cc.Invoke(ctx, ControlPlaneService_RenameInstanceAddress_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *controlPlaneServiceClient) SetCustomDomain(ctx context.Context, in *SetCustomDomainRequest, opts ...grpc.CallOption) (*SetCustomDomainResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetCustomDomainResponse)
@@ -345,6 +358,8 @@ type ControlPlaneServiceServer interface {
 	GetInstanceLogs(context.Context, *GetInstanceLogsRequest) (*GetInstanceLogsResponse, error)
 	// PushConfig pushes a configuration section to a running instance.
 	PushConfig(context.Context, *PushConfigRequest) (*PushConfigResponse, error)
+	// RenameInstanceAddress changes the managed prefix and retains the previous host.
+	RenameInstanceAddress(context.Context, *RenameInstanceAddressRequest) (*RenameInstanceAddressResponse, error)
 	// SetCustomDomain registers a tenant-owned domain on an instance and
 	// returns the DNS records the user must create to verify ownership.
 	SetCustomDomain(context.Context, *SetCustomDomainRequest) (*SetCustomDomainResponse, error)
@@ -417,6 +432,9 @@ func (UnimplementedControlPlaneServiceServer) GetInstanceLogs(context.Context, *
 }
 func (UnimplementedControlPlaneServiceServer) PushConfig(context.Context, *PushConfigRequest) (*PushConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PushConfig not implemented")
+}
+func (UnimplementedControlPlaneServiceServer) RenameInstanceAddress(context.Context, *RenameInstanceAddressRequest) (*RenameInstanceAddressResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenameInstanceAddress not implemented")
 }
 func (UnimplementedControlPlaneServiceServer) SetCustomDomain(context.Context, *SetCustomDomainRequest) (*SetCustomDomainResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetCustomDomain not implemented")
@@ -682,6 +700,24 @@ func _ControlPlaneService_PushConfig_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ControlPlaneService_RenameInstanceAddress_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenameInstanceAddressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlPlaneServiceServer).RenameInstanceAddress(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ControlPlaneService_RenameInstanceAddress_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlPlaneServiceServer).RenameInstanceAddress(ctx, req.(*RenameInstanceAddressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ControlPlaneService_SetCustomDomain_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetCustomDomainRequest)
 	if err := dec(in); err != nil {
@@ -898,6 +934,10 @@ var ControlPlaneService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PushConfig",
 			Handler:    _ControlPlaneService_PushConfig_Handler,
+		},
+		{
+			MethodName: "RenameInstanceAddress",
+			Handler:    _ControlPlaneService_RenameInstanceAddress_Handler,
 		},
 		{
 			MethodName: "SetCustomDomain",

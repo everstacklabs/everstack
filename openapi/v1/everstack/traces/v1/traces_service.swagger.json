@@ -2399,6 +2399,15 @@
         },
         "threadId": {
           "type": "string"
+        },
+        "pricedSpanCount": {
+          "type": "integer",
+          "format": "int64",
+          "description": "A non-zero unpriced count makes total_cost a known subtotal."
+        },
+        "unpricedSpanCount": {
+          "type": "integer",
+          "format": "int64"
         }
       }
     },
@@ -2775,6 +2784,15 @@
         "isOperational": {
           "type": "boolean",
           "description": "True for operational/noise traces: no model, no tokens, no cost, and no\nrecognized execution kind (e.g. tenant health checks, external interaction\nwrappers). Hidden from the list by default; a toggle can show them."
+        },
+        "pricedSpanCount": {
+          "type": "integer",
+          "format": "int64",
+          "description": "A zero price is a measurement. If any calls are unpriced, total_cost\ncontains only the known subtotal. Counts exclude repeated wrappers."
+        },
+        "unpricedSpanCount": {
+          "type": "integer",
+          "format": "int64"
         }
       },
       "title": "Trace represents a trace summary with aggregated data"

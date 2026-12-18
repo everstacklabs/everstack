@@ -9,7 +9,12 @@ package server_test
 
 import (
 	"bytes"
+	"connectrpc.com/connect"
+	"context"
 	"encoding/json"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/onboarding"
+	gatewaypb "github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -109,4 +114,118 @@ func TestFullClientSequence(t *testing.T) {
 
 	// 4) unauthenticated request is rejected.
 	rpc(t, ts, false, `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`)
+}
+
+type setupModels struct{}
+
+func (setupModels) ListModels(context.Context, *connect.Request[gatewaypb.ListModelsRequest]) (*connect.Response[gatewaypb.ListModelsResponse], error) {
+	return connect.NewResponse(&gatewaypb.ListModelsResponse{Providers: []*gatewaypb.ProviderModels{{Provider: "test", Models: []string{"live-model"}}}}), nil
+}
+
+type gateProgress struct{ existing bool }
+
+func (g gateProgress) Progress(context.Context, string) (onboarding.Progress, error) {
+	return onboarding.Progress{Steps: []string{"agent_connected"}, Milestones: []onboarding.Milestone{{ID: "agent_connected", Backfilled: g.existing}}}, nil
+}
+
+type gateAuth struct{ surfaces []string }
+
+func (g gateAuth) AuthenticateKey(*http.Request) (string, string, bool) {
+	return "tenant-A", "key-A", true
+}
+func (g gateAuth) AuthenticateKeyContext(r *http.Request) (context.Context, string, string, bool) {
+	return contextkeys.WithAPIKeySurfaces(r.Context(), g.surfaces), "tenant-A", "key-A", true
+}
+
+// Embedded interfaces supply no implementation: listing and denied calls must
+// never execute a backend method.
+type gateSandboxes struct{ serverprovider.SandboxService }
+type gateAgents struct{ serverprovider.AgentService }
+
+func TestOnboardingListAndCallPermissionsHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		surfaces []string
+		existing bool
+		writes   bool
+	}{
+		{name: "unscoped", writes: true}, {name: "scoped", surfaces: []string{"mcp"}},
+		{name: "bot", surfaces: []string{"mcp", "inference", "a2a"}}, {name: "existing tenant", existing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := serverprovider.New(serverprovider.Deps{Models: setupModels{}, Onboarding: gateProgress{tc.existing}, Sandboxes: gateSandboxes{}, AgentCommands: gateAgents{}})
+			handler := server.New(provider, gateAuth{tc.surfaces}, nil)
+			req := httptest.NewRequest(http.MethodPost, "https://gateway.example/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			var response mcp.JsonRpcResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			var listed mcp.ToolListResult
+			if err := json.Unmarshal(response.Result, &listed); err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]bool{}
+			for _, tool := range listed.Tools {
+				seen[tool.Name] = true
+			}
+			for _, name := range []string{"everstack_setup", "everstack_models", "everstack_check", "sandbox_list"} {
+				if !seen[name] {
+					t.Errorf("read tool absent: %s", name)
+				}
+			}
+			for _, name := range []string{"sandbox_create", "sandbox_exec", "sandbox_stop", "agent_create", "trigger_create_webhook"} {
+				if seen[name] != tc.writes {
+					t.Errorf("%s listed=%v", name, seen[name])
+				}
+				if !tc.writes {
+					req := httptest.NewRequest(http.MethodPost, "https://gateway.example/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+name+`","arguments":{}}}`))
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, req)
+					if !strings.Contains(rec.Body.String(), "unknown tool: "+name) {
+						t.Fatalf("denied response: %s", rec.Body.String())
+					}
+				}
+			}
+		})
+	}
+}
+func TestSetupRequestBaseURLFallback(t *testing.T) {
+	for _, tc := range []struct{ name, url, forwarded, configured, want string }{
+		{"http", "http://localhost:8089/mcp", "", "", "http://localhost:8089"},
+		{"TLS", "https://gateway.example:8443/mcp", "", "", "https://gateway.example:8443"},
+		{"proxy", "http://gateway.example/mcp", "https", "", "https://gateway.example"},
+		{"configured", "http://internal:8089/mcp", "https", "https://public.example/", "https://public.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := server.New(serverprovider.New(serverprovider.Deps{PublicBaseURL: tc.configured, Models: setupModels{}}), stubAuth{"tenant-A"}, nil)
+			req := httptest.NewRequest(http.MethodPost, tc.url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"everstack_setup","arguments":{}}}`))
+			req.Header.Set("Authorization", "Bearer NEVER-ECHO-THIS")
+			req.Header.Set("X-Forwarded-Proto", tc.forwarded)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			var response mcp.JsonRpcResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			var result mcp.ToolCallResult
+			if err := json.Unmarshal(response.Result, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.IsError || len(result.Content) != 1 {
+				t.Fatal(rec.Body.String())
+			}
+			var setup map[string]interface{}
+			if err := json.Unmarshal([]byte(result.Content[0].Text), &setup); err != nil {
+				t.Fatal(err)
+			}
+			if setup["base_url"] != tc.want || setup["openai_base_url"] != tc.want+"/v1" {
+				t.Fatal(setup)
+			}
+			if strings.Contains(rec.Body.String(), "NEVER-ECHO-THIS") {
+				t.Fatal("API key leaked")
+			}
+		})
+	}
 }

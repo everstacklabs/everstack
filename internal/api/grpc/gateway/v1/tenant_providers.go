@@ -3,7 +3,7 @@ package v1
 import (
 	"context"
 	"fmt"
-	"github.com/everstacklabs/everstack/pkg/decision"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +13,7 @@ import (
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/pkg/database"
+	"github.com/everstacklabs/everstack/pkg/decision"
 )
 
 // tenantBundle is the gateway runtime state owned by a single tenant: the
@@ -268,6 +269,16 @@ func (s *Server) installBundle(key string, b *tenantBundle) {
 		// bundle pointer.
 		s.defaultBundle.Store(b)
 	}
+}
+
+// ReleaseTenantProviders drops both possible managed cache keys. An in-flight
+// request can finish with its own reference. Resume reloads on first use.
+func (s *Server) ReleaseTenantProviders(id string) {
+	if id == "" {
+		return
+	}
+	s.invalidateBundle(id)
+	s.invalidateBundle("inst_" + strings.ReplaceAll(id, "-", "_"))
 }
 
 // invalidateBundle drops the cached bundle for a tenant so the next request

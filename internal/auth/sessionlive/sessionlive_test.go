@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -94,7 +93,14 @@ func TestLookup_Platform(t *testing.T) {
 	})
 	t.Run("signed out", func(t *testing.T) {
 		id, token := e.LinkedSession(t, time.Hour)
+		s, err := sessionlive.Lookup(ctx, e.DB, token)
+		if err != nil {
+			t.Fatal(err)
+		}
 		e.RevokeIdentitySession(t, id)
+		if err := sessionlive.Recheck(sessionlive.WithVerifiedID(ctx, s.ID), e.DB, s.UserID); !errors.Is(err, sessionlive.ErrRevoked) {
+			t.Fatalf("revoked session: %v", err)
+		}
 		if _, err := sessionlive.Lookup(ctx, e.DB, token); !errors.Is(err, sessionlive.ErrRevoked) {
 			t.Fatalf("err = %v, want ErrRevoked", err)
 		}
@@ -179,34 +185,31 @@ func TestLookup_InconsistentPlatformFailsClosed(t *testing.T) {
 	}
 }
 
-// The strict sessions_identity_pair migrations round-trip: down restores the
-// original definition (a half pair is accepted again), up re-applies the
-// strict one.
-func TestIdentityPairStrictMigrationsRoundTrip(t *testing.T) {
-	e := sessionlivetest.NewPlatform(t)
-	dir := "../../../services/cloud/internal/database/migrations/postgres/"
-	run := func(path string) {
-		t.Helper()
-		b, err := os.ReadFile(dir + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Exec(t, string(b))
+func TestRecheckBoundSession(t *testing.T) {
+	e := sessionlivetest.NewCE(t)
+	token := e.LegacySession(t)
+	s, err := sessionlive.Lookup(t.Context(), e.DB, token)
+	if err != nil {
+		t.Fatal(err)
 	}
-	half := func() error {
-		_, err := e.DB.Exec(`INSERT INTO everstack.sessions (user_id, token, expires_at, identity_provider)
-		                     VALUES ($1, $2, now() + interval '1 hour', 'better-auth')`, e.UserID, "half_"+uuid.NewString())
-		return err
+	if err := sessionlive.Recheck(t.Context(), e.DB, s.UserID); !errors.Is(err, sessionlive.ErrNotFound) {
+		t.Fatalf("missing binding: %v", err)
 	}
-	run("identity_pair_strict_validate_20261004175552/down.sql")
-	run("identity_pair_strict_20261004175551/down.sql")
-	if err := half(); err != nil {
-		t.Fatalf("after down, the original constraint should accept a half pair: %v", err)
+	ctx := sessionlive.WithVerifiedID(t.Context(), s.ID)
+	if err := sessionlive.Recheck(ctx, e.DB, s.UserID); err != nil {
+		t.Fatal(err)
 	}
-	e.Exec(t, `DELETE FROM everstack.sessions WHERE identity_session_id IS NULL AND identity_provider IS NOT NULL`)
-	run("identity_pair_strict_20261004175551/up.sql")
-	run("identity_pair_strict_validate_20261004175552/up.sql")
-	if err := half(); err == nil {
-		t.Fatal("after up, a half pair must be rejected")
+	if err := sessionlive.Recheck(ctx, e.DB, uuid.NewString()); !errors.Is(err, sessionlive.ErrRevoked) {
+		t.Fatalf("different principal: %v", err)
+	}
+	e.Exec(t, `ALTER TABLE everstack.sessions RENAME TO unavailable`)
+	err = sessionlive.Recheck(ctx, e.DB, s.UserID)
+	e.Exec(t, `ALTER TABLE everstack.unavailable RENAME TO sessions`)
+	if !errors.Is(err, sessionlive.ErrUnavailable) {
+		t.Fatalf("identity store outage: %v", err)
+	}
+	e.Exec(t, `DELETE FROM everstack.sessions WHERE id=$1`, s.ID)
+	if err := sessionlive.Recheck(ctx, e.DB, s.UserID); !errors.Is(err, sessionlive.ErrNotFound) {
+		t.Fatalf("deleted session: %v", err)
 	}
 }

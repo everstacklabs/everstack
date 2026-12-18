@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 )
 
 // EventType constants for sandbox lifecycle events.
@@ -39,6 +40,9 @@ const (
 	EventGitCloneFail     EventType = "git.clone.fail"
 
 	// Lifecycle events
+	EventSandboxResized    EventType = "sandbox.resized"
+	EventDesktopStarted    EventType = "sandbox.desktop.started"
+	EventDesktopControl    EventType = "sandbox.desktop.control"
 	EventSandboxStopped    EventType = "sandbox.stopped"
 	EventSandboxRevived    EventType = "sandbox.revived"
 	EventSandboxTerminated EventType = "sandbox.terminated"
@@ -125,7 +129,10 @@ func (m *SandboxManager) runEventWriter(ctx context.Context) {
 
 // writeEvent performs the actual DB insert for a single event envelope.
 func (m *SandboxManager) writeEvent(env eventEnvelope) {
-	if m.db == nil {
+	m.startupMu.RLock()
+	db := m.db
+	m.startupMu.RUnlock()
+	if db == nil {
 		return
 	}
 
@@ -145,7 +152,7 @@ func (m *SandboxManager) writeEvent(env eventEnvelope) {
 	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(writeCtx, q,
+	if _, err := db.ExecContext(writeCtx, q,
 		env.sandboxID, env.sessionID, env.tenantID,
 		string(env.eventType), env.message, metadataJSON,
 		env.durationMs, env.errStr,
@@ -169,6 +176,7 @@ func (m *SandboxManager) stopEventWriter() {
 // recordEvent enqueues a lifecycle event for async DB insertion.
 // Fire-and-forget: if the buffer is full the event is dropped and logged.
 func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
+	m.recordLifecycleHistory(sandboxID, sessionID, tenantID, eventType, message, errStr != "")
 	env := eventEnvelope{
 		sandboxID:  sandboxID,
 		sessionID:  sessionID,
@@ -191,4 +199,12 @@ func (m *SandboxManager) recordEvent(sandboxID, sessionID, tenantID string, even
 // Used by subsystems (proxy, scheduler, webhook router) that hold a manager reference.
 func (m *SandboxManager) RecordEvent(sandboxID, sessionID, tenantID string, eventType EventType, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
 	m.recordEvent(sandboxID, sessionID, tenantID, eventType, message, metadata, durationMs, errStr)
+}
+
+// recordExecDone retains the resolved owner even when execution used a DB fallback.
+func (m *SandboxManager) recordExecDone(inst *Instance, sandboxID, sessionID, tenantID string, message string, metadata map[string]interface{}, durationMs *int64, errStr string) {
+	if errStr == "" && isUserSandbox(inst) && inst.Config.TenantID == tenantID {
+		onboarding.Mark(context.Background(), tenantID, onboarding.S2, nil)
+	}
+	m.recordEvent(sandboxID, sessionID, tenantID, EventExecDone, message, metadata, durationMs, errStr)
 }

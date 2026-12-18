@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { Loader2, ChevronDown, Bot, AlertTriangle } from 'lucide-react'
+import { ChevronDown, Bot, AlertTriangle, MessageSquareOff } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from '@everstack/client'
 import {
@@ -16,7 +16,16 @@ import {
   AgentSessionSchema,
   type AgentDefinition,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
-import { SessionTimeline } from '@/components/deployments/agents/session-timeline'
+import {
+  DownloadSessionJsonButton,
+  SessionTimeline,
+  TranscriptSkeleton,
+} from '@/components/deployments/agents/session-timeline'
+import { ChatTranscript } from '@/components/deployments/agents/chat-presentation'
+import { ui } from '@everstack/ui'
+import { SkelBlock } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
 import {
   MentionComposerInput,
   type MentionComposerInputHandle,
@@ -36,6 +45,13 @@ import {
   SendButton,
 } from '@/components/home/home-layout'
 
+const {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} = ui
+
 export const Route = createFileRoute('/chat')({
   component: ChatPage,
   validateSearch: (search: Record<string, unknown>) => ({
@@ -45,6 +61,9 @@ export const Route = createFileRoute('/chat')({
 })
 
 const LAST_SESSION_KEY = 'platform-chat:last-session'
+const NEW_CHAT_TITLE = 'How can I help you?'
+const NEW_CHAT_SUBTITLE =
+  'Create and manage agents by chat, or jump to any part of the platform.'
 
 function ChatPage() {
   const { session: activeSessionId, model: urlModel } = Route.useSearch()
@@ -53,7 +72,7 @@ function ChatPage() {
   const orgId = authSession?.user?.organizations?.[0]?.id ?? ''
 
   // Resolve platform agent. Gated on orgId so the request never fires
-  // before `setActiveOrgId` primes the `x-org-id` interceptor — the
+  // before `setActiveOrgId` primes the `x-org-id` interceptor: the
   // gateway requires that header for cookie-authed users post-2026-05-06.
   // Key includes orgId so a multi-org switch refetches per tenant.
   // Failure is non-fatal: NewChatView falls back to a user-agent picker.
@@ -93,21 +112,25 @@ function ChatPage() {
     }
   }, [activeSessionId, navigate])
 
-  // Wait only on auth — platform-agent init never blocks the UI.
+  // Wait only on auth; platform-agent init never blocks the UI. The page's
+  // own words render while it waits, only the composer is a placeholder.
   if (isAuthLoading || (!orgId && !authSession)) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="size-6 text-brand-secondary-400 animate-spin" />
-      </div>
+      <HomeColumn>
+        <HomeHero title={NEW_CHAT_TITLE} subtitle={NEW_CHAT_SUBTITLE} />
+        <div role="status" aria-label="Loading chat">
+          <SkelBlock className="h-28 w-full rounded-xl" />
+        </div>
+      </HomeColumn>
     )
   }
 
-  // Session in URL — load independently of platform agent state.
+  // Session in URL: load independently of platform agent state.
   if (activeSessionId) {
     return <SessionView key={activeSessionId} sessionId={activeSessionId} agentId={platformAgentId} initialModel={urlModel} />
   }
 
-  // Empty state — composer with agent picker. Picker defaults to platform
+  // Empty state: composer with agent picker. Picker defaults to platform
   // agent when available; otherwise lets the user pick any of their agents.
   return (
     <NewChatView
@@ -125,7 +148,7 @@ function ChatPage() {
 
 /**
  * Renders an existing session. Keyed by sessionId so React fully
- * remounts when switching sessions — no stale state.
+ * remounts when switching sessions: no stale state.
  *
  * Handles CQRS lag: if the DB hasn't persisted the session yet but
  * the store has live events (just-created session), shows a stub
@@ -155,7 +178,7 @@ function SessionView({ sessionId, agentId, initialModel }: { sessionId: string; 
   // Build effective session: real DB session > stub during CQRS lag
   const effectiveSession = useMemo(() => {
     if (session) return session
-    // Store has events (just created, DB hasn't caught up) — show stub
+    // Store has events (just created, DB hasn't caught up): show stub
     if (hasStoreEvents || isStreaming) {
       return create(AgentSessionSchema, {
         id: sessionId,
@@ -172,22 +195,30 @@ function SessionView({ sessionId, agentId, initialModel }: { sessionId: string; 
 
   if (isLoading && !effectiveSession) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="size-5 text-brand-secondary-400 animate-spin" />
+      <div className="flex h-full w-full flex-col overflow-hidden">
+        <ChatTranscript>
+          <TranscriptSkeleton />
+        </ChatTranscript>
       </div>
     )
   }
 
   if (!effectiveSession) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-white/40 light:text-black/40">Session not found.</p>
-      </div>
+      <ListEmpty icon={MessageSquareOff} title="Session not found">
+        It may have been deleted. Start a new chat from the sidebar.
+      </ListEmpty>
     )
   }
 
   return (
     <div className="flex h-full w-full flex-col">
+      {/* Download JSON was a topbar action; it now sits in the page's own
+          row, and only while a session is open, as before. */}
+      <PageToolbar>
+        <span className="ml-auto" />
+        <DownloadSessionJsonButton sessionId={sessionId} />
+      </PageToolbar>
       <div className="flex-1 overflow-hidden">
         <SessionTimeline session={effectiveSession} hideStatusBar initialModel={initialModel} />
       </div>
@@ -292,10 +323,7 @@ function NewChatView({
 
   return (
     <HomeColumn>
-      <HomeHero
-        title="How can I help you?"
-        subtitle="Create and manage agents by chat, or jump to any part of the platform."
-      />
+      <HomeHero title={NEW_CHAT_TITLE} subtitle={NEW_CHAT_SUBTITLE} />
 
       <div className="space-y-3">
         <div className={COMPOSER_FRAME}>
@@ -339,16 +367,16 @@ function NewChatView({
             retry={retryPlatformAgent}
           />
         ) : !effectiveAgentId && !isPlatformAgentLoading && !isUserAgentsLoading ? (
-          <div className="es-raised rounded-lg px-3 py-2 text-center text-xs text-brand-main-400">
-            No agents available yet. Create one in Agents to start chatting.
-          </div>
+          <ListEmpty compact icon={Bot} title="No agents available yet">
+            Create an agent in Agents to start chatting.
+          </ListEmpty>
         ) : effectiveAgentId && platformAgentError && !platformAgentId ? (
-          <div className="flex items-start gap-2 rounded border border-warning-border bg-warning-surface/60 px-3 py-2 text-xs text-warning/80">
-            <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-surface/55 px-3 py-2 text-xs">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <div className="min-w-0 space-y-0.5">
               <p className="font-medium text-warning">Platform agent unavailable.</p>
-              <p className="text-warning/60 break-words">{platformAgentError.message}</p>
-              <p className="text-warning/50">Pick one of your agents above to keep going.</p>
+              <p className="break-words text-brand-main-300">{platformAgentError.message}</p>
+              <p className="text-brand-main-400">Pick one of your agents above to keep going.</p>
             </div>
           </div>
         ) : null}
@@ -379,15 +407,6 @@ function AgentPicker({
   isLoading: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [])
 
   // Build picker options. Platform agent gets a friendly label so users
   // don't see the internal `__platform__` name.
@@ -404,41 +423,41 @@ function AgentPicker({
   const label = selected?.label ?? (isLoading ? 'Loading…' : 'No agents')
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        disabled={!options.length}
-        className={COMPOSER_CHIP}
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          disabled={!options.length}
+          className={COMPOSER_CHIP}
+        >
+          <Bot className="size-3.5" />
+          <span className="max-w-36 truncate">{label}</span>
+          <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        className="max-h-72 w-56 overflow-y-auto p-1 scrollbar-macos"
       >
-        <Bot className="size-3.5" />
-        <span className="max-w-[140px] truncate">{label}</span>
-        <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />
-      </button>
-
-      {open && options.length > 0 && (
-        <div className="absolute bottom-full left-0 mb-1 w-56 rounded border border-brand-main-600 bg-brand-main-800 py-1 shadow-xl z-50 p-1 max-h-72 overflow-y-auto scrollbar-macos">
-          {options.map((option) => (
-            <button
-              key={option.id}
-              onClick={() => {
-                onChange(option.id)
-                setOpen(false)
-              }}
-              className={cn(
-                'flex w-full items-center justify-between gap-2 rounded px-3 py-2 text-left transition-colors',
-                option.id === value
-                  ? 'bg-brand-secondary-600/15 text-brand-secondary-300'
-                  : 'text-white/60 light:text-black/60 hover:bg-brand-main-700/50 hover:text-white/80 light:hover:text-black/80',
-              )}
-            >
-              <span className="text-xs font-medium truncate">{option.label}</span>
-              {option.sublabel ? (
-                <span className="text-[10px] text-white/40 light:text-black/40 truncate shrink-0 max-w-[80px]">{option.sublabel}</span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+        {options.map((option) => (
+          <DropdownMenuItem
+            key={option.id}
+            onSelect={() => onChange(option.id)}
+            className={cn(
+              'justify-between gap-2 text-xs',
+              option.id === value && 'bg-[var(--es-press)] text-brand-main-50',
+            )}
+          >
+            <span className="truncate font-medium">{option.label}</span>
+            {option.sublabel ? (
+              <span className="max-w-20 shrink-0 truncate text-[11px] text-brand-main-400">
+                {option.sublabel}
+              </span>
+            ) : null}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

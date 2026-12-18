@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowUp, Loader2 } from 'lucide-react'
 import { Button } from '@everstack/ui/components'
+import { SkelLine } from '@everstack/ui/rows'
 
 /** The page column: centred when it fits, scrolling from the top when not. */
 export function HomeColumn({ children }: { children: ReactNode }) {
@@ -39,7 +40,7 @@ export function HomeHero({
 
 export const COMPOSER_FRAME =
   // Outline, not ring: a ring is a box-shadow and would replace es-floating's.
-  'es-floating w-full rounded-xl focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-brand-secondary-500/40'
+  'es-floating w-full rounded-xl focus-within:outline-2 focus-within:outline-offset-0 focus-within:outline-[var(--es-focus)]'
 
 /** A picker inside the composer (model, agent): text until hovered. */
 export const COMPOSER_CHIP =
@@ -74,27 +75,21 @@ export function HomeSection({
 }
 
 export const HOME_ROW =
-  'group flex h-9 w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50'
+  'group flex h-9 w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]'
 
-/** A card's placeholder rows while it loads. */
+// Varied so a card of rows does not read as identical bars.
+const SKEL_W = ['w-2/3', 'w-1/2', 'w-3/5', 'w-2/5'] as const
+
+/** A card's placeholder rows while it loads: still, tone-on-tone, row height. */
 export function HomeRowsLoading({ rows = 4 }: { rows?: number }) {
   return (
-    <>
+    <div role="status" aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="flex h-9 items-center px-2.5">
-          <div className="h-3 w-2/3 animate-pulse rounded bg-[var(--es-skel)]" />
+          <SkelLine className={SKEL_W[i % SKEL_W.length]} />
         </div>
       ))}
-    </>
-  )
-}
-
-/** A card with nothing in it: one quiet line, the height of a row. */
-export function HomeEmpty({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex min-h-9 items-center px-2.5 text-xs text-brand-main-400">
-      {children}
-    </p>
+    </div>
   )
 }
 

@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ui } from '@everstack/ui'
@@ -135,14 +136,9 @@ export function LogColumnManager() {
                     </div>
 
                     {columns.length === 0 ? (
-                        <div className='mx-5 mt-3.5 flex items-center gap-3.5 rounded-[10px] border border-dashed border-[var(--es-edge-strong)] p-4'>
-                            <p className='flex-1 text-[13px] leading-normal text-brand-main-200'>
-                                No custom columns yet. Add one to pull a value out of each log&apos;s attributes.
-                            </p>
-                            <span className='shrink-0 rounded-md bg-[var(--es-control-bg)] px-2 py-1 font-mono text-xs text-brand-main-200 shadow-[0_0_0_0.5px_var(--es-edge)]'>
-                                … $0.0061 <span className='text-brand-main-400'>Region:</span> eu-west-1
-                            </span>
-                        </div>
+                        <ListEmpty compact icon={Columns3} title="No custom columns">
+                            Add a column to show a log attribute, such as region, on every row.
+                        </ListEmpty>
                     ) : (
                         <ul className='mx-5 mt-3.5 max-h-64 overflow-auto rounded-[10px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>
                             {columns.map((c) => (

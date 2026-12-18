@@ -163,6 +163,9 @@ const (
 	// BillingServiceGetModelTrialProcedure is the fully-qualified name of the BillingService's
 	// GetModelTrial RPC.
 	BillingServiceGetModelTrialProcedure = "/everstack.billing.v1.BillingService/GetModelTrial"
+	// BillingServiceRedeemCreditCodeProcedure is the fully-qualified name of the BillingService's
+	// RedeemCreditCode RPC.
+	BillingServiceRedeemCreditCodeProcedure = "/everstack.billing.v1.BillingService/RedeemCreditCode"
 )
 
 // BillingServiceClient is a client for the everstack.billing.v1.BillingService service.
@@ -315,6 +318,8 @@ type BillingServiceClient interface {
 	// (docs/design/free-trial-onboarding.md 4.2). Read-only; never grants.
 	// Read by any organization member.
 	GetModelTrial(context.Context, *connect.Request[v1.GetModelTrialRequest]) (*connect.Response[v1.GetModelTrialResponse], error)
+	// Redeem a single-use promotional grant into the organization's wallet.
+	RedeemCreditCode(context.Context, *connect.Request[v1.RedeemCreditCodeRequest]) (*connect.Response[v1.RedeemCreditCodeResponse], error)
 }
 
 // NewBillingServiceClient constructs a client for the everstack.billing.v1.BillingService service.
@@ -592,6 +597,12 @@ func NewBillingServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(billingServiceMethods.ByName("GetModelTrial")),
 			connect.WithClientOptions(opts...),
 		),
+		redeemCreditCode: connect.NewClient[v1.RedeemCreditCodeRequest, v1.RedeemCreditCodeResponse](
+			httpClient,
+			baseURL+BillingServiceRedeemCreditCodeProcedure,
+			connect.WithSchema(billingServiceMethods.ByName("RedeemCreditCode")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -641,6 +652,7 @@ type billingServiceClient struct {
 	registerApiKey             *connect.Client[v1.RegisterApiKeyRequest, v1.RegisterApiKeyResponse]
 	unregisterApiKey           *connect.Client[v1.UnregisterApiKeyRequest, v1.UnregisterApiKeyResponse]
 	getModelTrial              *connect.Client[v1.GetModelTrialRequest, v1.GetModelTrialResponse]
+	redeemCreditCode           *connect.Client[v1.RedeemCreditCodeRequest, v1.RedeemCreditCodeResponse]
 }
 
 // GetSubscription calls everstack.billing.v1.BillingService.GetSubscription.
@@ -863,6 +875,11 @@ func (c *billingServiceClient) GetModelTrial(ctx context.Context, req *connect.R
 	return c.getModelTrial.CallUnary(ctx, req)
 }
 
+// RedeemCreditCode calls everstack.billing.v1.BillingService.RedeemCreditCode.
+func (c *billingServiceClient) RedeemCreditCode(ctx context.Context, req *connect.Request[v1.RedeemCreditCodeRequest]) (*connect.Response[v1.RedeemCreditCodeResponse], error) {
+	return c.redeemCreditCode.CallUnary(ctx, req)
+}
+
 // BillingServiceHandler is an implementation of the everstack.billing.v1.BillingService service.
 type BillingServiceHandler interface {
 	// GetSubscription returns the subscription for an organization
@@ -1013,6 +1030,8 @@ type BillingServiceHandler interface {
 	// (docs/design/free-trial-onboarding.md 4.2). Read-only; never grants.
 	// Read by any organization member.
 	GetModelTrial(context.Context, *connect.Request[v1.GetModelTrialRequest]) (*connect.Response[v1.GetModelTrialResponse], error)
+	// Redeem a single-use promotional grant into the organization's wallet.
+	RedeemCreditCode(context.Context, *connect.Request[v1.RedeemCreditCodeRequest]) (*connect.Response[v1.RedeemCreditCodeResponse], error)
 }
 
 // NewBillingServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1286,6 +1305,12 @@ func NewBillingServiceHandler(svc BillingServiceHandler, opts ...connect.Handler
 		connect.WithSchema(billingServiceMethods.ByName("GetModelTrial")),
 		connect.WithHandlerOptions(opts...),
 	)
+	billingServiceRedeemCreditCodeHandler := connect.NewUnaryHandler(
+		BillingServiceRedeemCreditCodeProcedure,
+		svc.RedeemCreditCode,
+		connect.WithSchema(billingServiceMethods.ByName("RedeemCreditCode")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/everstack.billing.v1.BillingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case BillingServiceGetSubscriptionProcedure:
@@ -1376,6 +1401,8 @@ func NewBillingServiceHandler(svc BillingServiceHandler, opts ...connect.Handler
 			billingServiceUnregisterApiKeyHandler.ServeHTTP(w, r)
 		case BillingServiceGetModelTrialProcedure:
 			billingServiceGetModelTrialHandler.ServeHTTP(w, r)
+		case BillingServiceRedeemCreditCodeProcedure:
+			billingServiceRedeemCreditCodeHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1559,4 +1586,8 @@ func (UnimplementedBillingServiceHandler) UnregisterApiKey(context.Context, *con
 
 func (UnimplementedBillingServiceHandler) GetModelTrial(context.Context, *connect.Request[v1.GetModelTrialRequest]) (*connect.Response[v1.GetModelTrialResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.billing.v1.BillingService.GetModelTrial is not implemented"))
+}
+
+func (UnimplementedBillingServiceHandler) RedeemCreditCode(context.Context, *connect.Request[v1.RedeemCreditCodeRequest]) (*connect.Response[v1.RedeemCreditCodeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.billing.v1.BillingService.RedeemCreditCode is not implemented"))
 }

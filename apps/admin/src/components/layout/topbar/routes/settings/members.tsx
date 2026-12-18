@@ -1,19 +1,9 @@
-import { Plus } from '@everstack/ui/icons'
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
+// Members and Team draw their own row (Invite member): see
+// routes/settings/members.tsx and routes/settings/team.tsx.
 export const SettingsMembersActions: ActionGroup[] = [
     {
         title: 'Team',
-        actions: [
-            {
-                type: 'button',
-                key: 'invite-member',
-                label: 'Invite Member',
-                icon: Plus,
-                variant: 'default',
-                requiredPermission: 'org:manage_members',
-                onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
-            }
-        ]
     },
 ]

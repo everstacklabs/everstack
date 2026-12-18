@@ -3,7 +3,9 @@
  * Provides consistent icons and colors for each span category
  */
 
+import { meaningHex, meaningTint, type ChartMode, type TimelineColor } from '@/components/traces/trace-viz'
 import { categoryFromSpanName, type SpanCategory } from './traces-common'
+import { categoryTone } from './trace-kind-style'
 
 /**
  * Iconify icon name for each span category. We use Phosphor's **duotone** weight
@@ -39,6 +41,9 @@ export const categoryIcons: Record<SpanCategory, string> = {
     harness: 'ph:package-duotone',
     media: 'ph:waveform-duotone',
 }
+
+/** Every span category, in `categoryIcons` order. */
+const SPAN_CATEGORIES = Object.keys(categoryIcons) as SpanCategory[]
 
 /**
  * Solid "filled chip" styling for the trace-tree badges: the box is the
@@ -95,42 +100,17 @@ const categoryNameBadgeColors: Record<SpanCategory, { bg: string; icon: string; 
 }
 
 /**
- * Color scheme for each span category (tree badges).
- *
- * Every category gets its own hue so a trace tree reads like a legend at a
- * glance: the icon says *what kind* of span, the colour reinforces it. Hues are
- * assigned so the categories that commonly co-occur inside one trace (agent /
- * provider / tool / retriever / http / sandbox / workflow) sit far apart on the
- * wheel; the rarer plumbing categories (internal / control / harness) stay in
- * the neutral grays so they recede. Tints follow the same `/15 bg, -300 text,
- * /25 border` formula as the rest of the trace UI. Mirrors the timeline-bar hex
- * map below.
+ * Colour per span category (graph nodes and inline badges), read from the
+ * trace colour key: each category takes its kind's meaning (model violet, tool
+ * amber, data teal, plumbing neutral) so a node, its tree tile and its bar all
+ * agree. See `components/traces/trace-viz.ts`.
  */
-export const categoryColors: Record<SpanCategory, { bg: string; text: string; border: string }> = {
-    // Gateway-centric (legacy) categories
-    gateway: { bg: 'bg-sky-500/15', text: 'text-sky-300 light:text-sky-700', border: 'border-sky-500/25' },
-    provider: { bg: 'bg-indigo-500/15', text: 'text-indigo-300 light:text-indigo-600', border: 'border-indigo-500/25' },
-    internal: { bg: 'bg-brand-secondary-500/15', text: 'text-brand-secondary-200', border: 'border-brand-secondary-500/25' },
-    cache: { bg: 'bg-amber-500/15', text: 'text-amber-300 light:text-amber-700', border: 'border-amber-500/25' },
-    function: { bg: 'bg-purple-500/15', text: 'text-purple-300 light:text-purple-600', border: 'border-purple-500/25' },
-    tool_loop: { bg: 'bg-blue-500/15', text: 'text-blue-300 light:text-blue-600', border: 'border-blue-500/25' },
-    // Semantic taxonomy — one distinct hue each.
-    agent: { bg: 'bg-emerald-500/15', text: 'text-emerald-300 light:text-emerald-600', border: 'border-emerald-500/25' },
-    tool: { bg: 'bg-violet-500/15', text: 'text-violet-300 light:text-violet-600', border: 'border-violet-500/25' },
-    retriever: { bg: 'bg-yellow-500/15', text: 'text-yellow-300 light:text-yellow-700', border: 'border-yellow-500/25' },
-    embedding: { bg: 'bg-fuchsia-500/15', text: 'text-fuchsia-300 light:text-fuchsia-600', border: 'border-fuchsia-500/25' },
-    sandbox: { bg: 'bg-orange-500/15', text: 'text-orange-300 light:text-orange-600', border: 'border-orange-500/25' },
-    browser: { bg: 'bg-pink-500/15', text: 'text-pink-300 light:text-pink-600', border: 'border-pink-500/25' },
-    computer: { bg: 'bg-lime-500/15', text: 'text-lime-300 light:text-lime-700', border: 'border-lime-500/25' },
-    guardrail: { bg: 'bg-rose-500/15', text: 'text-rose-300 light:text-rose-600', border: 'border-rose-500/25' },
-    scorer: { bg: 'bg-green-500/15', text: 'text-green-300 light:text-green-600', border: 'border-green-500/25' },
-    workflow: { bg: 'bg-teal-500/15', text: 'text-teal-300 light:text-teal-600', border: 'border-teal-500/25' },
-    control: { bg: 'bg-zinc-500/15', text: 'text-zinc-300 light:text-zinc-600', border: 'border-zinc-500/25' },
-    http: { bg: 'bg-cyan-500/15', text: 'text-cyan-300 light:text-cyan-700', border: 'border-cyan-500/25' },
-    integration: { bg: 'bg-red-500/15', text: 'text-red-300 light:text-red-600', border: 'border-red-500/25' },
-    harness: { bg: 'bg-stone-500/15', text: 'text-stone-300 light:text-stone-600', border: 'border-stone-500/25' },
-    media: { bg: 'bg-gray-500/15', text: 'text-gray-300 light:text-gray-600', border: 'border-gray-500/25' },
-}
+export const categoryColors = Object.fromEntries(
+    SPAN_CATEGORIES.map((c) => {
+        const t = meaningTint[categoryTone(c)]
+        return [c, { bg: t.soft, text: t.text, border: t.border }]
+    }),
+) as Record<SpanCategory, { bg: string; text: string; border: string }>
 
 /**
  * Get a human-readable label for each category
@@ -160,33 +140,17 @@ export const categoryLabels: Record<SpanCategory, string> = {
 }
 
 /**
- * Timeline (gantt) bar colors per category — muted hex for inline styles, one
- * desaturated tone per category that lines up with the per-hue badges above so
- * a bar and its tree badge read as the same category.
+ * Timeline (gantt) bar colours per theme and category, as hex for inline
+ * styles: the same meaning, colour and opacity as the category's tree bar, from
+ * the colour key's hex twin. Read with the chart mode:
+ * `categoryTimelineColors[ui.useChartMode()][category]`.
  */
-export const categoryTimelineColors: Record<SpanCategory, { fill: string; border: string }> = {
-    gateway: { fill: '#3b82a8', border: '#5bb0d6' },     // sky
-    provider: { fill: '#6c70c9', border: '#8e92dd' },    // indigo (primary span)
-    internal: { fill: 'var(--color-brand-secondary-600)', border: 'var(--color-brand-secondary-400)' }, // brand accent
-    cache: { fill: '#bf9350', border: '#d6ad68' },       // amber
-    function: { fill: '#9b59c9', border: '#b87fe0' },    // purple
-    tool_loop: { fill: '#4f7fd1', border: '#6f9ce6' },   // blue
-    agent: { fill: '#3aa884', border: '#5bc7a3' },       // emerald
-    tool: { fill: '#8f73d1', border: '#ab93e1' },        // violet
-    retriever: { fill: '#c2a83e', border: '#d9c25c' },   // yellow
-    embedding: { fill: '#b14fb1', border: '#d06fd0' },   // fuchsia
-    sandbox: { fill: '#c47f3e', border: '#db9c5c' },     // orange
-    browser: { fill: '#c45a8a', border: '#db7faa' },     // pink
-    computer: { fill: '#84a83e', border: '#a3c75c' },    // lime
-    guardrail: { fill: '#c44f6a', border: '#db6f8a' },   // rose
-    scorer: { fill: '#4a9d5e', border: '#6cbd80' },      // green
-    workflow: { fill: '#3a9d92', border: '#5bbdb0' },    // teal
-    control: { fill: '#6b6b76', border: '#9595a3' },     // zinc
-    http: { fill: '#3a9da8', border: '#5bbdc7' },        // cyan
-    integration: { fill: '#c45050', border: '#db7070' }, // red
-    harness: { fill: '#79716b', border: '#a8a29e' },     // stone
-    media: { fill: '#6b7280', border: '#9ca3af' },       // gray
-}
+export const categoryTimelineColors = Object.fromEntries(
+    (['dark', 'light'] as const).map((mode) => [
+        mode,
+        Object.fromEntries(SPAN_CATEGORIES.map((c) => [c, meaningHex[mode][categoryTone(c)]])),
+    ]),
+) as Record<ChartMode, Record<SpanCategory, TimelineColor>>
 
 /**
  * A colourful, boxed badge for a trace/root **name** (the Trace Name column and

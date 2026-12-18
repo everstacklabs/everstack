@@ -81,9 +81,7 @@ export function sanitizeContextValues(values: Iterable<string | undefined | null
 
 /**
  * True when every node of the query reaches the traces list, either as a flat
- * list param or as a span clause. Nodes the backend can't run yet (tier-2
- * presets, fallback.attempt) are dropped silently by the list, so a filter
- * containing them would preview one thing and apply another.
+ * list param or as a span clause. Reject unsupported expressions before preview.
  */
 export function filtersEverything(query: EsqlQuery): boolean {
     return compileToClauses(query).unsupported.length === 0

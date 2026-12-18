@@ -1,0 +1,96 @@
+/* Hosting page typography is local to the content and its dialogs. */
+@font-face {
+  font-family: "Hosting Geist";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../../assets/fonts/geist-latin.woff2") format("woff2");
+}
+
+[data-hosting-content], .start-overlay {
+  font-family: "Hosting Geist", var(--font-sans);
+  --hosting-idle: var(--es-text-idle);
+  --hosting-meta: var(--es-text-meta);
+  --hosting-faint: var(--es-text-faint);
+  color: var(--color-brand-main-100);
+}
+
+html[data-theme="light"] :is([data-hosting-content], .start-overlay) {
+  --hosting-idle: var(--color-brand-main-300);
+  --hosting-meta: var(--color-brand-main-400);
+  --hosting-faint: var(--color-brand-main-450);
+}
+
+.hosting-keys { display: inline-flex; gap: 3px; }
+.hosting-keys kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--es-hover);
+  box-shadow: inset 0 0 0 0.5px var(--es-edge-strong);
+  font: 400 11px/1 "Hosting Geist", var(--font-sans);
+  color: var(--hosting-meta);
+}
+
+.hosting-page {
+  --hosting-wire: var(--es-text-meta);
+  --hosting-chart: rgb(143 121 240);
+  --hosting-live: oklch(0.82 0.095 156);
+  --hosting-scrim: 10 11 16;
+  width: 100%;
+  min-width: 0;
+  padding: 22px 24px 40px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+html[data-theme="light"] .hosting-page {
+  --hosting-wire: rgb(141 134 152);
+  --hosting-chart: rgb(109 85 216);
+  --hosting-live: var(--es-ok);
+}
+
+.hosting-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.hosting-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--color-brand-main-50);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--es-control-bg);
+  box-shadow: var(--es-shadow-button);
+  outline: none;
+}
+
+.hosting-heading .hosting-control > svg { width: 15px; height: 15px; }
+.hosting-heading a { max-width: min(50%, 340px); }
+.hosting-control:hover { background-image: linear-gradient(var(--es-hover), var(--es-hover)); }
+.hosting-control:is(:active, [data-state="open"]) { background-image: linear-gradient(var(--es-press), var(--es-press)); }
+.hosting-control:focus-visible { box-shadow: var(--es-focus-edge); }
+
+@media (max-width: 860px) {
+  .hosting-page { padding: 16px 14px 32px; }
+  .hosting-heading { flex-wrap: wrap; }
+  .hosting-heading > div { min-width: min(205px, 100%); }
+  .hosting-heading a { max-width: 100%; }
+}

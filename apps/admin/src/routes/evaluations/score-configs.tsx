@@ -1,5 +1,8 @@
+import { FeatureGatedError } from '@/components/ee/feature-gated-error'
+import { replayMask } from '@/lib/replay-privacy'
 import { useMemo, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { z } from 'zod'
 import { FeatureKey } from '@/config/features'
 import { useFeatureGate } from '@/hooks/ee/use-feature-gate'
 import { FeatureGateBanner } from '@/components/ee/feature-gate-banner'
@@ -7,11 +10,27 @@ import {
   useDeleteScoreConfig,
   useScoreConfigs,
 } from '@/hooks/evaluations/use-score-configs'
-import { Button, Loader, toast } from '@everstack/ui/components'
+import { Button, toast } from '@everstack/ui/components'
 import { ui } from '@everstack/ui'
+import { SkelRows } from '@everstack/ui/rows'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
-import { evaluationInputClass } from '@/components/evaluations/evaluation-form'
+import type { ScoreConfig } from '@/server/datasets'
+import {
+  scorerKind,
+  automatic,
+  scoreText,
+} from '@/components/evaluations/outcomes'
+import { Hash, Search as SearchIcon, Pencil, Trash2, Play } from 'lucide-react'
+import { usePermissions } from '@/hooks/auth'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PageViews, type PageView } from '@/components/layout/shell/page-views'
+import {
+  PrimaryAction,
+  ToolbarSearch,
+} from '@/components/layout/shell/toolbar-controls'
+import { restorePageMemory, useRememberPage } from '@/lib/page-memory'
 
 const {
   AlertDialog,
@@ -22,20 +41,41 @@ const {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Input,
 } = ui
+
+const scoreConfigsSearchSchema = z.object({
+  type: z.string().optional().catch(undefined),
+  search: z.string().optional().catch(undefined),
+})
+
+/** Only the type view is remembered; a search is a one-off. */
+const MEMORY_KEYS = ['type'] as const
 
 export const Route = createFileRoute('/evaluations/score-configs')({
   component: ScoreConfigsPage,
+  validateSearch: scoreConfigsSearchSchema,
+  beforeLoad: restorePageMemory(
+    'score-configs',
+    MEMORY_KEYS,
+    (s) => scoreConfigsSearchSchema.safeParse(s).success,
+  ),
 })
 
-const typeFilters = [
-  { value: 'all', label: 'All' },
-  { value: 'numeric', label: 'Numeric' },
-  { value: 'boolean', label: 'Boolean' },
-  { value: 'llm_judge', label: 'LLM Judge' },
-  { value: 'code_scorer', label: 'Code' },
-]
+/** The score types, in the order their views are listed. */
+const TYPE_LABELS: Record<string, string> = {
+  builtin: 'Built-in',
+  llm_judge: 'LLM judge',
+  code_scorer: 'Code',
+  dag: 'Decision graph',
+  manual: 'Human review',
+}
+const TYPE_ORDER = Object.keys(TYPE_LABELS)
+function group(row: ScoreConfig) {
+  const kind = scorerKind(row)
+  return ['python', 'javascript', 'typescript', 'js', 'ts'].includes(kind)
+    ? 'code_scorer'
+    : kind
+}
 
 function ScoreConfigsPage() {
   const gate = useFeatureGate(FeatureKey.EVALUATIONS)
@@ -43,7 +83,7 @@ function ScoreConfigsPage() {
   if (gate.isBlocked) {
     return (
       <FeatureGateBanner
-        featureName="Score Configurations"
+        featureName="Scorers"
         description="Configure scoring criteria for evaluations and annotations."
         requiredTier="Pro"
         upgradeUrl={gate.upgradeUrl}
@@ -55,123 +95,193 @@ function ScoreConfigsPage() {
   return <ScoreConfigsPageContent />
 }
 
-function dataTypeBadge(type: string) {
-  const normalized = type?.toLowerCase()
-  const map: Record<string, string> = {
-    numeric: 'bg-blue-500/15 text-blue-300 light:text-blue-600',
-    boolean: 'bg-emerald-500/15 text-emerald-300 light:text-emerald-600',
-    categorical: 'bg-fuchsia-500/15 text-fuchsia-300 light:text-fuchsia-700',
-    llm_judge: 'bg-warning-surface-strong text-warning',
-    code_scorer: 'bg-cyan-500/15 text-cyan-300 light:text-cyan-700',
-  }
-
-  return (
-    <span
-      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${map[normalized] ?? 'bg-white/10 text-white/45 light:bg-black/10 light:text-black/45'}`}
-    >
-      {type}
-    </span>
-  )
+function scorerDefinition(row: ScoreConfig) {
+  const kind = group(row)
+  if (kind === 'builtin')
+    return row.dataType
+      .replace(/^builtin_/i, '')
+      .replaceAll('_', ' ')
+      .toLowerCase()
+  if (kind === 'manual') return row.dataType.toLowerCase()
+  if (kind === 'code_scorer') return scorerKind(row)
+  return row.evalModel || 'Default model'
 }
 
-function rangeLabel(row: any) {
-  if (row.minValue !== undefined && row.maxValue !== undefined) {
-    return `${row.minValue} - ${row.maxValue}`
+function resultLabel(row: ScoreConfig) {
+  const output =
+    row.outputType ||
+    (group(row) === 'manual' ? row.dataType.toLowerCase() : 'numeric')
+  if (output === 'boolean') return 'Pass / fail'
+  if (output === 'categorical') {
+    const n = Object.keys(row.categories ?? {}).length
+    return n ? `${n} labels` : 'Label'
   }
-  if (row.minValue !== undefined) return `>= ${row.minValue}`
-  if (row.maxValue !== undefined) return `<= ${row.maxValue}`
-  return '-'
+  if (output === 'choice') return `${row.choiceScores.length} choices`
+  if (row.minValue !== undefined || row.maxValue !== undefined)
+    return `${row.minValue ?? '−∞'} to ${row.maxValue ?? '∞'}`
+  return 'Number'
 }
 
 function ScoreConfigsPageContent() {
   const navigate = useNavigate()
-  const { data: configs, isLoading } = useScoreConfigs()
+  const search = Route.useSearch()
+  const navigateConfigs = Route.useNavigate()
+  useRememberPage('score-configs', { type: search.type }, MEMORY_KEYS)
+  const update = (patch: Partial<z.infer<typeof scoreConfigsSearchSchema>>) =>
+    navigateConfigs({
+      search: (prev) => ({ ...prev, ...patch }),
+      replace: true,
+    })
+  const { can } = usePermissions()
+  const canCreate = can('resource:create')
+  const { data: configs, isLoading, error, refetch } = useScoreConfigs()
   const deleteMutation = useDeleteScoreConfig()
-
-  const [search, setSearch] = useState('')
-  const [typeFilter, setTypeFilter] = useState('all')
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string
     name: string
   } | null>(null)
 
   const allConfigs = configs ?? []
-  const filteredConfigs = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return allConfigs.filter((config: any) => {
-      const matchesType =
-        typeFilter === 'all' || config.dataType?.toLowerCase() === typeFilter
-      if (!matchesType) return false
-      if (!query) return true
-      return [config.name, config.description, config.dataType, config.id]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-        .includes(query)
-    })
-  }, [allConfigs, search, typeFilter])
+  const typeView = search.type?.startsWith('builtin_')
+    ? 'builtin'
+    : ['numeric', 'boolean', 'categorical'].includes(search.type ?? '')
+      ? 'manual'
+      : (search.type ?? 'all')
+  const query = (search.search ?? '').trim().toLowerCase()
+  const searched = useMemo(
+    () =>
+      allConfigs.filter((config: ScoreConfig) => {
+        if (!query) return true
+        return [
+          config.name,
+          config.description,
+          config.dataType,
+          config.id,
+          scorerDefinition(config),
+          ...config.uses.map((u) => u.name),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(query)
+      }),
+    [allConfigs, query],
+  )
+  const filteredConfigs = useMemo(
+    () =>
+      typeView === 'all'
+        ? searched
+        : searched.filter((c) => group(c) === typeView),
+    [searched, typeView],
+  )
+
+  // One view per type the library actually holds, plus the open one.
+  const typeCount = (t: string) => searched.filter((c) => group(c) === t).length
+  const presentTypes = [...new Set(allConfigs.map(group))]
+  if (typeView !== 'all' && !presentTypes.includes(typeView))
+    presentTypes.push(typeView)
+  // Known types in their order, then any the API adds later, by name.
+  const rank = (t: string) =>
+    TYPE_ORDER.includes(t) ? TYPE_ORDER.indexOf(t) : TYPE_ORDER.length
+  presentTypes.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+  const typeTabs: PageView<string>[] = [
+    { key: 'all', label: 'All', count: searched.length },
+    ...presentTypes.map((t) => ({
+      key: t,
+      label: TYPE_LABELS[t] ?? t,
+      count: typeCount(t),
+    })),
+  ]
+  const newConfig = canCreate
+    ? () => void navigate({ to: '/evaluations/score-configs/new' })
+    : undefined
 
   const handleDelete = async () => {
     if (!deleteTarget) return
     try {
       await deleteMutation.mutateAsync(deleteTarget.id)
-      toast.success('Score config deleted')
+      toast.success('Scorer deleted')
       setDeleteTarget(null)
-    } catch {
-      toast.error('Failed to delete score config')
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Could not delete scorer',
+      )
     }
   }
 
-  const columns: ColumnConfig<any>[] = useMemo(
+  const edit = (row: ScoreConfig) =>
+    void navigate({
+      to: '/evaluations/score-configs/$configId',
+      params: { configId: row.id },
+    })
+  const columns: ColumnConfig<ScoreConfig>[] = useMemo(
     () => [
       {
         id: 'name',
-        header: 'Name',
-        width: 240,
+        header: 'Scorer',
+        width: 280,
         minWidth: 180,
-        render: (row: any) => (
-          <span className="truncate text-xs font-medium text-white light:text-brand-main-50">
-            {row.name}
-          </span>
+        render: (row) => (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate text-[13px] font-medium text-brand-main-50">
+              {row.name}
+            </span>
+            {row.description && (
+              <span className="truncate text-xs text-brand-main-400">
+                {row.description}
+              </span>
+            )}
+          </div>
         ),
       },
       {
         id: 'type',
-        header: 'Type',
-        width: 140,
-        minWidth: 110,
-        render: (row: any) => dataTypeBadge(row.dataType),
-      },
-      {
-        id: 'description',
-        header: 'Description',
-        width: 340,
-        minWidth: 180,
-        render: (row: any) => (
-          <span className="truncate text-xs text-white/55 light:text-black/55">
-            {row.description || '-'}
+        header: 'Method',
+        width: 195,
+        minWidth: 130,
+        render: (row) => (
+          <span className="truncate text-xs text-brand-main-200">
+            {TYPE_LABELS[group(row)] ?? group(row)}{' '}
+            <span className="text-brand-main-400">
+              · {scorerDefinition(row)}
+            </span>
           </span>
         ),
       },
       {
-        id: 'range',
-        header: 'Range',
-        width: 120,
-        minWidth: 90,
-        render: (row: any) => (
-          <span className="font-mono text-xs tabular-nums text-white/70 light:text-black/70">
-            {rangeLabel(row)}
+        id: 'output',
+        header: 'Result',
+        width: 144,
+        minWidth: 100,
+        render: (row) => (
+          <span className="text-xs text-brand-main-200">
+            {resultLabel(row)}
           </span>
         ),
       },
       {
-        id: 'runtime',
-        header: 'Runtime',
-        width: 130,
-        minWidth: 110,
-        render: (row: any) => (
-          <span className="truncate text-xs text-white/50 light:text-black/55">
-            {row.useSandbox ? 'Sandbox' : row.evalModel || '-'}
+        id: 'threshold',
+        header: 'Pass at',
+        width: 92,
+        minWidth: 72,
+        render: (row) => (
+          <span className="text-xs tabular-nums text-brand-main-300">
+            {row.passThreshold === undefined
+              ? 'None'
+              : `≥ ${scoreText(row.passThreshold)}`}
+          </span>
+        ),
+      },
+      {
+        id: 'uses',
+        header: 'Used by',
+        width: 205,
+        minWidth: 120,
+        render: (row) => (
+          <span className="truncate text-xs text-brand-main-300">
+            {row.uses[0]?.name ??
+              (automatic(row) ? 'No eval or rule' : 'Review')}
+            {row.uses.length > 1 ? ` +${row.uses.length - 1}` : ''}
           </span>
         ),
       },
@@ -181,128 +291,104 @@ function ScoreConfigsPageContent() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-brand-main-700/70 bg-brand-main-950 light:border-brand-main-200 light:bg-white">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30 light:text-black/35" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search score configs..."
-              className={`${evaluationInputClass} pl-7`}
+      {allConfigs.length > 0 && (
+        <PageToolbar>
+          <PageViews<string>
+            label="Score types"
+            value={typeView}
+            onChange={(value) =>
+              update({ type: value === 'all' ? undefined : value })
+            }
+            tabs={typeTabs}
+          />
+        </PageToolbar>
+      )}
+      <PageTabsTrailing>
+        <div
+          className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5"
+          {...replayMask}
+        >
+          {(allConfigs.length > 0 || !!search.search) && (
+            <ToolbarSearch
+              compact
+              label="Search scorers"
+              placeholder="Search scorers"
+              value={search.search ?? ''}
+              onChange={(q) => update({ search: q || undefined })}
             />
-          </div>
-          <div className="flex rounded border border-brand-main-700 bg-brand-main-900 p-0.5 light:border-brand-main-200 light:bg-white">
-            {typeFilters.map((filter) => (
-              <button
-                key={filter.value}
-                type="button"
-                onClick={() => setTypeFilter(filter.value)}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  typeFilter === filter.value
-                    ? 'bg-brand-main-700 text-white light:bg-brand-main-100 light:text-brand-main-950'
-                    : 'text-white/45 hover:text-white light:text-black/45 light:hover:text-black'
-                }`}
-              >
-                {filter.label}
-              </button>
-            ))}
-          </div>
-          <Button
-            size="sm"
-            onClick={() => void navigate({ to: '/evaluations/score-configs/new' })}
-          >
-            <Plus className="h-4 w-4" />
-            New
-          </Button>
+          )}
+          {newConfig && (
+            <PrimaryAction
+              compact
+              label="New scorer"
+              className="h-7"
+              onClick={newConfig}
+            />
+          )}
         </div>
-      </div>
+      </PageTabsTrailing>
 
       {isLoading ? (
-        <div className="flex flex-1 items-center justify-center text-white/70 light:text-black/70">
-          <Loader loaderText="Loading score configs..." />
-        </div>
+        <SkelRows
+          count={6}
+          label="Loading scorers"
+          lead="none"
+          lines={1}
+          meta
+          trail="icon"
+          flush
+          className="es-rule-b"
+        />
+      ) : error ? (
+        <FeatureGatedError
+          featureKey={FeatureKey.EVALUATIONS}
+          featureName="Scorers"
+          error={error}
+          onRetry={refetch}
+        />
       ) : allConfigs.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8 scrollbar-macos">
-          <div className="mx-auto flex max-w-6xl flex-col gap-6">
-            <div className="mx-auto max-w-xl text-center">
-              <div className="mx-auto mb-4 flex h-9 w-9 items-center justify-center rounded border border-brand-main-600 bg-brand-main-800/70 light:border-brand-main-200 light:bg-white">
-                <Sparkles className="size-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-              </div>
-              <h3 className="mb-2 text-base font-medium text-white light:text-brand-main-50">
-                Build your scoring library
-              </h3>
-              <p className="text-sm leading-relaxed text-white/45 light:text-black/50">
-                Start with a built-in evaluator or define a custom score for the
-                checks your team cares about.
-              </p>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5 light:border-brand-main-200 light:bg-brand-main-50">
-                <div className="mb-4 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-                  <h4 className="text-sm font-semibold text-white light:text-brand-main-50">
-                    Built-in metrics
-                  </h4>
-                </div>
-                <p className="mb-5 text-sm leading-relaxed text-white/45 light:text-black/50">
-                  Use prebuilt rubric prompts for common quality, safety, and
-                  RAG checks, then tune the prompt before saving.
-                </p>
-                <Button
-                  onClick={() =>
-                    void navigate({ to: '/evaluations/score-configs/new' })
-                  }
-                >
-                  <Sparkles className="h-4 w-4" />
-                  Add Built-in Metric
-                </Button>
-              </section>
-
-              <section className="rounded border border-brand-main-700 bg-brand-main-950 p-5 light:border-brand-main-200 light:bg-brand-main-50">
-                <div className="mb-4 flex items-center gap-2">
-                  <Plus className="h-4 w-4 text-brand-secondary-300 light:text-brand-secondary-700" />
-                  <h4 className="text-sm font-semibold text-white light:text-brand-main-50">
-                    Custom scorer
-                  </h4>
-                </div>
-                <div className="mb-5 flex flex-wrap gap-1.5">
-                  {typeFilters.slice(1).map((filter) => (
-                    <span
-                      key={filter.value}
-                      className="rounded border border-brand-main-700 bg-brand-main-900 px-2 py-1 text-xs text-white/55 light:border-brand-main-200 light:bg-white light:text-black/55"
-                    >
-                      {filter.label}
-                    </span>
-                  ))}
-                </div>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    void navigate({ to: '/evaluations/score-configs/new' })
-                  }
-                >
-                  <Plus className="h-4 w-4" />
-                  Create Custom Config
-                </Button>
-              </section>
-            </div>
-          </div>
-        </div>
+        <ListEmpty icon={Hash} title="No scorers yet">
+          Check an answer with a built-in rule, ask a model to judge it, or
+          define how reviewers should grade it. You can test a draft before
+          saving.
+        </ListEmpty>
+      ) : filteredConfigs.length === 0 ? (
+        <ListEmpty
+          icon={SearchIcon}
+          title="No scorers match"
+          action={
+            <Button
+              variant="outline"
+              onClick={() => update({ search: undefined, type: undefined })}
+            >
+              Clear search and filters
+            </Button>
+          }
+        />
       ) : (
         <ResponsiveTable
           tableId="evaluations-score-configs"
           columns={columns}
           data={filteredConfigs}
-          rowKey={(row: any) => row.id}
+          rowKey={(row: ScoreConfig) => row.id}
           minTableWidth="100%"
-          emptyMessage="No score configs match this view."
+          emptyMessage="No scorers match this view."
+          onRowClick={edit}
           rowActions={[
             {
-              label: 'Edit',
+              label: 'Use in new eval',
+              icon: <Play className="size-4" />,
+              hidden: (row) => !canCreate || !automatic(row),
+              onClick: (row) =>
+                void navigate({
+                  to: '/evaluations/new',
+                  search: { scorer: row.id },
+                }),
+            },
+            {
+              label: can('resource:edit') ? 'Edit and test' : 'View',
               icon: <Pencil className="w-4 h-4" />,
-              onClick: (row: any) => {
+              onClick: (row: ScoreConfig) => {
                 void navigate({
                   to: '/evaluations/score-configs/$configId',
                   params: { configId: row.id },
@@ -311,9 +397,13 @@ function ScoreConfigsPageContent() {
             },
             {
               label: 'Delete',
+              hidden: () => !can('resource:delete'),
+              disabled: (row) => row.uses.length > 0,
+              disabledReason: () =>
+                'Remove this scorer from its evaluations and live rules first.',
               icon: <Trash2 className="w-4 h-4" />,
               variant: 'destructive',
-              onClick: (row: any) => {
+              onClick: (row: ScoreConfig) => {
                 setDeleteTarget({ id: row.id, name: row.name })
               },
             },
@@ -327,7 +417,7 @@ function ScoreConfigsPageContent() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Score Config</AlertDialogTitle>
+            <AlertDialogTitle>Delete scorer</AlertDialogTitle>
             <AlertDialogDescription>
               Delete "{deleteTarget?.name}"? This action cannot be undone.
             </AlertDialogDescription>
@@ -338,7 +428,7 @@ function ScoreConfigsPageContent() {
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDelete}
-              className="bg-danger-solid hover:bg-danger-solid/90"
+              variant="destructive"
               disabled={deleteMutation.isPending}
             >
               {deleteMutation.isPending ? 'Deleting...' : 'Delete'}

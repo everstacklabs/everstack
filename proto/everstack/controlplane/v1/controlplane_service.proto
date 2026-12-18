@@ -40,6 +40,9 @@ service ControlPlaneService {
   // PushConfig pushes a configuration section to a running instance.
   rpc PushConfig(PushConfigRequest) returns (PushConfigResponse);
 
+  // RenameInstanceAddress changes the managed prefix and retains the previous host.
+  rpc RenameInstanceAddress(RenameInstanceAddressRequest) returns (RenameInstanceAddressResponse);
+
   // SetCustomDomain registers a tenant-owned domain on an instance and
   // returns the DNS records the user must create to verify ownership.
   rpc SetCustomDomain(SetCustomDomainRequest) returns (SetCustomDomainResponse);

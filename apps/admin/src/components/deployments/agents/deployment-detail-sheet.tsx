@@ -1,6 +1,7 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS, SEGMENTED_TRIGGER_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, History } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { useDeployment, useUpdateDeployment, useDeploymentInvocations } from '@/hooks/deployments/use-agent-deployments'
 import { DeploymentKeysSection } from './deployment-keys-section'
@@ -15,7 +16,7 @@ const {
     Button,
     Tabs,
     TabsContent,
-    TabsTrigger,
+
     CodeBlock,
     CodeBlockBody,
     CodeBlockContent,
@@ -101,10 +102,10 @@ print(response.json())`
                 <SheetBody className="py-4">
                     <Tabs defaultValue="details" className="space-y-4">
                         <div className="flex items-center justify-between gap-3">
-                            <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="details">Details</TabsTrigger>
-                                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="usage">Usage</TabsTrigger>
-                                <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="invocations">Invocations</TabsTrigger>
+                            <SlidingTabsList>
+                                <SlidingTabsTrigger value="details">Details</SlidingTabsTrigger>
+                                <SlidingTabsTrigger value="usage">Usage</SlidingTabsTrigger>
+                                <SlidingTabsTrigger value="invocations">Invocations</SlidingTabsTrigger>
                             </SlidingTabsList>
                             <div className="flex flex-wrap items-center justify-end gap-2">
                                 {deployment.status === 'active' && (
@@ -189,10 +190,10 @@ print(response.json())`
                                 <div className="space-y-2">
                                     <div className="text-[11px] text-white/45 uppercase tracking-wider light:text-black/45">Code Examples</div>
                                     <Tabs defaultValue="curl" className="space-y-2">
-                                        <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-                                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="curl">cURL</TabsTrigger>
-                                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="javascript">JavaScript</TabsTrigger>
-                                            <TabsTrigger className={SEGMENTED_TRIGGER_CLASS} value="python">Python</TabsTrigger>
+                                        <SlidingTabsList>
+                                            <SlidingTabsTrigger value="curl">cURL</SlidingTabsTrigger>
+                                            <SlidingTabsTrigger value="javascript">JavaScript</SlidingTabsTrigger>
+                                            <SlidingTabsTrigger value="python">Python</SlidingTabsTrigger>
                                         </SlidingTabsList>
                                         <TabsContent value="curl" className="mt-0">
                                             <CodeExampleBlock
@@ -223,7 +224,9 @@ print(response.json())`
                                     Recent Invocations {invocationData?.total ? `(${invocationData.total})` : ''}
                                 </div>
                                 {(!invocationData?.invocations || invocationData.invocations.length === 0) ? (
-                                    <div className="text-sm text-brand-main-100 py-2 text-center">No invocations yet</div>
+                                    <ListEmpty compact icon={History} title="No invocations">
+                                      Requests to this deployment appear here.
+                                    </ListEmpty>
                                 ) : (
                                     <div className="space-y-1.5">
                                         {invocationData.invocations.slice(0, 20).map((inv) => (
@@ -337,7 +340,7 @@ function EndpointRow({
     return (
         <div className="flex items-center gap-2 rounded bg-brand-main-800/40 px-3 py-1.5 border border-brand-main-700/20">
             <span className="text-[10px] text-brand-main-300 w-20 shrink-0">{label}</span>
-            <code className="text-xs text-brand-secondary-400 font-mono truncate flex-1">{url}</code>
+            <code className="text-xs text-brand-main-100 font-mono truncate flex-1">{url}</code>
             <CopyIconButton copied={copied} onCopy={onCopy} label={`Copy ${label} URL`} />
         </div>
     )

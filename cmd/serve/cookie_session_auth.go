@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
+	"github.com/lib/pq"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
 
+	agentsv1 "github.com/everstacklabs/everstack/internal/api/grpc/agents/v1"
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	authdomain "github.com/everstacklabs/everstack/internal/auth/selfhosted/domain"
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive"
@@ -93,6 +94,9 @@ type cookieOrganizationMembership struct {
 // that request.
 func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		if enabled, _ := envBoolValue("EVS_HOSTING_PROJECTS_ENABLED"); enabled {
+			next = agentsv1.WithProductionCookiePolicy(next)
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The cloud instance-token exchange and the launch-code callback
 			// authenticate the presented credential against the host-selected
@@ -159,7 +163,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			// request for a downstream cookie branch to re-authenticate.
 			// sessionlive.Lookup also rejects a mirror row whose Better
 			// Auth session is gone (sign-out, revocation, user deletion).
-			var userID string
+			var userID, sessionID string
 			var storeUnavailable bool
 			for _, token := range tokens {
 				session, err := sessionlive.Lookup(lookupCtx, db, token)
@@ -170,7 +174,7 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 					}
 					continue
 				}
-				userID = session.UserID
+				userID, sessionID = session.UserID, session.ID
 				break
 			}
 			if userID == "" {
@@ -186,8 +190,14 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 				}
 				request := r.WithContext(ctx)
 				if entryaccess.Managed(ctx) {
-					// Host resolution is part of the detached Controls load.
-					// Shadow must not add a synchronous DB read on this branch.
+					// Host resolution is deferred to the entry check, which
+					// owns its cost. Under a shadow floor that check runs
+					// this resolver once per host per cache period, within a
+					// short budget, to learn which organization the host
+					// belongs to (an organization that enforces must be
+					// enforced on this branch too), and again inside the
+					// detached policy load. With no platform pool it runs
+					// only in the detached load.
 					host := r.Host
 					request = request.WithContext(entryaccess.WithTargetResolver(request.Context(), host, func(loadCtx context.Context) (entryaccess.Target, error) {
 						scope, err := resolveInstanceFromHost(loadCtx, db, host)
@@ -207,6 +217,11 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			var userRole string
 			var tenantOK bool
 			var requestInstance contextkeys.RequestInstanceScope
+			// The entry decision for userID on the host's instance. It is
+			// attached below, where the authenticated context is built, and
+			// only on the branch that verified this instance.
+			var entryDecision entryaccess.Decision
+			var entryUnavailable bool
 
 			hostResolved := false
 			var hostInstance contextkeys.RequestInstanceScope
@@ -223,7 +238,13 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 						`SELECT COALESCE(role, '') FROM everstack.organization_members
 						 WHERE user_id = $1 AND organization_id = $2::uuid
 						 LIMIT 1`, userID, resolvedInstance.OrganizationID)
-					if membershipErr == nil && entryaccess.Allowed(lookupCtx, policyDBFn(), userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie") {
+					var decision entryaccess.Decision
+					if membershipErr == nil {
+						decision = entryaccess.Decide(lookupCtx, policyDBFn(), userID, entryaccess.Target{OrganizationID: resolvedInstance.OrganizationID, InstanceID: resolvedInstance.InstanceID}, "gateway_cookie")
+						entryUnavailable = decision.Unavailable
+					}
+					if membershipErr == nil && decision.Allowed {
+						entryDecision = decision
 						// Only a verified member gets the host's instance
 						// scope. Stamping it before this check handed a
 						// non-member the victim's org/instance ids, which
@@ -254,6 +275,12 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 					"reason", "not a member of the host instance's organization",
 				).Info("cookie_session_auth: host membership rejected")
 				ctx := contextkeys.WithTenantAuthRejected(r.Context())
+				if entryUnavailable {
+					// The member's access policy could not be read. Still no
+					// identity, but an authenticated route answers 503
+					// rather than 401: an outage must not read as a sign-out.
+					ctx = contextkeys.WithSessionUnavailable(ctx)
+				}
 				// The shell still learns the host is a managed instance (from
 				// the row resolved above), so the visit is recorded anonymously.
 				if isAnonymousShellLoad(r) && hostInstance.OrganizationID != "" {
@@ -327,8 +354,15 @@ func cookieSessionAuthMiddleware(dbFn, policyDBFn func() *sqlx.DB) func(http.Han
 			if requestInstance.InstanceID != "" {
 				ctx = contextkeys.WithRequestInstanceScope(ctx, requestInstance)
 			}
+			ctx = sessionlive.WithVerifiedID(ctx, sessionID)
 			ctx = contextkeys.WithCloudUserID(ctx, userID)
 			ctx = contextkeys.WithTenantAuthenticated(ctx)
+			if requestInstance.InstanceID != "" {
+				// Made for this user on this host's instance. The
+				// self-hosted fallback below it has no instance and no
+				// entry check, so it carries none.
+				ctx = entryaccess.WithDecision(ctx, entryDecision)
+			}
 			if tenantID != "" {
 				ctx = contextkeys.WithTenantID(ctx, tenantID)
 				ctx = database.WithTenantSchema(ctx, tenantID)
@@ -504,18 +538,21 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 
 	var row struct {
 		contextkeys.RequestInstanceScope
-		GatewayURL string `db:"gateway_url"`
+		HostAliases pq.StringArray `db:"host_aliases"`
+		GatewayURL  string         `db:"gateway_url"`
 	}
-	err := db.GetContext(ctx, &row,
-		`SELECT
+	err := tenantstatus.ReadAddressByLabel(func(source string) error {
+		return db.GetContext(ctx, &row,
+			`SELECT tc.host_aliases,
 			tc.instance_id::text AS instance_id,
 			tc.organization_id::text AS organization_id,
 			COALESCE(o.slug, '') AS organization_slug,
 			COALESCE(tc.gateway_url, '') AS gateway_url
-		 FROM everstack.tenant_config AS tc
+		 FROM `+source+`
 		 LEFT JOIN everstack.organizations AS o ON o.id = tc.organization_id
-		 WHERE tc.slug || '-' || RIGHT(REPLACE(tc.instance_id::text, '-', ''), 6) = $1`,
-		label)
+		 WHERE tc.slug || '-' || RIGHT(REPLACE(tc.instance_id::text, '-', ''), 6) = $1 OR $1 = ANY(tc.host_aliases)`,
+			label)
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			unknownHostCache.remember(db, label)
@@ -527,7 +564,7 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 	// The label is only the first DNS label: the full host must be the
 	// tenant's canonical host, or "acme-a1b2c3.attacker.example" would name
 	// the acme tenant.
-	if !tenantstatus.HostMatchesCanonical(host, row.GatewayURL) {
+	if !tenantstatus.HostMatchesInstance(host, row.GatewayURL, row.HostAliases) {
 		// Only a dotted host can be remembered: a dotless host IS the
 		// label, and caching it would lock the real tenant out.
 		if host != label {
@@ -543,13 +580,12 @@ func resolveInstanceFromHost(ctx context.Context, db *sqlx.DB, host string) (con
 // trailing dot. Every host comparison must go through the same
 // normalization or an uppercased spelling of a real tenant misses the lookup
 // and lands in a different code path than the canonical spelling.
+//
+// The entry check keys its host lookups by the same function, so this is the
+// one definition: two spellings share an entry-check key exactly when this
+// lookup treats them as one host.
 func normalizeRequestHost(host string) string {
-	host = strings.TrimSpace(host)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(host, ".")
-	return strings.ToLower(host)
+	return entryaccess.NormalizeHost(host)
 }
 
 // readSessionTokens returns every session-cookie value presented, in alias

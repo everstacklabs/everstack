@@ -1,4 +1,5 @@
 import { source } from "@/lib/source";
+import { docsImageMeta } from "./docs-image";
 
 export const DOCS_SITE_URL = "https://docs.everstack.ai";
 
@@ -37,11 +38,8 @@ export function canonicalUrl(pageUrl: string): string {
  * canonical at all, which is indistinguishable from 350 duplicates to a search
  * engine.
  *
- * The not-found branch matters just as much. The `/$` route matches any path,
- * so the prerender crawler has been writing real 200-status HTML for paths
- * that resolve to no page (duplicate-segment links inside the API reference
- * produce roughly 200 of them). Marking those noindex keeps soft 404s out of
- * the index without touching routing.
+ * The splat route also matches missing paths. Keep them out of the index
+ * and only advertise a share image for a real page.
  */
 export function buildDocsHead(slugs: string[]) {
   const page = source.getPage(slugs);
@@ -74,6 +72,7 @@ export function buildDocsHead(slugs: string[]) {
       { property: "og:title", content: title },
       { property: "og:description", content: description },
       { property: "og:url", content: url },
+      ...docsImageMeta(slugs),
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: title },
       { name: "twitter:description", content: description },

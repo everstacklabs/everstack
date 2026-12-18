@@ -1,39 +1,29 @@
+import { replayMask } from '@/lib/replay-privacy'
+import { useNavigate } from '@tanstack/react-router'
 import { useLicenseStatus, useRefreshLicense, useLicenseInfo } from '@/hooks/license/use-license-status'
-import { ui } from '@everstack/ui'
 import { Icon } from '@iconify/react'
+import { RefreshCw, ShieldCheck } from 'lucide-react'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import { cn } from '@everstack/utils/functions/cn'
-import { UsageMeter } from './usage-meter'
+import { InlineError, SkelBlock, SkelLine } from '@everstack/ui/rows'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PrimaryAction, QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { CARD, SettingsCard, SettingsRow, friendlyTime } from '@/components/deployments/sandbox/settings-rows'
+import { GatewayUsageCards } from './usage-cards'
+import { NoticeBand } from './notice-band'
 
 dayjs.extend(relativeTime)
 
-const { Card, CardHeader, CardTitle, CardDescription, CardContent, Button } = ui
+// License status and usage: a summary of the plan in force, then a card per
+// area (plan limits, tokens, cost, cache). The page row carries when the
+// numbers were last fetched, a refresh, and the way to the subscription.
 
-/**
- * Format a number with appropriate suffix (K, M, B)
- */
-function formatNumber(num: number): string {
-    if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B`
-    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`
-    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`
-    return num.toLocaleString()
-}
-
-/**
- * Format USD currency
- */
-function formatCurrency(amount: number): string {
-    return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'USD',
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 4,
-    }).format(amount)
-}
+const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
 
 export function UsagePage() {
-    const { data, isLoading, isError, error } = useLicenseStatus({
+    const navigate = useNavigate()
+    const { data, isLoading, isError, error, dataUpdatedAt } = useLicenseStatus({
         enablePolling: true,
         pollingInterval: 30000,
     })
@@ -44,12 +34,58 @@ export function UsagePage() {
         refreshMutation.mutate()
     }
 
+    const updated = dataUpdatedAt ? friendlyTime(dataUpdatedAt) : undefined
+
+    const toolbar = (
+        <PageTabsTrailing>
+            <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                {updated && <span className="text-xs text-brand-main-400 max-md:hidden">Updated {updated}</span>}
+                <QuietIconButton
+                    label="Refresh license status"
+                    icon={
+                        <RefreshCw
+                            aria-hidden
+                            className={cn('size-3.5', refreshMutation.isPending && 'animate-spin')}
+                        />
+                    }
+                    onClick={handleRefresh}
+                    disabled={refreshMutation.isPending}
+                />
+                <PrimaryAction compact
+                    label="Manage subscription"
+                    className="h-7"
+                    icon={<Icon icon="stash:billing-info-duotone" aria-hidden />}
+                    onClick={() =>
+                        void navigate({ to: '/settings/billing', search: { upgrade_success: false, plan: undefined } })
+                    }
+                />
+            </div>
+        </PageTabsTrailing>
+    )
+
     if (isLoading) {
         return (
-            <div className="flex h-[50vh] items-center justify-center">
-                <div className="flex flex-col items-center gap-4">
-                    <Icon icon="lucide:loader-2" className="h-8 w-8 animate-spin text-white/20 light:text-black/20" />
-                    <p className="text-sm text-white/40 light:text-black/40">Loading license information...</p>
+            <div className="min-h-0 flex-1 overflow-auto">
+                {toolbar}
+                <div className="space-y-7 p-4 pb-10" role="status" aria-busy="true" aria-label="Loading license information">
+                    <div className={`${CARD} flex items-center gap-4 p-4`}>
+                        <SkelBlock className="size-10 rounded-lg" />
+                        <div className="flex-1 space-y-2">
+                            <SkelLine className="w-32" />
+                            <SkelLine className="w-56" />
+                        </div>
+                    </div>
+                    <div className="grid gap-7 lg:grid-cols-2">
+                        {['Plan limits', 'Tokens', 'Cost and savings', 'Cache'].map((title) => (
+                            <SettingsCard key={title} id={title.toLowerCase().replace(/\s+/g, '-')} title={title}>
+                                {[0, 1, 2].map((i) => (
+                                    <SettingsRow key={i} label={<SkelLine className="w-28" />}>
+                                        <SkelLine className="w-16" />
+                                    </SettingsRow>
+                                ))}
+                            </SettingsCard>
+                        ))}
+                    </div>
                 </div>
             </div>
         )
@@ -57,24 +93,14 @@ export function UsagePage() {
 
     if (isError) {
         return (
-            <div className="flex h-[50vh] items-center justify-center p-4">
-                <Card className="w-full max-w-md border-danger-border bg-danger-surface/60">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-danger">
-                            <Icon icon="lucide:alert-circle" className="h-5 w-5" />
-                            Error Loading License
-                        </CardTitle>
-                        <CardDescription className="text-danger/60">
-                            {error?.message || 'Failed to load license information'}
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <Button onClick={handleRefresh} variant="outline" className="w-full border-danger-border hover:bg-danger-surface hover:text-danger">
-                            <Icon icon="lucide:refresh-cw" className="mr-2 h-4 w-4" />
-                            Try Again
-                        </Button>
-                    </CardContent>
-                </Card>
+            <div className="min-h-0 flex-1 overflow-auto">
+                {toolbar}
+                <div className="p-4">
+                    <InlineError
+                        message={`Could not load license information. ${error?.message || ''}`.trim()}
+                        onRetry={handleRefresh}
+                    />
+                </div>
             </div>
         )
     }
@@ -82,242 +108,51 @@ export function UsagePage() {
     if (!data) return null
 
     const { license, usage, gateway } = data
+    const ends = license.is_paid
+        ? license.expires_at && `license expires ${dayjs(license.expires_at).format('MMM D, YYYY')}`
+        : license.trial_expires && `free plan ends ${dayjs(license.trial_expires).format('MMM D, YYYY')}`
 
     return (
-        <div className="p-4 w-full max-w-[1600px] mx-auto">
-            {/* Alerts Section */}
-            <div className="space-y-4">
-                {isLocked && (
-                    <div className="rounded-lg border border-danger-border bg-danger-surface p-4 flex items-start gap-4">
-                        <Icon icon="lucide:lock" className="h-5 w-5 text-danger mt-0.5" />
-                        <div>
-                            <h3 className="font-medium text-danger">Gateway Locked</h3>
-                            <p className="text-sm text-danger/80 mt-1">{gateway.lock_reason}</p>
-                        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+            {toolbar}
+
+            {isLocked && (
+                <NoticeBand tone="danger" icon="lucide:lock" title="Gateway locked">
+                    {gateway.lock_reason}
+                </NoticeBand>
+            )}
+
+            {isSpendBlocked && !isLocked && (
+                <NoticeBand tone="warning" icon="lucide:triangle-alert" title="Usage limit reached">
+                    {gateway.spend_blocked_reason || 'AI gateway requests are paused. Upgrade your plan or wait for limits to reset.'}
+                </NoticeBand>
+            )}
+
+            {(isExpiringSoon || isTrialExpiringSoon) && !isLocked && !isSpendBlocked && (
+                <NoticeBand tone="warning" icon="lucide:triangle-alert" title={license.is_paid ? 'License expiring soon' : 'Free plan ending soon'}>
+                    {license.is_paid && license.expires_at
+                        ? `Your license expires ${dayjs(license.expires_at).fromNow()}. Please renew to avoid service interruption.`
+                        : license.trial_expires
+                            ? `Your free plan ends ${dayjs(license.trial_expires).fromNow()}. Upgrade to continue using all features.`
+                            : 'Please upgrade to avoid service interruption.'}
+                </NoticeBand>
+            )}
+
+            <div className="space-y-7 p-4 pb-10">
+                <section id="summary" aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 p-4`}>
+                    <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+                        <ShieldCheck className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="truncate text-[15px] font-medium text-brand-main-50">{capitalize(license.tier || 'Free')} plan</p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-brand-main-400">
+                            {!license.active && <span className="size-1.5 rounded-full bg-danger-solid" aria-hidden="true" />}
+                            {[license.status ? capitalize(license.status) : license.active ? 'Active' : 'Inactive', ends].filter(Boolean).join(' · ')}
+                        </p>
                     </div>
-                )}
+                </section>
 
-                {isSpendBlocked && !isLocked && (
-                    <div className="rounded-lg border border-warning-border bg-warning-surface p-4 flex items-start gap-4">
-                        <Icon icon="lucide:alert-triangle" className="h-5 w-5 text-warning mt-0.5" />
-                        <div>
-                            <h3 className="font-medium text-warning">Usage Limit Reached</h3>
-                            <p className="text-sm text-warning/80 mt-1">
-                                {gateway.spend_blocked_reason || 'AI gateway requests are paused. Upgrade your plan or wait for limits to reset.'}
-                            </p>
-                        </div>
-                    </div>
-                )}
-
-                {(isExpiringSoon || isTrialExpiringSoon) && !isLocked && !isSpendBlocked && (
-                    <div className="rounded-lg border border-warning-border bg-warning-surface p-4 flex items-start gap-4">
-                        <Icon icon="lucide:alert-triangle" className="h-5 w-5 text-warning mt-0.5" />
-                        <div>
-                            <h3 className="font-medium text-warning">
-                                {license.is_paid ? 'License Expiring Soon' : 'Free Plan Ending Soon'}
-                            </h3>
-                            <p className="text-sm text-warning/80 mt-1">
-                                {license.is_paid && license.expires_at
-                                    ? `Your license expires ${dayjs(license.expires_at).fromNow()}. Please renew to avoid service interruption.`
-                                    : license.trial_expires
-                                        ? `Your free plan ends ${dayjs(license.trial_expires).fromNow()}. Upgrade to continue using all features.`
-                                        : 'Please upgrade to avoid service interruption.'}
-                            </p>
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            {/* Current Status & Usage Grid */}
-            <div className="w-full">
-                {/* Current Plan Status */}
-                {/* Usage Statistics */}
-                <Card className="w-full border-white/10 light:border-black/10 bg-brand-main-950/50">
-                    <CardHeader>
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <CardTitle>Usage Statistics</CardTitle>
-                                <CardDescription className="mt-1">
-                                    Real-time metrics against your plan limits
-                                </CardDescription>
-                            </div>
-                            <Button variant="ghost" size="sm" onClick={handleRefresh} className="h-8 w-8 p-0">
-                                <Icon icon="lucide:refresh-cw" className={cn("h-4 w-4", refreshMutation.isPending && "animate-spin")} />
-                            </Button>
-                        </div>
-                    </CardHeader>
-                    <CardContent className="grid gap-8 md:grid-cols-3">
-                        {license.usage_limits?.map((limit) => {
-                            let currentValue = 0
-                            let label = ''
-                            let description = ''
-
-                            switch (limit.type) {
-                                case 'RPM':
-                                    currentValue = usage.requests_in_min
-                                    label = 'Requests / Minute'
-                                    description = 'Current load'
-                                    break
-                                case 'RPS':
-                                    currentValue = usage.requests_in_sec
-                                    label = 'Requests / Second'
-                                    description = 'Current load'
-                                    break
-                                case 'RPH':
-                                    currentValue = usage.requests_in_hour
-                                    label = 'Requests / Hour'
-                                    description = 'Current load'
-                                    break
-                                case 'TOKENS':
-                                    currentValue = usage.total_tokens
-                                    label = 'Total Tokens'
-                                    description = `Since ${dayjs(usage.last_reset).format('MMM D')}`
-                                    break
-                                case 'REQUESTS':
-                                    currentValue = usage.total_requests
-                                    label = 'Total Requests'
-                                    description = `Since ${dayjs(usage.last_reset).format('MMM D')}`
-                                    break
-                            }
-
-                            return (
-                                <UsageMeter
-                                    key={limit.type}
-                                    label={label}
-                                    value={currentValue}
-                                    max={limit.limit}
-                                    description={description}
-                                />
-                            )
-                        })}
-                    </CardContent>
-                </Card>
-
-                {/* Token Usage Card */}
-                <Card className="w-full border-white/10 light:border-black/10 bg-brand-main-950/50 mt-6">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Icon icon="lucide:coins" className="h-5 w-5 text-brand-main-400" />
-                            Token Usage
-                        </CardTitle>
-                        <CardDescription>
-                            Total tokens processed this billing period
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid gap-6 md:grid-cols-3">
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Input Tokens</div>
-                                <div className="text-2xl font-mono font-semibold text-white/90 light:text-black/90">
-                                    {formatNumber(usage.total_input_tokens)}
-                                </div>
-                            </div>
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Output Tokens</div>
-                                <div className="text-2xl font-mono font-semibold text-white/90 light:text-black/90">
-                                    {formatNumber(usage.total_output_tokens)}
-                                </div>
-                            </div>
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Total Tokens</div>
-                                <div className="text-2xl font-mono font-semibold text-brand-main-400">
-                                    {formatNumber(usage.total_tokens)}
-                                </div>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                {/* Cost & Savings Card */}
-                <Card className="w-full border-white/10 light:border-black/10 bg-brand-main-950/50 mt-6">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Icon icon="lucide:dollar-sign" className="h-5 w-5 text-success" />
-                            Cost & Savings
-                        </CardTitle>
-                        <CardDescription>
-                            Estimated costs and cache savings this billing period
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid gap-6 md:grid-cols-3">
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Estimated Cost</div>
-                                <div className="text-2xl font-mono font-semibold text-white/90 light:text-black/90">
-                                    {formatCurrency(usage.estimated_cost_usd)}
-                                </div>
-                            </div>
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Cache Savings</div>
-                                <div className="text-2xl font-mono font-semibold text-success">
-                                    {formatCurrency(usage.cache_savings_usd)}
-                                </div>
-                            </div>
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Net Cost</div>
-                                <div className="text-2xl font-mono font-semibold text-white/90 light:text-black/90">
-                                    {formatCurrency(Math.max(0, usage.estimated_cost_usd - usage.cache_savings_usd))}
-                                </div>
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-
-                {/* Cache Performance Card */}
-                <Card className="w-full border-white/10 light:border-black/10 bg-brand-main-950/50 mt-6">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Icon icon="lucide:database" className="h-5 w-5 text-cyan-400 light:text-cyan-700" />
-                            Cache Performance
-                        </CardTitle>
-                        <CardDescription>
-                            Semantic and exact match cache statistics
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="grid gap-6 md:grid-cols-3">
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Cache Hits</div>
-                                <div className="text-2xl font-mono font-semibold text-success">
-                                    {formatNumber(usage.cache_hits)}
-                                </div>
-                            </div>
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Cache Misses</div>
-                                <div className="text-2xl font-mono font-semibold text-white/90 light:text-black/90">
-                                    {formatNumber(usage.cache_misses)}
-                                </div>
-                            </div>
-                            <div className="space-y-1">
-                                <div className="text-xs text-white/50 light:text-black/50 uppercase tracking-wider">Hit Rate</div>
-                                <div className="text-2xl font-mono font-semibold text-cyan-400 light:text-cyan-700">
-                                    {usage.cache_hits + usage.cache_misses > 0
-                                        ? `${((usage.cache_hits / (usage.cache_hits + usage.cache_misses)) * 100).toFixed(1)}%`
-                                        : '—'
-                                    }
-                                </div>
-                            </div>
-                        </div>
-                        {/* Cache hit rate progress bar */}
-                        {(usage.cache_hits + usage.cache_misses) > 0 && (
-                            <div className="mt-6">
-                                <div className="h-2 w-full overflow-hidden rounded-full bg-white/5 light:bg-black/5">
-                                    <div
-                                        className="h-full bg-gradient-to-r from-cyan-500 to-success-solid transition-all duration-500"
-                                        style={{
-                                            width: `${(usage.cache_hits / (usage.cache_hits + usage.cache_misses)) * 100}%`
-                                        }}
-                                    />
-                                </div>
-                                <div className="flex justify-between mt-2 text-xs text-white/40 light:text-black/40">
-                                    <span>0%</span>
-                                    <span>Cache Hit Rate</span>
-                                    <span>100%</span>
-                                </div>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
+                <GatewayUsageCards usage={usage} limits={license.usage_limits} />
             </div>
         </div>
     )

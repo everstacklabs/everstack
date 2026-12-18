@@ -1,0 +1,4 @@
+DROP TABLE sandbox_app_link_targets;
+DROP TABLE sandbox_app_environment_services;
+ALTER TABLE sandbox_app_environments DROP CONSTRAINT sandbox_app_environments_tenant_id_app_label_version_key;
+DROP TABLE sandbox_app_services;

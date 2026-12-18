@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1";
 import type { Message } from "@bufbuild/protobuf";
-import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { Timestamp, TimestampJson, Value, ValueJson } from "@bufbuild/protobuf/wkt";
 
 /**
  * Describes the file everstack/annotations/v1/annotations.proto.
@@ -83,6 +83,16 @@ export declare type AnnotationQueue = Message<"everstack.annotations.v1.Annotati
    * @generated from field: google.protobuf.Timestamp updated_at = 13;
    */
   updatedAt?: Timestamp;
+
+  /**
+   * @generated from field: int32 items_in_progress = 14;
+   */
+  itemsInProgress: number;
+
+  /**
+   * @generated from field: int32 items_skipped = 15;
+   */
+  itemsSkipped: number;
 };
 
 /**
@@ -157,6 +167,16 @@ export declare type AnnotationQueueJson = {
    * @generated from field: google.protobuf.Timestamp updated_at = 13;
    */
   updatedAt?: TimestampJson;
+
+  /**
+   * @generated from field: int32 items_in_progress = 14;
+   */
+  itemsInProgress?: number;
+
+  /**
+   * @generated from field: int32 items_skipped = 15;
+   */
+  itemsSkipped?: number;
 };
 
 /**
@@ -235,6 +255,28 @@ export declare type AnnotationQueueItem = Message<"everstack.annotations.v1.Anno
    * @generated from field: google.protobuf.Timestamp updated_at = 13;
    */
   updatedAt?: Timestamp;
+
+  /**
+   * References only. Reading the example still requires evaluation access.
+   *
+   * @generated from field: string eval_run_id = 14;
+   */
+  evalRunId: string;
+
+  /**
+   * @generated from field: string eval_run_item_id = 15;
+   */
+  evalRunItemId: string;
+
+  /**
+   * @generated from field: repeated everstack.annotations.v1.AnnotationItemScore scores = 16;
+   */
+  scores: AnnotationItemScore[];
+
+  /**
+   * @generated from field: int32 review_revision = 17;
+   */
+  reviewRevision: number;
 };
 
 /**
@@ -307,6 +349,28 @@ export declare type AnnotationQueueItemJson = {
    * @generated from field: google.protobuf.Timestamp updated_at = 13;
    */
   updatedAt?: TimestampJson;
+
+  /**
+   * References only. Reading the example still requires evaluation access.
+   *
+   * @generated from field: string eval_run_id = 14;
+   */
+  evalRunId?: string;
+
+  /**
+   * @generated from field: string eval_run_item_id = 15;
+   */
+  evalRunItemId?: string;
+
+  /**
+   * @generated from field: repeated everstack.annotations.v1.AnnotationItemScore scores = 16;
+   */
+  scores?: AnnotationItemScoreJson[];
+
+  /**
+   * @generated from field: int32 review_revision = 17;
+   */
+  reviewRevision?: number;
 };
 
 /**
@@ -350,6 +414,26 @@ export declare type AnnotationItemScore = Message<"everstack.annotations.v1.Anno
    * @generated from field: google.protobuf.Timestamp created_at = 6;
    */
   createdAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Value value = 7;
+   */
+  value?: Value;
+
+  /**
+   * @generated from field: string reason = 8;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: string scorer_name = 9;
+   */
+  scorerName: string;
+
+  /**
+   * @generated from field: string output_type = 10;
+   */
+  outputType: string;
 };
 
 /**
@@ -387,6 +471,26 @@ export declare type AnnotationItemScoreJson = {
    * @generated from field: google.protobuf.Timestamp created_at = 6;
    */
   createdAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Value value = 7;
+   */
+  value?: ValueJson;
+
+  /**
+   * @generated from field: string reason = 8;
+   */
+  reason?: string;
+
+  /**
+   * @generated from field: string scorer_name = 9;
+   */
+  scorerName?: string;
+
+  /**
+   * @generated from field: string output_type = 10;
+   */
+  outputType?: string;
 };
 
 /**
@@ -799,6 +903,13 @@ export declare type UpdateQueueRequest = Message<"everstack.annotations.v1.Updat
    * @generated from field: optional string auto_populate_config = 9;
    */
   autoPopulateConfig?: string;
+
+  /**
+   * Allows a restricted queue to be opened to all reviewers.
+   *
+   * @generated from field: bool replace_annotators = 10;
+   */
+  replaceAnnotators: boolean;
 };
 
 /**
@@ -849,6 +960,13 @@ export declare type UpdateQueueRequestJson = {
    * @generated from field: optional string auto_populate_config = 9;
    */
   autoPopulateConfig?: string;
+
+  /**
+   * Allows a restricted queue to be opened to all reviewers.
+   *
+   * @generated from field: bool replace_annotators = 10;
+   */
+  replaceAnnotators?: boolean;
 };
 
 /**
@@ -983,6 +1101,13 @@ export declare type AddItemToQueueRequest = Message<"everstack.annotations.v1.Ad
    * @generated from field: optional int32 priority = 5;
    */
   priority?: number;
+
+  /**
+   * Alternative to trace_id when sending a completed run example for review.
+   *
+   * @generated from field: string eval_run_item_id = 6;
+   */
+  evalRunItemId: string;
 };
 
 /**
@@ -1013,6 +1138,13 @@ export declare type AddItemToQueueRequestJson = {
    * @generated from field: optional int32 priority = 5;
    */
   priority?: number;
+
+  /**
+   * Alternative to trace_id when sending a completed run example for review.
+   *
+   * @generated from field: string eval_run_item_id = 6;
+   */
+  evalRunItemId?: string;
 };
 
 /**
@@ -1065,6 +1197,63 @@ export declare type AddItemsToQueueBatchRequest = Message<"everstack.annotations
    * @generated from field: repeated everstack.annotations.v1.AddItemToQueueBatchEntry items = 3;
    */
   items: AddItemToQueueBatchEntry[];
+
+  /**
+   * Instead of explicit items, select previously unqueued results from
+   * one source. Selection is performed server-side in the current tenant.
+   *
+   * @generated from field: string eval_run_id = 4;
+   */
+  evalRunId: string;
+
+  /**
+   * Only examples with a linked trace.
+   *
+   * @generated from field: string dataset_id = 5;
+   */
+  datasetId: string;
+
+  /**
+   * Completed results graded zero or false.
+   *
+   * @generated from field: bool zero_scores = 6;
+   */
+  zeroScores: boolean;
+
+  /**
+   * Defaults to 100, at most 1,000.
+   *
+   * @generated from field: int32 max_items = 7;
+   */
+  maxItems: number;
+
+  /**
+   * Candidate answers that got worse.
+   *
+   * @generated from field: string comparison_id = 8;
+   */
+  comparisonId: string;
+
+  /**
+   * Optional focus for comparisons, required for live flags.
+   *
+   * @generated from field: string scorer_id = 9;
+   */
+  scorerId: string;
+
+  /**
+   * Flagged traces from this live rule.
+   *
+   * @generated from field: string traffic_rule_id = 10;
+   */
+  trafficRuleId: string;
+
+  /**
+   * Period for live flags only.
+   *
+   * @generated from field: int32 days = 11;
+   */
+  days: number;
 };
 
 /**
@@ -1085,6 +1274,63 @@ export declare type AddItemsToQueueBatchRequestJson = {
    * @generated from field: repeated everstack.annotations.v1.AddItemToQueueBatchEntry items = 3;
    */
   items?: AddItemToQueueBatchEntryJson[];
+
+  /**
+   * Instead of explicit items, select previously unqueued results from
+   * one source. Selection is performed server-side in the current tenant.
+   *
+   * @generated from field: string eval_run_id = 4;
+   */
+  evalRunId?: string;
+
+  /**
+   * Only examples with a linked trace.
+   *
+   * @generated from field: string dataset_id = 5;
+   */
+  datasetId?: string;
+
+  /**
+   * Completed results graded zero or false.
+   *
+   * @generated from field: bool zero_scores = 6;
+   */
+  zeroScores?: boolean;
+
+  /**
+   * Defaults to 100, at most 1,000.
+   *
+   * @generated from field: int32 max_items = 7;
+   */
+  maxItems?: number;
+
+  /**
+   * Candidate answers that got worse.
+   *
+   * @generated from field: string comparison_id = 8;
+   */
+  comparisonId?: string;
+
+  /**
+   * Optional focus for comparisons, required for live flags.
+   *
+   * @generated from field: string scorer_id = 9;
+   */
+  scorerId?: string;
+
+  /**
+   * Flagged traces from this live rule.
+   *
+   * @generated from field: string traffic_rule_id = 10;
+   */
+  trafficRuleId?: string;
+
+  /**
+   * Period for live flags only.
+   *
+   * @generated from field: int32 days = 11;
+   */
+  days?: number;
 };
 
 /**
@@ -1111,6 +1357,11 @@ export declare type AddItemToQueueBatchEntry = Message<"everstack.annotations.v1
    * @generated from field: optional int32 priority = 3;
    */
   priority?: number;
+
+  /**
+   * @generated from field: string eval_run_item_id = 4;
+   */
+  evalRunItemId: string;
 };
 
 /**
@@ -1131,6 +1382,11 @@ export declare type AddItemToQueueBatchEntryJson = {
    * @generated from field: optional int32 priority = 3;
    */
   priority?: number;
+
+  /**
+   * @generated from field: string eval_run_item_id = 4;
+   */
+  evalRunItemId?: string;
 };
 
 /**
@@ -1270,6 +1526,11 @@ export declare type SubmitAnnotationRequest = Message<"everstack.annotations.v1.
    * @generated from field: repeated everstack.annotations.v1.AnnotationScoreEntry scores = 4;
    */
   scores: AnnotationScoreEntry[];
+
+  /**
+   * @generated from field: optional int32 expected_revision = 5;
+   */
+  expectedRevision?: number;
 };
 
 /**
@@ -1295,6 +1556,11 @@ export declare type SubmitAnnotationRequestJson = {
    * @generated from field: repeated everstack.annotations.v1.AnnotationScoreEntry scores = 4;
    */
   scores?: AnnotationScoreEntryJson[];
+
+  /**
+   * @generated from field: optional int32 expected_revision = 5;
+   */
+  expectedRevision?: number;
 };
 
 /**
@@ -1316,6 +1582,18 @@ export declare type AnnotationScoreEntry = Message<"everstack.annotations.v1.Ann
    * @generated from field: string score_id = 2;
    */
   scoreId: string;
+
+  /**
+   * New clients use a boolean, number or category. score_id remains a legacy reference.
+   *
+   * @generated from field: google.protobuf.Value value = 3;
+   */
+  value?: Value;
+
+  /**
+   * @generated from field: string reason = 4;
+   */
+  reason: string;
 };
 
 /**
@@ -1331,6 +1609,18 @@ export declare type AnnotationScoreEntryJson = {
    * @generated from field: string score_id = 2;
    */
   scoreId?: string;
+
+  /**
+   * New clients use a boolean, number or category. score_id remains a legacy reference.
+   *
+   * @generated from field: google.protobuf.Value value = 3;
+   */
+  value?: ValueJson;
+
+  /**
+   * @generated from field: string reason = 4;
+   */
+  reason?: string;
 };
 
 /**
@@ -1470,6 +1760,11 @@ export declare type ListQueueItemsRequest = Message<"everstack.annotations.v1.Li
    * @generated from field: optional int32 offset = 6;
    */
   offset?: number;
+
+  /**
+   * @generated from field: optional string item_id = 7;
+   */
+  itemId?: string;
 };
 
 /**
@@ -1505,6 +1800,11 @@ export declare type ListQueueItemsRequestJson = {
    * @generated from field: optional int32 offset = 6;
    */
   offset?: number;
+
+  /**
+   * @generated from field: optional string item_id = 7;
+   */
+  itemId?: string;
 };
 
 /**

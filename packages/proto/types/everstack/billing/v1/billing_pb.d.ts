@@ -5,6 +5,7 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1";
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { InstanceUsageBatch, InstanceUsageBatchJson } from "../../usage/v1/inference_pb.js";
 
 /**
  * Describes the file everstack/billing/v1/billing.proto.
@@ -1204,7 +1205,7 @@ export declare type GetUsageResponse = Message<"everstack.billing.v1.GetUsageRes
   networkTxBytes: bigint;
 
   /**
-   * Sandbox compute charged in this billing period. Compute accrues per
+   * Gross sandbox usage before allowances and credit settlement. It accrues per
    * second while the VM is allocated, including idle time; sleeping and
    * stopped sandboxes do not accrue compute.
    *
@@ -1218,7 +1219,7 @@ export declare type GetUsageResponse = Message<"everstack.billing.v1.GetUsageRes
   sandboxComputeCostMicros: bigint;
 
   /**
-   * Hosted-browser time charged in this billing period. Idle pool capacity is
+   * Gross hosted-browser usage before allowances. Idle pool capacity is
    * excluded; the one-minute minimum and per-second increments are finalized
    * by the browser serving plane before this cumulative meter is reported.
    *
@@ -1232,8 +1233,8 @@ export declare type GetUsageResponse = Message<"everstack.billing.v1.GetUsageRes
   browserRuntimeCostMicros: bigint;
 
   /**
-   * One-time organization starter credit for managed sandbox compute. These
-   * values are lifetime scoped and do not reset with the billing period.
+   * Lifetime signup grant and the settled usage allocated to it. Wallet
+   * purchases, outstanding holds and unused expired credit are excluded.
    *
    * @generated from field: int64 sandbox_starter_credit_micros = 16;
    */
@@ -1245,13 +1246,16 @@ export declare type GetUsageResponse = Message<"everstack.billing.v1.GetUsageRes
   sandboxStarterCreditUsedMicros: bigint;
 
   /**
+   * Legacy name. Spendable balance of the entire wallet, including purchases
+   * and subtracting outstanding holds. This number can be negative.
+   *
    * @generated from field: int64 sandbox_starter_credit_remaining_micros = 18;
    */
   sandboxStarterCreditRemainingMicros: bigint;
 
   /**
-   * False once the starter credit is exhausted unless active billing (or an
-   * Enterprise contract) authorizes continued compute.
+   * Admission uses the plan's available pools, a positive wallet balance,
+   * an Enterprise contract or an explicit internal exemption.
    *
    * @generated from field: bool sandbox_compute_allowed = 19;
    */
@@ -1272,6 +1276,29 @@ export declare type GetUsageResponse = Message<"everstack.billing.v1.GetUsageRes
    * @generated from field: repeated string unmetered_fields = 21;
    */
   unmeteredFields: string[];
+
+  /**
+   * Net credit consumption posted during [period_start, period_end).
+   * Organization scope only. Absence means unavailable or inapplicable.
+   *
+   * @generated from field: everstack.billing.v1.PeriodCreditUsage period_credit_usage = 22;
+   */
+  periodCreditUsage?: PeriodCreditUsage;
+
+  /**
+   * The current monthly allowances may have a different window from the
+   * subscription (for example, on an annual plan).
+   *
+   * @generated from field: everstack.billing.v1.ComputeAllowanceUsage compute_allowance_usage = 23;
+   */
+  computeAllowanceUsage?: ComputeAllowanceUsage;
+
+  /**
+   * Present when installed gateways have reported model estimates.
+   *
+   * @generated from field: everstack.billing.v1.ModelUsageCoverage model_usage_coverage = 24;
+   */
+  modelUsageCoverage?: ModelUsageCoverage;
 };
 
 /**
@@ -1339,7 +1366,7 @@ export declare type GetUsageResponseJson = {
   networkTxBytes?: string;
 
   /**
-   * Sandbox compute charged in this billing period. Compute accrues per
+   * Gross sandbox usage before allowances and credit settlement. It accrues per
    * second while the VM is allocated, including idle time; sleeping and
    * stopped sandboxes do not accrue compute.
    *
@@ -1353,7 +1380,7 @@ export declare type GetUsageResponseJson = {
   sandboxComputeCostMicros?: string;
 
   /**
-   * Hosted-browser time charged in this billing period. Idle pool capacity is
+   * Gross hosted-browser usage before allowances. Idle pool capacity is
    * excluded; the one-minute minimum and per-second increments are finalized
    * by the browser serving plane before this cumulative meter is reported.
    *
@@ -1367,8 +1394,8 @@ export declare type GetUsageResponseJson = {
   browserRuntimeCostMicros?: string;
 
   /**
-   * One-time organization starter credit for managed sandbox compute. These
-   * values are lifetime scoped and do not reset with the billing period.
+   * Lifetime signup grant and the settled usage allocated to it. Wallet
+   * purchases, outstanding holds and unused expired credit are excluded.
    *
    * @generated from field: int64 sandbox_starter_credit_micros = 16;
    */
@@ -1380,13 +1407,16 @@ export declare type GetUsageResponseJson = {
   sandboxStarterCreditUsedMicros?: string;
 
   /**
+   * Legacy name. Spendable balance of the entire wallet, including purchases
+   * and subtracting outstanding holds. This number can be negative.
+   *
    * @generated from field: int64 sandbox_starter_credit_remaining_micros = 18;
    */
   sandboxStarterCreditRemainingMicros?: string;
 
   /**
-   * False once the starter credit is exhausted unless active billing (or an
-   * Enterprise contract) authorizes continued compute.
+   * Admission uses the plan's available pools, a positive wallet balance,
+   * an Enterprise contract or an explicit internal exemption.
    *
    * @generated from field: bool sandbox_compute_allowed = 19;
    */
@@ -1407,6 +1437,29 @@ export declare type GetUsageResponseJson = {
    * @generated from field: repeated string unmetered_fields = 21;
    */
   unmeteredFields?: string[];
+
+  /**
+   * Net credit consumption posted during [period_start, period_end).
+   * Organization scope only. Absence means unavailable or inapplicable.
+   *
+   * @generated from field: everstack.billing.v1.PeriodCreditUsage period_credit_usage = 22;
+   */
+  periodCreditUsage?: PeriodCreditUsageJson;
+
+  /**
+   * The current monthly allowances may have a different window from the
+   * subscription (for example, on an annual plan).
+   *
+   * @generated from field: everstack.billing.v1.ComputeAllowanceUsage compute_allowance_usage = 23;
+   */
+  computeAllowanceUsage?: ComputeAllowanceUsageJson;
+
+  /**
+   * Present when installed gateways have reported model estimates.
+   *
+   * @generated from field: everstack.billing.v1.ModelUsageCoverage model_usage_coverage = 24;
+   */
+  modelUsageCoverage?: ModelUsageCoverageJson;
 };
 
 /**
@@ -1414,6 +1467,66 @@ export declare type GetUsageResponseJson = {
  * Use `create(GetUsageResponseSchema)` to create a new message.
  */
 export declare const GetUsageResponseSchema: GenMessage<GetUsageResponse, GetUsageResponseJson>;
+
+/**
+ * @generated from message everstack.billing.v1.ModelUsageCoverage
+ */
+export declare type ModelUsageCoverage = Message<"everstack.billing.v1.ModelUsageCoverage"> & {
+  /**
+   * @generated from field: int64 measured_requests = 1;
+   */
+  measuredRequests: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_model_calls = 2;
+   */
+  unpricedModelCalls: bigint;
+
+  /**
+   * @generated from field: int64 unpriced_cached_calls = 3;
+   */
+  unpricedCachedCalls: bigint;
+
+  /**
+   * Legacy values, missing reports or other sources prevent a full total.
+   *
+   * @generated from field: bool partial = 4;
+   */
+  partial: boolean;
+};
+
+/**
+ * @generated from message everstack.billing.v1.ModelUsageCoverage
+ */
+export declare type ModelUsageCoverageJson = {
+  /**
+   * @generated from field: int64 measured_requests = 1;
+   */
+  measuredRequests?: string;
+
+  /**
+   * @generated from field: int64 unpriced_model_calls = 2;
+   */
+  unpricedModelCalls?: string;
+
+  /**
+   * @generated from field: int64 unpriced_cached_calls = 3;
+   */
+  unpricedCachedCalls?: string;
+
+  /**
+   * Legacy values, missing reports or other sources prevent a full total.
+   *
+   * @generated from field: bool partial = 4;
+   */
+  partial?: boolean;
+};
+
+/**
+ * Describes the message everstack.billing.v1.ModelUsageCoverage.
+ * Use `create(ModelUsageCoverageSchema)` to create a new message.
+ */
+export declare const ModelUsageCoverageSchema: GenMessage<ModelUsageCoverage, ModelUsageCoverageJson>;
 
 /**
  * GetUsageHistoryRequest - Get time-series usage data for charts
@@ -1680,7 +1793,8 @@ export declare type ReportUsageResponseJson = {
 export declare const ReportUsageResponseSchema: GenMessage<ReportUsageResponse, ReportUsageResponseJson>;
 
 /**
- * ReportOverageUsageRequest - Report overage usage to Stripe Meters
+ * Only an identified interval can be used for metering. Old clients sent
+ * both cumulative totals and per-report deltas in the legacy fields.
  *
  * @generated from message everstack.billing.v1.ReportOverageUsageRequest
  */
@@ -1691,22 +1805,24 @@ export declare type ReportOverageUsageRequest = Message<"everstack.billing.v1.Re
   organizationId: string;
 
   /**
-   * Cumulative tokens for the billing period
-   *
    * @generated from field: int64 total_tokens = 2;
    */
   totalTokens: bigint;
 
   /**
-   * Cumulative requests for the billing period
-   *
    * @generated from field: int64 total_requests = 3;
    */
   totalRequests: bigint;
+
+  /**
+   * @generated from field: everstack.billing.v1.RequestUsageInterval request_interval = 4;
+   */
+  requestInterval?: RequestUsageInterval;
 };
 
 /**
- * ReportOverageUsageRequest - Report overage usage to Stripe Meters
+ * Only an identified interval can be used for metering. Old clients sent
+ * both cumulative totals and per-report deltas in the legacy fields.
  *
  * @generated from message everstack.billing.v1.ReportOverageUsageRequest
  */
@@ -1717,18 +1833,19 @@ export declare type ReportOverageUsageRequestJson = {
   organizationId?: string;
 
   /**
-   * Cumulative tokens for the billing period
-   *
    * @generated from field: int64 total_tokens = 2;
    */
   totalTokens?: string;
 
   /**
-   * Cumulative requests for the billing period
-   *
    * @generated from field: int64 total_requests = 3;
    */
   totalRequests?: string;
+
+  /**
+   * @generated from field: everstack.billing.v1.RequestUsageInterval request_interval = 4;
+   */
+  requestInterval?: RequestUsageIntervalJson;
 };
 
 /**
@@ -1934,6 +2051,21 @@ export declare type ReportInstanceSnapshotRequest = Message<"everstack.billing.v
    * @generated from field: int64 cumulative_browser_runtime_cost_micros = 26;
    */
   cumulativeBrowserRuntimeCostMicros: bigint;
+
+  /**
+   * @generated from field: everstack.usage.v1.InstanceUsageBatch measured_usage = 27;
+   */
+  measuredUsage?: InstanceUsageBatch;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp observed_at = 28;
+   */
+  observedAt?: Timestamp;
+
+  /**
+   * @generated from field: repeated string unavailable_metrics = 29;
+   */
+  unavailableMetrics: string[];
 };
 
 /**
@@ -2087,6 +2219,21 @@ export declare type ReportInstanceSnapshotRequestJson = {
    * @generated from field: int64 cumulative_browser_runtime_cost_micros = 26;
    */
   cumulativeBrowserRuntimeCostMicros?: string;
+
+  /**
+   * @generated from field: everstack.usage.v1.InstanceUsageBatch measured_usage = 27;
+   */
+  measuredUsage?: InstanceUsageBatchJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp observed_at = 28;
+   */
+  observedAt?: TimestampJson;
+
+  /**
+   * @generated from field: repeated string unavailable_metrics = 29;
+   */
+  unavailableMetrics?: string[];
 };
 
 /**
@@ -2103,6 +2250,13 @@ export declare type ReportInstanceSnapshotResponse = Message<"everstack.billing.
    * @generated from field: bool success = 1;
    */
   success: boolean;
+
+  /**
+   * Echoed only by a receiver that persisted the timed usage.
+   *
+   * @generated from field: bool measured_usage_accepted = 2;
+   */
+  measuredUsageAccepted: boolean;
 };
 
 /**
@@ -2113,6 +2267,13 @@ export declare type ReportInstanceSnapshotResponseJson = {
    * @generated from field: bool success = 1;
    */
   success?: boolean;
+
+  /**
+   * Echoed only by a receiver that persisted the timed usage.
+   *
+   * @generated from field: bool measured_usage_accepted = 2;
+   */
+  measuredUsageAccepted?: boolean;
 };
 
 /**
@@ -5064,6 +5225,13 @@ export declare type SpendTotals = Message<"everstack.billing.v1.SpendTotals"> & 
    * @generated from field: int64 output_tokens = 10;
    */
   outputTokens: bigint;
+
+  /**
+   * Reservations against a blocking budget. Excluded from spent_micros.
+   *
+   * @generated from field: int64 pending_micros = 11;
+   */
+  pendingMicros: bigint;
 };
 
 /**
@@ -5139,6 +5307,13 @@ export declare type SpendTotalsJson = {
    * @generated from field: int64 output_tokens = 10;
    */
   outputTokens?: string;
+
+  /**
+   * Reservations against a blocking budget. Excluded from spent_micros.
+   *
+   * @generated from field: int64 pending_micros = 11;
+   */
+  pendingMicros?: string;
 };
 
 /**
@@ -5259,8 +5434,8 @@ export declare type GetSpendStatusResponse = Message<"everstack.billing.v1.GetSp
   apiKeys: ApiKeySpend[];
 
   /**
-   * Attempts recorded up to this time are included. Unset until the rollup
-   * job has completed its first pass.
+   * Last rollup watermark. Totals also include attempts recorded after it.
+   * Unset until the rollup job has completed its first pass.
    *
    * @generated from field: google.protobuf.Timestamp as_of = 5;
    */
@@ -5304,8 +5479,8 @@ export declare type GetSpendStatusResponseJson = {
   apiKeys?: ApiKeySpendJson[];
 
   /**
-   * Attempts recorded up to this time are included. Unset until the rollup
-   * job has completed its first pass.
+   * Last rollup watermark. Totals also include attempts recorded after it.
+   * Unset until the rollup job has completed its first pass.
    *
    * @generated from field: google.protobuf.Timestamp as_of = 5;
    */
@@ -8892,6 +9067,298 @@ export declare type GetModelTrialResponseJson = {
  * Use `create(GetModelTrialResponseSchema)` to create a new message.
  */
 export declare const GetModelTrialResponseSchema: GenMessage<GetModelTrialResponse, GetModelTrialResponseJson>;
+
+/**
+ * Amounts are signed microdollars. Refunds can exceed debits in this period.
+ * Grants, purchases, expiries, holds, adjustments and invoices are excluded.
+ *
+ * @generated from message everstack.billing.v1.PeriodCreditUsage
+ */
+export declare type PeriodCreditUsage = Message<"everstack.billing.v1.PeriodCreditUsage"> & {
+  /**
+   * @generated from field: int64 spent_micros = 1;
+   */
+  spentMicros: bigint;
+
+  /**
+   * @generated from field: int64 sandbox_micros = 2;
+   */
+  sandboxMicros: bigint;
+
+  /**
+   * @generated from field: int64 browser_micros = 3;
+   */
+  browserMicros: bigint;
+
+  /**
+   * @generated from field: int64 inference_micros = 4;
+   */
+  inferenceMicros: bigint;
+};
+
+/**
+ * Amounts are signed microdollars. Refunds can exceed debits in this period.
+ * Grants, purchases, expiries, holds, adjustments and invoices are excluded.
+ *
+ * @generated from message everstack.billing.v1.PeriodCreditUsage
+ */
+export declare type PeriodCreditUsageJson = {
+  /**
+   * @generated from field: int64 spent_micros = 1;
+   */
+  spentMicros?: string;
+
+  /**
+   * @generated from field: int64 sandbox_micros = 2;
+   */
+  sandboxMicros?: string;
+
+  /**
+   * @generated from field: int64 browser_micros = 3;
+   */
+  browserMicros?: string;
+
+  /**
+   * @generated from field: int64 inference_micros = 4;
+   */
+  inferenceMicros?: string;
+};
+
+/**
+ * Describes the message everstack.billing.v1.PeriodCreditUsage.
+ * Use `create(PeriodCreditUsageSchema)` to create a new message.
+ */
+export declare const PeriodCreditUsageSchema: GenMessage<PeriodCreditUsage, PeriodCreditUsageJson>;
+
+/**
+ * CPU, memory and hosted browser usage in the current allowance window.
+ * Excludes disk, other services, subscription charges and taxes.
+ *
+ * @generated from message everstack.billing.v1.ComputeAllowanceUsage
+ */
+export declare type ComputeAllowanceUsage = Message<"everstack.billing.v1.ComputeAllowanceUsage"> & {
+  /**
+   * @generated from field: google.protobuf.Timestamp period_start = 1;
+   */
+  periodStart?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_end = 2;
+   */
+  periodEnd?: Timestamp;
+
+  /**
+   * @generated from field: int64 covered_micros = 3;
+   */
+  coveredMicros: bigint;
+
+  /**
+   * Projected excess above each separate pool at the current usage rate.
+   * Omitted if there is not enough data for a projection.
+   *
+   * @generated from field: optional int64 projected_overage_micros = 4;
+   */
+  projectedOverageMicros?: bigint;
+};
+
+/**
+ * CPU, memory and hosted browser usage in the current allowance window.
+ * Excludes disk, other services, subscription charges and taxes.
+ *
+ * @generated from message everstack.billing.v1.ComputeAllowanceUsage
+ */
+export declare type ComputeAllowanceUsageJson = {
+  /**
+   * @generated from field: google.protobuf.Timestamp period_start = 1;
+   */
+  periodStart?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_end = 2;
+   */
+  periodEnd?: TimestampJson;
+
+  /**
+   * @generated from field: int64 covered_micros = 3;
+   */
+  coveredMicros?: string;
+
+  /**
+   * Projected excess above each separate pool at the current usage rate.
+   * Omitted if there is not enough data for a projection.
+   *
+   * @generated from field: optional int64 projected_overage_micros = 4;
+   */
+  projectedOverageMicros?: string;
+};
+
+/**
+ * Describes the message everstack.billing.v1.ComputeAllowanceUsage.
+ * Use `create(ComputeAllowanceUsageSchema)` to create a new message.
+ */
+export declare const ComputeAllowanceUsageSchema: GenMessage<ComputeAllowanceUsage, ComputeAllowanceUsageJson>;
+
+/**
+ * A source interval before any plan allowance. The range of request
+ * ordinals is [cumulative_requests - request_count, cumulative_requests).
+ *
+ * @generated from message everstack.billing.v1.RequestUsageInterval
+ */
+export declare type RequestUsageInterval = Message<"everstack.billing.v1.RequestUsageInterval"> & {
+  /**
+   * @generated from field: string instance_id = 1;
+   */
+  instanceId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp counter_started_at = 2;
+   */
+  counterStartedAt?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_start = 3;
+   */
+  periodStart?: Timestamp;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_end = 4;
+   */
+  periodEnd?: Timestamp;
+
+  /**
+   * @generated from field: int64 cumulative_requests = 5;
+   */
+  cumulativeRequests: bigint;
+
+  /**
+   * @generated from field: int64 request_count = 6;
+   */
+  requestCount: bigint;
+};
+
+/**
+ * A source interval before any plan allowance. The range of request
+ * ordinals is [cumulative_requests - request_count, cumulative_requests).
+ *
+ * @generated from message everstack.billing.v1.RequestUsageInterval
+ */
+export declare type RequestUsageIntervalJson = {
+  /**
+   * @generated from field: string instance_id = 1;
+   */
+  instanceId?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp counter_started_at = 2;
+   */
+  counterStartedAt?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_start = 3;
+   */
+  periodStart?: TimestampJson;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp period_end = 4;
+   */
+  periodEnd?: TimestampJson;
+
+  /**
+   * @generated from field: int64 cumulative_requests = 5;
+   */
+  cumulativeRequests?: string;
+
+  /**
+   * @generated from field: int64 request_count = 6;
+   */
+  requestCount?: string;
+};
+
+/**
+ * Describes the message everstack.billing.v1.RequestUsageInterval.
+ * Use `create(RequestUsageIntervalSchema)` to create a new message.
+ */
+export declare const RequestUsageIntervalSchema: GenMessage<RequestUsageInterval, RequestUsageIntervalJson>;
+
+/**
+ * @generated from message everstack.billing.v1.RedeemCreditCodeRequest
+ */
+export declare type RedeemCreditCodeRequest = Message<"everstack.billing.v1.RedeemCreditCodeRequest"> & {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId: string;
+
+  /**
+   * Single-use bearer code. Never include this in URLs, logs or traces.
+   *
+   * @generated from field: string code = 2;
+   */
+  code: string;
+};
+
+/**
+ * @generated from message everstack.billing.v1.RedeemCreditCodeRequest
+ */
+export declare type RedeemCreditCodeRequestJson = {
+  /**
+   * @generated from field: string organization_id = 1;
+   */
+  organizationId?: string;
+
+  /**
+   * Single-use bearer code. Never include this in URLs, logs or traces.
+   *
+   * @generated from field: string code = 2;
+   */
+  code?: string;
+};
+
+/**
+ * Describes the message everstack.billing.v1.RedeemCreditCodeRequest.
+ * Use `create(RedeemCreditCodeRequestSchema)` to create a new message.
+ */
+export declare const RedeemCreditCodeRequestSchema: GenMessage<RedeemCreditCodeRequest, RedeemCreditCodeRequestJson>;
+
+/**
+ * @generated from message everstack.billing.v1.RedeemCreditCodeResponse
+ */
+export declare type RedeemCreditCodeResponse = Message<"everstack.billing.v1.RedeemCreditCodeResponse"> & {
+  /**
+   * @generated from field: int64 amount_micros = 1;
+   */
+  amountMicros: bigint;
+
+  /**
+   * A retry by the same organization returns the original grant.
+   *
+   * @generated from field: bool already_applied = 2;
+   */
+  alreadyApplied: boolean;
+};
+
+/**
+ * @generated from message everstack.billing.v1.RedeemCreditCodeResponse
+ */
+export declare type RedeemCreditCodeResponseJson = {
+  /**
+   * @generated from field: int64 amount_micros = 1;
+   */
+  amountMicros?: string;
+
+  /**
+   * A retry by the same organization returns the original grant.
+   *
+   * @generated from field: bool already_applied = 2;
+   */
+  alreadyApplied?: boolean;
+};
+
+/**
+ * Describes the message everstack.billing.v1.RedeemCreditCodeResponse.
+ * Use `create(RedeemCreditCodeResponseSchema)` to create a new message.
+ */
+export declare const RedeemCreditCodeResponseSchema: GenMessage<RedeemCreditCodeResponse, RedeemCreditCodeResponseJson>;
 
 /**
  * SubscriptionStatus represents the current state of a subscription

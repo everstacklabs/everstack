@@ -7,7 +7,7 @@
  * Labels on these are string literals on purpose: session replay records
  * attributes, so no title or aria-label may carry span names, models or ids.
  */
-import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
+import { Segmented } from '@everstack/ui/rows'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -71,41 +71,7 @@ export function Kbd({ children }: { children: ReactNode }) {
     )
 }
 
-export function Segmented<T extends string>({
-    value,
-    options,
-    onChange,
-}: {
-    value: T
-    options: readonly { value: T; label: string }[]
-    onChange: (value: T) => void
-}) {
-    const ref = useRef<HTMLSpanElement>(null)
-    return (
-        <span ref={ref} role='radiogroup' aria-label='View' className='relative inline-flex shrink-0 rounded-[7px] bg-[var(--es-control-bg)] p-0.5 text-xs'>
-            <SlidingMark rowRef={ref} watch={value} variant='pill' className='rounded-[5px] bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]' />
-            {options.map((o) => {
-                const on = o.value === value
-                return (
-                    <button
-                        key={o.value}
-                        type='button'
-                        role='radio'
-                        aria-checked={on}
-                        data-tab-on={on || undefined}
-                        onClick={() => onChange(o.value)}
-                        className={cn(
-                            'relative h-6 rounded-[5px] px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]',
-                            on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-50',
-                        )}
-                    >
-                        {o.label}
-                    </button>
-                )
-            })}
-        </span>
-    )
-}
+export { Segmented } from '@everstack/ui/rows'
 
 /** Tab strip with an underline on the active tab; counts sit after the label.
  * The underline slides between tabs with the console's direction-aware motion. */
@@ -126,35 +92,35 @@ export function UnderlineTabs<T extends string>({
     const mark = useSlidingEdges(ref, '[data-tab-on]', value)
     return (
         <div
-            ref={ref}
-            role='tablist'
-            className='relative flex shrink-0 items-end gap-4 border-b border-[var(--es-edge)] text-[13px]'
+            className='flex shrink-0 flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-[var(--es-edge)] text-[13px]'
             style={{ paddingLeft: gutter, paddingRight: gutter }}
         >
-            {tabs.map((t) => {
-                const on = t.value === value
-                return (
-                    <button
-                        key={t.value}
-                        type='button'
-                        role='tab'
-                        aria-selected={on}
-                        data-tab-on={on || undefined}
-                        onClick={() => onChange(t.value)}
-                        className={cn(
-                            'relative flex items-baseline gap-1 pt-2 pb-2.5 outline-none transition-colors focus-visible:text-brand-main-50',
-                            on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
-                        )}
-                    >
-                        {t.label}
-                        {t.count !== undefined && t.count > 0 && (
-                            <span className='text-[12px] text-brand-main-450 tabular-nums'>{t.count}</span>
-                        )}
-                    </button>
-                )
-            })}
-            {aside && <span className='ml-auto flex items-center gap-1 self-center'>{aside}</span>}
-            {mark && <span aria-hidden className={cn(SLIDING_MARK, '-bottom-px h-[1.5px] rounded-full bg-brand-main-50')} style={mark} />}
+            <div ref={ref} role='tablist' className='relative flex max-w-full items-end gap-4 overflow-x-auto scrollbar-hide'>
+                {tabs.map((t) => {
+                    const on = t.value === value
+                    return (
+                        <button
+                            key={t.value}
+                            type='button'
+                            role='tab'
+                            aria-selected={on}
+                            data-tab-on={on || undefined}
+                            onClick={() => onChange(t.value)}
+                            className={cn(
+                                'relative flex items-baseline gap-1 pt-2 pb-2.5 outline-none transition-colors focus-visible:text-brand-main-50',
+                                on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-100',
+                            )}
+                        >
+                            {t.label}
+                            {t.count !== undefined && t.count > 0 && (
+                                <span className='text-[12px] text-brand-main-450 tabular-nums'>{t.count}</span>
+                            )}
+                        </button>
+                    )
+                })}
+                {mark && <span aria-hidden className={cn(SLIDING_MARK, 'bottom-0 h-[1.5px] rounded-full bg-brand-main-50')} style={mark} />}
+            </div>
+            {aside && <span className='ml-auto flex items-center gap-1 self-center py-1'>{aside}</span>}
         </div>
     )
 }
@@ -186,7 +152,7 @@ export function Fold({ children, max, more = 'Show full text' }: { children: Rea
                 <button
                     type='button'
                     onClick={() => setOpen(!open)}
-                    className='px-3 pb-2.5 text-xs text-brand-secondary-300 hover:text-brand-secondary-200'
+                    className='px-3 pb-2.5 text-xs text-brand-main-300 hover:text-brand-main-50'
                 >
                     {open ? 'Show less' : more}
                 </button>
@@ -229,7 +195,6 @@ export function MessageCard({
     children?: ReactNode
 }) {
     const [raw, setRaw] = useState(false)
-    const formatRef = useRef<HTMLSpanElement>(null)
     const rendered = markdown && !raw
     return (
         <div className={CARD}>
@@ -241,27 +206,12 @@ export function MessageCard({
                 <span className='ml-auto flex shrink-0 items-center gap-1'>
                     {trailing}
                     {markdown && (
-                        <span ref={formatRef} role='group' aria-label='Format' className='relative inline-flex rounded-md p-0.5 text-[11.5px]'>
-                            <SlidingMark rowRef={formatRef} watch={raw} variant='pill' className='rounded bg-[var(--es-press)]' />
-                            {(['Rendered', 'Raw'] as const).map((m) => {
-                                const on = (m === 'Raw') === raw
-                                return (
-                                    <button
-                                        key={m}
-                                        type='button'
-                                        aria-pressed={on}
-                                        data-tab-on={on || undefined}
-                                        onClick={() => setRaw(m === 'Raw')}
-                                        className={cn(
-                                            'relative rounded px-1.5 py-px transition-colors',
-                                            on ? 'text-brand-main-50' : 'text-brand-main-450 hover:text-brand-main-50',
-                                        )}
-                                    >
-                                        {m}
-                                    </button>
-                                )
-                            })}
-                        </span>
+                        <Segmented
+                            label="Format"
+                            value={raw ? 'raw' : 'rendered'}
+                            options={[{ value: 'rendered', label: 'Rendered' }, { value: 'raw', label: 'Raw' }]}
+                            onChange={(format) => setRaw(format === 'raw')}
+                        />
                     )}
                     {text && <CopyButton text={text} />}
                 </span>

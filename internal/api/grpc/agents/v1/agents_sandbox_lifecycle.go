@@ -24,6 +24,13 @@ import (
 // it up on the next 200ms tick and drives the actual transition. Otherwise
 // falls through to the legacy sync sandboxMgr.StopSandbox path.
 func (s *Server) StopSandbox(ctx context.Context, req *connect.Request[agentspb.StopSandboxRequest]) (*connect.Response[agentspb.StopSandboxResponse], error) {
+	// MCP invokes StopSandbox directly. Check and canonicalize the ID here
+	// so all transports and in-process callers share a single lookup.
+	if s.productionRequest(ctx) {
+		if err := s.checkSandboxOwnership(ctx, req.Msg); err != nil {
+			return nil, err
+		}
+	}
 	sandboxID := req.Msg.SandboxId
 	if sandboxID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, ErrSandboxIDRequired)
@@ -165,6 +172,7 @@ func (s *Server) HandleRestoreFromArchive(w http.ResponseWriter, r *http.Request
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"id":              row.ID,
 		"lifecycle_state": sandbox.PublicLifecycleState(row.LifecycleState, sandbox.Status(row.Status)),
+		"runtime_state":   sandbox.RuntimeState(row.LifecycleState, sandbox.Status(row.Status)),
 		"status":          row.Status,
 		"message":         "Restore requested; reconciler will converge archived to restoring to running",
 	})
@@ -196,12 +204,23 @@ func (s *Server) UpdateSandboxAutoIntervals(ctx context.Context, req *connect.Re
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("auto_delete_interval must be >= -1 (-1 never, 0 ephemeral)"))
 	}
 
-	if err := s.lifecycleRepo.UpdateAutoIntervals(ctx, sandboxID, stop, archive, del); err != nil {
+	// The ownership interceptor already resolved sandbox_id inside the
+	// caller's scope. The write is scoped again here so the handler is
+	// safe on its own: another tenant's sandbox is NotFound, not updated.
+	scope, err := s.resolveSandboxTenantInstanceScope(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	owner := scope.SandboxTenantID()
+	notFound := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
+	if err := s.lifecycleRepo.UpdateAutoIntervals(ctx, sandboxID, owner, stop, archive, del); err != nil {
 		if errors.Is(err, sandboxlc.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
+			return nil, notFound
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	// id is the primary key and the scoped write above matched it, so this
+	// reads the caller's own row.
 	row, err := s.lifecycleRepo.GetByID(ctx, sandboxID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -265,6 +284,7 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"id":              row.ID,
 		"lifecycle_state": row.LifecycleState,
+		"runtime_state":   sandbox.RuntimeState(row.LifecycleState, sandbox.Status(row.Status)),
 		"status":          row.Status,
 		"desired_state":   row.DesiredState,
 		"message":         "Recover requested; reconciler will re-converge toward the desired state",
@@ -273,6 +293,8 @@ func (s *Server) HandleRecoverSandbox(w http.ResponseWriter, r *http.Request) {
 
 func mapLifecycleError(err error) error {
 	switch {
+	case errors.Is(err, sandbox.ErrProductionForbidden), errors.Is(err, sandbox.ErrProductionUnavailable):
+		return productionError(err)
 	case errors.Is(err, sandboxcp.ErrLifecycleNotConfigured):
 		return connect.NewError(connect.CodeUnimplemented, ErrSandboxNotConfigured)
 	case errors.Is(err, sandboxlc.ErrNotFound):
@@ -308,6 +330,7 @@ func lifecycleInstanceToProto(inst *sandboxcp.LifecycleInstance) *agentspb.Sandb
 		CreatedAt:      timestamppb.New(inst.CreatedAt),
 		Name:           inst.Name,
 		LifecycleState: sandbox.PublicLifecycleState(inst.LifecycleState, sandbox.Status(inst.Status)),
+		RuntimeState:   sandbox.RuntimeState(inst.LifecycleState, sandbox.Status(inst.Status)),
 		AgentHealthy:   inst.AgentHealthy,
 	}
 	if !inst.ExpiresAt.IsZero() {

@@ -34,7 +34,7 @@ export function TrendsTab({
             <h2 className="text-sm font-medium text-white light:text-brand-main-50">
               {CATEGORY_LABELS[section.category]}
             </h2>
-            <span className="text-xs text-white/40 light:text-black/40">
+            <span className="text-xs text-brand-main-400">
               {CATEGORY_DESCRIPTIONS[section.category]}
             </span>
           </div>

@@ -1,65 +1,80 @@
 package usage
 
 import (
+	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestProcessedBytesMeterAccumulatesAndDrains(t *testing.T) {
 	m := NewProcessedBytesMeter(nil, time.Minute)
+	var records []BillingUsageRecord
+	m.write = func(_ context.Context, r BillingUsageRecord) error { records = append(records, r); return nil }
 	m.AddIngestBytes("t1", 100)
 	m.AddIngestBytes("t1", 50)
 	m.AddIngestBytes("t2", 200)
-	m.AddIngestBytes("", 999) // no tenant -> ignored
-	m.AddIngestBytes("t3", 0) // zero bytes -> ignored
-
+	m.AddIngestBytes("", 999)
+	m.AddIngestBytes("   ", 999)
+	m.AddIngestBytes("t3", 0)
+	m.AddIngestBytes("t3", -100)
 	var nilMeter *ProcessedBytesMeter
-	nilMeter.AddIngestBytes("t1", 5) // nil receiver must not panic
-
-	snap := m.drain()
-	if snap["t1"] != 150 || snap["t2"] != 200 {
-		t.Fatalf("drain = %v; want t1=150 t2=200", snap)
+	nilMeter.AddIngestBytes("t1", 5)
+	m.flush(t.Context())
+	m.flush(t.Context())
+	require.Len(t, records, 2)
+	totals := map[string]float64{}
+	for _, r := range records {
+		totals[r.TenantID] = r.Quantity
 	}
-	if _, ok := snap[""]; ok {
-		t.Errorf("empty tenant should never be buffered")
-	}
-	if _, ok := snap["t3"]; ok {
-		t.Errorf("zero-byte add should never be buffered")
-	}
-	if len(m.drain()) != 0 {
-		t.Errorf("second drain should be empty after the first drained the buffer")
-	}
-
-	// Requeue puts bytes back for the next flush.
-	m.requeue("t1", 42)
-	if m.drain()["t1"] != 42 {
-		t.Errorf("requeue did not restore bytes")
-	}
+	require.Equal(t, map[string]float64{"t1": 150, "t2": 200}, totals)
 }
 
 func TestProcessedBytesMeterRecordShape(t *testing.T) {
-	m := NewProcessedBytesMeter(nil, time.Minute)
-	windowStart := time.Unix(1_700_000_000, 0).UTC()
+	first := time.Unix(1_700_000_000, 0).UTC()
+	win := byteWindow{first: first, last: first.Add(2 * time.Second), bytes: 4096}
+	rec := win.record("tenant-x")
+	require.Equal(t, "otlp.processed_bytes", rec.MetricType)
+	require.Equal(t, "bytes", rec.Unit)
+	require.Equal(t, 4096., rec.Quantity)
+	require.Zero(t, rec.CostUSD, "only billing resolves a tenant and prices bytes")
+	require.Equal(t, "tenant-x", rec.TenantID)
+	require.True(t, strings.HasPrefix(rec.IdempotencyKey, "otlp-bytes:v2:"))
+	require.NotEmpty(t, rec.SourceRef)
+	require.NotEqual(t, rec.IdempotencyKey, win.record("tenant-x").IdempotencyKey)
+	require.Equal(t, first, *rec.PeriodStart)
+	require.Equal(t, win.last.Add(time.Microsecond), *rec.PeriodEnd)
+}
 
-	rec := m.buildRecord("tenant-x", 4096, windowStart)
-	if rec.MetricType != "otlp.processed_bytes" || rec.Unit != "bytes" {
-		t.Errorf("unexpected metric/unit: %q / %q", rec.MetricType, rec.Unit)
+func TestProcessedBytesMeterConcurrentFlushAndShutdown(t *testing.T) {
+	m := NewProcessedBytesMeter(nil, time.Hour)
+	var received float64
+	m.write = func(ctx context.Context, rec BillingUsageRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		received += rec.Quantity
+		return nil
 	}
-	if rec.Quantity != 4096 {
-		t.Errorf("quantity = %v; want 4096 (raw bytes)", rec.Quantity)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 500 {
+				m.AddIngestBytes("t1", 1)
+				if j%36 == 0 {
+					m.flush(t.Context())
+				}
+			}
+		}()
 	}
-	// The gateway meter never prices; billing applies the rate after resolving
-	// tenant_id -> organization_id.
-	if rec.CostUSD != 0 {
-		t.Errorf("CostUSD = %v; meter must not price (want 0)", rec.CostUSD)
-	}
-	if rec.TenantID != "tenant-x" {
-		t.Errorf("TenantID = %q; want tenant-x (raw request tenant)", rec.TenantID)
-	}
-	if rec.IdempotencyKey != "otlp-bytes:tenant-x:1700000000" {
-		t.Errorf("idempotency key = %q; want otlp-bytes:tenant-x:1700000000", rec.IdempotencyKey)
-	}
-	if rec.PeriodStart == nil || rec.PeriodEnd == nil || !rec.PeriodEnd.After(*rec.PeriodStart) {
-		t.Errorf("period bounds not set/ordered: %+v .. %+v", rec.PeriodStart, rec.PeriodEnd)
-	}
+	wg.Wait()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	m.Run(ctx)
+	require.Equal(t, 5000., received)
 }

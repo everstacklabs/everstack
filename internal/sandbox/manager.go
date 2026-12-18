@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/onboarding"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"hash/fnv"
 	"io"
 	"path/filepath"
@@ -18,11 +21,11 @@ import (
 	"github.com/everstacklabs/everstack/internal/github"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"github.com/everstacklabs/everstack/internal/telemetry"
 	attrs "github.com/everstacklabs/everstack/internal/telemetry/attributes"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/semaphore"
 )
@@ -51,15 +54,29 @@ var ErrConcurrentSandboxLimit = errors.New("concurrent sandbox limit reached")
 // SandboxManager is a process-level registry mapping sessions to sandbox instances.
 // Analogous to runtime.SessionManager for agents.
 type SandboxManager struct {
+	cloudNetworkAccess CloudNetworkAccess
+	tailnetCipher      *encryption.CredentialCipher
 	backend            Backend
 	globalConfig       GlobalSandboxConfig
 	instances          map[string]*Instance // sessionID → Instance
 	instancesBySandbox map[string]*Instance // sandboxID → Instance
 	mu                 sync.RWMutex
+
+	// codingAgentProbes caches the last guest probe per sandbox ID
+	// (codingAgentProbe), so the idle checker's 15s tick does not exec
+	// into the same guest every tick. See coding_agents_idle.go.
+	codingAgentProbes sync.Map
+
+	// Background workers exist before the DB and recovered billing windows
+	// are attached. Never let them observe a partially restored manager.
+	startupMu          sync.RWMutex
 	reaper             *Reaper
 	lastUsedFlushStop  context.CancelFunc // stops the standalone last_used_at flusher
-	lastTouchWrite     sync.Map           // sandboxID -> time.Time of last write-through
+	lastTouchWrite     sync.Map           // "id:<sandbox>" or "session_id:<session>" -> time of last write-through
+	accessOnly         bool               // see SetAccessOnly
 	db                 *sqlx.DB           // optional; when set, instances are persisted to the DB
+	releaseAccess      func(context.Context, string) bool
+	production         ProductionPolicy
 	retentionResolver  RetentionResolver
 	maxPortsPerSandbox int // max exposed ports per sandbox; 0 = unlimited
 	lazyGitClone       bool
@@ -68,15 +85,20 @@ type SandboxManager struct {
 	repoLocks          map[string]*sync.Mutex
 
 	// Buffered event writer (replaces per-call goroutines).
-	eventCh     chan eventEnvelope
-	eventCancel context.CancelFunc
-	eventDone   chan struct{}
+	eventCh             chan eventEnvelope
+	eventCancel         context.CancelFunc
+	eventDone           chan struct{}
+	logHistory          atomic.Pointer[loghistory.Recorder]
+	processLogObservers processLogWatchLimiter
 
 	// GitHub App client for git operations (clone repos). Set via SetGitHubApp().
 	githubApp *github.App
 	// githubTenantKey maps a sandbox tenant id to the key GitHub rows are
 	// stored under (see SetGitHubTenantKeyResolver).
 	githubTenantKey github.TenantKeyResolver
+	// privateRepoPolicy gates private repository fetches by plan (see SetPrivateRepoPolicy).
+	privateRepoPolicy PrivateRepoPolicy
+	hostGitCheckouts  hostGitCheckoutSlots
 
 	// createSem limits concurrent sandbox creations to prevent system overload.
 	createSem *semaphore.Weighted
@@ -109,7 +131,9 @@ type SandboxManager struct {
 	// resolver means "treat every tenant as free", which is the safe
 	// no-op default for self-hosted deployments where tiers aren't a
 	// concept.
-	tenantTierResolver atomic.Pointer[func(tenantID string) string]
+	tenantTierResolver  atomic.Pointer[func(tenantID string) string]
+	computeTierResolver atomic.Pointer[func(context.Context, string) (string, error)]
+	allocationObserver  atomic.Pointer[AllocationObserver]
 
 	// tenantScopeResolver widens the CONCURRENT_SANDBOXES count from one
 	// tenant id to its whole organization on a managed gateway. Nil counts
@@ -134,6 +158,7 @@ type SandboxManager struct {
 	// match the fixed, publicly priced resource tuples. It remains false for
 	// self-hosted runtimes, where customers provide and pay for the compute.
 	managedMachineProfiles atomic.Bool
+	cloudAuditMetadata     atomic.Bool
 
 	// registry is the shared cross-replica metadata store for sandbox
 	// routing/recovery. Writes are best-effort (logged on failure, do
@@ -266,11 +291,33 @@ func (m *SandboxManager) registryLinkSession(parent context.Context, sessionID, 
 	}
 }
 
+// SetAccessOnly makes this manager a client of sandboxes that another
+// process owns (the SSH proxy). It stops the legacy reaper and the
+// last_used_at flusher, and SetDB then skips everything that writes
+// lifecycle state: re-persisting rows, closing port mappings, the instance
+// cache and keep-warm recreation. Lookups go to the database. Call it
+// before SetDB.
+func (m *SandboxManager) SetAccessOnly() {
+	m.accessOnly = true
+	if m.reaper != nil {
+		m.reaper.Stop()
+		m.reaper = nil
+	}
+	if m.lastUsedFlushStop != nil {
+		m.lastUsedFlushStop()
+	}
+}
+
 // SetDB sets the database connection for persisting sandbox instance records.
 // Also syncs any previously restored in-memory instances to the DB and
 // proactively recreates keep-warm sandboxes that may have been lost.
 func (m *SandboxManager) SetDB(db *sqlx.DB) {
+	m.startupMu.Lock()
+	defer m.startupMu.Unlock()
 	m.db = db
+	if m.accessOnly {
+		return
+	}
 	m.hydrateRestoredInstanceMetadataFromDB()
 	m.cleanupDeferredLegacyShadows()
 
@@ -292,11 +339,19 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 		m.persistInstance(inst)
 	}
 
-	// Restore in-memory TCP proxies for port mappings whose sandboxes survived
-	// the restart. Close any that belong to sandboxes that are gone.
-	m.restoreOrCloseStalePortMappings()
+	// Load the sandboxes the database says are alive first, so the port
+	// restore below can tell them apart from gone ones. In the other order
+	// the map was still empty and every boot closed every preview mapping.
+	warmed := m.warmInstanceCache()
 
-	m.warmInstanceCache()
+	// Restore in-memory TCP proxies for port mappings whose sandboxes survived
+	// the restart. Close any that belong to sandboxes that are gone. If the
+	// cache could not load, nothing is known to be gone: leave the mappings.
+	if warmed {
+		m.restoreOrCloseStalePortMappings()
+	} else {
+		logger.Warn("sandbox_manager: skipped port mapping restore; sandbox cache did not load")
+	}
 
 	// Warm-on-boot: proactively recreate keep-warm sandboxes in the background.
 	go m.warmKeepAliveSandboxes()
@@ -310,9 +365,9 @@ func (m *SandboxManager) SetDB(db *sqlx.DB) {
 // warmInstanceCache loads active sandbox instances from the database into
 // the in-memory cache so the first shell reconnect after a gateway restart
 // doesn't fall through to a slow DB lookup with a 3-second timeout.
-func (m *SandboxManager) warmInstanceCache() {
+func (m *SandboxManager) warmInstanceCache() bool {
 	if m.db == nil {
-		return
+		return false
 	}
 	type row struct {
 		ID             string         `db:"id"`
@@ -325,6 +380,7 @@ func (m *SandboxManager) warmInstanceCache() {
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		LastUsedAt     *time.Time     `db:"last_used_at"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
@@ -333,20 +389,21 @@ func (m *SandboxManager) warmInstanceCache() {
 		Image          string         `db:"image"`
 		ShortCode      sql.NullString `db:"short_code"`
 		AgentTarget    sql.NullString `db:"agent_target"`
+		KeepWarm       sql.NullBool   `db:"keep_warm"`
 	}
 	var rows []row
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const q = `
 			SELECT id, session_id, instance_id, container_id, backend, status, lifecycle_state,
-			       created_at, billing_started_at, billing_ended_at, last_used_at, name, agent_id, persistent, config, image, short_code, agent_target
+			       created_at, billing_started_at, billing_ended_at, billing_terms, last_used_at, name, agent_id, persistent, config, image, short_code, agent_target, keep_warm
 		FROM sandbox_instances
 		WHERE status IN ('running', 'idle', 'stopped', 'sleeping')
 		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
 		  AND destroyed_at IS NULL`
 	if err := m.db.SelectContext(ctx, &rows, q); err != nil {
 		logger.WithFields("error", err.Error()).Warn("sandbox_manager: warmInstanceCache query failed")
-		return
+		return false
 	}
 
 	var seeded int
@@ -360,8 +417,15 @@ func (m *SandboxManager) warmInstanceCache() {
 		if existing, exists := m.instances[r.SessionID]; exists {
 			// restoreInstances rebuilds config from the backend, which does
 			// not carry the billing ceiling; the DB row does.
-			if existing.ID == r.ID && existing.Config.Metered == nil && cfg.Metered != nil {
-				existing.Config.Metered = cfg.Metered
+			if existing.ID == r.ID {
+				m.restoreProductionOwner(existing, r.InstanceID.String)
+				existing.Config.AgentSession = cfg.AgentSession
+				if r.BillingStarted.Valid && existing.BillingStartedAt.Truncate(time.Microsecond).Equal(r.BillingStarted.Time) && len(r.BillingTerms) > 0 {
+					existing.openingQuote = storedQuote(existing.BillingStartedAt, r.BillingTerms)
+				}
+				if existing.Config.Metered == nil && cfg.Metered != nil {
+					existing.Config.Metered = cfg.Metered
+				}
 			}
 			continue
 		}
@@ -382,6 +446,7 @@ func (m *SandboxManager) warmInstanceCache() {
 			CreatedAt:        r.CreatedAt,
 			BillingStartedAt: nullTimeValue(r.BillingStarted),
 			BillingEndedAt:   nullTimeValue(r.BillingEnded),
+			openingQuote:     storedQuote(nullTimeValue(r.BillingStarted), r.BillingTerms),
 			LastUsedAt:       lastUsedAt,
 			Config:           cfg,
 			Name:             r.Name,
@@ -389,6 +454,7 @@ func (m *SandboxManager) warmInstanceCache() {
 			Persistent:       r.Persistent.Bool,
 			ShortCode:        r.ShortCode.String,
 			AgentTarget:      r.AgentTarget.String,
+			KeepWarm:         r.KeepWarm.Bool,
 		}
 		m.instances[r.SessionID] = inst
 		m.instancesBySandbox[r.ID] = inst
@@ -405,6 +471,7 @@ func (m *SandboxManager) warmInstanceCache() {
 	if seeded > 0 {
 		logger.WithFields("count", seeded).Info("sandbox_manager: warmed instance cache from DB")
 	}
+	return true
 }
 
 // warmImages pre-pulls each entry in globalConfig.WarmImages. Runs serially
@@ -471,8 +538,8 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 		WHERE si.lifecycle_state IN ('running', 'stopped')
 		  AND (si.agent_id IS NULL OR si.agent_id = '')
 		  AND (
-			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.enabled AND w.auto_recreate)
-			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.enabled AND c.auto_recreate)
+			EXISTS (SELECT 1 FROM sandbox_webhooks w WHERE w.sandbox_id = si.id AND w.tenant_id = si.tenant_id AND w.enabled AND w.auto_recreate)
+			OR EXISTS (SELECT 1 FROM sandbox_crons c WHERE c.sandbox_id = si.id AND c.tenant_id = si.tenant_id AND c.enabled AND c.auto_recreate)
 		  )`
 
 	var rows []triggerRow
@@ -513,7 +580,12 @@ func (m *SandboxManager) warmKeepAliveSandboxes() {
 			recreateCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 
-			inst, err := m.GetOrRecreate(recreateCtx, r.SessionID, r.TenantID, r.Config)
+			jobCtx, err := m.storedJob(recreateCtx, r.TenantID, r.ID, r.SessionID)
+			if err != nil {
+				logger.WithFields("sandbox_id", r.ID, "error", err.Error()).Warn("sandbox_manager: warm-on-boot skipped")
+				return
+			}
+			inst, err := m.GetOrRecreate(jobCtx, r.SessionID, r.TenantID, r.Config)
 			if err != nil {
 				logger.WithFields("sandbox_id", r.ID, "session_id", r.SessionID, "error", err.Error()).
 					Warn("sandbox_manager: warm-on-boot failed to recreate sandbox")
@@ -537,16 +609,23 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		Name             string     `db:"name"`
 		BillingStartedAt *time.Time `db:"billing_started_at"`
 		BillingEndedAt   *time.Time `db:"billing_ended_at"`
+		BillingTerms     []byte     `db:"billing_terms"`
+		Resources        []byte     `db:"resources"`
+		TenantID         string     `db:"tenant_id"`
+		InstanceID       string     `db:"instance_id"`
 		LastUsedAt       *time.Time `db:"last_used_at"`
 		IdleRetentionSec int        `db:"idle_retention_secs"`
 		KeepWarm         bool       `db:"keep_warm"`
 		AgentID          *string    `db:"agent_id"`
 		Persistent       bool       `db:"persistent"`
+		AgentSession     bool       `db:"agent_session"`
 	}
 
 	const q = `
-		SELECT COALESCE(name, '') AS name, billing_started_at, billing_ended_at, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm,
-		       agent_id, COALESCE(persistent, false) AS persistent
+		SELECT COALESCE(name, '') AS name, billing_started_at, billing_ended_at, billing_terms, last_used_at, COALESCE(idle_retention_secs, 0) AS idle_retention_secs, COALESCE(keep_warm, false) AS keep_warm,
+		       agent_id, COALESCE(persistent, false) AS persistent, COALESCE((config->>'agent_session')::boolean, false) AS agent_session,
+		       tenant_id, COALESCE(instance_id,'') AS instance_id, jsonb_strip_nulls(jsonb_build_object('cpu_limit',config->'cpu_limit','memory_mb',config->'memory_mb',
+		           'disk_mb',config->'disk_mb','metered',config->'metered')) AS resources
 		FROM sandbox_instances
 		WHERE id = $1`
 
@@ -566,6 +645,11 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 			continue
 		}
 
+		if r.TenantID != "" && r.TenantID != inst.Config.TenantID {
+			continue
+		}
+		m.restoreProductionOwner(inst, r.InstanceID)
+		inst.Config.AgentSession = r.AgentSession
 		if strings.TrimSpace(inst.Name) == "" && strings.TrimSpace(inst.Config.Name) != "" {
 			inst.Name = strings.TrimSpace(inst.Config.Name)
 		}
@@ -580,6 +664,16 @@ func (m *SandboxManager) hydrateRestoredInstanceMetadataFromDB() {
 		// identity metadata and must never become a retroactive billing clock.
 		if r.BillingStartedAt != nil && !r.BillingStartedAt.IsZero() {
 			inst.BillingStartedAt = r.BillingStartedAt.UTC()
+			inst.openingQuote = storedQuote(inst.BillingStartedAt, r.BillingTerms)
+			// Discovery sees the VM's physical size. Restore the platform
+			// billing ceiling before SetDB persists this instance again.
+			if len(r.Resources) > 0 {
+				cfg := inst.Config
+				cfg.Metered = nil
+				if err := json.Unmarshal(r.Resources, &cfg); err == nil {
+					inst.Config = cfg
+				}
+			}
 		} else if inst.Status == StatusRunning && inst.BillingStartedAt.IsZero() {
 			observedAt := time.Now().UTC()
 			recoverCtx, recoverCancel := context.WithTimeout(context.Background(), time.Second)
@@ -682,6 +776,9 @@ func (m *SandboxManager) IsBrowserHeadedEnabled(tenantID string) bool {
 // GetOrCreateTrooper returns the persistent trooper for an agent, creating
 // or reviving it as needed. Multiple sessions share the same trooper.
 func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessionID, tenantID string, config SandboxConfig) (*Instance, error) {
+	if err := m.CheckAgentTarget(ctx, tenantID, AgentTarget{AgentID: agentID, SessionID: sessionID}); err != nil {
+		return nil, err
+	}
 	if err := ValidateUserSandboxIdentity(sessionID, config.Name); err != nil {
 		return nil, err
 	}
@@ -1005,9 +1102,16 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 		Name:           name,
 		DNSServers:     m.globalConfig.DNSServers,
 		SSHEnabled:     config.SSHEnabled,
+		CodingAgent:    config.CodingAgent,
 		AgentID:        agentID,
 		BrowserSidecar: config.BrowserSidecar,
 		Metered:        meteredCeiling,
+	}
+
+	if config.GitInstallationID != 0 {
+		instanceConfig.GitRepoURL = config.GitRepoURL
+		instanceConfig.GitBranch = config.GitBranch
+		instanceConfig.GitInstallationID = config.GitInstallationID
 	}
 
 	// Reserve slot
@@ -1040,8 +1144,15 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	defer m.createSem.Release(1)
 
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
-	inst, err := m.createBackendInstance(ctx, sandboxID, instanceConfig)
+	mounted, err := m.persistMounted(WithAgentSandbox(ctx), placeholder)
+	var inst *Instance
+	if err == nil {
+		inst, err = m.createWithGitImport(ctx, sandboxID, instanceConfig)
+	}
 	if err != nil {
+		if mounted {
+			m.markPlaceholderFailed(placeholder, err)
+		}
 		m.mu.Lock()
 		delete(m.instances, sessionID)
 		delete(m.instancesBySandbox, sandboxID)
@@ -1054,6 +1165,7 @@ func (m *SandboxManager) GetOrCreateTrooper(ctx context.Context, agentID, sessio
 	inst.LastUsedAt = time.Now()
 	inst.BillingStartedAt = inst.LastUsedAt.UTC()
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, tenantID)
 	inst.LifecycleState = LifecycleRunning
 	inst.Persistent = true
 	inst.AgentID = agentID
@@ -1244,6 +1356,12 @@ func (m *SandboxManager) cleanupDeferredLegacyShadows() {
 		seen[sandboxID] = struct{}{}
 
 		destroyCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if inst, _ := m.GetBySandboxID(sandboxID); m.ProductionEnabled(inst.EffectiveTenantID()) {
+			if err := m.checkAgentInstance(WithAgentSandbox(destroyCtx), inst); err != nil {
+				cancel()
+				continue
+			}
+		}
 		err := m.BackendDestroy(destroyCtx, sandboxID)
 		cancel()
 		if err != nil {
@@ -1287,7 +1405,14 @@ func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerS
 	inst, ok := m.instances[linkedSessionID]
 	m.mu.RUnlock()
 
-	if !ok || inst.Status != StatusRunning {
+	target := AgentTarget{LinkedSessionID: linkedSessionID, SessionID: callerSessionID}
+	if inst != nil {
+		target.SandboxID = inst.ID
+	}
+	if err := m.CheckAgentTarget(ctx, callerTenantID, target); err != nil {
+		return nil, err
+	}
+	if !ok || inst == nil || inst.Status != StatusRunning {
 		rehydrated, err := m.rehydrateLinkedSandbox(ctx, linkedSessionID, callerTenantID)
 		if err != nil {
 			return nil, err
@@ -1296,7 +1421,7 @@ func (m *SandboxManager) GetLinked(ctx context.Context, linkedSessionID, callerS
 	}
 
 	// Tenant isolation check
-	if inst.Config.TenantID != callerTenantID {
+	if inst.Config.TenantID != callerTenantID || (inst.EffectiveTenantID() != callerTenantID && m.ProductionEnabled(inst.EffectiveTenantID())) {
 		return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
 	}
 
@@ -1326,8 +1451,8 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 		entry, err := m.registry.GetBySessionID(regCtx, linkedSessionID)
 		cancel()
 		if err == nil && entry != nil {
-			if entry.TenantID != "" && entry.TenantID != callerTenantID {
-				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
+			if err := m.checkLinkedTarget(ctx, callerTenantID, entry, ""); err != nil {
+				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, entry.SandboxID, linkedSessionID, entry); ok {
 				return inst, nil
@@ -1340,10 +1465,10 @@ func (m *SandboxManager) rehydrateLinkedSandbox(ctx context.Context, linkedSessi
 
 	// Layer 3: Postgres.
 	if m.db != nil {
-		row, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
+		row, owner, err := m.loadInstanceRowBySessionID(ctx, linkedSessionID)
 		if err == nil && row != nil {
-			if row.TenantID != "" && row.TenantID != callerTenantID {
-				return nil, fmt.Errorf("linked sandbox belongs to a different tenant")
+			if err := m.checkLinkedTarget(ctx, callerTenantID, row, owner); err != nil {
+				return nil, err
 			}
 			if inst, ok := m.adoptFromBackend(ctx, row.SandboxID, linkedSessionID, row); ok {
 				return inst, nil
@@ -1432,21 +1557,25 @@ func (m *SandboxManager) adoptFromBackend(parent context.Context, sandboxID, lin
 // most recent live sandbox_instances row for the given session. Returns
 // nil with no error when no row matches. Returns a RegistryEntry-shaped
 // struct so adoptFromBackend can treat registry and DB results uniformly.
-func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, error) {
+func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, sessionID string) (*RegistryEntry, string, error) {
 	if m.db == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	type row struct {
 		ID          string         `db:"id"`
 		TenantID    string         `db:"tenant_id"`
+		Owner       string         `db:"owner"`
 		AgentID     sql.NullString `db:"agent_id"`
 		Backend     string         `db:"backend"`
 		AgentTarget sql.NullString `db:"agent_target"`
 		Image       sql.NullString `db:"image"`
 		Status      string         `db:"status"`
 	}
-	const q = `
-		SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status
+	columns := `SELECT id, tenant_id, agent_id, backend, agent_target, image, COALESCE(status, '') AS status`
+	if m.production != nil {
+		columns += `, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner`
+	}
+	q := columns + `
 		FROM sandbox_instances
 		WHERE session_id = $1
 		  AND COALESCE(lifecycle_state, '') NOT IN ('terminated', 'failed')
@@ -1457,9 +1586,9 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 	var r row
 	if err := m.db.GetContext(qCtx, &r, q, sessionID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+			return nil, "", nil
 		}
-		return nil, err
+		return nil, "", err
 	}
 	entry := &RegistryEntry{
 		SandboxID:   r.ID,
@@ -1477,7 +1606,7 @@ func (m *SandboxManager) loadInstanceRowBySessionID(ctx context.Context, session
 	if r.Image.Valid {
 		entry.Image = r.Image.String
 	}
-	return entry, nil
+	return entry, r.Owner, nil
 }
 
 // GetOrCreate returns an existing sandbox for the session, or creates a new
@@ -1515,8 +1644,21 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if err := ValidateSandboxName(config.Name); err != nil {
 		return nil, err
 	}
+	if err := validGitImport(config.GitRepoURL, config.GitBranch, config.GitInstallationID); err != nil {
+		return nil, err
+	}
+	if config.GitRepoURL != "" && !m.supportsGitImport() {
+		return nil, ErrUnsupportedBackend
+	}
+	lazyGitForSession := config.GitRepoURL != "" && !SupportsGuestGitCheckout(m.BackendName()) && m.lazyGitCloneEnabledForSession(sessionID)
 	if err := m.RequireSandboxBilling(tenantID); err != nil {
 		return nil, err
+	}
+	if ctx.Value(agentSandboxKey{}) == true && ctx.Value(storedJobKey{}) == nil {
+		owner := (TenantInstanceScope{TenantID: tenantID, InstanceID: instanceID}).SandboxTenantID()
+		if err := m.CheckAgentTarget(ctx, owner, AgentTarget{SessionID: sessionID, AgentID: config.AgentID}); err != nil {
+			return nil, err
+		}
 	}
 	requestedSandboxID := fmt.Sprintf("sbx_%s", sessionID)
 	m.mu.RLock()
@@ -1545,12 +1687,20 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if ok && instanceID != "" && !matchesSandboxOwner(inst, tenantID, instanceID) {
 		return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
 	}
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		return nil, ErrSessionOwnedElsewhere
+	}
 
+	if ok && ctx.Value(storedJobKey{}) != nil {
+		if err := m.checkJobMachine(ctx, tenantID, inst); err != nil {
+			return nil, err
+		}
+	}
 	if ok && inst.Status == StatusRunning {
 		// If config now requires a git repo but the running sandbox lacks one,
 		// tear down the old sandbox so we can recreate with the repo mounted.
-		needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
-			inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+		needsGitUpgrade := config.GitRepoURL != "" && inst.Config.RepoHostPath == "" &&
+			inst.Config.GitCommitSHA == "" && !lazyGitForSession
 		// If network mode or allowed hosts changed, recreate so the new
 		// network policy takes effect (e.g. deny → whitelist/allow).
 		needsNetworkUpgrade := networkConfigChanged(inst, config)
@@ -1570,6 +1720,15 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		// Fall through to acquire write lock and recreate
 	}
 
+	// A recreate can release the old allocation below. Refuse a copied
+	// production mount before that, then check again at persistence.
+	if owner := (TenantInstanceScope{TenantID: tenantID, InstanceID: instanceID}).SandboxTenantID(); ok && m.ProductionEnabled(owner) {
+		if ids := ManagedMounts(owner, config.EnvVars); len(ids) > 0 {
+			if err := m.production.CheckVolumeMounts(ctx, nil, owner, inst.ID, ids); err != nil {
+				return nil, err
+			}
+		}
+	}
 	m.shadowAdmitCompute(tenantID, ComputeSurfaceSandboxCreate)
 	// Resolved before m.mu: the resolver may query the platform database.
 	scope := m.ConcurrencyScope(ctx, tenantID)
@@ -1588,9 +1747,15 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 			m.mu.Unlock()
 			return nil, fmt.Errorf("sandbox is not owned by authenticated instance")
 		}
+		// Checked again under the write lock: below, an existing entry is
+		// destroyed to make room, and it must be the caller's to destroy.
+		if ownedByAnotherTenant(inst, tenantID) {
+			m.mu.Unlock()
+			return nil, ErrSessionOwnedElsewhere
+		}
 		if inst.Status == StatusRunning {
-			needsGitUpgrade := config.GitRepoURL != "" && config.GitInstallationID > 0 &&
-				inst.Config.RepoHostPath == "" && !m.lazyGitCloneEnabledForSession(sessionID)
+			needsGitUpgrade := config.GitRepoURL != "" && inst.Config.RepoHostPath == "" &&
+				inst.Config.GitCommitSHA == "" && !lazyGitForSession
 			needsNetworkUpgrade := networkConfigChanged(inst, config)
 			if !needsGitUpgrade && !needsNetworkUpgrade {
 				inst.LastUsedAt = time.Now()
@@ -1608,28 +1773,13 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	if old, ok := m.instances[sessionID]; ok {
 		delete(m.instances, sessionID)
 		delete(m.instancesBySandbox, old.ID)
-		wasBillable := !old.BillingStartedAt.IsZero()
-		if wasBillable {
-			m.captureNetworkBytes(ctx, old)
-		}
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		destroyErr := m.destroyBackendAndConfirmGone(cleanCtx, old.ID)
+		destroyErr := m.destroyDirectCompute(cleanCtx, old, "reconfigured", "manual")
 		cancel()
 		if destroyErr != nil {
-			m.markDestroyed(old.ID, destroyErr)
 			m.mu.Unlock()
-			return nil, fmt.Errorf("failed to destroy old sandbox before recreate: %w", destroyErr)
+			return nil, fmt.Errorf("failed to release old sandbox before recreate: %w", destroyErr)
 		}
-		stoppedAt := time.Now().UTC()
-		if wasBillable {
-			if !m.recordUsageForInstance(ctx, old, EventDestroyed, "reconfigured", stoppedAt) {
-				m.mu.Unlock()
-				return nil, fmt.Errorf("failed to close old sandbox compute billing window before recreate")
-			}
-			old.BillingStartedAt = time.Time{}
-			old.BillingEndedAt = time.Time{}
-		}
-		m.markDestroyed(old.ID, nil)
 	}
 
 	// Check global sandbox limit
@@ -1697,6 +1847,7 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	}
 
 	instanceConfig := InstanceConfig{
+		AgentSession:      ctx.Value(agentSandboxKey{}) == true,
 		Fork:              config.Fork,
 		OwnerRunID:        uuid.NewString(),
 		Image:             image,
@@ -1716,24 +1867,15 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		GitBranch:         config.GitBranch,
 		GitInstallationID: config.GitInstallationID,
 		SSHEnabled:        config.SSHEnabled,
+		CodingAgent:       config.CodingAgent,
 		BrowserSidecar:    config.BrowserSidecar,
 	}
 
-	// Git import: clone repo to host-side directory before container creation.
-	if config.GitRepoURL != "" && config.GitInstallationID <= 0 {
-		m.mu.Unlock()
-		return nil, fmt.Errorf("git_installation_id is required when git_repo_url is set")
-	}
-	if config.GitRepoURL != "" && !CapabilitiesForBackend(m.backend).Features.GitImport {
-		m.mu.Unlock()
-		return nil, ErrUnsupportedBackend
-	}
 	if config.GitRepoURL == "" {
 		logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID).
 			Debug("sandbox_manager: no git_repo_url configured, skipping git clone")
 	}
-	lazyGitForSession := m.lazyGitCloneEnabledForSession(sessionID)
-	if config.GitRepoURL != "" && config.GitInstallationID > 0 && lazyGitForSession {
+	if lazyGitForSession {
 		// Lazy clone: record the deferral now and let EnsureRepoReady run the
 		// clone on-demand later. Eager-clone path runs inside finalizeCreate so
 		// it does not block async callers.
@@ -1744,13 +1886,14 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 		}, nil, "")
 	}
 
-	eagerClone := config.GitRepoURL != "" && config.GitInstallationID > 0 && !lazyGitForSession
+	eagerClone := config.GitRepoURL != "" && !lazyGitForSession
 
 	// Reserve a slot with a pending placeholder so we can release the write
 	// lock before the expensive backend.Create call. The placeholder carries
 	// enough data (id, name, image, backend) for the FE to render a row even
 	// before the container exists.
 	placeholder := &Instance{
+		Labels:         config.Labels,
 		ID:             sandboxID,
 		InstanceID:     instanceID,
 		Status:         StatusPending,
@@ -1776,7 +1919,12 @@ func (m *SandboxManager) getOrCreateImpl(ctx context.Context, sessionID, tenantI
 	// staring at the previous instances list with no indication that
 	// anything is happening. The 10-min stale-pending sweeper in
 	// agents.go reconciles this row to "failed" if Create never completes.
-	m.persistInstance(placeholder)
+	if saved, err := m.persistMounted(ctx, placeholder); err != nil {
+		m.removePlaceholder(sessionID, sandboxID, placeholder)
+		return nil, err
+	} else if !saved {
+		m.persistInstance(placeholder)
+	}
 	logger.WithFields("sandbox_id", sandboxID).Info("sandbox_manager: pending row persisted")
 
 	if async {
@@ -1824,7 +1972,8 @@ func (m *SandboxManager) directCreateLifecycleState() string {
 // semaphore acquisition, backend.Create, and post-create persistence. Called
 // either inline (sync GetOrCreate) or from a goroutine (GetOrCreateAsync).
 func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instance, instanceConfig InstanceConfig, config SandboxConfig, sandboxID, sessionID, tenantID, image string, eagerClone bool) (*Instance, error) {
-	if eagerClone {
+	guestClone := eagerClone && SupportsGuestGitCheckout(m.BackendName())
+	if eagerClone && !guestClone {
 		m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneStart, "Cloning git repository", map[string]interface{}{
 			"repo":           config.GitRepoURL,
 			"branch":         config.GitBranch,
@@ -1884,12 +2033,28 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 		return nil, fmt.Errorf("failed to create sandbox: %w", err)
 	}
 
+	if guestClone {
+		m.seedRouteFromInstance(inst)
+		commit, cloneErr := m.cloneRepoInGuest(ctx, sandboxID, instanceConfig)
+		if cloneErr != nil {
+			cloneErr = m.cleanupFailedGitImport(ctx, sandboxID, cloneErr)
+			m.removePlaceholder(sessionID, sandboxID, placeholder)
+			m.recordEvent(sandboxID, sessionID, tenantID, EventGitCloneFail, "Git clone failed", nil, nil, cloneErr.Error())
+			m.markPlaceholderFailed(placeholder, cloneErr)
+			return nil, cloneErr
+		}
+		instanceConfig.GitCommitSHA = commit
+		inst.Config.GitCommitSHA = commit
+		m.recordEvent(sandboxID, sessionID, tenantID, EventGitClone, "Git clone completed", map[string]interface{}{"commit_sha": commit}, nil, "")
+	}
+
 	now := time.Now()
 	createDuration := now.Sub(createStart).Milliseconds()
 	inst.LastUsedAt = now
 	inst.InstanceID = placeholder.InstanceID
 	inst.BillingStartedAt = now.UTC()
 	inst.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, inst, tenantID)
 	inst.Name = config.Name
 	inst.IdleRetentionSecs = m.resolveRetention(tenantID, config.IdleRetentionSeconds)
 	inst.LifecycleState = "running"
@@ -1897,6 +2062,8 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	inst.GitBranch = instanceConfig.GitBranch
 	inst.GitCommitSHA = instanceConfig.GitCommitSHA
 	inst.KeepWarm = config.KeepWarm
+	inst.Config.AgentSession = instanceConfig.AgentSession
+	inst.Labels = config.Labels
 
 	// Re-acquire lock to replace the placeholder with the real instance.
 	m.mu.Lock()
@@ -1907,6 +2074,9 @@ func (m *SandboxManager) finalizeCreate(ctx context.Context, placeholder *Instan
 	m.persistInstance(inst)
 	m.registryPut(ctx, inst)
 
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, tenantID, onboarding.S1, nil)
+	}
 	m.recordEvent(sandboxID, sessionID, tenantID, EventReady, "Sandbox ready", map[string]interface{}{"image": image, "backend": inst.Backend}, &createDuration, "")
 
 	logger.WithFields("session_id", sessionID, "sandbox_id", sandboxID, "image", image).
@@ -1921,6 +2091,11 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 	}
 	if config.MachineClass != "" && !m.SupportsMachineClass(config.MachineClass) {
 		return nil, fmt.Errorf("%w: machine class %s", ErrUnsupportedBackend, config.MachineClass)
+	}
+	requested := config
+	config, err := m.prepareCloudLaunch(ctx, config)
+	if err != nil {
+		return nil, err
 	}
 	if config.OwnerRunID == "" {
 		config.OwnerRunID = uuid.NewString()
@@ -1938,7 +2113,15 @@ func (m *SandboxManager) createBackendInstance(ctx context.Context, sandboxID st
 		config.Fork = nil
 		return forker.ForkFilesystem(ctx, spec.SourceID, spec.SourceRunID, sandboxID, config, spec.RequireReflink)
 	}
-	return m.backend.Create(ctx, sandboxID, config)
+	tailnetKey := m.takeTailnetKey(&config)
+	inst, err := m.backend.Create(ctx, sandboxID, config)
+	if err == nil && inst != nil {
+		m.joinTailnetAtBoot(ctx, sandboxID, requested, tailnetKey)
+	}
+	if m.cloudNetworkAccess != nil {
+		inst = preserveRequestedNetwork(inst, requested)
+	}
+	return inst, err
 }
 
 // removePlaceholder evicts a pending instance from the in-memory maps if it
@@ -1994,13 +2177,16 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	if !ok {
 		return nil, nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
-	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || inst.Config.GitInstallationID <= 0 {
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, nil, err
+	}
+	if strings.TrimSpace(inst.Config.GitRepoURL) == "" || SupportsGuestGitCheckout(m.BackendName()) {
 		return inst, nil, nil
 	}
 	if inst.Config.RepoHostPath != "" {
 		return inst, nil, nil
 	}
-	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if !m.supportsGitImport() {
 		return nil, nil, ErrUnsupportedBackend
 	}
 	if err := m.RequireSandboxBilling(inst.Config.TenantID); err != nil {
@@ -2047,18 +2233,11 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	inst.LifecycleState = LifecycleRepoProvisioning
 	m.mu.Unlock()
 
-	m.captureNetworkBytes(ctx, &oldInst)
-	if destroyErr := m.destroyBackendAndConfirmGone(ctx, oldInst.ID); destroyErr != nil {
+	if destroyErr := m.destroyDirectCompute(ctx, &oldInst, "reprovisioned", ""); destroyErr != nil {
 		m.mu.Lock()
 		inst.LifecycleState = LifecycleFailed
 		m.mu.Unlock()
 		return nil, nil, fmt.Errorf("failed to recreate sandbox with repo mount: %w", destroyErr)
-	}
-	billingStoppedAt := time.Now()
-	if !oldInst.BillingStartedAt.IsZero() {
-		if !m.recordUsageForInstance(ctx, &oldInst, EventDestroyed, "reprovisioned", billingStoppedAt) {
-			return nil, nil, fmt.Errorf("failed to close sandbox compute billing window before repo reprovision")
-		}
 	}
 	m.closeAllPortMappings(oldInst.ID)
 
@@ -2081,9 +2260,11 @@ func (m *SandboxManager) EnsureRepoReady(ctx context.Context, sessionID string) 
 	}
 
 	now := time.Now()
+	m.restoreProductionOwner(recreated, oldInst.InstanceID)
 	recreated.CreatedAt = oldInst.CreatedAt
 	recreated.BillingStartedAt = now.UTC()
 	recreated.BillingEndedAt = time.Time{}
+	m.captureOpeningTerms(ctx, recreated, recreated.Config.TenantID)
 	recreated.ExpiresAt = oldInst.ExpiresAt
 	recreated.LastUsedAt = now
 	recreated.Name = oldInst.Name
@@ -2163,33 +2344,56 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 	m.mu.RUnlock()
 
 	if !ok {
-		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
+		return nil, fmt.Errorf("no sandbox for session %s: %w", sessionID, ErrSandboxNotRunning)
+	}
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
+	if req.HistorySource == loghistory.SourceAutomation &&
+		(!instanceBelongsToTenant(inst, req.automationTenant) ||
+			!m.AutomationAllowed(ctx, inst.ID) ||
+			(inst.Config.TenantID == "" && m.SessionUsableByTenant(ctx, sessionID, req.automationTenant) != nil)) {
+		return nil, ErrSessionOwnedElsewhere
 	}
 
-	cmdStr := strings.Join(req.Command, " ")
+	// The session can move after admission or between interpreter retries.
+	if req.HistorySource == loghistory.SourceAutomation {
+		if err := m.checkJobMachine(ctx, req.automationTenant, inst); err != nil {
+			return nil, err
+		}
+	}
+	cmdStr := m.execTelemetryCommand(req.Command)
+	if req.HistorySource == loghistory.SourceAutomation {
+		cmdStr = loghistory.RedactString(loghistory.EnvironmentRedactor(inst.Config.EnvVars, req.Env)(cmdStr))
+	}
 	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecStart, "Executing command", map[string]interface{}{"command": cmdStr}, nil, "")
 
 	// Telemetry span for the command execution (traces-module-replan M1-T2).
 	// This is distinct from the operational recordEvent above: the span is a
 	// first-class sandbox observation that nests under the active agent turn.
-	execCtx, span := telemetry.StartSandboxExecSpan(ctx, inst.ID, sandboxExecOp(req.Command))
+	execCtx, span := telemetry.StartSandboxExecSpan(ctx, inst.ID, execProgramName(req.Command))
 	defer span.End()
 	span.SetAttributes(attribute.String(attrs.SandboxCommand, truncateForAttr(cmdStr, maxSandboxCmdAttr)))
 
 	defer m.touchLastUsed(sessionID)
+	stopKeepAwake := m.keepAwakeDuringExec(inst.ID)
+	defer stopKeepAwake() // also on panic; stop is idempotent
 	start := time.Now()
-	result, err := m.backend.Exec(execCtx, inst.ID, req)
+	result, err := m.execWithGitCredentialGuard(execCtx, inst.ID, req)
+	stopKeepAwake()
 
 	durationMs := time.Since(start).Milliseconds()
+	m.recordExecHistory(inst, req, strings.Join(req.Command, " "), start, durationMs, result, err)
 	if err != nil {
 		span.SetAttributes(attribute.Int64(attrs.SandboxDurationMs, durationMs))
-		telemetry.RecordError(span, err)
+		eventErr := m.execTelemetryError(err)
+		telemetry.RecordError(span, eventErr)
 		// If the container/VM is gone, purge stale in-memory state so the
 		// next ensureSandbox call will create a fresh sandbox.
 		if errors.Is(err, ErrSandboxNotRunning) {
 			m.purgeStaleSandbox(sessionID, inst.ID)
 		}
-		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution failed", map[string]interface{}{"command": cmdStr, "error": err.Error()}, &durationMs, err.Error())
+		m.recordExecDone(inst, inst.ID, sessionID, inst.Config.TenantID, "Execution failed", map[string]interface{}{"command": cmdStr, "error": eventErr.Error()}, &durationMs, eventErr.Error())
 		return nil, err
 	}
 
@@ -2201,7 +2405,7 @@ func (m *SandboxManager) Exec(ctx context.Context, sessionID string, req ExecReq
 		attribute.Int(attrs.SandboxStderrBytes, len(result.Stderr)),
 	)
 
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventExecDone, "Execution completed", map[string]interface{}{
+	m.recordExecDone(inst, inst.ID, sessionID, inst.Config.TenantID, "Execution completed", map[string]interface{}{
 		"command":   cmdStr,
 		"exit_code": result.ExitCode,
 		"timed_out": result.TimedOut,
@@ -2245,6 +2449,9 @@ func (m *SandboxManager) WriteFile(ctx context.Context, sessionID, path string, 
 		return fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return err
+	}
 	defer m.touchLastUsed(sessionID)
 	ctx, span := telemetry.StartSandboxFSSpan(ctx, "write", inst.ID)
 	defer span.End()
@@ -2275,6 +2482,9 @@ func (m *SandboxManager) ReadFile(ctx context.Context, sessionID, path string) (
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	defer m.touchLastUsed(sessionID)
 	ctx, span := telemetry.StartSandboxFSSpan(ctx, "read", inst.ID)
 	defer span.End()
@@ -2303,6 +2513,9 @@ func (m *SandboxManager) ListFiles(ctx context.Context, sessionID, path string) 
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	defer m.touchLastUsed(sessionID)
 	ctx, span := telemetry.StartSandboxFSSpan(ctx, "list", inst.ID)
 	defer span.End()
@@ -2327,7 +2540,11 @@ func (m *SandboxManager) purgeStaleSandbox(sessionID, sandboxID string) {
 	defer m.mu.Unlock()
 
 	inst := m.instancesBySandbox[sandboxID]
-	delete(m.instances, sessionID)
+	// A port operation may have resolved an older guest from PostgreSQL.
+	// Do not evict a replacement that has since acquired the session.
+	if cached := m.instances[sessionID]; cached != nil && cached.ID == sandboxID {
+		delete(m.instances, sessionID)
+	}
 	delete(m.instancesBySandbox, sandboxID)
 
 	// Clean up trooper reference if this was a persistent sandbox.
@@ -2352,6 +2569,9 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
@@ -2360,7 +2580,7 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
 		Command: []string{
-			"find", rootPath,
+			"find", FindRoot(rootPath),
 			"-not", "-path", "*/node_modules/*",
 			"-not", "-path", "*/.git/*",
 			"-not", "-path", "*/__pycache__/*",
@@ -2370,7 +2590,8 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 			"-iname", "*" + query + "*",
 			"-printf", "%y %s %p\\n",
 		},
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search files failed: %w", err)
@@ -2407,61 +2628,7 @@ func (m *SandboxManager) SearchFiles(ctx context.Context, sessionID, rootPath, q
 // For persistent troopers, this stops (sleeps) the sandbox instead of destroying it.
 // Use TerminateSandbox to force-destroy a persistent trooper.
 func (m *SandboxManager) Destroy(ctx context.Context, sessionID string) error {
-	m.mu.Lock()
-	inst, ok := m.instances[sessionID]
-	if !ok {
-		m.mu.Unlock()
-		return nil // No sandbox to destroy
-	}
-
-	// For persistent troopers, stop (sleep) instead of destroying.
-	// The trooper stays in m.troopers for future sessions.
-	if inst.Persistent {
-		delete(m.instances, sessionID)
-		m.mu.Unlock()
-		return m.StopSandbox(ctx, inst.ID)
-	}
-
-	delete(m.instances, sessionID)
-	delete(m.instancesBySandbox, inst.ID)
-	m.mu.Unlock()
-
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "manual"}, nil, "")
-
-	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID).
-		Info("sandbox_manager: destroying sandbox")
-
-	shouldMeter := !inst.BillingStartedAt.IsZero()
-
-	if shouldMeter {
-		m.captureNetworkBytes(ctx, inst)
-	}
-
-	err := m.destroyBackendAndConfirmGone(ctx, inst.ID)
-	meteredAt := time.Now()
-
-	if shouldMeter && err == nil {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, "manual", meteredAt) {
-			meterErr := fmt.Errorf("failed to close sandbox compute billing window")
-			m.markDestroyedWithReason(inst.ID, meterErr, "manual")
-			return meterErr
-		}
-		inst.BillingStartedAt = time.Time{}
-		inst.BillingEndedAt = time.Time{}
-	}
-
-	m.markDestroyed(inst.ID, err)
-	m.registryDelete(ctx, inst.ID)
-	m.closeAllPortMappings(inst.ID)
-	m.disableCronsWebhooks(inst.ID)
-
-	errStr := ""
-	if err != nil {
-		errStr = err.Error()
-	}
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyed, "Sandbox destroyed", map[string]interface{}{"reason": "manual"}, nil, errStr)
-
-	return err
+	return m.DestroyWithReason(ctx, sessionID, "manual")
 }
 
 // DestroyBySessionPrefix tears down every sandbox whose session/name starts
@@ -2503,6 +2670,10 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 		if _, ok := destroyed[inst.ID]; ok {
 			continue
 		}
+		if err := m.checkAgentInstance(ctx, inst); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 
 		sessionID := inst.Config.SessionID
 		if sessionID == "" {
@@ -2523,26 +2694,12 @@ func (m *SandboxManager) DestroyBySessionPrefix(ctx context.Context, prefix stri
 
 		m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventDestroyStart, "Destroying sandbox", map[string]interface{}{"reason": "prefix_cleanup"}, nil, "")
 
-		shouldMeter := !inst.BillingStartedAt.IsZero()
-		if shouldMeter {
-			m.captureNetworkBytes(ctx, inst)
+		destroyErr := m.destroyDirectCompute(ctx, inst, "prefix_cleanup", "manual")
+		if destroyErr == nil {
+			m.registryDelete(ctx, inst.ID)
+			m.closeAllPortMappings(inst.ID)
+			m.disableCronsWebhooks(inst.ID)
 		}
-
-		destroyErr := m.destroyBackendAndConfirmGone(ctx, inst.ID)
-		meteredAt := time.Now()
-		if shouldMeter && destroyErr == nil {
-			if !m.recordUsageForInstance(ctx, inst, EventDestroyed, "prefix_cleanup", meteredAt) {
-				errs = append(errs, fmt.Errorf("close sandbox %s compute billing window", inst.ID))
-				continue
-			}
-			inst.BillingStartedAt = time.Time{}
-			inst.BillingEndedAt = time.Time{}
-		}
-
-		m.markDestroyed(inst.ID, destroyErr)
-		m.registryDelete(ctx, inst.ID)
-		m.closeAllPortMappings(inst.ID)
-		m.disableCronsWebhooks(inst.ID)
 
 		errStr := ""
 		if destroyErr != nil {
@@ -2566,43 +2723,16 @@ func sandboxInstanceMatchesPrefix(inst *Instance, sessionID, prefix string) bool
 		strings.HasPrefix(inst.Config.Name, prefix)
 }
 
-// shutdownInstances excludes classified remote VMs. The runner and reconciler
-// own their lifetime, including when this gateway is replaced mid-wake.
-// Instances recovered from runner inventory can have a partial config.
-func (m *SandboxManager) shutdownInstances(ctx context.Context, instances []*Instance) ([]*Instance, error) {
+// shutdownInstances returns the sandboxes this process must tear down on
+// shutdown. When the reconciler owns the lifecycle and VMs run on the
+// firecracker agent, none: the VMs live on the node, not in this process,
+// and the next gateway finds them in the database. Tearing them down made
+// every gateway roll stop or delete users' running sandboxes.
+func (m *SandboxManager) shutdownInstances(_ context.Context, instances []*Instance) ([]*Instance, error) {
 	if len(instances) == 0 || !m.delegateLifecycleToReconciler() || m.BackendName() != "firecracker-agent" {
 		return instances, nil
 	}
-	candidates := make([]*Instance, 0, len(instances))
-	ids := make([]string, 0, len(instances))
-	for _, inst := range instances {
-		if inst.Config.MachineClass != LinuxCPUClass {
-			candidates = append(candidates, inst)
-			ids = append(ids, inst.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return candidates, nil
-	}
-
-	var assigned []string
-	err := m.db.SelectContext(ctx, &assigned, `SELECT id FROM sandbox_instances
-		WHERE id = ANY($1::text[]) AND backend = 'firecracker-agent' AND config->>'machine_class' = $2`,
-		pq.Array(ids), LinuxCPUClass)
-	if err != nil {
-		return nil, fmt.Errorf("check remote sandbox ownership during shutdown: %w", err)
-	}
-	preserve := make(map[string]bool, len(assigned))
-	for _, id := range assigned {
-		preserve[id] = true
-	}
-	cleanup := candidates[:0]
-	for _, inst := range candidates {
-		if !preserve[inst.ID] {
-			cleanup = append(cleanup, inst)
-		}
-	}
-	return cleanup, nil
+	return nil, nil
 }
 
 // DestroyAll drains gateway-local state and releases the sandboxes it owns.
@@ -2676,32 +2806,39 @@ func (m *SandboxManager) DestroyAll(ctx context.Context) error {
 // for the graceful-shutdown paths that intentionally bypass the reconciler.
 // The billing window closes only once the backend confirms compute is gone.
 func (m *SandboxManager) destroyAndMeterForShutdown(ctx context.Context, inst *Instance, reason string) error {
-	if inst == nil {
-		return nil
+	return m.destroyDirectCompute(ctx, inst, reason, "system")
+}
+
+// A timeout, missing route or guest socket error cannot prove that a
+// workspace is gone. Ask the durable owner and every peer on routed
+// deployments, even when the gateway no longer has a cached instance.
+func (m *SandboxManager) backendConfirmsAbsent(ctx context.Context, id string) bool {
+	if ctx.Err() != nil {
+		return false
 	}
-	wasBillable := !inst.BillingStartedAt.IsZero()
-	if wasBillable {
-		m.captureNetworkBytes(ctx, inst)
-	}
-	destroyErr := m.backend.Destroy(ctx, inst.ID)
-	if destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, inst.ID); statusErr == nil {
-			m.markDestroyedWithReason(inst.ID, destroyErr, "system")
-			return destroyErr
+	if remote, ok := m.backend.(interface {
+		RemoteSandboxMissing(context.Context, string, string, string) bool
+	}); ok {
+		var owner, node string
+		if m.db != nil {
+			err := m.db.QueryRowContext(ctx, `SELECT COALESCE(agent_target,''), COALESCE(create_runner,'') FROM sandbox_instances WHERE id=$1`, id).Scan(&owner, &node)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return false
+			}
 		}
-		logger.WithFields("sandbox_id", inst.ID, "error", destroyErr.Error()).
-			Debug("sandbox_manager: shutdown destroy errored but compute is already absent")
-	}
-	endedAt := time.Now().UTC()
-	if wasBillable {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, reason, endedAt) {
-			return fmt.Errorf("close sandbox compute billing window during shutdown")
+		if owner == "" && m.mu.TryRLock() {
+			// Reconfiguration may already own the routing lock. A missing
+			// owner is inconclusive, and must never block billing recovery.
+			if inst := m.instancesBySandbox[id]; inst != nil {
+				owner, node = inst.AgentTarget, inst.RunnerNode
+			}
+			m.mu.RUnlock()
 		}
-		inst.BillingStartedAt = time.Time{}
-		inst.BillingEndedAt = time.Time{}
+		return owner != "" && remote.RemoteSandboxMissing(ctx, id, owner, node)
 	}
-	m.markDestroyedWithReason(inst.ID, nil, "system")
-	return nil
+	_, err := m.backend.Status(ctx, id)
+	var absent *SandboxAbsentError
+	return errors.As(err, &absent)
 }
 
 // destroyBackendAndConfirmGone normalizes idempotent teardown. Backends can
@@ -2711,7 +2848,7 @@ func (m *SandboxManager) destroyAndMeterForShutdown(ctx context.Context, inst *I
 // destroy error is preserved and billing must remain open.
 func (m *SandboxManager) destroyBackendAndConfirmGone(ctx context.Context, sandboxID string) error {
 	if err := m.backend.Destroy(ctx, sandboxID); err != nil {
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
+		if !m.backendConfirmsAbsent(ctx, sandboxID) {
 			return err
 		}
 		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
@@ -2742,6 +2879,12 @@ func (m *SandboxManager) TouchActivity(sessionID, reason string) {
 		sandboxID = inst.ID
 	}
 	m.mu.Unlock()
+	if sandboxID == "" {
+		// Not cached here (created on another pod, or reached through a DB
+		// fallback such as the web shell): the activity still counts.
+		m.writeThroughLastUsedWhere("session_id", sessionID)
+		return
+	}
 	m.writeThroughLastUsed(sandboxID)
 }
 
@@ -2756,29 +2899,64 @@ func (m *SandboxManager) TouchActivityBySandboxID(sandboxID, reason string) {
 	m.writeThroughLastUsed(sandboxID)
 }
 
+// execKeepAliveInterval is how often a running command refreshes its
+// sandbox's activity: well inside the shortest idle window (1 minute) and the
+// idle checker's 15 s tick, so a command in flight never reads as idle.
+var execKeepAliveInterval = 20 * time.Second
+
+// keepAwakeDuringExec counts a running command as activity. It touches the
+// sandbox now and every execKeepAliveInterval until stop is called. Activity
+// used to be recorded only when a command started or ended, so a command
+// longer than auto_stop_minutes had its sandbox stopped under it.
+func (m *SandboxManager) keepAwakeDuringExec(sandboxID string) (stop func()) {
+	m.TouchActivityBySandboxID(sandboxID, "exec")
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(execKeepAliveInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				m.TouchActivityBySandboxID(sandboxID, "exec_running")
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(done) }) }
+}
+
 // writeThroughLastUsed pushes last_used_at to the DB at most once per
 // 15s per sandbox (in-memory limiter first, WHERE clause as the
 // cross-pod backstop). Asynchronous and best-effort: the batch flusher
 // still runs every 30s.
 func (m *SandboxManager) writeThroughLastUsed(sandboxID string) {
-	if m.db == nil || sandboxID == "" {
+	m.writeThroughLastUsedWhere("id", sandboxID)
+}
+
+// writeThroughLastUsedWhere is writeThroughLastUsed keyed by id or
+// session_id, rate-limited per key.
+func (m *SandboxManager) writeThroughLastUsedWhere(column, key string) {
+	if m.db == nil || key == "" || (column != "id" && column != "session_id") {
 		return
 	}
-	if v, ok := m.lastTouchWrite.Load(sandboxID); ok {
+	limitKey := column + ":" + key
+	if v, ok := m.lastTouchWrite.Load(limitKey); ok {
 		if t, ok := v.(time.Time); ok && time.Since(t) < 15*time.Second {
 			return
 		}
 	}
-	m.lastTouchWrite.Store(sandboxID, time.Now())
+	m.lastTouchWrite.Store(limitKey, time.Now())
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_, _ = m.db.ExecContext(ctx, `
 			UPDATE sandbox_instances
 			SET last_used_at = NOW()
-			WHERE id = $1
+			WHERE `+column+` = $1
 			  AND lifecycle_state = 'running'
-			  AND (last_used_at IS NULL OR last_used_at < NOW() - interval '15 seconds')`, sandboxID)
+			  AND (last_used_at IS NULL OR last_used_at < NOW() - interval '15 seconds')`, key)
 	}()
 }
 
@@ -2881,7 +3059,9 @@ func (m *SandboxManager) startLastUsedFlusher() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				m.startupMu.RLock()
 				m.flushLastUsedTimestamps()
+				m.startupMu.RUnlock()
 			}
 		}
 	}()
@@ -2919,7 +3099,7 @@ func (m *SandboxManager) flushLastUsedTimestamps() {
 	const q = `
 		UPDATE sandbox_instances
 		SET last_used_at = $1
-		WHERE id = $2
+		WHERE id = $2 AND (last_used_at IS NULL OR last_used_at < $1)
 		  AND status = 'running'
 		  AND COALESCE(NULLIF(lifecycle_state, ''), 'running') = 'running'`
 	for _, e := range entries {
@@ -3095,13 +3275,7 @@ func (m *SandboxManager) concurrentSandboxCountIn(
 			FROM sandbox_instances
 			WHERE tenant_id = ANY($1::text[])
 			  AND id <> $2
-			  AND (
-			    lifecycle_state IN (
-			      'pending', 'creating', 'provisioning', 'running',
-			      'stopping', 'reviving', 'terminating'
-			    )
-			    OR (billing_started_at IS NOT NULL AND billing_ended_at IS NULL)
-			  )`,
+			  AND `+ConcurrentReservationSQL,
 			scope.AliasArray(), excludeSandboxID,
 		); err != nil {
 			return 0, fmt.Errorf("count concurrent sandboxes: %w", err)
@@ -3320,28 +3494,11 @@ func (m *SandboxManager) TriggerRecoverySweep() {
 // an open compute billing window. Used during startup reconciliation to clean
 // up stopped/orphaned sandboxes before re-provisioning.
 func (m *SandboxManager) BackendDestroy(ctx context.Context, sandboxID string) error {
-	inst, _ := m.findInstanceBySandboxIDWithDBFallback(ctx, sandboxID)
-	if inst != nil && !inst.BillingStartedAt.IsZero() {
-		m.captureNetworkBytes(ctx, inst)
+	inst := m.findInstanceBySandboxID(sandboxID)
+	if inst == nil {
+		inst = &Instance{ID: sandboxID}
 	}
-	destroyErr := m.backend.Destroy(ctx, sandboxID)
-	if destroyErr != nil {
-		if _, statusErr := m.backend.Status(ctx, sandboxID); statusErr == nil {
-			m.markDestroyedWithReason(sandboxID, destroyErr, "system")
-			return destroyErr
-		}
-		// Cleanup callers routinely probe both current and legacy IDs. A
-		// backend-confirmed absence is successful idempotent cleanup.
-	}
-	if inst != nil && !inst.BillingStartedAt.IsZero() {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, "reprovision_cleanup", time.Now().UTC()) {
-			return fmt.Errorf("close sandbox compute billing window before reprovision")
-		}
-		inst.BillingStartedAt = time.Time{}
-		inst.BillingEndedAt = time.Time{}
-	}
-	m.markDestroyedWithReason(sandboxID, nil, "system")
-	return nil
+	return m.destroyDirectCompute(ctx, inst, "reprovision_cleanup", "system")
 }
 
 // ListInstances returns a snapshot of all active sandbox instances.
@@ -3563,6 +3720,23 @@ func (m *SandboxManager) Logs(ctx context.Context, sessionID string, opts LogsOp
 	return m.backend.Logs(ctx, inst.ID, opts)
 }
 
+// RunningMetricInstances copies the identity and run boundary under the manager lock.
+// Sandboxes may share a session, so enumerate them by sandbox ID.
+func (m *SandboxManager) RunningMetricInstances() []*Instance {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*Instance, 0, len(m.instancesBySandbox))
+	for _, inst := range m.instancesBySandbox {
+		if inst != nil && inst.Status == StatusRunning {
+			out = append(out, &Instance{
+				ID: inst.ID, CreatedAt: inst.CreatedAt, BillingStartedAt: inst.BillingStartedAt,
+				Config: InstanceConfig{TenantID: inst.Config.TenantID},
+			})
+		}
+	}
+	return out
+}
+
 // Stats returns a resource usage snapshot for the sandbox in the given session.
 func (m *SandboxManager) Stats(ctx context.Context, sessionID string) (*ContainerStats, error) {
 	m.mu.RLock()
@@ -3618,12 +3792,18 @@ func (m *SandboxManager) Shell(ctx context.Context, sessionID string, cmd []stri
 		inst = dbInst
 	}
 
-	m.recordEvent(inst.ID, sessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened", nil, nil, "")
-
 	m.TouchActivity(sessionID, "shell_open")
+	// Every open, not only id-less ones: the console mints its own tab id,
+	// so even the very first shell arrives with one. The guest launches
+	// the agent once per sandbox whatever this writes.
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, inst.ID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
+	}
+	m.observeShell(ctx, inst, sessionID, sess)
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
 	}
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
@@ -3644,12 +3824,16 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 	if err != nil {
 		return nil, fmt.Errorf("no sandbox with id %s: %w", sandboxID, err)
 	}
-	m.recordEvent(inst.ID, inst.Config.SessionID, inst.Config.TenantID, EventShellOpen, "Shell session opened (SSH)", nil, nil, "")
 
 	m.TouchActivityBySandboxID(sandboxID, "ssh_shell_open")
+	m.primeCodingAgent(ctx, inst)
 	sess, err := m.openShell(ctx, sandboxID, shellSessionID, cmd)
 	if err != nil {
 		return nil, err
+	}
+	m.observeShell(ctx, inst, inst.Config.SessionID, sess)
+	if isUserSandbox(inst) {
+		onboarding.Mark(ctx, inst.Config.TenantID, onboarding.S3, nil)
 	}
 	sess.Conn = &activityConn{
 		ReadWriteCloser: sess.Conn,
@@ -3666,13 +3850,12 @@ func (m *SandboxManager) ShellBySandboxID(ctx context.Context, sandboxID string,
 func (m *SandboxManager) openShell(ctx context.Context, sandboxID, shellSessionID string, cmd []string) (*ShellSession, error) {
 	caps := CapabilitiesForBackend(m.backend)
 	if !caps.Features.PersistentShell {
-		if shellSessionID != "" {
-			// Caller asked for reattach but backend doesn't know about
-			// sessions. Bubble up as an error rather than silently
-			// starting a fresh shell — otherwise the user would think
-			// they resumed when they didn't.
-			return nil, fmt.Errorf("backend does not support persistent shell sessions")
-		}
+		// The backend has no sessions to reattach to (Docker), so every
+		// open is a fresh shell. The console always sends the id it minted
+		// for its tab; refusing it made the Shell tab unusable on these
+		// backends (the socket closed with 1011 and every retry sent the
+		// same id). The returned session carries no ShellSessionID, so the
+		// client is never told it resumed.
 		return m.backend.Shell(ctx, sandboxID, cmd)
 	}
 	if psb, ok := m.backend.(PersistentShellBackend); ok {
@@ -3724,10 +3907,22 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	if m.db == nil {
 		return
 	}
+	if _, err := m.writeInstance(inst, m.db); err != nil {
+		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).Warn("sandbox_manager: failed to persist instance to DB")
+	}
+}
 
+func (m *SandboxManager) writeInstance(inst *Instance, db sqlx.ExecerContext) (sql.Result, error) {
 	configJSON, err := json.Marshal(inst.Config)
 	if err != nil {
 		configJSON = []byte("{}")
+	}
+
+	var labelsJSON interface{}
+	if inst.Labels != nil {
+		if b, err := json.Marshal(inst.Labels); err == nil {
+			labelsJSON = b
+		}
 	}
 
 	var expiresAt *time.Time
@@ -3762,27 +3957,51 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 	// for deletion, so nothing from the previous sandbox can be restored
 	// into it.
 	const q = `
-		WITH purge_previous AS (
+		WITH eligible AS (
+			-- Recovery from stale backend labels must not reopen an allocation
+			-- already committed to the immutable ledger or purge its workspace.
+			SELECT 1 WHERE $24::timestamptz IS NULL OR NOT EXISTS (
+				SELECT FROM sandbox_usage_records WHERE sandbox_id=$1 AND period_start=$24
+			)
+		), purge_previous AS (
 			INSERT INTO sandbox_workspace_purges (sandbox_id, incarnation, tenant_id)
 			SELECT id, workspace_incarnation, tenant_id FROM sandbox_instances
 			WHERE id = $1 AND $25::boolean
+			  AND billing_started_at IS NULL AND billing_ended_at IS NULL AND tenant_id=$3
+			  AND EXISTS (SELECT FROM eligible)
 			  AND (lifecycle_state IN ('terminated', 'failed') OR destroyed_at IS NOT NULL)
 			ON CONFLICT (sandbox_id, incarnation) DO NOTHING
 		)
 		INSERT INTO sandbox_instances
 			(id, session_id, tenant_id, instance_id, backend, container_id, image, status, config, created_at, expires_at, last_used_at, idle_retention_secs, name,
 			 git_repo_url, git_branch, git_commit_sha, git_installation_id, keep_warm,
-				 agent_id, persistent, lifecycle_state, agent_target, billing_started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-		        $15, $16, $17, $18, $19,
-			        $20, $21, $22, $23, $24)
+				 agent_id, persistent, lifecycle_state, agent_target, git_cloned_at, billing_started_at, labels, billing_terms)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+		        $15, $16, $17::text, $18, $19,
+			        $20, $21, $22, $23, CASE WHEN $17::text IS NOT NULL THEN NOW() END, $24, COALESCE($26::jsonb, '{}'::jsonb), $27::jsonb
+		FROM eligible
 		ON CONFLICT (id) DO UPDATE SET
 			status              = EXCLUDED.status,
 			instance_id         = COALESCE(EXCLUDED.instance_id, sandbox_instances.instance_id),
 			container_id        = EXCLUDED.container_id,
-			config              = EXCLUDED.config,
+			-- An allocation's billable size belongs to the original
+			-- provisioning decision, even if metadata hydration failed.
+			-- A resize while asleep applies to the next opening.
+			config              = CASE WHEN sandbox_instances.billing_started_at IS NULL
+			    THEN EXCLUDED.config
+			    ELSE (EXCLUDED.config - 'metered') || jsonb_strip_nulls(jsonb_build_object(
+			      'cpu_limit', sandbox_instances.config->'cpu_limit',
+			      'memory_mb', sandbox_instances.config->'memory_mb',
+			      'disk_mb', sandbox_instances.config->'disk_mb',
+			      'metered', sandbox_instances.config->'metered'))
+			    END || CASE WHEN sandbox_instances.lifecycle_state='running'
+			      AND sandbox_instances.config->>'tailscale_enrolled'='true'
+			      THEN '{"tailscale_enrolled":true}'::jsonb ELSE '{}'::jsonb END,
+			labels              = COALESCE($26::jsonb, sandbox_instances.labels),
 			expires_at          = EXCLUDED.expires_at,
-			last_used_at        = EXCLUDED.last_used_at,
+			-- Only forward: a stale in-memory copy must not undo activity
+			-- and get an active sandbox stopped as idle.
+			last_used_at        = GREATEST(sandbox_instances.last_used_at, EXCLUDED.last_used_at),
 			idle_retention_secs = EXCLUDED.idle_retention_secs,
 			lifecycle_state     = CASE
 				-- Keep active transition ownership to avoid racing lifecycle ops.
@@ -3826,12 +4045,16 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 			END,
 			git_repo_url        = EXCLUDED.git_repo_url,
 			git_branch          = EXCLUDED.git_branch,
+			git_cloned_at       = CASE
+			    WHEN EXCLUDED.git_commit_sha IS DISTINCT FROM sandbox_instances.git_commit_sha THEN EXCLUDED.git_cloned_at
+			    ELSE sandbox_instances.git_cloned_at END,
 			git_commit_sha      = EXCLUDED.git_commit_sha,
 			git_installation_id = EXCLUDED.git_installation_id,
 			keep_warm           = EXCLUDED.keep_warm,
 				agent_id            = EXCLUDED.agent_id,
 				persistent          = EXCLUDED.persistent,
 				agent_target        = COALESCE(EXCLUDED.agent_target, sandbox_instances.agent_target),
+				billing_terms = COALESCE(sandbox_instances.billing_terms, EXCLUDED.billing_terms),
 				billing_started_at  = CASE
 					WHEN EXCLUDED.billing_started_at IS NOT NULL THEN EXCLUDED.billing_started_at
 					WHEN EXCLUDED.status IN ('stopped', 'sleeping', 'terminated', 'failed') THEN NULL
@@ -3842,6 +4065,10 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 					WHEN EXCLUDED.status IN ('stopped', 'sleeping', 'terminated', 'failed') THEN NULL
 					ELSE sandbox_instances.billing_ended_at
 				END,
+				sleep_reason = CASE WHEN $25::boolean AND sandbox_instances.lifecycle_state NOT IN ('stopping', 'reviving', 'terminating')
+					THEN NULL ELSE sandbox_instances.sleep_reason END,
+				workspace_verified_at = CASE WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
+					THEN NULL ELSE sandbox_instances.workspace_verified_at END,
 				workspace_incarnation = CASE
 					WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
 					THEN gen_random_uuid()::text
@@ -3862,12 +4089,21 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 					WHEN $25::boolean AND (sandbox_instances.lifecycle_state IN ('terminated', 'failed') OR sandbox_instances.destroyed_at IS NOT NULL)
 					THEN NULL
 					ELSE sandbox_instances.workspace_archive_ref
-				END`
+				END
+		WHERE sandbox_instances.tenant_id=EXCLUDED.tenant_id
+		  AND sandbox_instances.billing_ended_at IS NULL
+		  AND sandbox_instances.lifecycle_state NOT IN ('stopping','terminating')
+		  AND (sandbox_instances.billing_started_at IS NULL OR
+		       sandbox_instances.billing_started_at=EXCLUDED.billing_started_at)`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := m.db.ExecContext(ctx, q,
+	terms := inst.OpeningRates()
+	if billingStartedAt != nil && len(terms) == 0 {
+		terms = m.openingTerms(ctx, inst.Config.TenantID)
+	}
+	return db.ExecContext(ctx, q,
 		inst.ID,
 		inst.Config.SessionID,
 		inst.Config.TenantID,
@@ -3893,10 +4129,8 @@ func (m *SandboxManager) persistInstance(inst *Instance) {
 		nullableString(strings.TrimSpace(inst.AgentTarget)),
 		billingStartedAt,
 		inst.Status == StatusRunning,
-	); err != nil {
-		logger.WithFields("sandbox_id", inst.ID, "error", err.Error()).
-			Warn("sandbox_manager: failed to persist instance to DB")
-	}
+		labelsJSON, terms,
+	)
 }
 
 func preferredSandboxName(inst *Instance) string {
@@ -3909,69 +4143,25 @@ func preferredSandboxName(inst *Instance) string {
 	return strings.TrimSpace(inst.Config.Name)
 }
 
-// markDestroyed updates the DB record for a destroyed sandbox.
-func (m *SandboxManager) markDestroyed(sandboxID string, destroyErr error) {
-	m.markDestroyedWithReason(sandboxID, destroyErr, "manual")
-}
-
-// markDestroyedWithReason updates the DB record for a destroyed sandbox with a specific reason.
-// Valid reasons: "manual", "expired", "error", "system".
-func (m *SandboxManager) markDestroyedWithReason(sandboxID string, destroyErr error, reason string) {
-	if m.db == nil {
-		return
-	}
-
-	reconcilerOwned := m.delegateLifecycleToReconciler()
-	status := "stopped"
-	var errStr *string
-	if destroyErr != nil {
-		status = "failed"
-		if reconcilerOwned {
-			// The direct destroy already expressed terminal intent. Leave a
-			// claimable transition behind so the reconciler retries cleanup
-			// instead of the health loop reviving the resource.
-			status = "terminating"
-		}
-		s := destroyErr.Error()
-		errStr = &s
-	}
-
-	const q = `
-		UPDATE sandbox_instances
-		SET status = $1,
-		    destroyed_at = CASE WHEN $5 THEN NOW() ELSE destroyed_at END,
-		    error = $2, destroy_reason = $3,
-		    billing_started_at = CASE WHEN $5 THEN NULL ELSE billing_started_at END,
-		    billing_ended_at = CASE WHEN $5 THEN NULL ELSE billing_ended_at END,
-		    desired_state = CASE WHEN $6 THEN 'terminated' ELSE desired_state END,
-		    lifecycle_state = CASE
-		        WHEN NOT $6 THEN lifecycle_state
-		        WHEN $5 THEN 'terminated'
-		        ELSE 'terminating'
-		    END,
-		    reconcile_after = CASE
-		        WHEN $6 AND NOT $5 THEN NOW()
-		        WHEN $6 THEN NOW() + INTERVAL '24 hours'
-		        ELSE reconcile_after
-		    END,
-		    reconcile_locked_by = CASE WHEN $6 THEN NULL ELSE reconcile_locked_by END,
-		    reconcile_locked_at = CASE WHEN $6 THEN NULL ELSE reconcile_locked_at END
-		WHERE id = $4`
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if _, err := m.db.ExecContext(ctx, q, status, errStr, reason, sandboxID, destroyErr == nil, reconcilerOwned); err != nil {
-		logger.WithFields("sandbox_id", sandboxID, "error", err.Error()).
-			Warn("sandbox_manager: failed to mark instance destroyed in DB")
-	}
-}
-
 // DestroyWithReason tears down the sandbox and records the destroy reason.
 // For persistent troopers, this stops (sleeps) instead of destroying.
 func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reason string) error {
+	var checked *Instance
+	if m.production != nil && ctx.Value(agentSandboxKey{}) == true {
+		checked, _ = m.GetInstance(sessionID)
+		if checked == nil {
+			return nil
+		}
+		if err := m.checkAgentInstance(ctx, checked); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
+	if checked != nil && checked != inst {
+		m.mu.Unlock()
+		return ErrSessionOwnedElsewhere
+	}
 	if !ok {
 		m.mu.Unlock()
 		return nil
@@ -3993,30 +4183,15 @@ func (m *SandboxManager) DestroyWithReason(ctx context.Context, sessionID, reaso
 	logger.WithFields("session_id", sessionID, "sandbox_id", inst.ID, "reason", reason).
 		Info("sandbox_manager: destroying sandbox")
 
-	shouldMeter := !inst.BillingStartedAt.IsZero()
-
-	// Sample the network counters while the VM is still alive — they're
-	// gone once Destroy returns.
-	if shouldMeter {
-		m.captureNetworkBytes(ctx, inst)
+	if reason == "" {
+		reason = "manual"
 	}
-
-	err := m.destroyBackendAndConfirmGone(ctx, inst.ID)
-	meteredAt := time.Now()
-
-	if shouldMeter && err == nil {
-		if !m.recordUsageForInstance(ctx, inst, EventDestroyed, reason, meteredAt) {
-			meterErr := fmt.Errorf("failed to close sandbox compute billing window")
-			m.markDestroyedWithReason(inst.ID, meterErr, reason)
-			return meterErr
-		}
-		inst.BillingStartedAt = time.Time{}
-		inst.BillingEndedAt = time.Time{}
+	err := m.destroyDirectCompute(ctx, inst, reason, reason)
+	if err == nil {
+		m.registryDelete(ctx, inst.ID)
+		m.closeAllPortMappings(inst.ID)
+		m.disableCronsWebhooks(inst.ID)
 	}
-
-	m.markDestroyedWithReason(inst.ID, err, reason)
-	m.closeAllPortMappings(inst.ID)
-	m.disableCronsWebhooks(inst.ID)
 
 	errStr := ""
 	if err != nil {
@@ -4064,17 +4239,35 @@ func (m *SandboxManager) IsSandboxRecoverable(ctx context.Context, sandboxID str
 }
 
 func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
+	cfg, _, err := m.instanceConfigAndOwner(ctx, sandboxID)
+	if err != nil {
+		return nil, "", err
+	}
+	return cfg, cfg.SessionID, nil
+}
+
+func (m *SandboxManager) instanceConfigAndOwner(ctx context.Context, sandboxID string) (*InstanceConfig, string, error) {
 	if m.db == nil {
 		return nil, "", fmt.Errorf("database not available")
 	}
 
 	var row struct {
-		Config []byte `db:"config"`
-		Image  string `db:"image"`
+		Config    []byte `db:"config"`
+		Image     string `db:"image"`
+		TenantID  string `db:"tenant_id"`
+		SessionID string `db:"session_id"`
+		Owner     string `db:"owner"`
 	}
-	const q = `SELECT config, image FROM sandbox_instances WHERE id = $1`
+	q := `SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`
+	if m.production != nil {
+		// Check cold or reassigned machines in the existing revival read.
+		q = `SELECT config, image, tenant_id, session_id, COALESCE(NULLIF(instance_id,''),tenant_id) AS owner FROM sandbox_instances WHERE id = $1`
+	}
 	if err := m.db.GetContext(ctx, &row, q, sandboxID); err != nil {
 		return nil, "", fmt.Errorf("sandbox instance not found: %w", err)
+	}
+	if ctx.Value(unlistedAgentWakeKey{}) == true && m.ProductionEnabled(row.Owner) {
+		return nil, "", ErrSessionOwnedElsewhere
 	}
 
 	var cfg InstanceConfig
@@ -4082,12 +4275,15 @@ func (m *SandboxManager) GetInstanceConfig(ctx context.Context, sandboxID string
 		return nil, "", fmt.Errorf("failed to parse instance config: %w", err)
 	}
 
+	// The persisted owner and session identify the allocation. A stale
+	// config must not select the old owner's access or price on revival.
+	cfg.TenantID, cfg.SessionID = row.TenantID, row.SessionID
 	// Ensure image is populated (may be stored separately)
 	if cfg.Image == "" {
 		cfg.Image = row.Image
 	}
 
-	return &cfg, cfg.SessionID, nil
+	return &cfg, row.Owner, nil
 }
 
 // LookupInstanceBySession is the exported wrapper around the DB-fallback
@@ -4117,6 +4313,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
@@ -4125,7 +4322,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
-		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name,
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name,
 		       agent_id, persistent, config, image, agent_target
 		FROM sandbox_instances
 		WHERE id = $1
@@ -4156,6 +4353,7 @@ func (m *SandboxManager) lookupTrooperByAgentIDFromDB(ctx context.Context, agent
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
@@ -4190,7 +4388,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 	}
 	if tenantID != "" {
 		const qScoped = `
-			SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target
+			SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
 			FROM sandbox_instances
 			WHERE (id = $1 OR name = $1 OR short_code = $1) AND tenant_id = $2
 			ORDER BY
@@ -4202,7 +4400,7 @@ func (m *SandboxManager) LookupInstanceByIDFromDBScoped(ctx context.Context, san
 		return m.lookupSandboxInstanceRow(ctx, qScoped, sandboxID, tenantID)
 	}
 	const q = `
-		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
 		FROM sandbox_instances
 		WHERE id = $1 OR name = $1 OR short_code = $1
 		ORDER BY
@@ -4225,7 +4423,7 @@ func (m *SandboxManager) LookupInstanceByIDOrShortCodeFromDBInScope(ctx context.
 		return nil, fmt.Errorf("database not available")
 	}
 	const q = `
-		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
 		FROM sandbox_instances
 		WHERE (id = $1 OR short_code = $1) AND tenant_id = $2
 		ORDER BY
@@ -4248,7 +4446,7 @@ func (m *SandboxManager) LookupInstanceByNameFromDBInScope(ctx context.Context, 
 		return nil, fmt.Errorf("database not available")
 	}
 	const q = `
-		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target
 		FROM sandbox_instances
 		WHERE name = $1 AND tenant_id = $2
 		  AND (
@@ -4263,6 +4461,8 @@ func (m *SandboxManager) LookupInstanceByNameFromDBInScope(ctx context.Context, 
 
 type sandboxInstanceLookupRow struct {
 	ID             string         `db:"id"`
+	TenantID       sql.NullString `db:"tenant_id"`
+	SessionID      sql.NullString `db:"session_id"`
 	InstanceID     sql.NullString `db:"instance_id"`
 	ContainerID    sql.NullString `db:"container_id"`
 	Backend        string         `db:"backend"`
@@ -4271,6 +4471,7 @@ type sandboxInstanceLookupRow struct {
 	CreatedAt      time.Time      `db:"created_at"`
 	BillingStarted sql.NullTime   `db:"billing_started_at"`
 	BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+	BillingTerms   []byte         `db:"billing_terms"`
 	Name           string         `db:"name"`
 	AgentID        sql.NullString `db:"agent_id"`
 	Persistent     sql.NullBool   `db:"persistent"`
@@ -4292,6 +4493,12 @@ func (m *SandboxManager) lookupSandboxInstanceRow(ctx context.Context, query str
 	if cfg.Image == "" {
 		cfg.Image = row.Image
 	}
+	if row.TenantID.Valid {
+		cfg.TenantID = row.TenantID.String
+	}
+	if row.SessionID.Valid {
+		cfg.SessionID = row.SessionID.String
+	}
 	inst := &Instance{
 		ID:               row.ID,
 		InstanceID:       row.InstanceID.String,
@@ -4302,6 +4509,7 @@ func (m *SandboxManager) lookupSandboxInstanceRow(ctx context.Context, query str
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
@@ -4341,6 +4549,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		CreatedAt      time.Time      `db:"created_at"`
 		BillingStarted sql.NullTime   `db:"billing_started_at"`
 		BillingEnded   sql.NullTime   `db:"billing_ended_at"`
+		BillingTerms   []byte         `db:"billing_terms"`
 		Name           string         `db:"name"`
 		AgentID        sql.NullString `db:"agent_id"`
 		Persistent     sql.NullBool   `db:"persistent"`
@@ -4349,7 +4558,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		AgentTarget    sql.NullString `db:"agent_target"`
 	}
 	const q = `
-		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, agent_target
+		SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, agent_target
 		FROM sandbox_instances
 		WHERE session_id = $1
 		ORDER BY created_at DESC
@@ -4374,6 +4583,7 @@ func (m *SandboxManager) lookupInstanceBySessionFromDB(ctx context.Context, sess
 		CreatedAt:        row.CreatedAt,
 		BillingStartedAt: nullTimeValue(row.BillingStarted),
 		BillingEndedAt:   nullTimeValue(row.BillingEnded),
+		openingQuote:     storedQuote(nullTimeValue(row.BillingStarted), row.BillingTerms),
 		Config:           cfg,
 		Name:             row.Name,
 		AgentID:          row.AgentID.String,
@@ -4403,7 +4613,11 @@ func (m *SandboxManager) PatchInstanceConfig(ctx context.Context, sandboxID stri
 		return fmt.Errorf("failed to marshal patched config: %w", err)
 	}
 	_, err = m.db.ExecContext(ctx,
-		`UPDATE sandbox_instances SET config = $1 WHERE id = $2`,
+		// Manual tailnet membership lives on the guest and is changed
+		// under a row lock, independently of the manager's cached config.
+		`UPDATE sandbox_instances SET config = $1::jsonb || jsonb_strip_nulls(jsonb_build_object(
+ 'tailscale_enrolled',config->'tailscale_enrolled', 'tailscale_auth_key',config->'tailscale_auth_key'))
+ WHERE id = $2`,
 		configJSON, sandboxID)
 	return err
 }
@@ -4566,19 +4780,26 @@ func (m *SandboxManager) aggregateStats(ctx context.Context, tenantID string) *C
 //
 // Keep-warm sandboxes (KeepWarm=true) use DefaultKeepWarmIdleSecs as their
 // idle timeout and are skipped entirely when they still have active triggers.
-// IdleSleepCandidatesSpecial returns sandbox IDs for the rows the
+// IdleSleepCandidate carries the tier or keep-warm cutoff so the checker
+// can reject a stale manager decision when the database has newer activity.
+type IdleSleepCandidate struct {
+	ID         string
+	IdleBefore time.Time
+}
+
+// IdleSleepCandidatesSpecial returns candidates for the rows the
 // reconciler IdleChecker's SQL pass intentionally excludes: persistent
 // troopers (tier-resolved idle window, never while a turn is active)
 // and keep-warm sandboxes (longer window, skipped while triggers
 // exist). The IdleChecker calls this hook each tick and writes
 // desired_state='sleeping' for the returned IDs; SetDesiredState only
 // advances running rows, so a stale candidate is a harmless no-op.
-func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
+func (m *SandboxManager) IdleSleepCandidatesSpecial() []IdleSleepCandidate {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	now := time.Now()
-	var out []string
+	var out []IdleSleepCandidate
 	for _, inst := range m.instances {
 		if inst.LifecycleState != "" && inst.LifecycleState != LifecycleRunning {
 			continue
@@ -4600,7 +4821,7 @@ func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
 				continue
 			}
 			if !inst.LastUsedAt.IsZero() && now.After(inst.LastUsedAt.Add(idleTimeout)) {
-				out = append(out, inst.ID)
+				out = append(out, IdleSleepCandidate{ID: inst.ID, IdleBefore: now.Add(-idleTimeout)})
 			}
 		case inst.KeepWarm:
 			keepWarmSecs := m.globalConfig.DefaultKeepWarmIdleSecs
@@ -4613,7 +4834,7 @@ func (m *SandboxManager) IdleSleepCandidatesSpecial() []string {
 			if m.hasActiveTriggers(inst.ID) {
 				continue
 			}
-			out = append(out, inst.ID)
+			out = append(out, IdleSleepCandidate{ID: inst.ID, IdleBefore: now.Add(-time.Duration(keepWarmSecs) * time.Second)})
 		}
 	}
 	return out
@@ -4647,7 +4868,7 @@ func (m *SandboxManager) GetExpiredInstances() []string {
 				continue
 			}
 
-			tier := "free" // dev mode default: 30s idle-to-sleep
+			tier := "free"
 			if m.trooperLimitResolver != nil {
 				tier = m.trooperLimitResolver.ResolvePlanTier(inst.Config.TenantID)
 			}
@@ -4746,8 +4967,10 @@ func (m *SandboxManager) logReaperDebug() {
 }
 
 // hasActiveTriggers returns true when the sandbox has at least one enabled
-// webhook or cron with auto_recreate. Uses a single batched DB query.
-// Called under m.mu.RLock, so must not acquire the write lock.
+// webhook or cron with auto_recreate that belongs to the sandbox's own
+// tenant. A job row names its sandbox_id as sent by its creator, so another
+// tenant's job must not keep this sandbox alive. Uses a single batched DB
+// query. Called under m.mu.RLock, so must not acquire the write lock.
 func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	if m.db == nil {
 		return false
@@ -4758,11 +4981,13 @@ func (m *SandboxManager) hasActiveTriggers(sandboxID string) bool {
 	var count int
 	const q = `
 		SELECT COUNT(*) FROM (
-			SELECT 1 FROM sandbox_webhooks
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_webhooks w
+			JOIN sandbox_instances si ON si.id = w.sandbox_id AND si.tenant_id = w.tenant_id
+			WHERE w.sandbox_id = $1 AND w.enabled = true AND w.auto_recreate = true
 			UNION ALL
-			SELECT 1 FROM sandbox_crons
-			WHERE sandbox_id = $1 AND enabled = true AND auto_recreate = true
+			SELECT 1 FROM sandbox_crons c
+			JOIN sandbox_instances si ON si.id = c.sandbox_id AND si.tenant_id = c.tenant_id
+			WHERE c.sandbox_id = $1 AND c.enabled = true AND c.auto_recreate = true
 		) t`
 	if err := m.db.GetContext(ctx, &count, q, sandboxID); err != nil {
 		return false
@@ -4794,17 +5019,36 @@ func (m *SandboxManager) hasActiveTrooperSession(agentID string) bool {
 // Port Exposure
 // ============================================================================
 
+// InstancePorts keeps port operations bound to the instance resolved during
+// authorization. A running guest need not be cached on this gateway.
+type InstancePorts struct {
+	manager   *SandboxManager
+	instance  *Instance
+	sessionID string
+}
+
+// PortsForInstance uses the caller's authorized instance without adopting it
+// into the lifecycle cache. Linked sessions can differ from the original ID.
+func (m *SandboxManager) PortsForInstance(sessionID string, inst *Instance) InstancePorts {
+	return InstancePorts{manager: m, instance: inst, sessionID: sessionID}
+}
+
 // ExposePort exposes a container port to external traffic via subdomain routing.
 // Only works when the sandbox's network mode is "allow" or "whitelist".
 func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port int, protocol string) (*PortMapping, error) {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).ExposePort(ctx, port, protocol)
+}
 
-	if !ok {
+func (p InstancePorts) ExposePort(ctx context.Context, port int, protocol string) (*PortMapping, error) {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if inst.Config.NetworkMode == NetworkDeny {
 		return nil, fmt.Errorf("port exposure requires network_mode 'allow' or 'whitelist', got 'deny'")
 	}
@@ -4843,16 +5087,15 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 	//   https://<code>-<port>.evs.run
 	// Legacy fallback (sbx-<last9>-<port>) covers rows that predate the
 	// short_code column until the backfill runs.
-	var subdomain string
-	if inst.ShortCode != "" {
-		subdomain = fmt.Sprintf("%s-%d", inst.ShortCode, port)
-	} else {
-		subID := strings.ReplaceAll(inst.ID, "-", "")
-		if len(subID) > 9 {
-			subID = subID[len(subID)-9:]
-		}
-		subdomain = fmt.Sprintf("sbx-%s-%d", subID, port)
+	shortCode := inst.ShortCode
+	if shortCode == "" && m.db != nil {
+		// The in-memory instance can lack the short code (e.g. registered
+		// before it was assigned); the row is authoritative. Without this the
+		// port is stored as sbx-<id>-<port> while preview URLs are issued as
+		// <short_code>-<port>, and the proxy answers "port mapping not found".
+		_ = m.db.GetContext(ctx, &shortCode, `SELECT COALESCE(short_code, '') FROM sandbox_instances WHERE id = $1`, inst.ID)
 	}
+	subdomain := previewurl.Subdomain(inst.ID, shortCode, port)
 
 	backendTarget := fmt.Sprintf("localhost:%d", hostPort)
 	if targeter, ok := m.backend.(BackendTargeter); ok {
@@ -4892,14 +5135,19 @@ func (m *SandboxManager) ExposePort(ctx context.Context, sessionID string, port 
 
 // UnexposePort closes an exposed port mapping.
 func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, port int) error {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).UnexposePort(ctx, port)
+}
 
-	if !ok {
+func (p InstancePorts) UnexposePort(ctx context.Context, port int) error {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return err
+	}
 	if !CapabilitiesForBackend(m.backend).Features.PortExposure {
 		return fmt.Errorf("backend %s does not support port exposure", m.backend.Name())
 	}
@@ -4922,14 +5170,19 @@ func (m *SandboxManager) UnexposePort(ctx context.Context, sessionID string, por
 
 // ListExposedPorts returns active port mappings for a session's sandbox.
 func (m *SandboxManager) ListExposedPorts(ctx context.Context, sessionID string) ([]PortMapping, error) {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).ListExposedPorts(ctx)
+}
 
-	if !ok {
+func (p InstancePorts) ListExposedPorts(ctx context.Context) ([]PortMapping, error) {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if m.db == nil {
 		return nil, nil
 	}
@@ -4954,7 +5207,7 @@ func (m *SandboxManager) persistPortMapping(mapping *PortMapping) {
 			(sandbox_id, session_id, tenant_id, port, protocol, subdomain, host_port, backend_target, status)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (sandbox_id, port) DO UPDATE SET
-			status = 'active', host_port = EXCLUDED.host_port, backend_target = EXCLUDED.backend_target, closed_at = NULL`
+			status = 'active', subdomain = EXCLUDED.subdomain, host_port = EXCLUDED.host_port, backend_target = EXCLUDED.backend_target, closed_at = NULL`
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -5152,14 +5405,19 @@ func (m *SandboxManager) countActivePorts(sandboxID string) int {
 // DetectListeningPorts returns ports currently listening inside the sandbox.
 // Only works with backends that implement the PortDetector interface.
 func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID string) ([]ListeningPort, error) {
-	m.mu.RLock()
-	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	inst, _ := m.GetInstance(sessionID)
+	return m.PortsForInstance(sessionID, inst).DetectListeningPorts(ctx)
+}
 
-	if !ok {
+func (p InstancePorts) DetectListeningPorts(ctx context.Context) ([]ListeningPort, error) {
+	m, inst, sessionID := p.manager, p.instance, p.sessionID
+	if inst == nil {
 		return nil, fmt.Errorf("no sandbox for session %s", sessionID)
 	}
 
+	if err := m.checkAgentInstance(ctx, inst); err != nil {
+		return nil, err
+	}
 	if !CapabilitiesForBackend(m.backend).Features.PortDetection {
 		return nil, fmt.Errorf("backend %s does not support port detection", m.backend.Name())
 	}
@@ -5176,6 +5434,12 @@ func (m *SandboxManager) DetectListeningPorts(ctx context.Context, sessionID str
 	return ports, err
 }
 
+// PortDialer returns the backend's optional preview tunnel capability.
+func (m *SandboxManager) PortDialer() PortDialer {
+	dialer, _ := m.backend.(PortDialer)
+	return dialer
+}
+
 // LookupPortMapping looks up an active port mapping by subdomain.
 // Used by the reverse proxy to route incoming requests.
 func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string) (*PortMapping, error) {
@@ -5184,11 +5448,37 @@ func (m *SandboxManager) LookupPortMapping(ctx context.Context, subdomain string
 	}
 
 	var mapping PortMapping
+	subdomain = strings.ToLower(subdomain)
 	const q = `SELECT * FROM sandbox_ports WHERE subdomain = $1 AND status = 'active'`
-	if err := m.db.GetContext(ctx, &mapping, q, subdomain); err != nil {
+	err := m.db.GetContext(ctx, &mapping, q, subdomain)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Rows registered before hostnames were lowercased keep the mixed-case
+		// short code until the port is exposed again. Should two codes differ
+		// only by case, the token's sandbox claim check refuses the wrong one.
+		const legacy = `SELECT * FROM sandbox_ports WHERE lower(subdomain) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+		err = m.db.GetContext(ctx, &mapping, legacy, subdomain)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("port mapping not found for subdomain %s: %w", subdomain, err)
 	}
 	return &mapping, nil
+}
+
+// ActivePortSubdomain returns the hostname label an active mapping for
+// sandboxID:port was registered under, or "" when there is none. Preview
+// URLs use it so they match what the proxy looks up: a port exposed while
+// the instance had no short code is stored as sbx-<id>-<port>, not
+// <short_code>-<port>. Read-only; never auto-exposes.
+func (m *SandboxManager) ActivePortSubdomain(ctx context.Context, sandboxID string, port int) string {
+	if m == nil || m.db == nil {
+		return ""
+	}
+	var subdomain string
+	const q = `SELECT subdomain FROM sandbox_ports WHERE sandbox_id = $1 AND port = $2 AND status = 'active' ORDER BY created_at DESC LIMIT 1`
+	if err := m.db.GetContext(ctx, &subdomain, q, sandboxID, port); err != nil {
+		return ""
+	}
+	return subdomain
 }
 
 // LookupPortMappingByPort resolves a sandbox ID + port number to an active port mapping.
@@ -5223,6 +5513,15 @@ func (m *SandboxManager) LookupPortMappingByPort(ctx context.Context, sandboxID 
 	logger.WithFields("sandbox_id", sandboxID, "port", port).
 		Info("sandbox_manager: auto-exposing port on gateway lookup miss")
 
+	// A preview lookup may be anonymous or backed by an old cookie. It
+	// does not grant write access to a production machine. Bind the write
+	// to the exact ID we checked even if the session has been reassigned.
+	if tenant := inst.EffectiveTenantID(); m.ProductionEnabled(tenant) {
+		if err := m.CheckMachineWrite(ctx, tenant, inst.ID, ""); err != nil {
+			return nil, err
+		}
+		return m.PortsForInstance(sessionID, inst).ExposePort(ctx, port, "tcp")
+	}
 	autoMapping, err := m.ExposePort(ctx, sessionID, port, "tcp")
 	if err != nil {
 		return nil, fmt.Errorf("port mapping not found for sandbox %s port %d (auto-expose failed: %w)", sandboxID, port, err)
@@ -5242,18 +5541,25 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 	if err := ValidateUserSandboxIdentity(sessionID, ""); err != nil {
 		return nil, err
 	}
-	m.mu.RLock()
+	// Ownership comes first. A job must not keep another tenant's sandbox
+	// warm, refresh its idle clock, or destroy and recreate it as its own.
+	if err := m.SessionUsableByTenant(ctx, sessionID, tenantID); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
 	inst, ok := m.instances[sessionID]
-	m.mu.RUnlock()
+	if ok && ownedByAnotherTenant(inst, tenantID) {
+		m.mu.Unlock()
+		return nil, ErrSessionOwnedElsewhere
+	}
+	running := ok && inst.Status == StatusRunning
+	if running {
+		// Triggers keep the sandbox they run in warm.
+		inst.KeepWarm = true
+	}
+	m.mu.Unlock()
 
-	if ok && inst.Status == StatusRunning {
-		// Ensure keep-warm flag is set on already-running sandboxes that are
-		// being accessed through trigger auto-recreate path.
-		if !inst.KeepWarm {
-			m.mu.Lock()
-			inst.KeepWarm = true
-			m.mu.Unlock()
-		}
+	if running {
 		m.touchLastUsed(sessionID)
 		return inst, nil
 	}
@@ -5282,6 +5588,9 @@ func (m *SandboxManager) GetOrRecreate(ctx context.Context, sessionID, tenantID 
 		AgentID:           cfg.AgentID,
 	}
 
+	if cfg.AgentSession || cfg.AgentID != "" {
+		ctx = WithAgentSandbox(ctx)
+	}
 	return m.GetOrCreate(ctx, sessionID, tenantID, sandboxCfg)
 }
 
@@ -5293,6 +5602,8 @@ func (m *SandboxManager) DB() *sqlx.DB {
 
 // SetDBForTest attaches a database without running startup restoration.
 func (m *SandboxManager) SetDBForTest(db *sqlx.DB) {
+	m.startupMu.Lock()
+	defer m.startupMu.Unlock()
 	m.db = db
 }
 
@@ -5336,10 +5647,16 @@ func (m *SandboxManager) DeleteFile(ctx context.Context, sessionID string, paths
 	defer span.End()
 	span.SetAttributes(attribute.Int(attrs.SandboxFSEntries, len(paths)))
 
-	args := append([]string{"rm", "-f"}, paths...)
+	paths, err := m.guardedPaths(ctx, inst, paths...)
+	if err != nil {
+		telemetry.RecordError(span, err)
+		return err
+	}
+	args := append([]string{"rm", "-f", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 30 * time.Second,
+		Command:   args,
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		telemetry.RecordError(span, err)
@@ -5364,9 +5681,17 @@ func (m *SandboxManager) MoveFile(ctx context.Context, sessionID, src, dest stri
 	}
 	defer m.touchLastUsed(sessionID)
 
+	// Moving a system file away removes it; moving onto one overwrites it.
+	guarded, err := m.guardedPaths(ctx, inst, src, dest)
+	if err != nil {
+		return err
+	}
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: []string{"mv", src, dest},
-		Timeout: 30 * time.Second,
+		// -T: rename onto the destination path, never into a folder it
+		// names (or a symlink to one), which the guard did not check.
+		Command:   []string{"mv", "-T", "--", guarded[0], guarded[1]},
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("move file failed: %w", err)
@@ -5390,11 +5715,12 @@ func (m *SandboxManager) GetFileInfo(ctx context.Context, sessionID string, path
 
 	// stat --printf outputs: size\ntype\nmtime\nctime\nowner\ngroup\nmode\npath\n---\n
 	// We use --- as a record separator for multiple paths.
-	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n"}
+	args := []string{"stat", "--printf", "%s\\n%F\\n%Y\\n%W\\n%U\\n%G\\n%a\\n%n\\n---\\n", "--"}
 	args = append(args, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 10 * time.Second,
+		Command:   args,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get file info failed: %w", err)
@@ -5449,8 +5775,9 @@ func (m *SandboxManager) MkdirAll(ctx context.Context, sessionID string, paths [
 
 	args := append([]string{"mkdir", "-p"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 10 * time.Second,
+		Command:   args,
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("mkdir failed: %w", err)
@@ -5472,10 +5799,15 @@ func (m *SandboxManager) DeleteDirectories(ctx context.Context, sessionID string
 	}
 	defer m.touchLastUsed(sessionID)
 
-	args := append([]string{"rm", "-rf"}, paths...)
+	paths, err := m.guardedPaths(ctx, inst, paths...)
+	if err != nil {
+		return err
+	}
+	args := append([]string{"rm", "-rf", "--"}, paths...)
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: args,
-		Timeout: 30 * time.Second,
+		Command:   args,
+		Timeout:   30 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("delete directories failed: %w", err)
@@ -5498,8 +5830,9 @@ func (m *SandboxManager) ChmodFile(ctx context.Context, sessionID, path, mode st
 	defer m.touchLastUsed(sessionID)
 
 	result, err := m.backend.Exec(ctx, inst.ID, ExecRequest{
-		Command: []string{"chmod", mode, path},
-		Timeout: 10 * time.Second,
+		Command:   []string{"chmod", mode, path},
+		Timeout:   10 * time.Second,
+		SilentLog: true, // file-browser plumbing; keep it out of the Logs tab
 	})
 	if err != nil {
 		return fmt.Errorf("chmod failed: %w", err)

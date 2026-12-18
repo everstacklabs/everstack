@@ -69,6 +69,7 @@ func TestBotSurfacesEveryGatewayProcedure(t *testing.T) {
 		{"all", []string{"inference", "mcp", "telemetry", "a2a"}},
 		{"mcp", []string{"mcp"}}, {"empty", []string{}},
 		{"inference-policy", []string{"api:restricted", "api:inference.write"}}, {"empty-policy", []string{"api:restricted"}},
+		{"evaluation-reports", []string{"api:restricted", "api:evals.read", "api:annotations.read"}},
 	} {
 		t.Run(set.name, func(t *testing.T) {
 			store := &surfaceStore{surfaces: set.surfaces}
@@ -80,6 +81,22 @@ func TestBotSurfacesEveryGatewayProcedure(t *testing.T) {
 			for procedure, descriptor := range procedures {
 				// Keep the expected allowlist literal and independent of production code.
 				allowed := set.name == "all" && (procedure == "/everstack.gateway.v1.GatewayService/ChatCompletion" || procedure == "/everstack.gateway.v1.GatewayService/CreateResponse" || procedure == "/everstack.gateway.v1.GatewayService/Embeddings" || procedure == "/everstack.gateway.v1.GatewayService/ListModels")
+				if set.name == "evaluation-reports" {
+					switch procedure {
+					case "/everstack.datasets.v1.EvalService/GetEvaluation",
+						"/everstack.datasets.v1.EvalService/ListEvaluations",
+						"/everstack.datasets.v1.EvalService/GetEvalRun",
+						"/everstack.datasets.v1.EvalService/ListEvalRuns",
+						"/everstack.datasets.v1.EvalService/GetEvalRunSummary",
+						"/everstack.datasets.v1.EvalService/GetDatasetQuality",
+						"/everstack.datasets.v1.EvalService/GetTrafficQuality",
+						"/everstack.datasets.v1.EvalService/GetReviewQuality",
+						"/everstack.annotations.v1.AnnotationService/GetQueue",
+						"/everstack.annotations.v1.AnnotationService/ListQueues",
+						"/everstack.annotations.v1.AnnotationService/GetQueueStats":
+						allowed = true
+					}
+				}
 				if set.name == "inference-policy" {
 					switch procedure {
 					case "/everstack.gateway.v1.GatewayService/ChatCompletion",

@@ -1,6 +1,10 @@
-import { SlidingTabsList, SEGMENTED_LIST_CLASS } from '@/components/layout/shell/sliding-tabs'
+import { SelectionCard } from '@/components/common/selection-card'
+import { ClipboardCheck, MessagesSquare } from 'lucide-react'
+import { ListError } from '@/components/layout/shell/list-error'
+import { SlidingTabsList, SlidingTabsTrigger } from '@everstack/ui/rows'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useSession } from '@/hooks/auth/use-auth'
 import {
   useAgents,
@@ -21,7 +25,6 @@ import {
 } from '@/server/agents'
 import { ui } from '@everstack/ui'
 import { Loader, toast } from '@everstack/ui/components'
-import { Iconify } from '@everstack/ui/icons'
 import { formatTimestamp } from '@everstack/utils/functions/index'
 
 const {
@@ -37,7 +40,7 @@ const {
   SelectValue,
   Tabs,
   TabsContent,
-  TabsTrigger,
+
   Textarea,
 } = ui
 
@@ -89,7 +92,7 @@ export function HitlReviewQueue() {
   const [agentFilter, setAgentFilter] = useState(ALL_AGENTS)
   const [toolFilter, setToolFilter] = useState(ALL_TOOLS)
   const [riskFilter, setRiskFilter] = useState(ALL_RISKS)
-  const { data: reviews = [], isLoading, error } = useReviews()
+  const { data: reviews = [], isLoading, error, refetch } = useReviews()
   const { data: agents = [] } = useAgents({ includeHidden: true, limit: 200 })
   const { data: sessions = [] } = useSessions({ limit: 200 })
   const authSession = useSession()
@@ -228,33 +231,15 @@ export function HitlReviewQueue() {
 
   if (error) {
     return (
-      <div className="flex flex-1 items-center justify-center text-danger">
-        Error loading approvals: {error.message}
-      </div>
+      <ListError title="Couldn't load approvals" error={error} onRetry={refetch} />
     )
   }
 
   if (reviews.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center pb-24">
-        <div className="relative mb-6">
-          <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-          <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-            <Iconify.Icon
-              icon="heroicons:clipboard-document-check"
-              className="size-8 text-brand-secondary-400"
-            />
-          </div>
-        </div>
-        <h3 className="text-base font-medium text-white mb-2 light:text-brand-main-50">
-          No approval activity yet
-        </h3>
-        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-          Approvals appear here when an agent hits a human-in-the-loop rule. Add
-          HITL policies to risky tools like deploys, deletes, billing actions,
-          or external messages.
-        </p>
-      </div>
+      <ListEmpty icon={ClipboardCheck} title="No approvals yet">
+        An approval shows up here when an agent reaches a human-in-the-loop rule. Add one to risky tools, such as deploys, deletes, billing actions or outside messages.
+      </ListEmpty>
     )
   }
 
@@ -293,13 +278,13 @@ export function HitlReviewQueue() {
               audit trail.
             </p>
           </div>
-          <SlidingTabsList className={SEGMENTED_LIST_CLASS}>
-            <TabsTrigger className="py-1" value="pending">
+          <SlidingTabsList>
+            <SlidingTabsTrigger value="pending">
               Pending
-            </TabsTrigger>
-            <TabsTrigger className="py-1" value="history">
+            </SlidingTabsTrigger>
+            <SlidingTabsTrigger value="history">
               History
-            </TabsTrigger>
+            </SlidingTabsTrigger>
           </SlidingTabsList>
         </div>
 
@@ -474,20 +459,9 @@ function ReviewWorkspace({
 }: ReviewWorkspaceProps) {
   if (reviews.length === 0) {
     return (
-      <Card className="flex h-full items-center justify-center border-brand-main-800/50 bg-brand-main-900/40">
-        <CardContent className="flex flex-col items-center px-6 py-10 text-center">
-          <div className="relative mb-5">
-            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-              <Iconify.Icon icon="heroicons:clipboard-document-check" className="size-6 text-brand-secondary-400" />
-            </div>
-          </div>
-          <div className="text-sm font-medium text-white light:text-brand-main-50">{emptyTitle}</div>
-          <div className="mt-2 max-w-md text-sm leading-relaxed text-white/50 light:text-black/50">
-            {emptyDescription}
-          </div>
-        </CardContent>
-      </Card>
+      <ListEmpty icon={ClipboardCheck} title={emptyTitle}>
+        {emptyDescription}
+      </ListEmpty>
     )
   }
 
@@ -538,14 +512,11 @@ function ReviewCard({
   const riskBadges = deriveRiskBadges(review)
 
   return (
-    <button
-      type="button"
+    <SelectionCard
+      selected={isSelected}
       onClick={onSelect}
-      className={`w-full rounded-xl border p-4 text-left transition-colors ${
-        isSelected
-          ? 'border-brand-secondary-500/50 bg-brand-secondary-700/10'
-          : 'border-brand-main-800/50 bg-brand-main-900/40 hover:border-brand-main-700 hover:bg-brand-main-900/60'
-      }`}
+      className="w-full rounded-xl p-4 text-left"
+      idleClassName="border-brand-main-800/50 bg-brand-main-900/40 hover:border-brand-main-700 hover:bg-brand-main-900/60"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
@@ -558,7 +529,7 @@ function ReviewCard({
             <span className="text-xs font-medium text-white/85 light:text-black/85">
               {agentName}
             </span>
-            <span className="text-[11px] text-white/40 light:text-black/40">
+            <span className="text-[11px] text-brand-main-300">
               Turn {review.turnNumber}
             </span>
           </div>
@@ -567,7 +538,7 @@ function ReviewCard({
             {summarizeReviewIntent(review)}
           </div>
 
-          <div className="mt-1 text-xs text-white/45 light:text-black/45">
+          <div className="mt-1 text-xs text-brand-main-300">
             Requested {formatRelativeTime(review.requestedAt)}
             {review.status === ApprovalReviewStatus.PENDING && review.expiresAt
               ? ` • Expires ${formatRelativeTime(review.expiresAt)}`
@@ -575,7 +546,7 @@ function ReviewCard({
           </div>
 
           {review.status !== ApprovalReviewStatus.PENDING && (
-            <div className="mt-2 space-y-1 text-xs text-white/55 light:text-black/55">
+            <div className="mt-2 space-y-1 text-xs text-brand-main-300">
               <div>
                 Reviewed by{' '}
                 <span className="text-white/75 light:text-black/75">
@@ -583,7 +554,7 @@ function ReviewCard({
                 </span>
               </div>
               {review.resolutionReason && (
-                <div className="line-clamp-2 text-white/45 light:text-black/45">
+                <div className="line-clamp-2 text-brand-main-300">
                   Note: {review.resolutionReason}
                 </div>
               )}
@@ -591,7 +562,7 @@ function ReviewCard({
           )}
         </div>
 
-        <div className="text-right text-[11px] text-white/45 light:text-black/45">
+        <div className="text-right text-[11px] text-brand-main-300">
           <div>
             {review.toolCalls.length} tool call
             {review.toolCalls.length === 1 ? '' : 's'}
@@ -604,13 +575,13 @@ function ReviewCard({
         {riskBadges.map((badge) => (
           <span
             key={badge}
-            className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/60 light:text-black/60"
+            className="rounded-full bg-brand-main-800/80 px-2 py-0.5 text-[10px] uppercase tracking-wide text-brand-main-300"
           >
             {badge}
           </span>
         ))}
       </div>
-    </button>
+    </SelectionCard>
   )
 }
 
@@ -734,7 +705,7 @@ function ReviewDetailPanel({
             label="Session"
             value={
               <Link
-                className="font-mono text-brand-secondary-300 hover:text-brand-secondary-200"
+                className="font-mono text-brand-main-50 underline underline-offset-2 decoration-[var(--es-edge-strong)] hover:decoration-current"
                 to="/deployments/agents/sessions/$sessionId"
                 params={{ sessionId: review.sessionId }}
               >
@@ -779,16 +750,16 @@ function ReviewDetailPanel({
               Failed to load session context.
             </div>
           ) : relevantTurns.length === 0 ? (
-            <div className="text-sm text-white/55 light:text-black/55">
-              No transcript context available for this review yet.
-            </div>
+            <ListEmpty compact icon={MessagesSquare} title="No transcript">
+              This review has no conversation history.
+            </ListEmpty>
           ) : (
             <div className="space-y-3">
               {triggeringTurn?.userInput && (
                 <BriefingCard
                   label="Triggering user request"
                   value={triggeringTurn.userInput}
-                  accent="text-brand-secondary-200"
+                  accent="text-brand-main-50"
                 />
               )}
               {triggeringTurn?.assistantOutput && (
@@ -812,7 +783,7 @@ function ReviewDetailPanel({
                         Turn {turn.turnNumber}
                       </div>
                       {turn.userInput && (
-                        <div className="mt-1 text-sm text-brand-secondary-200">
+                        <div className="mt-1 text-sm text-brand-main-100">
                           User: {turn.userInput}
                         </div>
                       )}

@@ -2,12 +2,15 @@ package v1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"testing"
 
 	"connectrpc.com/connect"
 	"github.com/everstacklabs/everstack/internal/cqrs"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/query"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
@@ -250,5 +253,67 @@ func TestSandboxSessionOperationsRequireOwnedSession(t *testing.T) {
 				t.Fatalf("owner call: %v", err)
 			}
 		})
+	}
+}
+
+// A reconciler-created sandbox may already be serving while this gateway
+// hasn't populated its session cache. The authorized row is sufficient.
+func TestPGPortOperationsWithoutCachedSession(t *testing.T) {
+	// This guest belongs to the reconciler. The legacy startup sweep would
+	// race the fixture while it attaches the database.
+	t.Setenv("EVS_SANDBOX_RECONCILER_ENABLED", "true")
+	db := pgscratch.New(t, "cold_ports")
+	for _, path := range []string{"orchestrator/sandbox/testdata/sandbox_instances.sql", "database/migrations/sql/postgres/sandbox_ports_20260212000000/up.sql"} {
+		ddl, err := os.ReadFile("../../../../" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pgscratch.MustExec(t, db, string(ddl))
+	}
+	cfg, err := json.Marshal(sandbox.InstanceConfig{TenantID: ownerTenant, SessionID: manualSandboxSessionID, NetworkMode: sandbox.NetworkAllow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO sandbox_instances(id,session_id,tenant_id,backend,image,config,status,short_code) VALUES ('cold-guest',$1,$2,'test','img',$3,'running','coldtest')`, manualSandboxSessionID, ownerTenant, string(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	backend := &countingSandboxBackend{}
+	mgr := sandbox.NewManager(backend, sandbox.GlobalSandboxConfig{})
+	mgr.SetDBForTest(db)
+	t.Cleanup(func() { _ = mgr.DestroyAll(context.Background()) })
+	s := &Server{sandboxMgr: mgr}
+	ctx := sessionPrincipal(ownerTenant)
+	req := connect.NewRequest(&agentspb.ExposePortRequest{SessionId: manualSandboxSessionID, Port: 8080, Protocol: "tcp"})
+	_, err = s.ExposePort(sessionPrincipal(otherTenant), req)
+	wantNotFound(t, "cold expose", err)
+	if backend.exposes != 0 {
+		t.Fatal("foreign tenant reached backend")
+	}
+	exposed, err := s.ExposePort(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exposed.Msg.Mapping.SandboxId != "cold-guest" || exposed.Msg.Mapping.Subdomain != "coldtest-8080" {
+		t.Fatal("wrong guest mapping")
+	}
+	list := func(want int) {
+		t.Helper()
+		r, err := s.ListExposedPorts(ctx, connect.NewRequest(&agentspb.ListExposedPortsRequest{SessionId: manualSandboxSessionID}))
+		if err != nil || len(r.Msg.Ports) != want {
+			t.Fatalf("want %d ports, got %v, %v", want, r, err)
+		}
+	}
+	list(1)
+	detected, err := s.DetectListeningPorts(ctx, connect.NewRequest(&agentspb.DetectListeningPortsRequest{SessionId: manualSandboxSessionID}))
+	if err != nil || len(detected.Msg.Ports) != 1 || !detected.Msg.Ports[0].IsExposed {
+		t.Fatalf("detect %v, %v", detected, err)
+	}
+	_, err = s.UnexposePort(ctx, connect.NewRequest(&agentspb.UnexposePortRequest{SessionId: manualSandboxSessionID, Port: 8080}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list(0)
+	if _, ok := mgr.GetInstance(manualSandboxSessionID); ok {
+		t.Fatal("port request adopted a sandbox into the gateway cache")
 	}
 }

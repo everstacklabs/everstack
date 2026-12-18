@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
@@ -25,6 +26,8 @@ func newHTTPSessionMock(t *testing.T) (*APIKeyInterceptor, sqlmock.Sqlmock) {
 	t.Cleanup(func() { rawDB.Close() })
 	i := NewAPIKeyInterceptor(false)
 	i.sessionDB = sqlx.NewDb(rawDB, "sqlmock")
+	i.SetEntryAuthorizationDB(i.sessionDB)
+	entryaccesstest.StartGateway(i.entryDB, mock)
 	i.cacheTTL = time.Minute
 	return i, mock
 }

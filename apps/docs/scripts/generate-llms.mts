@@ -1,10 +1,10 @@
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CONTENT_DIR, docsPages } from "./docs-pages";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
-const CONTENT_DIR = resolve(ROOT, "content/docs");
 const PUBLIC_DIR = resolve(ROOT, "public");
 const SITE_URL =
   process.env.DOCS_SITE_URL?.replace(/\/$/, "") ?? "https://docs.everstack.ai";
@@ -45,24 +45,6 @@ function parseFrontmatter(raw: string): { data: Frontmatter; body: string } {
   return { data, body };
 }
 
-async function walk(dir: string, out: string[] = []): Promise<string[]> {
-  for (const entry of await readdir(dir)) {
-    const full = join(dir, entry);
-    const s = await stat(full);
-    if (s.isDirectory()) await walk(full, out);
-    else if (entry.endsWith(".mdx")) out.push(full);
-  }
-  return out;
-}
-
-function fileToUrl(file: string): string {
-  const rel = relative(CONTENT_DIR, file).replace(/\\/g, "/");
-  const noExt = rel.replace(/\.mdx$/, "");
-  const noIndex = noExt.replace(/\/index$/, "");
-  if (noIndex === "index" || noIndex === "") return "/";
-  return `/${noIndex}`;
-}
-
 async function readMeta(dir: string): Promise<MetaJson | null> {
   try {
     const raw = await readFile(join(dir, "meta.json"), "utf8");
@@ -73,13 +55,10 @@ async function readMeta(dir: string): Promise<MetaJson | null> {
 }
 
 async function loadPages(): Promise<Page[]> {
-  const files = await walk(CONTENT_DIR);
-  files.sort();
   const pages: Page[] = [];
-  for (const file of files) {
+  for (const { file, url } of docsPages()) {
     const raw = await readFile(file, "utf8");
     const { data, body } = parseFrontmatter(raw);
-    const url = fileToUrl(file);
     pages.push({
       url,
       title: data.title ?? url,
@@ -127,9 +106,6 @@ function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
-// Built from the content tree rather than from the prerender output, because
-// the prerender crawls links and picks up duplicate-segment paths that resolve
-// to a "Page not found" body. Only real pages belong in a sitemap.
 function renderSitemap(pages: Page[]): string {
   const urls = pages
     .map(

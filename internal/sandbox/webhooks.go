@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/sandbox/loghistory"
 	"golang.org/x/time/rate"
 )
 
@@ -155,6 +157,12 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, err = wr.manager.storedJob(ctx, webhook.TenantID, webhook.SandboxID, webhook.SessionID)
+	if err != nil {
+		wr.writeJobRefusal(ctx, w, webhook, err)
+		return
+	}
+
 	start := time.Now()
 
 	// Get or recreate sandbox
@@ -168,12 +176,19 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err == nil && !instanceBelongsToTenant(inst, webhook.TenantID) {
+	// The in-memory check alone trusts an instance with no tenant; the
+	// manager's check asks the database in that case.
+	if err == nil && (!instanceBelongsToTenant(inst, webhook.TenantID) ||
+		wr.manager.SessionUsableByTenant(ctx, webhook.SessionID, webhook.TenantID) != nil) {
 		logger.WithFields("webhook_id", webhook.ID, "tenant_id", webhook.TenantID).
 			Warn("webhook_router: session belongs to another tenant's sandbox; refusing")
 		err = fmt.Errorf("sandbox not running for session %s", webhook.SessionID)
 	}
 
+	if errors.Is(err, errJobMoved) || errors.Is(err, ErrProductionUnavailable) {
+		wr.writeJobRefusal(ctx, w, webhook, err)
+		return
+	}
 	if err != nil {
 		wr.recordTrigger(ctx, webhook, "", "failed", err.Error(), 0, r, body)
 		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusServiceUnavailable)
@@ -185,13 +200,17 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(cmd) == 0 {
 		cmd = []string{"sh", "-c", webhook.Command}
 	}
-	result, execErr := wr.manager.Exec(ctx, webhook.SessionID, ExecRequest{
+	result, execErr := wr.manager.Exec(ctx, webhook.SessionID, automationRequest(ExecRequest{
 		Command: cmd,
 		WorkDir: webhook.WorkDir,
 		Timeout: time.Duration(webhook.TimeoutSeconds) * time.Second,
 		Env:     map[string]string{"WEBHOOK_BODY": string(body), "WEBHOOK_METHOD": r.Method},
-	})
+	}, webhook.TenantID, "webhook", webhook.Name))
 
+	if errors.Is(execErr, errJobMoved) || errors.Is(execErr, ErrProductionUnavailable) {
+		wr.writeJobRefusal(ctx, w, webhook, execErr)
+		return
+	}
 	durationMs := time.Since(start).Milliseconds()
 	status := "completed"
 	errStr := ""
@@ -209,7 +228,7 @@ func (wr *WebhookRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	wr.manager.touchLastUsed(webhook.SessionID)
 
 	// Record event
-	go wr.manager.recordEvent(webhook.SandboxID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", webhook.Name), map[string]interface{}{
+	go wr.manager.recordEvent(inst.ID, webhook.SessionID, webhook.TenantID, EventWebhookTrigger, fmt.Sprintf("Webhook '%s' triggered", loghistory.EnvironmentRedactor(inst.Config.EnvVars)(webhook.Name)), map[string]interface{}{
 		"webhook_id": webhook.ID,
 		"method":     r.Method,
 		"status":     status,
@@ -271,14 +290,19 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 		sandboxID = webhook.SandboxID
 	}
 
-	headers, _ := json.Marshal(r.Header)
+	recordedHeaders := r.Header.Clone()
+	for _, key := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Webhook-Signature"} {
+		recordedHeaders.Del(key)
+	}
+	headers, _ := json.Marshal(recordedHeaders)
 
 	const triggerQ = `
 		INSERT INTO sandbox_triggers
 			(trigger_type, trigger_id, sandbox_id, status, error, duration_ms, webhook_method, webhook_headers, webhook_body)
 		VALUES ('webhook', $1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8)`
 
-	bodyStr := string(body)
+	errStr = loghistory.RedactString(errStr)
+	bodyStr := loghistory.RedactString(string(body))
 	if len(bodyStr) > 10000 {
 		bodyStr = bodyStr[:10000] + "...(truncated)"
 	}
@@ -296,6 +320,29 @@ func (wr *WebhookRouter) recordTrigger(ctx context.Context, webhook SandboxWebho
 		WHERE id = $2`
 	db.ExecContext(ctx, updateQ, errStr, webhook.ID)
 
-	logger.WithFields("webhook_id", webhook.ID, "name", webhook.Name, "status", status).
+	logger.WithFields("webhook_id", webhook.ID, "status", status).
 		Info("webhook_router: trigger recorded")
+}
+
+func (wr *WebhookRouter) writeJobRefusal(ctx context.Context, w http.ResponseWriter, webhook SandboxWebhook, err error) {
+	// A refused delivery has no execution. Keep only the reason on the
+	// original machine, without retaining the incoming payload or headers.
+	const q = `WITH skipped AS (
+		UPDATE sandbox_webhooks SET last_error=$1,updated_at=NOW()
+		WHERE id=$2 AND tenant_id=$3 AND sandbox_id=$4 AND session_id=$5
+		RETURNING id, sandbox_id
+	)
+	INSERT INTO sandbox_triggers (trigger_type,trigger_id,sandbox_id,status,error)
+	SELECT 'webhook',id,sandbox_id,'skipped',$1 FROM skipped`
+	if _, dbErr := wr.manager.DB().ExecContext(ctx, q, err.Error(), webhook.ID, webhook.TenantID, webhook.SandboxID, webhook.SessionID); dbErr != nil {
+		logger.WithFields("webhook_id", webhook.ID).Warn("webhook_router: could not record refused delivery")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, errJobMoved) {
+		status = http.StatusForbidden
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }

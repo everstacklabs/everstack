@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { Plug, Boxes } from 'lucide-react'
 import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { ProviderConfig } from '../../types'
 import { useConfiguredProviders } from '@/hooks/vault/use-providers'
@@ -44,9 +46,9 @@ export function ProviderConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5 w-full">
                 <Label className="text-sm text-brand-main-200">Provider</Label>
                 {activeProviders.length === 0 ? (
-                    <p className="text-xs text-brand-main-500 py-1">
-                        No active providers. Configure in Vault.
-                    </p>
+                    <ListEmpty compact icon={Plug} title="No active providers">
+                        Enable a provider in Gateway under Providers.
+                    </ListEmpty>
                 ) : (
                     <Select value={config.providerType} onValueChange={handleProviderChange}>
                         <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">
@@ -65,11 +67,9 @@ export function ProviderConfigForm({ config, onChange }: Props) {
             <div className="space-y-1.5 w-full">
                 <Label className="text-sm text-brand-main-200">Model</Label>
                 {enabledModels.length === 0 ? (
-                    <p className="text-xs text-brand-main-500 py-1">
-                        {selectedProvider
-                            ? 'No models enabled for this provider. Enable models in Vault.'
-                            : 'Select a provider first.'}
-                    </p>
+                    <ListEmpty compact icon={Boxes} title="No models">
+                        {selectedProvider ? "Enable a model for this provider." : "Select a provider to see its models."}
+                    </ListEmpty>
                 ) : (
                     <Select value={config.model} onValueChange={(v) => onChange({ ...config, model: v })}>
                         <SelectTrigger className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 w-full">

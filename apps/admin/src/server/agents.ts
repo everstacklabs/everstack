@@ -1,4 +1,4 @@
-import { createServerTransport } from '@/server'
+import { instanceTransport } from './instance-transport'
 import { Code, ConnectError, createClientFor, create } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { AgentsService } from '@everstack/proto/everstack/agents/v1/agents_service_pb'
@@ -97,20 +97,7 @@ import {
 type JsonObject = { [k: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 
-const env = (
-    (typeof import.meta !== 'undefined'
-        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-        : undefined) ?? {}
-) as Record<string, string | undefined>
-
-const baseUrl = getApiBaseUrl()
-const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-
-const transport = createServerTransport(undefined, {
-    baseUrl: `${baseUrl}${connectBase}`,
-    interceptors: [],
-})
-const agentsClient = createClientFor(AgentsService)(transport)
+const agentsClient = createClientFor(AgentsService)(instanceTransport())
 
 // ─── Agent CRUD ──────────────────────────────────────────────────────
 
@@ -126,6 +113,8 @@ export type SandboxConfigParams = {
     sshEnabled?: boolean
     gitRepoUrl?: string
     gitBranch?: string
+    /** The connected GitHub installation the repository is cloned through. 0 clears it; left out keeps the saved one. */
+    gitInstallationId?: number
     linkedSessionId?: string
 }
 
@@ -200,6 +189,7 @@ export async function createAgent(params: CreateAgentParams): Promise<CreateAgen
                 sshEnabled: params.sandboxConfig.sshEnabled ?? false,
                 gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
                 gitBranch: params.sandboxConfig.gitBranch ?? '',
+                ...(params.sandboxConfig.gitInstallationId !== undefined ? { gitInstallationId: BigInt(params.sandboxConfig.gitInstallationId) } : {}),
                 ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
             },
         } : {}),
@@ -239,7 +229,7 @@ export type ListAgentsParams = {
     lifecycleMode?: 'ephemeral' | 'persistent'
 }
 
-export async function listAgents(params: ListAgentsParams = {}): Promise<ListAgentsResponse> {
+export async function listAgents(params: ListAgentsParams = {}, signal?: AbortSignal): Promise<ListAgentsResponse> {
     const { tenantId, enabled, limit, offset, includeHidden, mode, lifecycleMode } = params
     const req: ListAgentsRequest = create(ListAgentsRequestSchema, {
         tenantId: tenantId ?? '',
@@ -252,7 +242,7 @@ export async function listAgents(params: ListAgentsParams = {}): Promise<ListAge
         ...(lifecycleMode === 'ephemeral' ? { lifecycleMode: 1 } :
             lifecycleMode === 'persistent' ? { lifecycleMode: 2 } : {}),
     })
-    return agentsClient.listAgents(req)
+    return createClientFor(AgentsService)(instanceTransport()).listAgents(req, { signal })
 }
 
 export type AgentIdentityParams = {
@@ -358,8 +348,10 @@ export async function updateAgent(params: UpdateAgentParams): Promise<UpdateAgen
                 allowedHosts: params.sandboxConfig.allowedHosts ?? [],
                 envVars: params.sandboxConfig.envVars ?? {},
                 sshEnabled: params.sandboxConfig.sshEnabled ?? false,
-                gitRepoUrl: params.sandboxConfig.gitRepoUrl ?? '',
-                gitBranch: params.sandboxConfig.gitBranch ?? '',
+                // Left out keeps the saved value; an empty repository removes it.
+                ...(params.sandboxConfig.gitRepoUrl !== undefined ? { gitRepoUrl: params.sandboxConfig.gitRepoUrl } : {}),
+                ...(params.sandboxConfig.gitBranch !== undefined ? { gitBranch: params.sandboxConfig.gitBranch } : {}),
+                ...(params.sandboxConfig.gitInstallationId !== undefined ? { gitInstallationId: BigInt(params.sandboxConfig.gitInstallationId) } : {}),
                 ...(params.sandboxConfig.linkedSessionId ? { linkedSessionId: params.sandboxConfig.linkedSessionId } : {}),
             },
         } : {}),
@@ -589,7 +581,7 @@ export interface AgentCapabilities {
 }
 
 export async function getAgentCapabilities(): Promise<AgentCapabilities> {
-    const response = await fetch(`${baseUrl}/v1/agents/capabilities`)
+    const response = await fetch(`${getApiBaseUrl()}/v1/agents/capabilities`)
     if (!response.ok) {
         return { web_search_available: false }
     }

@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/lib/logger"
 	"github.com/everstacklabs/everstack/internal/sandbox/firecracker/shellframe"
 	"github.com/everstacklabs/everstack/internal/sandbox/logbuffer"
 )
@@ -55,13 +56,30 @@ type firecrackerShellConn struct {
 	writeMu sync.Mutex
 
 	closeOnce sync.Once
+
+	// typed is set on the first stdin write; it ends the attach redraw for
+	// the Logs tab's screen model (see shellLines.EndAttach).
+	typed atomic.Bool
+
+	// altScreen, on a reattach, delivers whether a program already owns the
+	// screen (probeAltScreen). Nil when there is nothing to ask.
+	altScreen <-chan altScreenResult
 }
+
+// shellAttachWindow bounds how long a new shell connection treats output as
+// tmux's redraw of the screen it attached to, if the user doesn't type first.
+const shellAttachWindow = time.Second
+
+// shellAltProbeWait bounds how long a reattach holds the attach redraw open
+// for the guest's answer to whether a program owns the screen.
+const shellAltProbeWait = 2 * time.Second
 
 func newFirecrackerShellConn(
 	parent context.Context,
 	backend *FirecrackerBackend,
 	sandboxID string,
 	conn net.Conn,
+	altScreen <-chan altScreenResult,
 ) *firecrackerShellConn {
 	ctx, cancel := context.WithCancel(parent)
 	r, w := io.Pipe()
@@ -73,6 +91,7 @@ func newFirecrackerShellConn(
 		conn:      conn,
 		readPipeR: r,
 		readPipeW: w,
+		altScreen: altScreen,
 	}
 
 	// Note the shell session in the per-sandbox log buffer so the Logs
@@ -103,6 +122,7 @@ func (c *firecrackerShellConn) Write(p []byte) (int, error) {
 	if c.ctx.Err() != nil {
 		return 0, io.EOF
 	}
+	c.typed.Store(true)
 	if err := c.writeFrame(shellframe.TypeStdin, p); err != nil {
 		return 0, err
 	}
@@ -145,6 +165,63 @@ func (c *firecrackerShellConn) writeFrame(t shellframe.Type, payload []byte) err
 // logged and the session is closed.
 func (c *firecrackerShellConn) readLoop() {
 	defer c.Close()
+	logs := c.backend.getOrCreateLogs(c.sandboxID)
+	screen := newAttachingShellLines()
+	attachStarted := time.Now()
+	altScreen := c.altScreen
+	// teeShell runs guest bytes through the screen model and logs the lines
+	// it completes (flush=true: everything still unlogged). The bytes are
+	// untrusted; the model is written not to panic on any input, and if it
+	// ever does, shell logging stops for this session rather than the panic
+	// taking down the process that serves every sandbox on this host.
+	teeShell := func(p []byte, flush bool) {
+		if screen == nil {
+			return
+		}
+		defer func() {
+			if r := recover(); r != nil {
+				screen = nil
+				logger.WithFields("sandbox_id", c.sandboxID, "panic", fmt.Sprint(r)).
+					Error("firecracker_shell: log line assembly panicked; shell logging off for this session")
+			}
+		}()
+		// On a reattach the guest is asked whether a program already owns
+		// the screen; the attach redraw stays open until it answers (or
+		// shellAltProbeWait passes), so a program's frames are never logged
+		// before the model knows.
+		if altScreen != nil {
+			select {
+			case r := <-altScreen:
+				altScreen = nil
+				if r.alt {
+					screen.StartInApp(r.main)
+				}
+			default:
+				if time.Since(attachStarted) > shellAltProbeWait {
+					altScreen = nil
+				}
+			}
+		}
+		// The attach redraw is over once the user types, or after a second
+		// (tmux sends it as one burst); output before then is not logged.
+		if screen.Attaching() && altScreen == nil && (c.typed.Load() || time.Since(attachStarted) > shellAttachWindow) {
+			screen.EndAttach()
+		}
+		var lines []string
+		if flush {
+			lines = screen.Flush()
+		} else {
+			lines = screen.Write(p)
+		}
+		now := time.Now()
+		for _, l := range lines {
+			logs.Append(logbuffer.Entry{Timestamp: now, Stream: "shell", Line: l})
+		}
+	}
+	// Whatever is still on screen and unlogged when the session goes away
+	// (a command typed without Enter, output without a trailing newline)
+	// is logged on the way out.
+	defer teeShell(nil, true)
 	for {
 		f, err := shellframe.ReadFrame(c.conn)
 		if err != nil {
@@ -162,19 +239,10 @@ func (c *firecrackerShellConn) readLoop() {
 			if _, err := c.readPipeW.Write(f.Payload); err != nil {
 				return
 			}
-			// Tee the guest's PTY output into the per-sandbox log buffer
-			// so the Logs tab reflects shell activity in (near) real time.
-			// Strip terminal control sequences first, then skip the entry if
-			// nothing printable remains: a frame that is purely cursor-move
-			// or redraw escapes has len(payload) > 0 but strips to "" (or
-			// whitespace), which would otherwise emit a blank log line.
-			if line := stripControl(f.Payload); strings.TrimSpace(line) != "" {
-				c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
-					Timestamp: time.Now(),
-					Stream:    "shell",
-					Line:      line,
-				})
-			}
+			// Tee the shell into the per-sandbox log buffer as the finished
+			// lines a person sees on screen, not raw PTY frames. See
+			// shellLines for why frames are the wrong unit.
+			teeShell(f.Payload, false)
 		case shellframe.TypeScrollback:
 			// Write scrollback bytes directly to the pipe as-is. These are
 			// pre-existing terminal history from tmux capture-pane, sent
@@ -190,6 +258,7 @@ func (c *firecrackerShellConn) readLoop() {
 			}
 		case shellframe.TypeExit:
 			code, _ := shellframe.DecodeExit(f.Payload)
+			teeShell(nil, true)
 			c.backend.getOrCreateLogs(c.sandboxID).Append(logbuffer.Entry{
 				Timestamp: time.Now(),
 				Stream:    "system",
@@ -202,69 +271,4 @@ func (c *firecrackerShellConn) readLoop() {
 			// don't break the session.
 		}
 	}
-}
-
-// stripControl produces a printable-friendly approximation of PTY
-// bytes for the log buffer. We keep tabs + newlines (so each emitted
-// line in logs looks like an actual line) but drop the ANSI/CSI/OSC
-// terminal escape sequences that would otherwise junk up the Logs tab.
-// The shell itself still gets the raw bytes.
-//
-// The previous implementation skipped only ONE byte after ESC, which
-// left the body of every variable-length CSI sequence in the output —
-// e.g. ESC[?25l → "?25l", ESC[1;24r → "1;24r", ESC[30m → "30m",
-// ESC[K → "K" — exactly the noise this is meant to remove. We now parse
-// whole sequences.
-//
-// Limitation: stripping is per-payload; an escape sequence split across
-// two frames leaves a small residue. Frames are whole PTY writes in
-// practice, so this is rare; carry parser state on the conn if it ever
-// matters.
-func stripControl(b []byte) string {
-	out := make([]byte, 0, len(b))
-	i, n := 0, len(b)
-	for i < n {
-		r := b[i]
-		switch {
-		case r == 0x1b: // ESC — start of an escape sequence
-			i++
-			if i >= n {
-				break
-			}
-			switch b[i] {
-			case '[': // CSI: ESC [ (params 0x30-0x3f)(interm 0x20-0x2f) final(0x40-0x7e)
-				i++
-				for i < n && (b[i] < 0x40 || b[i] > 0x7e) {
-					i++
-				}
-				i++ // consume the final byte (or no-op past end if truncated)
-			case ']', 'P', 'X', '^', '_': // OSC / DCS / SOS / PM / APC: string until BEL or ST (ESC \)
-				i++
-				for i < n {
-					if b[i] == 0x07 { // BEL
-						i++
-						break
-					}
-					if b[i] == 0x1b && i+1 < n && b[i+1] == '\\' { // ST
-						i += 2
-						break
-					}
-					i++
-				}
-			case '(', ')', '*', '+': // charset designation: ESC ( <one byte>
-				i += 2
-			default: // simple two-byte ESC (ESC =, ESC >, ESC c, ESC M, ...)
-				i++
-			}
-		case r == '\n' || r == '\r' || r == '\t':
-			out = append(out, r)
-			i++
-		case r < 0x20 || r == 0x7f: // other C0 controls + DEL
-			i++
-		default:
-			out = append(out, r)
-			i++
-		}
-	}
-	return string(out)
 }

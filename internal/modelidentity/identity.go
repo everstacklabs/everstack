@@ -63,7 +63,7 @@ func infer(provider, model string) (publisher, canonicalModel string) {
 	case "fireworks":
 		return inferFireworks(model)
 	case "openrouter", "huggingface", "together", "nvidia-nim",
-		"deepinfra", "novita", "nebius", "baseten", "chutes":
+		"deepinfra", "novita", "nebius", "baseten", "chutes", "siliconflow":
 		if owner, name, ok := splitRepositoryModel(model); ok {
 			return normalizePublisher(owner), name
 		}

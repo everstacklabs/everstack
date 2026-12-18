@@ -31,6 +31,24 @@ var _ = runtime.String
 var _ = utilities.NewDoubleArray
 var _ = metadata.Join
 
+func request_WorkflowsService_ListWorkflowActions_0(ctx context.Context, marshaler runtime.Marshaler, client WorkflowsServiceClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var protoReq ListWorkflowActionsRequest
+	var metadata runtime.ServerMetadata
+
+	msg, err := client.ListWorkflowActions(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
+	return msg, metadata, err
+
+}
+
+func local_request_WorkflowsService_ListWorkflowActions_0(ctx context.Context, marshaler runtime.Marshaler, server WorkflowsServiceServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var protoReq ListWorkflowActionsRequest
+	var metadata runtime.ServerMetadata
+
+	msg, err := server.ListWorkflowActions(ctx, &protoReq)
+	return msg, metadata, err
+
+}
+
 func request_WorkflowsService_CreateWorkflow_0(ctx context.Context, marshaler runtime.Marshaler, client WorkflowsServiceClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var protoReq CreateWorkflowRequest
 	var metadata runtime.ServerMetadata
@@ -319,6 +337,44 @@ func request_WorkflowsService_ExecuteWorkflow_0(ctx context.Context, marshaler r
 	}
 
 	stream, err := client.ExecuteWorkflow(ctx, &protoReq)
+	if err != nil {
+		return nil, metadata, err
+	}
+	header, err := stream.Header()
+	if err != nil {
+		return nil, metadata, err
+	}
+	metadata.HeaderMD = header
+	return stream, metadata, nil
+
+}
+
+func request_WorkflowsService_TestWorkflow_0(ctx context.Context, marshaler runtime.Marshaler, client WorkflowsServiceClient, req *http.Request, pathParams map[string]string) (WorkflowsService_TestWorkflowClient, runtime.ServerMetadata, error) {
+	var protoReq TestWorkflowRequest
+	var metadata runtime.ServerMetadata
+
+	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq); err != nil && err != io.EOF {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+
+	var (
+		val string
+		ok  bool
+		err error
+		_   = err
+	)
+
+	val, ok = pathParams["workflow_id"]
+	if !ok {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "missing parameter %s", "workflow_id")
+	}
+
+	protoReq.WorkflowId, err = runtime.String(val)
+	if err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "type mismatch, parameter: %s, error: %v", "workflow_id", err)
+	}
+
+	stream, err := client.TestWorkflow(ctx, &protoReq)
 	if err != nil {
 		return nil, metadata, err
 	}
@@ -856,6 +912,31 @@ func request_WorkflowsService_ReplayWorkflowExecution_0(ctx context.Context, mar
 // GRPC interceptors will not work for this type of registration. To use interceptors, you must use the "runtime.WithMiddlewares" option in the "runtime.NewServeMux" call.
 func RegisterWorkflowsServiceHandlerServer(ctx context.Context, mux *runtime.ServeMux, server WorkflowsServiceServer) error {
 
+	mux.Handle("GET", pattern_WorkflowsService_ListWorkflowActions_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		var stream runtime.ServerTransportStream
+		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		var err error
+		var annotatedContext context.Context
+		annotatedContext, err = runtime.AnnotateIncomingContext(ctx, mux, req, "/everstack.workflows.v1.WorkflowsService/ListWorkflowActions", runtime.WithHTTPPathPattern("/v1/workflow-actions"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := local_request_WorkflowsService_ListWorkflowActions_0(annotatedContext, inboundMarshaler, server, req, pathParams)
+		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+
+		forward_WorkflowsService_ListWorkflowActions_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+
+	})
+
 	mux.Handle("POST", pattern_WorkflowsService_CreateWorkflow_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -982,6 +1063,13 @@ func RegisterWorkflowsServiceHandlerServer(ctx context.Context, mux *runtime.Ser
 	})
 
 	mux.Handle("POST", pattern_WorkflowsService_ExecuteWorkflow_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		err := status.Error(codes.Unimplemented, "streaming calls are not yet supported in the in-process transport")
+		_, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+		return
+	})
+
+	mux.Handle("POST", pattern_WorkflowsService_TestWorkflow_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		err := status.Error(codes.Unimplemented, "streaming calls are not yet supported in the in-process transport")
 		_, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
 		runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
@@ -1211,6 +1299,28 @@ func RegisterWorkflowsServiceHandler(ctx context.Context, mux *runtime.ServeMux,
 // "WorkflowsServiceClient" to call the correct interceptors. This client ignores the HTTP middlewares.
 func RegisterWorkflowsServiceHandlerClient(ctx context.Context, mux *runtime.ServeMux, client WorkflowsServiceClient) error {
 
+	mux.Handle("GET", pattern_WorkflowsService_ListWorkflowActions_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		var err error
+		var annotatedContext context.Context
+		annotatedContext, err = runtime.AnnotateContext(ctx, mux, req, "/everstack.workflows.v1.WorkflowsService/ListWorkflowActions", runtime.WithHTTPPathPattern("/v1/workflow-actions"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := request_WorkflowsService_ListWorkflowActions_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+
+		forward_WorkflowsService_ListWorkflowActions_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+
+	})
+
 	mux.Handle("POST", pattern_WorkflowsService_CreateWorkflow_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -1340,6 +1450,28 @@ func RegisterWorkflowsServiceHandlerClient(ctx context.Context, mux *runtime.Ser
 		}
 
 		forward_WorkflowsService_ExecuteWorkflow_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
+
+	})
+
+	mux.Handle("POST", pattern_WorkflowsService_TestWorkflow_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		var err error
+		var annotatedContext context.Context
+		annotatedContext, err = runtime.AnnotateContext(ctx, mux, req, "/everstack.workflows.v1.WorkflowsService/TestWorkflow", runtime.WithHTTPPathPattern("/v1/workflows/{workflow_id}/test"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := request_WorkflowsService_TestWorkflow_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+
+		forward_WorkflowsService_TestWorkflow_0(annotatedContext, mux, outboundMarshaler, w, req, func() (proto.Message, error) { return resp.Recv() }, mux.GetForwardResponseOptions()...)
 
 	})
 
@@ -1523,6 +1655,8 @@ func RegisterWorkflowsServiceHandlerClient(ctx context.Context, mux *runtime.Ser
 }
 
 var (
+	pattern_WorkflowsService_ListWorkflowActions_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1}, []string{"v1", "workflow-actions"}, ""))
+
 	pattern_WorkflowsService_CreateWorkflow_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1}, []string{"v1", "workflows"}, ""))
 
 	pattern_WorkflowsService_GetWorkflow_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 1, 0, 4, 1, 5, 2}, []string{"v1", "workflows", "id"}, ""))
@@ -1534,6 +1668,8 @@ var (
 	pattern_WorkflowsService_DeleteWorkflow_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 1, 0, 4, 1, 5, 2}, []string{"v1", "workflows", "id"}, ""))
 
 	pattern_WorkflowsService_ExecuteWorkflow_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 1, 0, 4, 1, 5, 2, 2, 3}, []string{"v1", "workflows", "workflow_id", "execute"}, ""))
+
+	pattern_WorkflowsService_TestWorkflow_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 1, 0, 4, 1, 5, 2, 2, 3}, []string{"v1", "workflows", "workflow_id", "test"}, ""))
 
 	pattern_WorkflowsService_GetWorkflowVersionHistory_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 1, 0, 4, 1, 5, 2, 2, 3}, []string{"v1", "workflows", "id", "versions"}, ""))
 
@@ -1553,6 +1689,8 @@ var (
 )
 
 var (
+	forward_WorkflowsService_ListWorkflowActions_0 = runtime.ForwardResponseMessage
+
 	forward_WorkflowsService_CreateWorkflow_0 = runtime.ForwardResponseMessage
 
 	forward_WorkflowsService_GetWorkflow_0 = runtime.ForwardResponseMessage
@@ -1564,6 +1702,8 @@ var (
 	forward_WorkflowsService_DeleteWorkflow_0 = runtime.ForwardResponseMessage
 
 	forward_WorkflowsService_ExecuteWorkflow_0 = runtime.ForwardResponseStream
+
+	forward_WorkflowsService_TestWorkflow_0 = runtime.ForwardResponseStream
 
 	forward_WorkflowsService_GetWorkflowVersionHistory_0 = runtime.ForwardResponseMessage
 

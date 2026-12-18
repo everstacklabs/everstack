@@ -56,25 +56,24 @@ func forkTestDB(t *testing.T) *sqlx.DB {
  ADD COLUMN labels JSONB DEFAULT '{}', ADD COLUMN auto_archive_after_days INT,
  ADD COLUMN auto_delete_after_days INT, ADD COLUMN auto_stop_minutes INT,
  ADD COLUMN auto_archive_minutes INT, ADD COLUMN auto_delete_minutes INT,
- ADD COLUMN billing_started_at TIMESTAMPTZ, ADD COLUMN billing_ended_at TIMESTAMPTZ,
+ ADD COLUMN billing_terms jsonb, ADD COLUMN billing_started_at TIMESTAMPTZ, ADD COLUMN billing_ended_at TIMESTAMPTZ,
  ADD COLUMN workspace_incarnation TEXT DEFAULT gen_random_uuid()::text,
  ADD COLUMN workspace_run_id TEXT DEFAULT gen_random_uuid()::text`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../../database/migrations/sql/postgres/sandbox_checkpoint_operations_20261130170500/up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
-	}
-	migration, err = os.ReadFile("../../database/migrations/sql/postgres/sandbox_recovery_catalog_20261130171000/up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{
+		"sandbox_checkpoint_operations_20261130170500",
+		"sandbox_recovery_catalog_20261130171000",
+		"sandbox_fleet_20261130230000",
+	} {
+		migration, err := os.ReadFile("../../database/migrations/sql/postgres/" + name + "/up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err = db.Exec(`INSERT INTO sandbox_instances(id,session_id,tenant_id,instance_id,backend,image,status,workspace_incarnation,workspace_run_id)
  VALUES ('parent','parent','tenant','instance','firecracker','image','running','incarnation','run')`)

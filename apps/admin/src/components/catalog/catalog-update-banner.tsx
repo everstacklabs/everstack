@@ -59,7 +59,7 @@ export function CatalogUpdateBanner() {
     <>
       <div className="flex items-center justify-between gap-3 border border-brand-main-600 bg-brand-main-800/50 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-brand-secondary-500/10 text-brand-secondary-300">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-[var(--es-press)] text-brand-main-200">
             <Iconify.Icon icon="material-symbols:update" className="size-4" />
           </span>
           <div className="min-w-0">

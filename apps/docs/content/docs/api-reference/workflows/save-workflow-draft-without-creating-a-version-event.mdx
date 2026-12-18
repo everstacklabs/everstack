@@ -24,34 +24,8 @@ full: true
   path="/v1/workflows/{id}/draft"
   parameters={[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}]}
   defaultBody={`{
-  "tenantId": "string",
-  "name": "string",
-  "description": "string",
-  "nodes": [
-    {
-      "id": "string",
-      "type": "string",
-      "label": "string",
-      "position": {
-        "x": 0,
-        "y": 0
-      }
-    }
-  ],
-  "edges": [
-    {
-      "id": "string",
-      "source": "string",
-      "target": "string",
-      "sourceHandle": "string",
-      "targetHandle": "string"
-    }
-  ],
-  "viewport": {
-    "x": 0,
-    "y": 0,
-    "zoom": 0
-  }
+  "description": "Ready for review",
+  "replaceGraph": false
 }`}
 />
 
@@ -67,7 +41,7 @@ full: true
 curl -X PUT "http://localhost:8089/v1/workflows/{id}/draft" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"tenantId":"string","name":"string","description":"string","nodes":[{"id":"string","type":"string","label":"string","position":{"x":0,"y":0}}],"edges":[{"id":"string","source":"string","target":"string","sourceHandle":"string","targetHandle":"string"}],"viewport":{"x":0,"y":0,"zoom":0}}'
+  -d '{"description":"Ready for review","replaceGraph":false}'
 ```
 
 </Tab>
@@ -81,34 +55,8 @@ const response = await fetch("http://localhost:8089/v1/workflows/{id}/draft", {
     "Content-Type": "application/json",
   },
   body: JSON.stringify({
-  "tenantId": "string",
-  "name": "string",
-  "description": "string",
-  "nodes": [
-    {
-      "id": "string",
-      "type": "string",
-      "label": "string",
-      "position": {
-        "x": 0,
-        "y": 0
-      }
-    }
-  ],
-  "edges": [
-    {
-      "id": "string",
-      "source": "string",
-      "target": "string",
-      "sourceHandle": "string",
-      "targetHandle": "string"
-    }
-  ],
-  "viewport": {
-    "x": 0,
-    "y": 0,
-    "zoom": 0
-  }
+  "description": "Ready for review",
+  "replaceGraph": false
 }),
 });
 const data = await response.json();
@@ -127,34 +75,8 @@ response = requests.put(
         "Content-Type": "application/json",
     },
     json={
-  "tenantId": "string",
-  "name": "string",
-  "description": "string",
-  "nodes": [
-    {
-      "id": "string",
-      "type": "string",
-      "label": "string",
-      "position": {
-        "x": 0,
-        "y": 0
-      }
-    }
-  ],
-  "edges": [
-    {
-      "id": "string",
-      "source": "string",
-      "target": "string",
-      "sourceHandle": "string",
-      "targetHandle": "string"
-    }
-  ],
-  "viewport": {
-    "x": 0,
-    "y": 0,
-    "zoom": 0
-  }
+  "description": "Ready for review",
+  "replaceGraph": False
 },
 )
 data = response.json()
@@ -198,7 +120,8 @@ data = response.json()
     "viewport": {
       "x": 0,
       "y": 0,
-      "zoom": 0
+      "zoom": 0,
+      "nodeDesign": "string"
     },
     "enabled": true,
     "version": 0,
@@ -247,6 +170,7 @@ data = response.json()
 | `nodes` | `object[]` | No |  |
 | `edges` | `object[]` | No |  |
 | `viewport` | `object` | No |  |
+| `replaceGraph` | `boolean` | No | When true the caller supplies the entire canvas, including empty lists. Older clients retain the partial-update behavior for omitted fields. |
 
 
 ### Responses

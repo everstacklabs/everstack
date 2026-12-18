@@ -348,6 +348,12 @@
             "required": false,
             "type": "integer",
             "format": "int32"
+          },
+          {
+            "name": "itemId",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -562,6 +568,10 @@
         "priority": {
           "type": "integer",
           "format": "int32"
+        },
+        "evalRunItemId": {
+          "type": "string",
+          "description": "Alternative to trace_id when sending a completed run example for review."
         }
       }
     },
@@ -577,6 +587,40 @@
             "type": "object",
             "$ref": "#/definitions/v1AddItemToQueueBatchEntry"
           }
+        },
+        "evalRunId": {
+          "type": "string",
+          "description": "Instead of explicit items, select previously unqueued results from\none source. Selection is performed server-side in the current tenant."
+        },
+        "datasetId": {
+          "type": "string",
+          "description": "Only examples with a linked trace."
+        },
+        "zeroScores": {
+          "type": "boolean",
+          "description": "Completed results graded zero or false."
+        },
+        "maxItems": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Defaults to 100, at most 1,000."
+        },
+        "comparisonId": {
+          "type": "string",
+          "description": "Candidate answers that got worse."
+        },
+        "scorerId": {
+          "type": "string",
+          "description": "Optional focus for comparisons, required for live flags."
+        },
+        "trafficRuleId": {
+          "type": "string",
+          "description": "Flagged traces from this live rule."
+        },
+        "days": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Period for live flags only."
         }
       }
     },
@@ -622,6 +666,10 @@
             "type": "object",
             "$ref": "#/definitions/v1AnnotationScoreEntry"
           }
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "format": "int32"
         }
       }
     },
@@ -657,6 +705,10 @@
         },
         "autoPopulateConfig": {
           "type": "string"
+        },
+        "replaceAnnotators": {
+          "type": "boolean",
+          "description": "Allows a restricted queue to be opened to all reviewers."
         }
       }
     },
@@ -668,6 +720,14 @@
         }
       },
       "additionalProperties": {}
+    },
+    "protobufNullValue": {
+      "type": "string",
+      "enum": [
+        "NULL_VALUE"
+      ],
+      "default": "NULL_VALUE",
+      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
     },
     "rpcStatus": {
       "type": "object",
@@ -700,6 +760,9 @@
         "priority": {
           "type": "integer",
           "format": "int32"
+        },
+        "evalRunItemId": {
+          "type": "string"
         }
       }
     },
@@ -726,6 +789,41 @@
           "format": "int32"
         }
       }
+    },
+    "v1AnnotationItemScore": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "queueItemId": {
+          "type": "string"
+        },
+        "scoreConfigId": {
+          "type": "string"
+        },
+        "scoreId": {
+          "type": "string"
+        },
+        "tenantId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "value": {},
+        "reason": {
+          "type": "string"
+        },
+        "scorerName": {
+          "type": "string"
+        },
+        "outputType": {
+          "type": "string"
+        }
+      },
+      "description": "AnnotationItemScore links a queue item to a score configuration."
     },
     "v1AnnotationQueue": {
       "type": "object",
@@ -779,6 +877,14 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "itemsInProgress": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "itemsSkipped": {
+          "type": "integer",
+          "format": "int32"
         }
       },
       "description": "AnnotationQueue represents a queue for annotation work."
@@ -829,6 +935,24 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "evalRunId": {
+          "type": "string",
+          "description": "References only. Reading the example still requires evaluation access."
+        },
+        "evalRunItemId": {
+          "type": "string"
+        },
+        "scores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AnnotationItemScore"
+          }
+        },
+        "reviewRevision": {
+          "type": "integer",
+          "format": "int32"
         }
       },
       "description": "AnnotationQueueItem represents a single item in an annotation queue."
@@ -840,6 +964,12 @@
           "type": "string"
         },
         "scoreId": {
+          "type": "string"
+        },
+        "value": {
+          "description": "New clients use a boolean, number or category. score_id remains a legacy reference."
+        },
+        "reason": {
           "type": "string"
         }
       }

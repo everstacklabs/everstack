@@ -47,6 +47,9 @@ type ListTracesQuery struct {
 	StatusCode    string    `json:"status_code,omitempty"`    // "OK", "ERROR"
 	CorrelationID string    `json:"correlation_id,omitempty"` // Filter by correlation_id from SpanAttributes
 
+	// Apply visibility before LIMIT and OFFSET for paged list requests.
+	ExcludeOperational bool `json:"exclude_operational,omitempty"`
+
 	// Multi-dimension filters (P0.3)
 	FilterUserID    string   `json:"filter_user_id,omitempty"`
 	FilterSessionID string   `json:"filter_session_id,omitempty"`

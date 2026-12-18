@@ -148,6 +148,18 @@ func (c *CredentialCipher) EncryptFor(tenant, reference, plaintext string) (stri
 	return credentialPrefix + base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// EncryptNewFor seals a new credential type that older gateways never read.
+// Its first write can bind the record to its owner even while legacy-compatible
+// credential types are still in their rolling-upgrade window.
+func (c *CredentialCipher) EncryptNewFor(tenant, reference, plaintext string) (string, error) {
+	if !c.HasKeyring() {
+		return c.EncryptFor(tenant, reference, plaintext)
+	}
+	writer := *c
+	writer.writeLegacy = false
+	return writer.EncryptFor(tenant, reference, plaintext)
+}
+
 func (c *CredentialCipher) DecryptFor(tenant, reference, ciphertext string) (string, error) {
 	plain, _, err := c.decryptFor(tenant, reference, ciphertext)
 	return plain, err

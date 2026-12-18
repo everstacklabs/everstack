@@ -520,6 +520,8 @@ func (m *PublishSiteRequest) validate(all bool) error {
 
 	// no validation rules for Access
 
+	// no validation rules for CreateOnly
+
 	if len(errors) > 0 {
 		return PublishSiteRequestMultiError(errors)
 	}
@@ -3096,6 +3098,8 @@ func (m *HostingCapabilitiesResponse) validate(all bool) error {
 
 	// no validation rules for BaseDomain
 
+	// no validation rules for HostLabelSuffix
+
 	if len(errors) > 0 {
 		return HostingCapabilitiesResponseMultiError(errors)
 	}
@@ -5258,3 +5262,895 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = VerifyCodeResponseValidationError{}
+
+// Validate checks the field values on SiteVersion with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *SiteVersion) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SiteVersion with the rules defined in
+// the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in SiteVersionMultiError, or
+// nil if none found.
+func (m *SiteVersion) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SiteVersion) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Version
+
+	// no validation rules for TotalBytes
+
+	// no validation rules for FileCount
+
+	if all {
+		switch v := interface{}(m.GetFinalizedAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, SiteVersionValidationError{
+					field:  "FinalizedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, SiteVersionValidationError{
+					field:  "FinalizedAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetFinalizedAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return SiteVersionValidationError{
+				field:  "FinalizedAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for DeletionPending
+
+	if len(errors) > 0 {
+		return SiteVersionMultiError(errors)
+	}
+
+	return nil
+}
+
+// SiteVersionMultiError is an error wrapping multiple validation errors
+// returned by SiteVersion.ValidateAll() if the designated constraints aren't met.
+type SiteVersionMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SiteVersionMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SiteVersionMultiError) AllErrors() []error { return m }
+
+// SiteVersionValidationError is the validation error returned by
+// SiteVersion.Validate if the designated constraints aren't met.
+type SiteVersionValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SiteVersionValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SiteVersionValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SiteVersionValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SiteVersionValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SiteVersionValidationError) ErrorName() string { return "SiteVersionValidationError" }
+
+// Error satisfies the builtin error interface
+func (e SiteVersionValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSiteVersion.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SiteVersionValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SiteVersionValidationError{}
+
+// Validate checks the field values on ListSiteVersionsRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListSiteVersionsRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListSiteVersionsRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListSiteVersionsRequestMultiError, or nil if none found.
+func (m *ListSiteVersionsRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListSiteVersionsRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if utf8.RuneCountInString(m.GetSlug()) < 1 {
+		err := ListSiteVersionsRequestValidationError{
+			field:  "Slug",
+			reason: "value length must be at least 1 runes",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if m.GetBeforeVersion() < 0 {
+		err := ListSiteVersionsRequestValidationError{
+			field:  "BeforeVersion",
+			reason: "value must be greater than or equal to 0",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if len(errors) > 0 {
+		return ListSiteVersionsRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListSiteVersionsRequestMultiError is an error wrapping multiple validation
+// errors returned by ListSiteVersionsRequest.ValidateAll() if the designated
+// constraints aren't met.
+type ListSiteVersionsRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListSiteVersionsRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListSiteVersionsRequestMultiError) AllErrors() []error { return m }
+
+// ListSiteVersionsRequestValidationError is the validation error returned by
+// ListSiteVersionsRequest.Validate if the designated constraints aren't met.
+type ListSiteVersionsRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListSiteVersionsRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListSiteVersionsRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListSiteVersionsRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListSiteVersionsRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListSiteVersionsRequestValidationError) ErrorName() string {
+	return "ListSiteVersionsRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListSiteVersionsRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListSiteVersionsRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListSiteVersionsRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListSiteVersionsRequestValidationError{}
+
+// Validate checks the field values on ListSiteVersionsResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListSiteVersionsResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListSiteVersionsResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListSiteVersionsResponseMultiError, or nil if none found.
+func (m *ListSiteVersionsResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListSiteVersionsResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetVersions() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListSiteVersionsResponseValidationError{
+						field:  fmt.Sprintf("Versions[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListSiteVersionsResponseValidationError{
+						field:  fmt.Sprintf("Versions[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListSiteVersionsResponseValidationError{
+					field:  fmt.Sprintf("Versions[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for CurrentVersion
+
+	// no validation rules for NextBeforeVersion
+
+	if len(errors) > 0 {
+		return ListSiteVersionsResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListSiteVersionsResponseMultiError is an error wrapping multiple validation
+// errors returned by ListSiteVersionsResponse.ValidateAll() if the designated
+// constraints aren't met.
+type ListSiteVersionsResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListSiteVersionsResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListSiteVersionsResponseMultiError) AllErrors() []error { return m }
+
+// ListSiteVersionsResponseValidationError is the validation error returned by
+// ListSiteVersionsResponse.Validate if the designated constraints aren't met.
+type ListSiteVersionsResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListSiteVersionsResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListSiteVersionsResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListSiteVersionsResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListSiteVersionsResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListSiteVersionsResponseValidationError) ErrorName() string {
+	return "ListSiteVersionsResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListSiteVersionsResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListSiteVersionsResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListSiteVersionsResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListSiteVersionsResponseValidationError{}
+
+// Validate checks the field values on RollbackSiteRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RollbackSiteRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RollbackSiteRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// RollbackSiteRequestMultiError, or nil if none found.
+func (m *RollbackSiteRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RollbackSiteRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if utf8.RuneCountInString(m.GetSlug()) < 1 {
+		err := RollbackSiteRequestValidationError{
+			field:  "Slug",
+			reason: "value length must be at least 1 runes",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if m.GetVersion() <= 0 {
+		err := RollbackSiteRequestValidationError{
+			field:  "Version",
+			reason: "value must be greater than 0",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if m.GetExpectedCurrentVersion() <= 0 {
+		err := RollbackSiteRequestValidationError{
+			field:  "ExpectedCurrentVersion",
+			reason: "value must be greater than 0",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if len(errors) > 0 {
+		return RollbackSiteRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// RollbackSiteRequestMultiError is an error wrapping multiple validation
+// errors returned by RollbackSiteRequest.ValidateAll() if the designated
+// constraints aren't met.
+type RollbackSiteRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RollbackSiteRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RollbackSiteRequestMultiError) AllErrors() []error { return m }
+
+// RollbackSiteRequestValidationError is the validation error returned by
+// RollbackSiteRequest.Validate if the designated constraints aren't met.
+type RollbackSiteRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RollbackSiteRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RollbackSiteRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RollbackSiteRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RollbackSiteRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RollbackSiteRequestValidationError) ErrorName() string {
+	return "RollbackSiteRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RollbackSiteRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRollbackSiteRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RollbackSiteRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RollbackSiteRequestValidationError{}
+
+// Validate checks the field values on RollbackSiteResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RollbackSiteResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RollbackSiteResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// RollbackSiteResponseMultiError, or nil if none found.
+func (m *RollbackSiteResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RollbackSiteResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if all {
+		switch v := interface{}(m.GetSite()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, RollbackSiteResponseValidationError{
+					field:  "Site",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, RollbackSiteResponseValidationError{
+					field:  "Site",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetSite()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return RollbackSiteResponseValidationError{
+				field:  "Site",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return RollbackSiteResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// RollbackSiteResponseMultiError is an error wrapping multiple validation
+// errors returned by RollbackSiteResponse.ValidateAll() if the designated
+// constraints aren't met.
+type RollbackSiteResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RollbackSiteResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RollbackSiteResponseMultiError) AllErrors() []error { return m }
+
+// RollbackSiteResponseValidationError is the validation error returned by
+// RollbackSiteResponse.Validate if the designated constraints aren't met.
+type RollbackSiteResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RollbackSiteResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RollbackSiteResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RollbackSiteResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RollbackSiteResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RollbackSiteResponseValidationError) ErrorName() string {
+	return "RollbackSiteResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RollbackSiteResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRollbackSiteResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RollbackSiteResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RollbackSiteResponseValidationError{}
+
+// Validate checks the field values on DeleteSiteVersionRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DeleteSiteVersionRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DeleteSiteVersionRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DeleteSiteVersionRequestMultiError, or nil if none found.
+func (m *DeleteSiteVersionRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteSiteVersionRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if utf8.RuneCountInString(m.GetSlug()) < 1 {
+		err := DeleteSiteVersionRequestValidationError{
+			field:  "Slug",
+			reason: "value length must be at least 1 runes",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if m.GetVersion() <= 0 {
+		err := DeleteSiteVersionRequestValidationError{
+			field:  "Version",
+			reason: "value must be greater than 0",
+		}
+		if !all {
+			return err
+		}
+		errors = append(errors, err)
+	}
+
+	if len(errors) > 0 {
+		return DeleteSiteVersionRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteSiteVersionRequestMultiError is an error wrapping multiple validation
+// errors returned by DeleteSiteVersionRequest.ValidateAll() if the designated
+// constraints aren't met.
+type DeleteSiteVersionRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteSiteVersionRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteSiteVersionRequestMultiError) AllErrors() []error { return m }
+
+// DeleteSiteVersionRequestValidationError is the validation error returned by
+// DeleteSiteVersionRequest.Validate if the designated constraints aren't met.
+type DeleteSiteVersionRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteSiteVersionRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteSiteVersionRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteSiteVersionRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteSiteVersionRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteSiteVersionRequestValidationError) ErrorName() string {
+	return "DeleteSiteVersionRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteSiteVersionRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteSiteVersionRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteSiteVersionRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteSiteVersionRequestValidationError{}
+
+// Validate checks the field values on DeleteSiteVersionResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DeleteSiteVersionResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DeleteSiteVersionResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DeleteSiteVersionResponseMultiError, or nil if none found.
+func (m *DeleteSiteVersionResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DeleteSiteVersionResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return DeleteSiteVersionResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// DeleteSiteVersionResponseMultiError is an error wrapping multiple validation
+// errors returned by DeleteSiteVersionResponse.ValidateAll() if the
+// designated constraints aren't met.
+type DeleteSiteVersionResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DeleteSiteVersionResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DeleteSiteVersionResponseMultiError) AllErrors() []error { return m }
+
+// DeleteSiteVersionResponseValidationError is the validation error returned by
+// DeleteSiteVersionResponse.Validate if the designated constraints aren't met.
+type DeleteSiteVersionResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DeleteSiteVersionResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DeleteSiteVersionResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DeleteSiteVersionResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DeleteSiteVersionResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DeleteSiteVersionResponseValidationError) ErrorName() string {
+	return "DeleteSiteVersionResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DeleteSiteVersionResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDeleteSiteVersionResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DeleteSiteVersionResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DeleteSiteVersionResponseValidationError{}

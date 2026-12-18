@@ -1,5 +1,10 @@
-import { useState } from 'react'
+import { Bot as BotIcon } from 'lucide-react'
+import { forwardRef, useImperativeHandle, useState } from 'react'
 import { ui } from '@everstack/ui'
+import { ROW_DIVIDER, SkelRows } from '@everstack/ui/rows'
+import { cn } from '@everstack/utils/functions/cn'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
 import {
     describeBotError,
     isSessionError,
@@ -13,7 +18,7 @@ import {
 import { useRemoteAgents } from '@/hooks/gateway/use-interop'
 import { SURFACE_INFO, SURFACES, kindEntry, kindName, type Surface } from './bot-catalog'
 import { BotLogo } from './bot-logo'
-import { BotSetup, inputClass, mutedClass } from './bot-setup'
+import { BotSetup, inputClass } from './bot-setup'
 import { BotSheet, BotSheetActions } from './bot-sheet'
 import { ConnectBotSheet } from './connect-bot-sheet'
 import { KeyReveal, useGuardedClose } from './key-reveal'
@@ -83,7 +88,7 @@ function SurfaceChips({ surfaces }: { surfaces: string[] }) {
             {SURFACES.filter((s) => surfaces.includes(s)).map((s: Surface) => (
                 <span
                     key={s}
-                    className="rounded border border-brand-secondary-500/30 bg-brand-secondary-600/15 px-1.5 py-px text-[10px] text-brand-secondary-200"
+                    className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-1.5 py-px text-[10px] text-brand-main-300"
                 >
                     {SURFACE_INFO[s].label}
                 </span>
@@ -113,10 +118,10 @@ function ConfirmDialog({
 }) {
     return (
         <AlertDialog open={open} onOpenChange={(value) => !value && !pending && onCancel()}>
-            <AlertDialogContent className="border border-brand-main-700 bg-brand-main-900 text-brand-main-100 sm:max-w-md">
+            <AlertDialogContent className="sm:max-w-md">
                 <AlertDialogHeader>
-                    <AlertDialogTitle className="text-white light:text-brand-main-50">{title}</AlertDialogTitle>
-                    <AlertDialogDescription className="text-white/55 light:text-black/55">{description}</AlertDialogDescription>
+                    <AlertDialogTitle>{title}</AlertDialogTitle>
+                    <AlertDialogDescription>{description}</AlertDialogDescription>
                 </AlertDialogHeader>
                 {error ? (
                     <p role="alert" className="text-sm text-danger">
@@ -270,7 +275,16 @@ function SetupSheet({ target, onClose }: { target: { bot: Bot; key?: string } | 
     )
 }
 
-export function BotsPanel() {
+/** Lets a page toolbar open Connect a bot. */
+export type BotsPanelHandle = { connect: () => void }
+
+export const BotsPanel = forwardRef<
+    BotsPanelHandle,
+    {
+        /** Draws Connect a bot above the list; off when the page toolbar has it. */
+        inlineConnect?: boolean
+    }
+>(function BotsPanel({ inlineConnect = true }, ref) {
     const bots = useBots()
     const remotes = useRemoteAgents()
     const rotate = useRotateBotKey()
@@ -285,6 +299,7 @@ export function BotsPanel() {
     const [removing, setRemoving] = useState<Bot | null>(null)
 
     const list = bots.data ?? []
+    useImperativeHandle(ref, () => ({ connect: () => setConnectOpen(true) }))
     const sessionLost = bots.isError && isSessionError(bots.error)
 
     const confirmRotate = () => {
@@ -308,21 +323,22 @@ export function BotsPanel() {
     }
 
     return (
-        <div className="space-y-6 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                    <h2 className="text-sm font-medium text-brand-secondary-100">Personal bots</h2>
-                    <p className="mt-1 max-w-xl text-xs leading-5 text-brand-main-300">
+        <div>
+            {list.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 es-rule-b">
+                    <p className="max-w-xl text-xs leading-5 text-brand-main-300">
                         Each bot gets its own key that can only use the parts of this gateway you allow. The bot runs
                         wherever you run it.
                     </p>
+                    {inlineConnect && <Button onClick={() => setConnectOpen(true)}>Connect a bot</Button>}
                 </div>
-                {list.length > 0 && <Button onClick={() => setConnectOpen(true)}>Connect a bot</Button>}
-            </div>
+            )}
 
-            {bots.isLoading && <p className={`text-sm ${mutedClass}`}>Loading bots…</p>}
+            {bots.isLoading && (
+                <SkelRows count={4} label="Loading bots" lead="tile" lines={2} trail="icon" flush className="es-rule-b" />
+            )}
             {sessionLost && (
-                <p role="alert" className="text-sm text-danger">
+                <p role="alert" className="px-4 py-3 text-sm text-danger">
                     {describeBotError(bots.error)}{' '}
                     <a className="underline" href="/login">
                         Sign in
@@ -330,40 +346,38 @@ export function BotsPanel() {
                 </p>
             )}
             {bots.isError && !sessionLost && (
-                <p role="alert" className="text-sm text-danger">
+                <p role="alert" className="px-4 py-3 text-sm text-danger">
                     Unable to load bots. {describeBotError(bots.error)}{' '}
-                    <button type="button" className="underline" onClick={() => bots.refetch()}>
+                    <Button variant="link" size="xs" className="h-auto px-0 text-sm text-danger underline" onClick={() => bots.refetch()}>
                         Retry
-                    </button>
+                    </Button>
                 </p>
             )}
 
             {bots.isSuccess && list.length === 0 && (
-                <div className="flex flex-col items-start gap-3 rounded border border-dashed border-brand-main-600 bg-brand-main-900/40 p-4">
-                    <p className="max-w-xl text-sm leading-6 text-brand-main-100">
-                        A bot connection gives one personal bot, such as OpenClaw or Hermes Agent, its own key that can
-                        only use the models, tools, traces or agents you choose. After you connect it, you get the exact
-                        config to paste into the bot.
-                    </p>
-                    <Button onClick={() => setConnectOpen(true)}>Connect a bot</Button>
-                </div>
+                <ListEmpty
+                    icon={BotIcon}
+                    title="No bots connected"
+                    action={inlineConnect ? <Button onClick={() => setConnectOpen(true)}>Connect a bot</Button> : undefined}
+                >
+                    A bot connection gives one personal bot, such as OpenClaw or Hermes Agent, its own key that can only
+                    use the models, tools, traces or agents you choose. After you connect it, you get the exact config to
+                    paste into the bot.
+                </ListEmpty>
             )}
 
             {list.length > 0 && (
-                <ul className="space-y-2" aria-label="Bots">
+                <ul className={cn(ROW_DIVIDER, 'es-rule-b')} aria-label="Bots">
                     {list.map((bot) => (
-                        <li
-                            key={bot.id}
-                            className="flex flex-col gap-2 rounded border border-brand-main-600/40 bg-brand-main-800/40 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-                        >
-                            <div className="flex min-w-0 flex-col gap-1 sm:flex-1">
+                        <li key={bot.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-4 py-3 sm:flex sm:items-center">
+                            <BotLogo kind={bot.kind} />
+                            <div className="flex min-w-0 flex-1 flex-col gap-1">
                                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                                    <BotLogo kind={bot.kind} />
-                                    <span className="truncate text-sm text-brand-secondary-100">{bot.name}</span>
-                                    <span className="text-[11px] text-brand-main-300">{kindName(bot.kind)}</span>
+                                    <span className="text-sm text-brand-main-50 wrap-anywhere sm:truncate">{bot.name}</span>
+                                    <span className="text-xs text-brand-main-400">{kindName(bot.kind)}</span>
                                     <SurfaceChips surfaces={bot.surfaces} />
                                 </span>
-                                <span className="flex flex-wrap gap-x-3 text-[11px] text-brand-main-300">
+                                <span className="flex min-w-0 flex-wrap gap-x-3 text-xs text-brand-main-400 wrap-anywhere">
                                     <span>
                                         Key <code className="font-mono">{shortKeyHint(bot.key_hint)}</code>
                                     </span>
@@ -377,43 +391,37 @@ export function BotsPanel() {
                                     {bot.remote_agent && <span>Remote agent: {bot.remote_agent}</span>}
                                 </span>
                             </div>
-                            <div className="flex shrink-0 flex-wrap gap-1">
-                                <Button variant="ghost" size="sm" onClick={() => setSetup({ bot })} aria-label={`Setup ${bot.name}`}>
-                                    Setup
+                            <div className="col-start-2 flex shrink-0 items-center justify-end gap-1">
+                                <Button variant="ghost" size="sm" onClick={() => setSetup({ bot })}>
+                                    Setup<span className="sr-only"> {bot.name}</span>
                                 </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => {
-                                        setEditing(bot)
-                                        setEditSeq((n) => n + 1)
-                                    }}
-                                    aria-label={`Edit ${bot.name}`}
-                                >
-                                    Edit
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => {
-                                        rotate.reset()
-                                        setRotating(bot)
-                                    }}
-                                    aria-label={`New key for ${bot.name}`}
-                                >
-                                    New key
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => {
-                                        del.reset()
-                                        setRemoving(bot)
-                                    }}
-                                    aria-label={`Remove ${bot.name}`}
-                                >
-                                    Remove
-                                </Button>
+                                <RowMenu label="Bot actions">
+                                    <RowMenuItem
+                                        icon="lucide:pencil"
+                                        label="Edit"
+                                        onSelect={() => {
+                                            setEditing(bot)
+                                            setEditSeq((n) => n + 1)
+                                        }}
+                                    />
+                                    <RowMenuItem
+                                        icon="lucide:key-round"
+                                        label="New key"
+                                        onSelect={() => {
+                                            rotate.reset()
+                                            setRotating(bot)
+                                        }}
+                                    />
+                                    <RowMenuItem
+                                        icon="lucide:trash-2"
+                                        label="Remove"
+                                        danger
+                                        onSelect={() => {
+                                            del.reset()
+                                            setRemoving(bot)
+                                        }}
+                                    />
+                                </RowMenu>
                             </div>
                         </li>
                     ))}
@@ -452,4 +460,4 @@ export function BotsPanel() {
             />
         </div>
     )
-}
+})

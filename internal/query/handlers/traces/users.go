@@ -63,17 +63,7 @@ func (h *ListUsersHandler) Handle(ctx context.Context, q query.Query) (interface
 	users := []UserReadModel{}
 	for rows.Next() {
 		u := UserReadModel{TenantID: tenantID}
-		if err := rows.Scan(
-			&u.UserID,
-			&u.FirstSeen,
-			&u.LastSeen,
-			&u.SessionCount,
-			&u.TraceCount,
-			&u.TotalTokens,
-			&u.TotalCost,
-			&u.ErrorRate,
-			&u.AvgLatencyNs,
-		); err != nil {
+		if err := rows.Scan(u.scanTargets()...); err != nil {
 			logger.WithFields("error", err.Error()).Error("failed to scan user row")
 			return nil, fmt.Errorf("failed to scan user: %w", err)
 		}
@@ -139,17 +129,7 @@ func (h *GetUserHandler) Handle(ctx context.Context, q query.Query) (interface{}
 	}
 
 	u := UserReadModel{TenantID: tenantID}
-	if err := rows.Scan(
-		&u.UserID,
-		&u.FirstSeen,
-		&u.LastSeen,
-		&u.SessionCount,
-		&u.TraceCount,
-		&u.TotalTokens,
-		&u.TotalCost,
-		&u.ErrorRate,
-		&u.AvgLatencyNs,
-	); err != nil {
+	if err := rows.Scan(u.scanTargets()...); err != nil {
 		logger.WithFields("error", err.Error()).Error("failed to scan user row")
 		return nil, fmt.Errorf("failed to scan user: %w", err)
 	}
@@ -159,4 +139,21 @@ func (h *GetUserHandler) Handle(ctx context.Context, q query.Query) (interface{}
 	}
 
 	return u, nil
+}
+
+// scanTargets follows groupedUsersSQL for both list and detail.
+func (u *UserReadModel) scanTargets() []any {
+	return []any{
+		&u.UserID,
+		&u.FirstSeen,
+		&u.LastSeen,
+		&u.SessionCount,
+		&u.TraceCount,
+		&u.TotalTokens,
+		&u.TotalCost,
+		&u.PricedSpanCount,
+		&u.UnpricedSpanCount,
+		&u.ErrorRate,
+		&u.AvgLatencyNs,
+	}
 }

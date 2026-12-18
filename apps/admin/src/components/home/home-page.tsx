@@ -1,6 +1,5 @@
 import { useState, useCallback, useRef } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { Loader2 } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSession } from '@/hooks/auth/use-auth'
 import { ModelPicker } from '@/components/providers/model-picker'
@@ -18,7 +17,7 @@ import {
 } from '@/server/platform-agent'
 import { createSession } from '@/server/agents'
 import { useAgentSessionStore } from '@/stores/agent-session-store'
-import { LaunchCenter } from '@/components/onboarding/launch-center'
+import { OnboardingEntry } from '@/components/onboarding/onboarding-entry'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import {
   COMPOSER_FRAME,
@@ -134,18 +133,16 @@ export function HomePage() {
   // before the GET resolves would flash the wrong screen (and on a fresh device
   // could show the launch center to an already-onboarded user).
   if (!onboardingHydrated) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-brand-main-400" />
-      </div>
-    )
+    // A quiet blank, not a spinner and not a guess at either screen.
+    return <div role="status" aria-label="Loading home" className="h-full" />
   }
 
-  // Keep the launch center mounted through its completion screen: hide it only
+  // Onboarding is the map, or the launch center when the `onboarding_map`
+  // flag is off (see OnboardingEntry). Keep it mounted through its completion screen: hide it only
   // once the user has dismissed it, or once setup is complete AND the "you're
   // live" moment has been acknowledged (celebrationShown).
   if (!onboardingDismissed && !(launchAllComplete && celebrationShown)) {
-    return <LaunchCenter />
+    return <OnboardingEntry />
   }
 
   // Still resolving the assistant: the send button waits rather than

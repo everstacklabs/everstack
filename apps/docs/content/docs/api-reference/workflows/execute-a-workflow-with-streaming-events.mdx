@@ -69,13 +69,23 @@ const response = await fetch("http://localhost:8089/v1/workflows/{workflowId}/ex
   ]
 }),
 });
-const data = await response.json();
+if (!response.ok) throw new Error(await response.text());
+let pending = "";
+for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+  const lines = (pending + chunk).split("\n");
+  pending = lines.pop();
+  for (const line of lines) {
+    if (line.trim()) console.log(JSON.parse(line));
+  }
+}
+if (pending.trim()) console.log(JSON.parse(pending));
 ```
 
 </Tab>
 <Tab value="Python">
 
 ```python
+import json
 import requests
 
 response = requests.post(
@@ -93,8 +103,12 @@ response = requests.post(
     }
   ]
 },
+    stream=True,
 )
-data = response.json()
+response.raise_for_status()
+for line in response.iter_lines():
+    if line.strip():
+        print(json.loads(line))
 ```
 
 </Tab>

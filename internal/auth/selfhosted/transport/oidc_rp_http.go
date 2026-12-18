@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,6 +37,9 @@ func (m *oidcSessionMinter) Mint(w http.ResponseWriter, r *http.Request, claims 
 		ExternalID: claims.Subject, Email: claims.Email, Name: name,
 		OrgID: claims.OrgID, OrgSlug: claims.OrgSlug, OrgRole: claims.OrgRole,
 	})
+	if errors.Is(err, errCloudSignInUnavailable) {
+		return rphttp.ErrSessionUnavailable
+	}
 	if err != nil {
 		return err
 	}

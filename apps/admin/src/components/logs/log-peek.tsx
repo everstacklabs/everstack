@@ -179,7 +179,7 @@ export function LogPeek({ log }: { log: RequestLog }) {
           <Link
             to="/observability/traces"
             search={{ trace: log.traceId } as never}
-            className="inline-flex items-center gap-1 rounded px-1.5 text-[12.5px] text-brand-secondary-300 hover:text-brand-secondary-200"
+            className="inline-flex items-center gap-1 rounded px-1.5 text-[12.5px] text-brand-main-200 hover:text-brand-main-50"
           >
             Open trace <ArrowUpRight className="size-3" />
           </Link>

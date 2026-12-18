@@ -2,12 +2,29 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"math"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
+
+// ErrConnectorConfig stops retries until the user reloads the configuration.
+var ErrConnectorConfig = errors.New("connector configuration rejected")
+
+// ErrConnectorDependency backs off while a shared dependency is unavailable.
+var ErrConnectorDependency = errors.New("connector coordination unavailable")
+
+// Recover on the goroutine that calls the connector. Never include the panic
+// value in logs or returned errors, as it can contain customer credentials.
+func recoverConnectorPanic(err *error) {
+	if recover() != nil {
+		logger.WithFields("stack", string(debug.Stack())).Error("channels: isolated connector panic")
+		*err = errors.New("connector panicked")
+	}
+}
 
 // ReconnectingConnector wraps a Connector with automatic reconnection
 // using exponential backoff.
@@ -47,7 +64,7 @@ func DefaultReconnectConfig() ReconnectConfig {
 	return ReconnectConfig{
 		InitialDelay: 1 * time.Second,
 		MaxDelay:     5 * time.Minute,
-		MaxRetries:   0, // unlimited
+		MaxRetries:   5, // quarantine rapid failures until the configuration changes
 		Multiplier:   2.0,
 	}
 }
@@ -77,7 +94,15 @@ func NewReconnectingConnector(inner Connector, factory func() (Connector, error)
 // faster than this, we treat it as an immediate failure and apply backoff.
 const minStableDuration = 30 * time.Second
 
-func (rc *ReconnectingConnector) Start(ctx context.Context) error {
+func (rc *ReconnectingConnector) Start(ctx context.Context) (err error) {
+	// A panic during Start or recreation is terminal for this connector.
+	// Retrying the same code could leak workers from a partial startup.
+	defer func() {
+		if err != nil && ctx.Err() == nil {
+			rc.setStatus(StatusError)
+		}
+	}()
+	defer recoverConnectorPanic(&err)
 	attempt := 0
 	delay := rc.config.InitialDelay
 
@@ -96,6 +121,9 @@ func (rc *ReconnectingConnector) Start(ctx context.Context) error {
 
 		// Connection dropped
 		rc.setStatus(StatusError)
+		if errors.Is(err, ErrConnectorConfig) {
+			return err
+		}
 
 		// If the connection was stable (ran for a meaningful duration),
 		// reset backoff — this was a real disconnect, not a startup failure.
@@ -104,11 +132,16 @@ func (rc *ReconnectingConnector) Start(ctx context.Context) error {
 			delay = rc.config.InitialDelay
 		}
 
-		attempt++
+		if !errors.Is(err, ErrConnectorDependency) {
+			attempt++
+		}
 
 		if rc.config.MaxRetries > 0 && attempt >= rc.config.MaxRetries {
 			logger.WithFields("attempts", attempt, "error", err).
 				Error("channels: max reconnect attempts reached, giving up")
+			if err == nil {
+				return errors.New("connector exited repeatedly")
+			}
 			return err
 		}
 
@@ -143,7 +176,8 @@ func (rc *ReconnectingConnector) Start(ctx context.Context) error {
 	}
 }
 
-func (rc *ReconnectingConnector) Stop(ctx context.Context) error {
+func (rc *ReconnectingConnector) Stop(ctx context.Context) (err error) {
+	defer recoverConnectorPanic(&err)
 	rc.setStatus(StatusDisconnected)
 	return rc.current().Stop(ctx)
 }
@@ -161,7 +195,13 @@ func (rc *ReconnectingConnector) EditMessage(ctx context.Context, channelRef str
 }
 
 func (rc *ReconnectingConnector) Status() ConnectorStatus {
-	return rc.current().Status()
+	rc.mu.RLock()
+	status, inner := rc.status, rc.inner
+	rc.mu.RUnlock()
+	if status == StatusError {
+		return StatusError
+	}
+	return inner.Status()
 }
 
 func (rc *ReconnectingConnector) Platform() Platform {

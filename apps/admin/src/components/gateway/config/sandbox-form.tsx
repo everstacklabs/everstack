@@ -13,7 +13,7 @@ import {
   CollapsibleTrigger,
 } from '@everstack/ui/components'
 import { Iconify } from '@everstack/ui/icons'
-import { estimateDiskHourlyUsd, resolveSandboxPricing } from '@/lib/sandbox-pricing'
+import { estimateDiskHourlyUsd, resolveSandboxPricing, sandboxDiskBands } from '@/lib/sandbox-pricing'
 import { DeploymentTimeNote } from './deployment-time-note'
 import { type FeaturesConfig } from './types'
 
@@ -26,7 +26,7 @@ interface SandboxFormProps {
 type BillingUnit = 'gib_hour' | 'gib_second'
 
 function formatCurrency(amount: number, currency: string): string {
-  const decimals = Math.abs(amount) >= 1 ? 2 : 4
+  const decimals = Math.abs(amount) >= 1 ? 2 : 6
   if (currency === 'USD') {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
@@ -47,10 +47,11 @@ function formatNumber(value: number, decimals = 2): string {
 }
 
 function formatRate(amount: number, currency: string, decimals = 4): string {
-  if (currency === 'USD') {
-    return `$${amount.toFixed(decimals)}`
-  }
-  return `${currency} ${amount.toFixed(decimals)}`
+  const figure = amount.toLocaleString('en-US', {
+    maximumFractionDigits: decimals,
+    minimumFractionDigits: 2,
+  })
+  return currency === 'USD' ? `$${figure}` : `${currency} ${figure}`
 }
 
 function withCurrentOption(options: number[], current: number): number[] {
@@ -76,7 +77,7 @@ function SectionHeader({
       className="flex items-center justify-between w-full py-2.5 group"
     >
       <div className="text-left">
-        <h4 className="text-sm font-semibold text-white light:text-brand-main-50">{title}</h4>
+        <h4 className="text-[13px] font-medium text-brand-main-200">{title}</h4>
         <p className="text-xs text-brand-main-200 mt-0.5">{description}</p>
       </div>
       <Iconify.Icon
@@ -258,9 +259,7 @@ export function SandboxForm({
         memoryGiBSecondsPerHour: memoryGb * 3600,
         cpuHourlyRaw,
         memoryHourlyRaw,
-        diskHourlyRaw,
         platformHourlyRaw,
-        subtotalHourlyRaw,
       },
     }
   }, [maxCpu, maxDiskMb, maxMemoryMb, sandboxPricing])
@@ -268,19 +267,14 @@ export function SandboxForm({
   const isGiBSecondUnit = billingUnit === 'gib_second'
   const usageUnitLabel = isGiBSecondUnit ? 'GiB-sec/hr' : 'GiB-hr/hr'
   const rateUnitLabel = isGiBSecondUnit ? '/GiB-sec' : '/GiB-hr'
-  const rateDecimals = isGiBSecondUnit ? 8 : 4
+  const rateDecimals = isGiBSecondUnit ? 14 : 9
   const memoryUsageDisplay = isGiBSecondUnit
     ? estimatedPricing.breakdown.memoryGiBSecondsPerHour
     : estimatedPricing.breakdown.memoryGb
-  const diskUsageDisplay = isGiBSecondUnit
-    ? estimatedPricing.breakdown.diskGb * 3600
-    : estimatedPricing.breakdown.diskGb
+  const diskBands = sandboxDiskBands(estimatedPricing.breakdown.diskGb, sandboxPricing)
   const memoryRateDisplay = isGiBSecondUnit
     ? sandboxPricing.memoryGbPerHourUsd / 3600
     : sandboxPricing.memoryGbPerHourUsd
-  const diskRateDisplay = isGiBSecondUnit
-    ? sandboxPricing.diskGbPerHourUsd / 3600
-    : sandboxPricing.diskGbPerHourUsd
 
   useEffect(() => {
     // Cloud-managed instances should not run Docker sandboxes.
@@ -298,10 +292,10 @@ export function SandboxForm({
         set at deployment time and won&rsquo;t change for a single tenant
         on a shared gateway.
       </DeploymentTimeNote>
-      {/* Enable Toggle — always visible */}
+      {/* Enable Toggle , always visible */}
       <div className="flex items-center justify-between py-2.5">
         <div>
-          <span className="text-sm text-white light:text-brand-main-50">Enable Sandbox</span>
+          <span className="text-sm text-white light:text-brand-main-50">Enable sandbox</span>
           <p className="text-xs text-brand-main-200 mt-0.5">
             Run agent code in isolated sandbox environments
           </p>
@@ -345,12 +339,12 @@ export function SandboxForm({
                       <SelectItem value="docker">Docker</SelectItem>
                     )}
                     <SelectItem value="kubernetes">Kubernetes</SelectItem>
-                    <SelectItem value="firecracker">Isolated Sandbox</SelectItem>
+                    <SelectItem value="firecracker">Isolated sandbox</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
               <Field
-                label="Default Image"
+                label="Default image"
                 hint="Base container image for new sandboxes"
               >
                 <Input
@@ -384,7 +378,7 @@ export function SandboxForm({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Max Memory" hint="Megabytes">
+              <Field label="Max memory" hint="Megabytes">
                 <Select
                   value={String(maxMemoryMb)}
                   onValueChange={(value) =>
@@ -405,7 +399,7 @@ export function SandboxForm({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Max Disk" hint="Megabytes">
+              <Field label="Max disk" hint="Megabytes">
                 <Select
                   value={String(maxDiskMb)}
                   onValueChange={(value) =>
@@ -426,7 +420,7 @@ export function SandboxForm({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Max Timeout" hint="Seconds">
+              <Field label="Max timeout" hint="Seconds">
                 <Select
                   value={String(maxTimeoutSeconds)}
                   onValueChange={(value) =>
@@ -451,17 +445,18 @@ export function SandboxForm({
               </Field>
             </div>
 
-            <div className="rounded-md border border-brand-secondary-500/40 bg-gradient-to-br from-brand-main-900/70 via-brand-main-800/40 to-brand-secondary-900/10 p-3">
+            <div className="rounded-md border border-[var(--es-edge-strong)] bg-gradient-to-br from-brand-main-900/70 via-brand-main-800/40 to-brand-main-800/10 p-3">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-xs font-semibold text-brand-secondary-200">
+                <p className="text-xs font-semibold text-brand-main-50">
                   Estimated cost at configured max sandbox size
                 </p>
-                <p className="text-[11px] text-brand-secondary-100/80">
+                <p className="text-[11px] text-brand-main-300">
                   Per active sandbox runtime
                 </p>
               </div>
               <p className="mt-1 text-[11px] text-brand-main-200">
-                Based on max CPU, memory, disk, and platform runtime rate.
+                List prices for continuous allocation before any discounts or
+                included compute hours.
               </p>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600/35 bg-brand-main-900/20 px-2.5 py-2">
@@ -477,7 +472,7 @@ export function SandboxForm({
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600/35 bg-brand-main-900/20 px-2.5 py-2">
                   <p className="text-[11px] text-brand-main-200">
-                    Est. monthly total (30 days)
+                    30 days at list price
                   </p>
                   <p className="text-sm font-semibold text-info">
                     {formatCurrency(
@@ -487,20 +482,25 @@ export function SandboxForm({
                   </p>
                 </div>
               </div>
-              <div className="mt-3 rounded border border-brand-main-600/40 bg-brand-main-900/30 p-2.5">
-                <button
-                  type="button"
-                  onClick={() => toggle('estimateBreakdown')}
-                  className="flex w-full items-center justify-between text-left"
-                >
+              {sandboxPricing.enabled && (
+                <div className="mt-3 rounded border border-brand-main-600/40 bg-brand-main-900/30 p-2.5">
                   <div className="flex w-full items-center justify-between gap-3">
-                    <p className="text-[11px] font-semibold text-brand-main-100">
+                    <button
+                      type="button"
+                      aria-expanded={!!openSections.estimateBreakdown}
+                      onClick={() => toggle('estimateBreakdown')}
+                      className="flex grow items-center gap-2 text-left text-[11px] font-semibold text-brand-main-100"
+                    >
                       Additional pricing options
-                    </p>
+                      <Iconify.Icon
+                        icon="mdi:chevron-down"
+                        className={`h-4 w-4 text-brand-main-300 transition-transform ${
+                          openSections.estimateBreakdown ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] uppercase tracking-wide text-brand-main-300">
-                        Units
-                      </span>
+                      <span className="text-[10px] text-brand-main-300">Units</span>
                       <Select
                         value={billingUnit}
                         onValueChange={(value) =>
@@ -509,7 +509,7 @@ export function SandboxForm({
                       >
                         <SelectTrigger
                           className="h-7 w-[120px] bg-brand-main-800/70 border-brand-main-600 text-brand-main-100"
-                          onClick={(e) => e.stopPropagation()}
+                          aria-label="Pricing units"
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -518,167 +518,148 @@ export function SandboxForm({
                           <SelectItem value="gib_second">GiB-sec</SelectItem>
                         </SelectContent>
                       </Select>
-                      <Iconify.Icon
-                        icon="mdi:chevron-down"
-                        className={`h-4 w-4 text-brand-main-300 transition-transform ${
-                          openSections.estimateBreakdown ? 'rotate-180' : ''
-                        }`}
-                      />
                     </div>
                   </div>
-                </button>
-                <Collapsible open={openSections.estimateBreakdown}>
-                  <CollapsibleContent>
-                    <div className="mt-2 space-y-3">
-                      <div className="rounded border border-brand-main-600/35 bg-brand-main-800/20 p-2">
-                        <p className="text-[10px] uppercase tracking-wide text-brand-main-300">
-                          Window Totals
-                        </p>
-                        <div className="mt-1 grid grid-cols-3 gap-2">
-                          <div className="rounded border border-success-border bg-success-surface px-2 py-1.5">
-                            <p className="text-[10px] text-success">
-                              Hourly
+                  <Collapsible open={openSections.estimateBreakdown}>
+                    <CollapsibleContent>
+                      <div className="mt-2 space-y-3">
+                        <div className="rounded border border-brand-main-600/35 bg-brand-main-800/20 p-2">
+                          <p className="text-[10px] text-brand-main-300">
+                            Window totals
+                          </p>
+                          <div className="mt-1 grid grid-cols-3 gap-2">
+                            <div className="rounded border border-success-border bg-success-surface px-2 py-1.5">
+                              <p className="text-[10px] text-success">
+                                Hourly
+                              </p>
+                              <p className="text-xs font-semibold text-success">
+                                {formatCurrency(
+                                  estimatedPricing.hourly,
+                                  sandboxPricing.currency,
+                                )}
+                              </p>
+                            </div>
+                            <div className="rounded border border-info-border bg-info-surface px-2 py-1.5">
+                              <p className="text-[10px] text-info">24 hours</p>
+                              <p className="text-xs font-semibold text-info">
+                                {formatCurrency(
+                                  estimatedPricing.daily,
+                                  sandboxPricing.currency,
+                                )}
+                              </p>
+                            </div>
+                            <div className="rounded border border-[var(--es-edge)] bg-[var(--es-hover)] px-2 py-1.5">
+                              <p className="text-[10px] text-brand-main-300">
+                                30 days
+                              </p>
+                              <p className="text-xs font-semibold text-brand-main-50">
+                                {formatCurrency(
+                                  estimatedPricing.monthly,
+                                  sandboxPricing.currency,
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-4 gap-2 text-[10px] text-brand-main-300">
+                            <p>Component</p>
+                            <p>Usage unit</p>
+                            <p>Rate</p>
+                            <p>Cost / hour</p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>CPU</p>
+                            <p>
+                              {formatNumber(estimatedPricing.breakdown.cpu)}{' '}
+                              vCPU-hr/hr
                             </p>
-                            <p className="text-xs font-semibold text-success">
+                            <p>
+                              {formatCurrency(
+                                sandboxPricing.cpuPerHourUsd,
+                                sandboxPricing.currency,
+                              )}
+                              /vCPU-hr
+                            </p>
+                            <p>
+                              {formatCurrency(
+                                estimatedPricing.breakdown.cpuHourlyRaw,
+                                sandboxPricing.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>Memory</p>
+                            <p>
+                              {formatNumber(memoryUsageDisplay)} {usageUnitLabel}
+                            </p>
+                            <p>
+                              {formatRate(
+                                memoryRateDisplay,
+                                sandboxPricing.currency,
+                                rateDecimals,
+                              )}
+                              {rateUnitLabel}
+                            </p>
+                            <p>
+                              {formatCurrency(
+                                estimatedPricing.breakdown.memoryHourlyRaw,
+                                sandboxPricing.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>Root disk</p>
+                            <p>{formatNumber(estimatedPricing.breakdown.diskGb)} GiB</p>
+                            <p>First {Math.max(0, sandboxPricing.includedDiskGib)} GiB included</p>
+                            <p>{diskBands.length === 0 ? formatCurrency(0, sandboxPricing.currency) : ''}</p>
+                          </div>
+                          {diskBands.map(({ gib, rate }, index) => (
+                            <div key={index} className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                              <p>{index ? 'Higher rate' : 'Base rate'}</p>
+                              <p>{formatNumber(gib * (isGiBSecondUnit ? 3600 : 1))} {usageUnitLabel}</p>
+                              <p>
+                                {formatRate(rate / (isGiBSecondUnit ? 3600 : 1), sandboxPricing.currency, rateDecimals)}
+                                {rateUnitLabel}
+                              </p>
+                              <p>{formatCurrency(gib * rate, sandboxPricing.currency)}</p>
+                            </div>
+                          ))}
+                          <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
+                            <p>Platform</p>
+                            <p>1 sandbox-hr/hr</p>
+                            <p>
+                              {formatCurrency(
+                                sandboxPricing.platformFeePerHourUsd,
+                                sandboxPricing.currency,
+                              )}
+                              /sandbox-hr
+                            </p>
+                            <p>
+                              {formatCurrency(
+                                estimatedPricing.breakdown.platformHourlyRaw,
+                                sandboxPricing.currency,
+                              )}
+                            </p>
+                          </div>
+                          <div className="grid grid-cols-4 gap-2 border-t border-brand-main-600/40 pt-1.5 text-[11px] font-semibold text-white light:text-brand-main-50">
+                            <p>Total</p>
+                            <p>1 hour</p>
+                            <p>-</p>
+                            <p>
                               {formatCurrency(
                                 estimatedPricing.hourly,
                                 sandboxPricing.currency,
                               )}
                             </p>
                           </div>
-                          <div className="rounded border border-info-border bg-info-surface px-2 py-1.5">
-                            <p className="text-[10px] text-info">24 Hours</p>
-                            <p className="text-xs font-semibold text-info">
-                              {formatCurrency(
-                                estimatedPricing.daily,
-                                sandboxPricing.currency,
-                              )}
-                            </p>
-                          </div>
-                          <div className="rounded border border-violet-500/30 bg-violet-500/10 px-2 py-1.5">
-                            <p className="text-[10px] text-violet-200 light:text-violet-600">
-                              30 Days
-                            </p>
-                            <p className="text-xs font-semibold text-violet-100 light:text-violet-900">
-                              {formatCurrency(
-                                estimatedPricing.monthly,
-                                sandboxPricing.currency,
-                              )}
-                            </p>
-                          </div>
                         </div>
                       </div>
-
-                      <div className="space-y-1.5">
-                        <div className="grid grid-cols-4 gap-2 text-[10px] uppercase tracking-wide text-brand-main-300">
-                          <p>Component</p>
-                          <p>Usage unit</p>
-                          <p>Rate</p>
-                          <p>Cost / hour</p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>CPU</p>
-                          <p>
-                            {formatNumber(estimatedPricing.breakdown.cpu)}{' '}
-                            vCPU-hr/hr
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              sandboxPricing.cpuPerHourUsd,
-                              sandboxPricing.currency,
-                            )}
-                            /vCPU-hr
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.cpuHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>Memory</p>
-                          <p>
-                            {formatNumber(memoryUsageDisplay)} {usageUnitLabel}
-                          </p>
-                          <p>
-                            {formatRate(
-                              memoryRateDisplay,
-                              sandboxPricing.currency,
-                              rateDecimals,
-                            )}
-                            {rateUnitLabel}
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.memoryHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>Disk</p>
-                          <p>
-                            {formatNumber(diskUsageDisplay)} {usageUnitLabel}
-                          </p>
-                          <p>
-                            {formatRate(
-                              diskRateDisplay,
-                              sandboxPricing.currency,
-                              rateDecimals,
-                            )}
-                            {rateUnitLabel}
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.diskHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-[11px] text-brand-main-100">
-                          <p>Platform</p>
-                          <p>1 sandbox-hr/hr</p>
-                          <p>
-                            {formatCurrency(
-                              sandboxPricing.platformFeePerHourUsd,
-                              sandboxPricing.currency,
-                            )}
-                            /sandbox-hr
-                          </p>
-                          <p>
-                            {formatCurrency(
-                              estimatedPricing.breakdown.platformHourlyRaw,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 border-t border-brand-main-600/40 pt-1.5 text-[11px] font-semibold text-white light:text-brand-main-50">
-                          <p>Total</p>
-                          <p>
-                            {formatNumber(
-                              isGiBSecondUnit
-                                ? estimatedPricing.breakdown
-                                    .memoryGiBSecondsPerHour
-                                : estimatedPricing.breakdown.memoryGb,
-                            )}{' '}
-                            {usageUnitLabel}
-                          </p>
-                          <p>-</p>
-                          <p>
-                            {formatCurrency(
-                              sandboxPricing.enabled
-                                ? estimatedPricing.breakdown.subtotalHourlyRaw
-                                : 0,
-                              sandboxPricing.currency,
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </div>
+              )}
               {!sandboxPricing.enabled && (
                 <p className="mt-2 text-[11px] text-warning">
                   Internal pricing is currently disabled, so estimates resolve
@@ -714,7 +695,7 @@ export function SandboxForm({
               <CollapsibleContent>
                 <div className="grid grid-cols-2 gap-4">
                   <Field
-                    label="Allowed Images"
+                    label="Allowed images"
                     hint="Comma-separated list of allowed container images"
                   >
                     <Input
@@ -729,7 +710,7 @@ export function SandboxForm({
                     />
                   </Field>
                   <Field
-                    label="DNS Servers"
+                    label="DNS servers"
                     hint="Comma-separated DNS resolver addresses"
                   >
                     <Input
@@ -745,7 +726,7 @@ export function SandboxForm({
 
                 <div className="mt-4 grid grid-cols-2 gap-4">
                   <Field
-                    label="Keep-Warm Idle"
+                    label="Keep-Warm idle"
                     hint="Seconds to keep idle sandboxes warm (0 = disabled)"
                   >
                     <Input
@@ -762,7 +743,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Concurrent Creates" hint="0 = unlimited">
+                  <Field label="Max concurrent creates" hint="0 = unlimited">
                     <Input
                       type="number"
                       value={config.sandbox?.maxConcurrentCreates ?? 0}
@@ -802,7 +783,7 @@ export function SandboxForm({
             {backend === 'docker' && (
               <>
                 <Field
-                  label="Docker Host"
+                  label="Docker host"
                   hint="Docker daemon socket or TCP address"
                 >
                   <Input
@@ -816,7 +797,7 @@ export function SandboxForm({
                 </Field>
                 <div className="grid grid-cols-2 gap-4">
                   <SwitchField
-                    label="Auto Pull"
+                    label="Auto pull"
                     hint="Pull images automatically"
                     checked={config.sandbox?.docker?.autoPull ?? true}
                     onCheckedChange={(checked) =>
@@ -824,7 +805,7 @@ export function SandboxForm({
                     }
                   />
                   <SwitchField
-                    label="Auto Build"
+                    label="Auto build"
                     hint="Build images if missing"
                     checked={config.sandbox?.docker?.autoBuild ?? true}
                     onCheckedChange={(checked) =>
@@ -853,7 +834,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Image Pull Policy">
+                  <Field label="Image pull policy">
                     <Input
                       value={config.sandbox?.kubernetes?.imagePullPolicy ?? ''}
                       onChange={(e) =>
@@ -867,7 +848,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Service Account">
+                  <Field label="Service account">
                     <Input
                       value={config.sandbox?.kubernetes?.serviceAccount ?? ''}
                       onChange={(e) =>
@@ -894,7 +875,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <Field
-                  label="Node Selector"
+                  label="Node selector"
                   hint="key=value pairs, comma-separated"
                 >
                   <Input
@@ -928,7 +909,7 @@ export function SandboxForm({
               <>
                 <div className="grid grid-cols-2 gap-4">
                   <Field
-                    label="Binary Path"
+                    label="Binary path"
                     hint="Path to the sandbox runtime binary"
                   >
                     <Input
@@ -942,7 +923,7 @@ export function SandboxForm({
                     />
                   </Field>
                   <Field
-                    label="Kernel Path"
+                    label="Kernel path"
                     hint="Path to the guest kernel image"
                   >
                     <Input
@@ -957,7 +938,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Rootfs Directory">
+                  <Field label="Rootfs directory">
                     <Input
                       value={config.sandbox?.firecracker?.rootfsDir ?? ''}
                       onChange={(e) =>
@@ -968,7 +949,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Work Directory">
+                  <Field label="Work directory">
                     <Input
                       value={config.sandbox?.firecracker?.workDir ?? ''}
                       onChange={(e) =>
@@ -982,10 +963,10 @@ export function SandboxForm({
                 </div>
 
                 <h5 className="text-xs font-medium text-brand-main-100 pt-2">
-                  Pool Configuration
+                  Pool configuration
                 </h5>
                 <div className="grid grid-cols-4 gap-4">
-                  <Field label="Min Size">
+                  <Field label="Min size">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.poolMinSize ?? 0}
@@ -997,7 +978,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Size">
+                  <Field label="Max size">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.poolMaxSize ?? 0}
@@ -1009,7 +990,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Total">
+                  <Field label="Max total">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.poolMaxTotal ?? 0}
@@ -1021,7 +1002,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Replenish Batch">
+                  <Field label="Replenish batch">
                     <Input
                       type="number"
                       value={config.sandbox?.firecracker?.replenishBatch ?? 0}
@@ -1035,7 +1016,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Replenish Interval" hint="Milliseconds">
+                  <Field label="Replenish interval" hint="Milliseconds">
                     <Input
                       type="number"
                       value={
@@ -1050,7 +1031,7 @@ export function SandboxForm({
                     />
                   </Field>
                   <SwitchField
-                    label="Warmup On Start"
+                    label="Warmup on start"
                     hint="Pre-create VMs at startup"
                     checked={
                       config.sandbox?.firecracker?.warmupOnStart ?? false
@@ -1072,7 +1053,7 @@ export function SandboxForm({
       <Collapsible open={openSections.network} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="SSH Access"
+            title="SSH access"
             description="SSH connectivity for sandbox instances"
             open={!!openSections.network}
             onToggle={() => toggle('network')}
@@ -1082,7 +1063,7 @@ export function SandboxForm({
           <div className="pb-4 space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <Field
-                label="Listen Address"
+                label="Listen address"
                 hint="Address the SSH server binds to"
               >
                 <Input
@@ -1112,7 +1093,7 @@ export function SandboxForm({
       <Collapsible open={openSections.portExposure} className="w-full">
         <div className="border-t border-brand-main-600/30">
           <SectionHeader
-            title="Port Exposure"
+            title="Port exposure"
             description="Expose sandbox ports via a reverse proxy with optional TLS and CORS"
             open={!!openSections.portExposure}
             onToggle={() => toggle('portExposure')}
@@ -1122,7 +1103,7 @@ export function SandboxForm({
           <div className="pb-4 space-y-4">
             {/* Enable + core settings */}
             <SwitchField
-              label="Enable Port Exposure"
+              label="Enable port exposure"
               hint="Expose sandbox ports externally"
               checked={config.sandbox?.portExposure?.enabled ?? false}
               onCheckedChange={(checked) =>
@@ -1131,7 +1112,7 @@ export function SandboxForm({
             />
 
             <SwitchField
-              label="Require Signed Preview URLs"
+              label="Require signed preview urls"
               hint="Reject unsigned subdomain previews; users must open signed preview links"
               checked={
                 config.sandbox?.portExposure?.requirePreviewToken ?? false
@@ -1145,7 +1126,7 @@ export function SandboxForm({
 
             <div className="grid grid-cols-3 gap-4">
               <Field
-                label="Base Domain"
+                label="Base domain"
                 hint="Wildcard domain for exposed ports"
               >
                 <Input
@@ -1159,7 +1140,7 @@ export function SandboxForm({
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Listen Address">
+              <Field label="Listen address">
                 <Input
                   value={config.sandbox?.portExposure?.listenAddr ?? ''}
                   onChange={(e) =>
@@ -1171,7 +1152,7 @@ export function SandboxForm({
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Max Ports / Sandbox">
+              <Field label="Max ports / sandbox">
                 <Input
                   type="number"
                   value={config.sandbox?.portExposure?.maxPortsPerSandbox ?? 5}
@@ -1186,7 +1167,7 @@ export function SandboxForm({
             </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Request Timeout" hint="Seconds">
+              <Field label="Request timeout" hint="Seconds">
                 <Input
                   type="number"
                   value={
@@ -1200,7 +1181,7 @@ export function SandboxForm({
                   className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                 />
               </Field>
-              <Field label="Max Request Body" hint="Megabytes">
+              <Field label="Max request body" hint="Megabytes">
                 <Input
                   type="number"
                   value={config.sandbox?.portExposure?.maxRequestBodyMb ?? 50}
@@ -1222,7 +1203,7 @@ export function SandboxForm({
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-4">
                   <SwitchField
-                    label="TLS Enabled"
+                    label="TLS enabled"
                     checked={
                       config.sandbox?.portExposure?.tls?.enabled ?? false
                     }
@@ -1246,7 +1227,7 @@ export function SandboxForm({
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-4">
-                  <Field label="Cert Path">
+                  <Field label="Cert path">
                     <Input
                       value={config.sandbox?.portExposure?.tls?.certPath ?? ''}
                       onChange={(e) =>
@@ -1257,7 +1238,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Key Path">
+                  <Field label="Key path">
                     <Input
                       value={config.sandbox?.portExposure?.tls?.keyPath ?? ''}
                       onChange={(e) =>
@@ -1268,7 +1249,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Autocert Directory">
+                  <Field label="Autocert directory">
                     <Input
                       value={
                         config.sandbox?.portExposure?.tls?.autocertDir ?? ''
@@ -1292,7 +1273,7 @@ export function SandboxForm({
               </h5>
               <div className="space-y-3">
                 <SwitchField
-                  label="CORS Enabled"
+                  label="CORS enabled"
                   checked={config.sandbox?.portExposure?.cors?.enabled ?? true}
                   onCheckedChange={(checked) =>
                     updateSandboxPortExposureNested('cors', {
@@ -1301,7 +1282,7 @@ export function SandboxForm({
                   }
                 />
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Allowed Origins" hint="Comma-separated">
+                  <Field label="Allowed origins" hint="Comma-separated">
                     <Input
                       value={(
                         config.sandbox?.portExposure?.cors?.allowedOrigins ?? []
@@ -1314,7 +1295,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Allowed Methods" hint="Comma-separated">
+                  <Field label="Allowed methods" hint="Comma-separated">
                     <Input
                       value={(
                         config.sandbox?.portExposure?.cors?.allowedMethods ?? []
@@ -1329,7 +1310,7 @@ export function SandboxForm({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
-                  <Field label="Allowed Headers" hint="Comma-separated">
+                  <Field label="Allowed headers" hint="Comma-separated">
                     <Input
                       value={(
                         config.sandbox?.portExposure?.cors?.allowedHeaders ?? []
@@ -1342,7 +1323,7 @@ export function SandboxForm({
                       className="bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50"
                     />
                   </Field>
-                  <Field label="Max Age" hint="Seconds">
+                  <Field label="Max age" hint="Seconds">
                     <Input
                       type="number"
                       value={

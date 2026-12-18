@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +183,12 @@ type streamHarness struct {
 	// inflight counts running handlers: Wait returns once every request
 	// has finished, metering included.
 	inflight *sync.WaitGroup
+	// srv is the gateway server behind the handler, for tests that give it
+	// a tool loop.
+	srv *Server
+	// tenant, when set, is the authenticated tenant every request arrives
+	// with, as the auth middleware would have put it on the context.
+	tenant atomic.Pointer[string]
 }
 
 func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
@@ -198,7 +205,7 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 	sink := newAttemptSink()
 	ctx := context.WithValue(context.Background(), contextkeys.LicenseMonitor, enterprise.LicenseMonitor(mon))
 	s := CreateServerWithContext(ctx, &validator.GatewayConfig{}, &validator.FeaturesConfig{})
-	s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: billingmeter.ProvenancePlatform, KeyID: "k", CatalogCache: cat}))
+	s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: meteredTestSource, KeyID: "k", CatalogCache: cat}))
 
 	path, handler := gatewayconnect.NewGatewayServiceHandler(s)
 	mux := http.NewServeMux()
@@ -207,9 +214,13 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 	// disconnected.
 	inflight := &sync.WaitGroup{}
 	t.Cleanup(inflight.Wait)
+	h := &streamHarness{sink: sink, mon: mon, inflight: inflight, srv: s}
 	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inflight.Add(1)
 		defer inflight.Done()
+		if tenant := h.tenant.Load(); tenant != nil {
+			r = r.WithContext(contextkeys.WithTenantID(r.Context(), *tenant))
+		}
 		handler.ServeHTTP(w, r)
 	}))
 	backend := httptest.NewUnstartedServer(mux)
@@ -234,7 +245,8 @@ func newStreamHarness(t *testing.T, p *scriptedStream) *streamHarness {
 		return "proto"
 	}))
 	t.Cleanup(front.Close)
-	return &streamHarness{url: front.URL, sink: sink, mon: mon, backend: backend, inflight: inflight}
+	h.url, h.backend = front.URL, backend
+	return h
 }
 
 func responsesBody(stream bool) string {
@@ -554,12 +566,12 @@ func TestResponsesFallbackStreamsDeltasBeforeUpstreamCompletes(t *testing.T) {
 	}
 	h.sink.waitUnits(1)
 	u := onlyUnitOf(t, h.sink)
-	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleServed || u.Attempt.InputTokens != 7 || u.Attempt.OutputTokens != 3 || u.Attempt.Estimated || u.Micros <= 0 {
+	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleServed || u.Attempt.InputTokens != 7 || u.Attempt.OutputTokens != 3 || u.Attempt.Estimated || meteredTestCost(u) <= 0 {
 		t.Fatalf("settle unit: %+v attempt %+v", u, u.Attempt)
 	}
 	h.inflight.Wait()
 	recs := h.mon.records()
-	if len(recs) != 1 || recs[0].InputTokens != 7 || recs[0].OutputTokens != 3 {
+	if len(recs) != 1 || recs[0].InputTokens != 7 || recs[0].OutputTokens != 3 || recs[0].EstimatedCost != u.Attempt.Pricing.CatalogUSD {
 		t.Fatalf("usage records = %+v, want exactly one of 7/3", recs)
 	}
 }
@@ -708,11 +720,11 @@ func TestResponsesFallbackStreamDisconnectCancelsUpstream(t *testing.T) {
 func assertAbortedTurnRecordedOnce(t *testing.T, h *streamHarness) {
 	t.Helper()
 	u := onlyUnitOf(t, h.sink)
-	if u.Attempt == nil || !u.Attempt.Estimated || u.Attempt.OutputTokens <= 0 || u.Micros <= 0 {
+	if u.Attempt == nil || !u.Attempt.Estimated || u.Attempt.OutputTokens <= 0 || meteredTestCost(u) <= 0 {
 		t.Fatalf("aborted attempt: %+v attempt %+v", u, u.Attempt)
 	}
 	recs := h.mon.records()
-	if len(recs) != 1 || recs[0].InputTokens != u.Attempt.InputTokens || recs[0].OutputTokens != u.Attempt.OutputTokens {
+	if len(recs) != 1 || recs[0].InputTokens != u.Attempt.InputTokens || recs[0].OutputTokens != u.Attempt.OutputTokens || recs[0].EstimatedCost != u.Attempt.Pricing.CatalogUSD {
 		t.Fatalf("usage records = %+v, want exactly one of %d/%d (the debited estimate)", recs, u.Attempt.InputTokens, u.Attempt.OutputTokens)
 	}
 }
@@ -748,7 +760,7 @@ func TestResponsesFallbackStreamDisconnectBeforeFirstToken(t *testing.T) {
 	h.sink.waitUnits(1)
 	h.inflight.Wait()
 	u := onlyUnitOf(t, h.sink)
-	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleServed || u.Attempt.InputTokens != 0 || u.Attempt.OutputTokens != 0 || u.Micros != 0 {
+	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleServed || u.Attempt.InputTokens != 0 || u.Attempt.OutputTokens != 0 || meteredTestCost(u) != 0 {
 		t.Fatalf("attempt before the first token: %+v attempt %+v", u, u.Attempt)
 	}
 	if recs := h.mon.records(); len(recs) != 0 {
@@ -769,7 +781,7 @@ func TestResponsesFallbackUnaryFailureRecordsAttempt(t *testing.T) {
 	_ = resp.Body.Close()
 	h.sink.waitUnits(1)
 	u := onlyUnitOf(t, h.sink)
-	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleInterrupted || u.Micros != 0 {
+	if u.Attempt == nil || u.Attempt.Role != billingmeter.RoleInterrupted || meteredTestCost(u) != 0 {
 		t.Fatalf("failed unary attempt: %+v attempt %+v", u, u.Attempt)
 	}
 }

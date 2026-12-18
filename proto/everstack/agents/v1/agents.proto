@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.agents.v1;
 
+import "everstack/usage/v1/inference.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "validate/validate.proto";
@@ -109,10 +110,15 @@ message AgentSandboxConfig {
   repeated string allowed_hosts = 7;
   map<string, string> env_vars = 8;
   bool ssh_enabled = 9;
-  string git_repo_url = 10;
-  string git_branch = 11;
+  // Omit to keep the current value on update; an empty string removes the
+  // repository, together with its branch and GitHub installation.
+  optional string git_repo_url = 10;
+  // Omit to keep the current value on update; an empty string uses the default branch.
+  optional string git_branch = 11;
   // When set, links the agent to an existing sandbox instead of creating a new one.
   optional string linked_session_id = 12;
+  // Tenant-owned GitHub installation. Omit to keep the current value on update; zero clears it.
+  optional int64 git_installation_id = 13 [(validate.rules).int64.gte = 0];
 }
 
 // AgentDatabaseConfig holds paths for agent-local databases within the sandbox.
@@ -236,6 +242,8 @@ message AgentSessionTurn {
   // calls, and HITL exchanges in true execution order. Empty for turns
   // recorded before this field existed (UI falls back to the flat fields).
   string timeline = 17;
+  // Captured at execution. Absent on older rows without provider evidence.
+  everstack.usage.v1.InferenceReceipt inference = 18;
 }
 
 // ToolCallResult is the result of executing a tool call.
@@ -716,6 +724,22 @@ message SandboxInstance {
   // First backend-confirmed end of this window. When present, compute has
   // stopped accruing even if the ledger close is still being finalized.
   google.protobuf.Timestamp billing_ended_at = 99;
+  // Distinguishes an explicit zero (disabled) from the plan default in JSON.
+  bool auto_stop_configured = 100;
+  // Observed runtime state for status displays. Unlike the compatibility
+  // fields above, this distinguishes sleeping (workspace saved, no running
+  // compute) from stopped, and idle (running, no active agent turn) from
+  // running. Transitions use the lifecycle_state vocabulary. Never a target.
+  string runtime_state = 101;
+  // Cost of the most recently completed compute window, when no current
+  // window is open. A recorded zero is distinct from missing usage history.
+  optional double last_compute_cost_usd = 102;
+  SandboxContinuity continuity = 103;
+  // Opaque revision for changing a saved managed machine size. Absent when
+  // the workspace or lifecycle does not permit a size change.
+  string resize_revision = 104;
+  // A current window exists but its price or resources could not be read.
+  bool current_compute_unavailable = 105;
 }
 
 // SandboxExecution represents a single command execution within a sandbox.
@@ -773,18 +797,16 @@ message SandboxOverview {
   // Execution metrics from the database.
   int32 total_executions = 17;
   double avg_execution_duration_ms = 18;
-  // Lifetime billing aggregates from sandbox_usage_records — the
-  // immutable ledger that's also pushed to Stripe meters. These are
-  // monotonically increasing across the tenant's whole history; they
-  // never rewind when a sandbox is terminated. The "Cost so far" tile
-  // in the admin overview should read these instead of recomputing
-  // from the (filtered, paginated) in-memory instance list.
+  // Gross compute at the recorded rates, before wallet allowances.
+  // Includes both closed runs and the open allocation values below.
   double lifetime_cost_usd = 19;
   int64 lifetime_compute_seconds = 20;
   // Currently-open allocated-compute windows only. These are server-side
   // snapshots and never derive from sandbox created_at in the client.
   int64 active_compute_seconds = 21;
   double active_cost_usd = 22;
+  // If true, the four compute fields above could not be measured.
+  bool compute_unavailable = 23;
 }
 
 message CreateSandboxRequest {
@@ -837,7 +859,7 @@ message CreateSandboxRequest {
   // External storage mounts (POR-88, POR-89).
   // Each mount is FUSE-mounted at boot by the sandbox-agent.
   repeated StorageMount mounts = 32;
-  // Computer Use: enable Xvfb + XFCE4 desktop at boot (POR-91).
+  // Allow desktop operations. Managed guests launch a display on demand.
   // When true, SANDBOX_COMPUTER_USE=1 is injected and the /computer/*
   // endpoints (screenshot, mouse/keyboard, screen recording) become available.
   bool computer_use = 33;
@@ -863,6 +885,10 @@ message CreateSandboxRequest {
   string machine_class = 43;
   // UUID for retrying a create on a reconciled gateway. Omit session_id when set.
   string request_id = 44;
+  // Optional coding agent ID from ListSandboxTemplatesResponse.coding_agents
+  // (for example "claude" or "codex"). The sandbox's first interactive shell
+  // starts that preinstalled CLI. Unknown IDs are rejected.
+  string coding_agent = 45;
 }
 
 // StorageMount configures a FUSE-based external storage mount inside a sandbox.
@@ -1055,6 +1081,27 @@ message ListSandboxTemplatesRequest {}
 
 message ListSandboxTemplatesResponse {
   repeated SandboxTemplate templates = 1;
+  // Coding-agent CLIs preinstalled in every sandbox. Pass an id as
+  // CreateSandboxRequest.coding_agent to start it in the first shell.
+  repeated SandboxCodingAgent coding_agents = 2;
+}
+
+// SandboxCodingAgent is a coding-agent CLI preinstalled in the sandbox image.
+message SandboxCodingAgent {
+  string id = 1;
+  string name = 2;
+  string vendor = 3;
+  string description = 4;
+  // Binary started in the first shell, e.g. "claude".
+  string command = 5;
+  string icon = 6;
+  // How to authenticate inside the sandbox.
+  string login_hint = 7;
+  // Environment variables the CLI reads an API key from.
+  repeated string api_key_env = 8;
+  string docs_url = 9;
+  // Smallest sandbox memory the agent runs comfortably in. Advisory.
+  int64 recommended_memory_mb = 10;
 }
 
 message GetSandboxTemplateRequest {
@@ -1633,15 +1680,17 @@ message GetSandboxPreviewUrlResponse {
   string expires_at = 2;
 }
 
-// ResizeSandboxRequest dynamically updates a sandbox's resource allocation (POR-83).
+// ResizeSandboxRequest selects a plan size for the next wake of a saved workspace.
 message ResizeSandboxRequest {
   string sandbox_id = 1;
-  // New CPU allocation in millicores (e.g. 1000 = 1 vCPU). 0 = unchanged. Max 4000.
+  // CPU in millicores (1000 = 1 vCPU). Zero keeps the stored value.
   int64 cpu_millicores = 2;
   // New memory in MB. 0 = unchanged. Max 8192.
   int64 memory_mb = 3;
-  // New disk in MB. Any change requires the sandbox to be stopped first.
+  // Disk changes are unsupported. Leave this field unset.
   int64 disk_mb = 4;
+  // Echo resize_revision from the instance to reject a stale selection.
+  string expected_revision = 5;
 }
 
 message ResizeSandboxResponse {
@@ -1649,7 +1698,7 @@ message ResizeSandboxResponse {
   double cpu_limit = 2;
   int64 memory_mb = 3;
   bool is_running = 4;
-  // "immediately" or "on next start".
+  // "on next start". Resizing never starts the sandbox.
   string effective_at = 5;
   // RFC 3339 timestamp.
   string updated_at = 6;
@@ -1661,7 +1710,7 @@ message SandboxVolume {
   string id = 1;
   string tenant_id = 2;
   string name = 3;
-  // Optional capacity quota in bytes (0 = unlimited).
+  // Configured volume size in bytes (0 = unspecified).
   int64 size_bytes = 4;
   // Last measured bytes stored under the volume's object-storage prefix.
   int64 used_bytes = 5;
@@ -1687,8 +1736,8 @@ message CreateSandboxVolumeRequest {
   string name = 1;
   // Optional; defaults to the caller's tenant resolved from context.
   string tenant_id = 2;
-  // Optional capacity quota in GiB (0 = unlimited). Volumes are usage-billed
-  // regardless of quota; this only caps how large the volume may grow.
+  // Optional volume size in GiB (0 = unspecified). The gateway samples
+  // stored bytes independently. These estimates do not debit Cloud credits.
   int64 size_gb = 3;
 }
 
@@ -1814,11 +1863,12 @@ message SandboxMetricsBatchResponse {
   map<string, MetricSnapshot> metrics = 1;
 }
 
-// Computer Use (#300): screenshot, mouse/keyboard control, screen recording.
+// Computer Use: view or control the current desktop without a public port.
 // A single op-multiplexed RPC mirroring the original handler; fields are
 // per-op and optional. screenshot returns image bytes (base64 over REST).
 message ComputerUseRequest {
   string sandbox_id = 1;
+  // desktop/status | desktop/start | control/acquire | control/renew | control/release |
   // screenshot | displays | mouse/click | mouse/move | mouse/scroll |
   // mouse/drag | keyboard/type | keyboard/key | recording/start | recording/stop
   string op = 2;
@@ -1837,6 +1887,9 @@ message ComputerUseRequest {
   int32 fps = 15;           // recording/start, default 15
   string label = 16;        // recording/start
   string recording_id = 17; // recording/stop
+  // Opaque from control/acquire. Only the holder may send input until release
+  // or expiration. Never put this in a preview URL or a persistent log.
+  string control_token = 18;
 }
 
 message DisplayInfo {
@@ -1854,6 +1907,8 @@ message ComputerUseResponse {
   repeated DisplayInfo displays = 4;
   string recording_id = 5;          // recording/start
   string file = 6;                  // recording/start
+  string control_token = 7; // control/acquire only
+  google.protobuf.Timestamp control_expires_at = 8; // control/acquire or control/renew
 }
 
 message ComputerUseInfoRequest {
@@ -2864,4 +2919,189 @@ message EstimateSandboxRecoveryCostResponse {
   int64 restored_bytes = 9;
   int64 scanned_bytes = 10; // Internal cost evidence, never customer work charges.
   google.protobuf.Timestamp period_start = 11;
+}
+
+// Evidence for a sleep archive, independent of named filesystem checkpoints.
+// Keys, digests, host paths and internal errors never cross this boundary.
+message SandboxContinuity {
+  string scope = 1; // workspace
+  string save_state = 2; // none, saving, retrying, verified, local, unverified, too_large, restore_failed, unavailable
+  google.protobuf.Timestamp last_verified_at = 3;
+  int64 saved_bytes = 4;
+  int64 limit_bytes = 5;
+  string stop_reason = 6; // idle_timeout, requested, app_policy, or absent for unknown
+  bool durable_storage = 7;
+}
+
+// UTC compute allocations for the authenticated instance. Settled amounts
+// come from the immutable ledger. Estimates include closes awaiting commit.
+message ListSandboxUsageRequest {
+  string month = 1; // YYYY-MM in UTC. Empty means this month. "all" means lifetime.
+  string sort = 2; // cost_desc (default), cost_asc, seconds_desc, seconds_asc, name_asc, name_desc
+  int32 limit = 3;
+  int32 offset = 4;
+  google.protobuf.Timestamp as_of = 5; // Reuse the first page's timestamp on subsequent pages.
+  string revision = 6; // Abort if the dataset changed while exporting.
+  google.protobuf.Timestamp start_time = 7; // Custom range instead of month.
+  google.protobuf.Timestamp end_time = 8; // Exclusive.
+}
+
+message SandboxUsageRow {
+  string sandbox_id = 1;
+  string name = 2;
+  string short_code = 3;
+  bool deleted = 4;
+  int64 compute_seconds = 5;
+  int64 runs = 6;
+  double settled_usd = 7;
+  double estimated_usd = 8;
+  double total_usd = 9;
+  bool has_estimate = 10;
+}
+
+message ListSandboxUsageResponse {
+  repeated SandboxUsageRow rows = 1;
+  int32 total = 2;
+  int64 compute_seconds = 3;
+  int64 runs = 4;
+  double settled_usd = 5;
+  double estimated_usd = 6;
+  double total_usd = 7;
+  double deleted_usd = 8;
+  google.protobuf.Timestamp start_time = 9;
+  google.protobuf.Timestamp end_time = 10;
+  google.protobuf.Timestamp as_of = 11;
+  string revision = 12;
+  int32 estimated_count = 13;
+  int32 deleted_count = 14;
+}
+
+// Version numbers are contiguous within one instance-owned project. List
+// results omit file contents. Get returns the head or the requested revision.
+message SandboxProjectFile {
+  string path = 1;
+  string content = 2;
+}
+message SandboxProject {
+  string project_id = 1;
+  string name = 2;
+  int32 head = 3;
+  int32 version = 4;
+  string digest = 5;
+  string runner = 6; // python or node
+  string test_path = 7;
+  repeated SandboxProjectFile files = 8;
+  google.protobuf.Timestamp saved_at = 9;
+}
+message ListSandboxProjectsRequest {}
+message ListSandboxProjectsResponse {
+  repeated SandboxProject projects = 1;
+}
+message GetSandboxProjectRequest {
+  string project_id = 1;
+  int32 version = 2;
+}
+message SaveSandboxProjectRequest {
+  // Omit the ID on creation. Subsequent saves require the current head.
+  string project_id = 1;
+  int32 base_version = 2;
+  string name = 3;
+  string runner = 4;
+  string test_path = 5;
+  repeated SandboxProjectFile files = 6;
+  string request_id = 7;
+}
+message DeleteSandboxProjectRequest {
+  string project_id = 1;
+  int32 head = 2;
+}
+message DeleteSandboxProjectResponse {}
+
+message SandboxCodingEvent {
+  int32 sequence = 1;
+  google.protobuf.Timestamp at = 2;
+  string kind = 3;
+  string message = 4;
+}
+message SandboxCodingAttempt {
+  int32 number = 1;
+  string outcome = 2;
+  string sandbox_id = 3;
+  int32 first_command_ms = 4;
+  int32 workload_ready_ms = 5;
+  string output = 6;
+  int32 input_tokens = 7;
+  int32 output_tokens = 8;
+  optional double model_estimate_usd = 9;
+  optional double settled_compute_usd = 10;
+  string compute_status = 11;
+  int32 compute_seconds = 12;
+  string provider = 13;
+}
+message SandboxCodingTask {
+  string project_id = 1;
+  string task_id = 2;
+  int32 base_version = 3;
+  string status = 4;
+  string model = 5;
+  string prompt = 6;
+  int32 max_attempts = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+  repeated SandboxCodingEvent events = 10;
+  repeated SandboxCodingAttempt attempts = 11;
+  string diff = 12;
+  string proposed_digest = 13;
+  int32 accepted_version = 14;
+  int32 cursor = 15;
+  bool can_steer = 16;
+  bool test_only = 17;
+}
+message ListSandboxCodingTasksRequest {
+  string project_id = 1;
+  int32 offset = 2;
+}
+message ListSandboxCodingTasksResponse {
+  // Most recent first. Summaries omit events, attempts, instructions and diffs.
+  repeated SandboxCodingTask tasks = 1;
+  bool has_more = 2;
+}
+message StartSandboxCodingTaskRequest {
+  string project_id = 1;
+  int32 base_version = 2;
+  string prompt = 3;
+  string model = 4;
+  int32 max_attempts = 5; // 1 to 3, defaults to 1
+  string request_id = 6;
+  // Run the pinned test entry once offline. Omit model and prompt.
+  bool test_only = 7;
+}
+message GetSandboxCodingTaskRequest {
+  string project_id = 1;
+  string task_id = 2;
+  int32 after_sequence = 3; // Replay only newer events. Receipt is always returned.
+}
+message ControlSandboxCodingTaskRequest {
+  string project_id = 1;
+  string task_id = 2;
+  string action = 3; // steer, cancel or accept
+  string message = 4; // steer only
+  string proposed_digest = 5; // required to accept the reviewed diff
+  string request_id = 6;
+}
+
+// Change one managed sandbox setting without replacing the guest.
+message UpdateSandboxAccessRequest {
+  string sandbox_id = 1;
+  // desktop/enable, desktop/disable, tailscale/status, tailscale/join,
+  // tailscale/leave, tailscale/ssh/enable or tailscale/ssh/disable.
+  string op = 2;
+  // Used once for tailscale/join. Never returned or saved for future boots.
+  string tailscale_auth_key = 3;
+}
+
+message UpdateSandboxAccessResponse {
+  string status = 1;
+  string tailscale_ip = 2;
+  bool tailscale_ssh = 3;
 }

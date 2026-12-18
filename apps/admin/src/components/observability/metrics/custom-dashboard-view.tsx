@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import {
@@ -7,9 +8,13 @@ import {
   Pencil,
   Plus,
   Trash2,
+  TriangleAlert,
+  LayoutDashboard,
 } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { Badge, Button, Loader, toast } from '@everstack/ui/components'
+import { Badge, Button, toast } from '@everstack/ui/components'
+import { SkelBlock } from '@everstack/ui/rows'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { cleanErrorMessage } from '@/lib/feature-gate-error'
 import {
   isDashboardGone,
@@ -80,14 +85,17 @@ export function CustomDashboardView({
 
   if (q.isPending) {
     return (
-      <div className="flex justify-center py-16">
-        <Loader loaderText="Loading dashboard" />
+      <div role="status" aria-label="Loading dashboard" className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 6 }, (_, i) => (
+          <SkelBlock key={i} className="h-48 rounded-lg" />
+        ))}
       </div>
     )
   }
   if (q.isError && !isDashboardGone(q.error)) {
     return (
       <StateMessage
+        icon={TriangleAlert}
         heading="Could not load this dashboard"
         body={cleanErrorMessage(q.error)}
         actions={
@@ -106,6 +114,7 @@ export function CustomDashboardView({
   if (!q.data) {
     return (
       <StateMessage
+        icon={LayoutDashboard}
         heading="This dashboard is not available"
         body="It may have been deleted, or its owner stopped sharing it."
         actions={
@@ -119,13 +128,21 @@ export function CustomDashboardView({
   return <DashboardBody key={q.data.id} dashboard={q.data} ctx={ctx} upgradeUrl={upgradeUrl} onExit={onExit} />
 }
 
-function StateMessage({ heading, body, actions }: { heading: string; body: string; actions: React.ReactNode }) {
+function StateMessage({
+  icon,
+  heading,
+  body,
+  actions,
+}: {
+  icon: LucideIcon
+  heading: string
+  body: string
+  actions: React.ReactNode
+}) {
   return (
-    <div className="flex flex-col items-center gap-3 px-4 py-16 text-center">
-      <div className="text-sm font-medium text-white light:text-brand-main-50">{heading}</div>
-      <p className="max-w-md text-xs text-white/50 light:text-black/50">{body}</p>
-      <div className="flex gap-2">{actions}</div>
-    </div>
+    <ListEmpty icon={icon} title={heading} action={<div className="flex gap-2">{actions}</div>}>
+      {body}
+    </ListEmpty>
   )
 }
 
@@ -310,16 +327,16 @@ function DashboardBody({
             </h2>
             {dashboard.shared && <Badge variant="secondary">Shared</Badge>}
             {!dashboard.canEdit && (
-              <span className="text-xs text-white/40 light:text-black/40">Shared by another member</span>
+              <span className="text-xs text-brand-main-400">Shared by another member</span>
             )}
           </div>
           {dashboard.description && (
-            <p className="max-w-3xl whitespace-pre-line text-xs text-white/50 light:text-black/50">
+            <p className="max-w-3xl whitespace-pre-line text-xs text-brand-main-300">
               {dashboard.description}
             </p>
           )}
           {planBlocksOwner && !editing && (
-            <p className="text-xs text-white/50 light:text-black/50">
+            <p className="text-xs text-brand-main-300">
               {ENTERPRISE_NOTE}{' '}
               <Button variant="link" className="h-auto p-0 text-xs" onClick={() => openUpgrade(upgradeUrl)}>
                 See plans
@@ -331,7 +348,7 @@ function DashboardBody({
         <div className="flex shrink-0 items-center gap-2">
           {editing ? (
             <>
-              <span className="text-xs text-white/40 light:text-black/40">
+              <span className="text-xs text-brand-main-400">
                 {items.length}/{MAX_DASHBOARD_WIDGETS} widgets
               </span>
               <Button variant="outline" className="h-8 gap-1.5 text-xs" disabled={atCap} onClick={openAdd}>
@@ -402,15 +419,9 @@ function DashboardBody({
       )}
 
       {items.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <p className="text-xs text-white/40 light:text-black/40">This dashboard has no widgets yet.</p>
-          {canChange && (
-            <Button variant="outline" className="h-8 gap-1.5 text-xs" onClick={openAdd}>
-              <Plus className="size-3.5" />
-              Add widget
-            </Button>
-          )}
-        </div>
+        <ListEmpty icon={LayoutDashboard} title="No widgets" action={canChange && <Button variant="outline" size="sm" onClick={openAdd}><Plus className="size-3.5" />Add widget</Button>}>
+          {canChange ? "Add a widget to track a metric on this dashboard." : "Widgets appear here when an editor adds them."}
+        </ListEmpty>
       ) : (
         <BoardGrid>
           {items.map((item, index) => (
@@ -531,7 +542,7 @@ function WidgetEditBar({
 }) {
   return (
     <div className="mb-1 flex items-center justify-between gap-2 rounded border border-dashed border-brand-main-600 bg-brand-main-800/50 px-2 py-1">
-      <span className="min-w-0 truncate text-xs text-white/60 light:text-black/60">{title}</span>
+      <span className="min-w-0 truncate text-xs text-brand-main-300">{title}</span>
       <div className="flex shrink-0 items-center gap-0.5">
         {canEdit && (
           <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Edit widget" onClick={onEdit}>
@@ -557,11 +568,11 @@ function UnavailableWidget({ title, reason }: { title: string; reason: string })
   return (
     <Card className="rounded border-brand-main-600 bg-brand-main-900/50">
       <CardContent className="space-y-1">
-        <div className="truncate text-xs font-medium text-white/70 light:text-black/70">{title || 'Untitled widget'}</div>
-        <p className="text-xs text-white/50 light:text-black/50">
+        <div className="truncate text-xs font-medium text-brand-main-200">{title || 'Untitled widget'}</div>
+        <p className="text-xs text-brand-main-300">
           This widget uses a metric that is no longer available.
         </p>
-        <p className="text-xs text-white/35 light:text-black/35">{reason}</p>
+        <p className="text-xs text-brand-main-450">{reason}</p>
       </CardContent>
     </Card>
   )

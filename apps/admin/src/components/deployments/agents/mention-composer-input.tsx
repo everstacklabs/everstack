@@ -92,7 +92,7 @@ function getOrCreateComposerTooltip(doc: Document): HTMLElement {
     tooltip = doc.createElement('div')
     tooltip.id = COMPOSER_TOOLTIP_ID
     tooltip.setAttribute('aria-hidden', 'true')
-    tooltip.className = 'pointer-events-none fixed z-[9999] hidden whitespace-nowrap rounded border border-white/10 bg-brand-main-600 px-2 py-1 text-[11px] leading-none text-white shadow-sm light:border-black/10 light:text-brand-main-50'
+    tooltip.className = 'pointer-events-none fixed z-[9999] hidden whitespace-nowrap rounded border border-[var(--es-edge)] bg-brand-main-600 px-2 py-1 text-[11px] leading-none text-brand-main-50 shadow-sm'
     doc.body.appendChild(tooltip)
 
     return tooltip
@@ -321,7 +321,7 @@ function buildMentionNode(doc: Document, mentionValue: string): HTMLElement {
     mention.dataset.value = mentionValue
     mention.contentEditable = 'false'
     mention.title = mentionValue
-    mention.className = 'relative inline-flex items-center gap-1 align-baseline z-0 px-0.5 text-brand-secondary-200 leading-[inherit]'
+    mention.className = 'relative inline-flex items-center gap-1 align-baseline z-0 px-0.5 text-brand-main-50 leading-[inherit]'
 
     mention.appendChild(buildIconNode(doc, isDir))
 
@@ -329,7 +329,7 @@ function buildMentionNode(doc: Document, mentionValue: string): HTMLElement {
 
     const chrome = doc.createElement('span')
     chrome.setAttribute('aria-hidden', 'true')
-    chrome.className = 'pointer-events-none absolute inset-y-px inset-x-0 rounded bg-brand-secondary-500/22 [box-shadow:inset_0_0_0_1px_rgba(167,139,250,0.38),inset_0_1px_0_rgba(255,255,255,0.08)] -z-10'
+    chrome.className = 'pointer-events-none absolute inset-y-px inset-x-0 rounded bg-[var(--es-press)] shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)] -z-10'
     mention.appendChild(chrome)
 
     mention.addEventListener('mouseenter', () => {
@@ -480,7 +480,7 @@ export const MentionComposerInput = forwardRef<MentionComposerInputHandle, Menti
         return (
             <div className="relative">
                 {!value && placeholder && (
-                    <span className="pointer-events-none absolute left-4 top-3 text-sm text-white/25 light:text-black/25">
+                    <span className="pointer-events-none absolute left-4 top-3 text-sm text-brand-main-450">
                         {placeholder}
                     </span>
                 )}
@@ -490,7 +490,7 @@ export const MentionComposerInput = forwardRef<MentionComposerInputHandle, Menti
                     suppressContentEditableWarning
                     spellCheck={false}
                     className={cn(
-                        'w-full h-14 max-h-[200px] overflow-y-auto whitespace-pre-wrap wrap-break-words bg-transparent px-4 pt-3 pb-1 text-sm text-white focus:outline-none light:text-brand-main-50',
+                        'w-full h-14 max-h-[200px] overflow-y-auto whitespace-pre-wrap wrap-break-words bg-transparent px-4 pt-3 pb-1 text-sm text-brand-main-50 focus:outline-none',
                         className,
                     )}
                     onInput={handleInput}

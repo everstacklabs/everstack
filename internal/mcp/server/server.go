@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode"
 
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/mcp"
@@ -74,10 +75,12 @@ type Authenticator interface {
 
 // Handler is the http.Handler implementing the MCP server protocol.
 type Handler struct {
-	provider ToolProvider
-	auth     Authenticator
-	logger   *slog.Logger
-	info     mcp.ImplementationInfo
+	// OnInitialize observes an authenticated initialize call without changing its response.
+	OnInitialize func(ctx context.Context, tenantID, apiKeyID, clientName string)
+	provider     ToolProvider
+	auth         Authenticator
+	logger       *slog.Logger
+	info         mcp.ImplementationInfo
 }
 
 // New constructs an MCP server handler. provider and auth are required.
@@ -146,6 +149,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = contextkeys.ReadAgentHop(ctx, r.Header)
 	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	ctx = contextkeys.WithRequestBaseURL(ctx, scheme+"://"+r.Host)
 	if retention.Enabled(ctx) {
 		http.Error(w, retention.ErrContentPersistence.Error(), http.StatusForbidden)
 		return
@@ -187,7 +195,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) dispatch(ctx context.Context, tenantID string, req *rpcRequest) *mcp.JsonRpcResponse {
 	switch req.Method {
 	case "initialize":
-		return h.handleInitialize(req)
+		return h.handleInitialize(ctx, tenantID, req)
 	case "notifications/initialized":
 		return nil
 	case "ping":
@@ -205,7 +213,18 @@ func (h *Handler) dispatch(ctx context.Context, tenantID string, req *rpcRequest
 	}
 }
 
-func (h *Handler) handleInitialize(req *rpcRequest) *mcp.JsonRpcResponse {
+func (h *Handler) handleInitialize(ctx context.Context, tenantID string, req *rpcRequest) *mcp.JsonRpcResponse {
+	var params struct {
+		ClientInfo struct {
+			Name string `json:"name"`
+		} `json:"clientInfo"`
+	}
+	// Keep initialize permissive for clients that omit or send unusual params.
+	_ = json.Unmarshal(req.Params, &params)
+	if h.OnInitialize != nil {
+		h.OnInitialize(ctx, tenantID, contextkeys.GetAPIKeyID(ctx), cleanClientName(params.ClientInfo.Name))
+	}
+
 	res := mcp.InitializeResult{
 		ProtocolVersion: protocolVersion,
 		Capabilities: mcp.ServerCapabilities{
@@ -305,4 +324,19 @@ func writeResponse(w http.ResponseWriter, resp *mcp.JsonRpcResponse) {
 	// before we get here.)
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// cleanClientName bounds the client-supplied clientInfo.name before it is
+// stored and shown in the console: printable characters only, at most 64 runes.
+func cleanClientName(name string) string {
+	out := make([]rune, 0, 64)
+	for _, r := range strings.TrimSpace(name) {
+		if len(out) == 64 {
+			break
+		}
+		if unicode.IsPrint(r) {
+			out = append(out, r)
+		}
+	}
+	return string(out)
 }

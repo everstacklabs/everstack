@@ -10,7 +10,6 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/m2m"
 	"github.com/everstacklabs/everstack/internal/commands"
 	"github.com/everstacklabs/everstack/internal/lib/handlers/gateway/cache"
-	licpkg "github.com/everstacklabs/everstack/internal/license"
 )
 
 // Package-level singletons used by the context helpers as safe fallbacks.
@@ -19,6 +18,13 @@ var (
 	noopMonitor  LicenseMonitor  = noopLicenseMonitor{}
 	noopInstMgr  InstanceManager = noopInstanceManager{}
 )
+
+// HasLicenseMonitor distinguishes active license monitoring from the
+// Community Edition and context fallback implementations.
+func HasLicenseMonitor(monitor LicenseMonitor) bool {
+	_, noop := monitor.(noopLicenseMonitor)
+	return monitor != nil && !noop
+}
 
 // ---------------------------------------------------------------------------
 // noopLicenseEnforcer
@@ -40,13 +46,12 @@ func (noopLicenseEnforcer) Start(<-chan struct{})                               
 func (noopLicenseEnforcer) RefreshNow()                                           {}
 func (noopLicenseEnforcer) WithLicenseEnforcement(next http.Handler) http.Handler { return next }
 
-func (noopLicenseEnforcer) SetCachedState(*LicenseState)        {}
-func (noopLicenseEnforcer) SetCachedJWT(string, *licpkg.Claims) {}
+func (noopLicenseEnforcer) SetCachedState(*LicenseState) {}
 
-func (noopLicenseEnforcer) SetLicenseServiceURL(string)                          {}
-func (noopLicenseEnforcer) SetDeviceFingerprint(string)                          {}
-func (noopLicenseEnforcer) SetM2MProvider(m2m.TokenProvider)                     {}
-func (noopLicenseEnforcer) SetVerifier(*licpkg.Verifier)                         {}
+func (noopLicenseEnforcer) SetLicenseServiceURL(string)      {}
+func (noopLicenseEnforcer) SetDeviceFingerprint(string)      {}
+func (noopLicenseEnforcer) SetM2MProvider(m2m.TokenProvider) {}
+
 func (noopLicenseEnforcer) SetDB(*sqlx.DB)                                       {}
 func (noopLicenseEnforcer) SetLicenseFile(string)                                {}
 func (noopLicenseEnforcer) SetEnabled(bool)                                      {}

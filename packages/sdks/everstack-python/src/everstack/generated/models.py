@@ -1,7 +1,7 @@
 # AUTO-GENERATED FILE - DO NOT EDIT DIRECTLY
 # Generated from model-catalog/providers
-# Catalog version: 2.14.0
-# Catalog generated: 2026-12-02T11:01:18Z
+# Catalog version: 2.15.0
+# Catalog generated: 2026-12-12T09:05:03Z
 
 from __future__ import annotations
 
@@ -400,6 +400,7 @@ MinimaxModel = Literal[
     "@minimax/MiniMax-M2.7-highspeed",
     "@minimax/MiniMax-M3",
     "@minimax/MiniMax-M3.1-Flash",
+    "@minimax/MiniMax-M4",
 ]
 
 MistralModel = Literal[
@@ -441,6 +442,7 @@ MistralModel = Literal[
     "@mistral/voxtral-small-latest",
     "@mistral/zai-glm-5-3",
     "@mistral/zai-glm-5-3-flash",
+    "@mistral/zai-glm-5-4",
 ]
 
 MoonshotModel = Literal[
@@ -626,6 +628,7 @@ OpenaiModel = Literal[
     "@openai/gpt-6.1-terra",
     "@openai/gpt-6.2-astra",
     "@openai/gpt-6.2-sol",
+    "@openai/gpt-6.3-astra",
     "@openai/gpt-audio",
     "@openai/gpt-audio-2025-08-28",
     "@openai/gpt-audio-mini",
@@ -725,6 +728,7 @@ OpenrouterModel = Literal[
     "@openrouter/meta/muse-wonder",
     "@openrouter/minimax/minimax-m3",
     "@openrouter/minimax/minimax-m3.1-flash",
+    "@openrouter/minimax/minimax-m4",
     "@openrouter/mistralai/mistral-large",
     "@openrouter/mistralai/mistral-large-4-0",
     "@openrouter/mistralai/pixtral-large-2502",
@@ -767,6 +771,7 @@ OpenrouterModel = Literal[
     "@openrouter/openai/gpt-6.2-astra-pro",
     "@openrouter/openai/gpt-6.2-sol",
     "@openrouter/openai/gpt-6.2-sol-pro",
+    "@openrouter/openai/gpt-6.3-astra",
     "@openrouter/openai/text-embedding-3-large",
     "@openrouter/openai/text-embedding-ada-002",
     "@openrouter/particle-ai/particle-1",
@@ -782,6 +787,7 @@ OpenrouterModel = Literal[
     "@openrouter/qwen/qwen3.8-max-0902",
     "@openrouter/qwen/qwen3.8-max-prime",
     "@openrouter/qwen/qwen3.8-omni-flash",
+    "@openrouter/qwen/qwen4-35b-a3b",
     "@openrouter/qwen/qwen4-max",
     "@openrouter/radixark/daisyrose-27b",
     "@openrouter/recursive/flint-v1.0:free",
@@ -820,6 +826,7 @@ OpenrouterModel = Literal[
     "@openrouter/z-ai/glm-5.3-flashx",
     "@openrouter/z-ai/glm-5.3-flashx-legal",
     "@openrouter/z-ai/glm-5.3-prime",
+    "@openrouter/z-ai/glm-5.4",
 ]
 
 PerplexityModel = Literal[
@@ -884,6 +891,7 @@ QwenModel = Literal[
     "@qwen/qwen3.7-text-embedding",
     "@qwen/qwen3.8-flash",
     "@qwen/qwen3.8-max",
+    "@qwen/qwen4-35b-a3b",
     "@qwen/qwen4-max",
     "@qwen/qwq-plus",
     "@qwen/text-embedding-v3",
@@ -894,6 +902,17 @@ SambanovaModel = Literal[
     "@sambanova/MiniMax-M3.1-Flash",
     "@sambanova/gemma-4-31B-it",
     "@sambanova/gpt-oss-120b",
+]
+
+SiliconflowModel = Literal[
+    "@siliconflow/deepseek-ai/DeepSeek-V4-Pro-0813",
+    "@siliconflow/zai-org/GLM-5.3",
+    "@siliconflow/zai-org/GLM-5.3-Flash",
+]
+
+StepfunModel = Literal[
+    "@stepfun/step-3.7-flash",
+    "@stepfun/step-5",
 ]
 
 TencentModel = Literal[
@@ -939,6 +958,11 @@ TogetherModel = Literal[
 
 TypesafeModel = Literal[
     "@typesafe/jev-1.13.0",
+]
+
+UpstageModel = Literal[
+    "@upstage/solar-mini-4-5",
+    "@upstage/solar-pro-4",
 ]
 
 VertexAiModel = Literal[
@@ -1021,11 +1045,12 @@ ZaiModel = Literal[
     "@zai/glm-5.3-flash",
     "@zai/glm-5.3-flashx",
     "@zai/glm-5.3-flashx-legal",
+    "@zai/glm-5.4",
     "@zai/glm-5v-turbo",
 ]
 
 AllModels = Union[
-    AnthropicModel, AwsBedrockModel, AzureOpenaiModel, BasetenModel, CerebrasModel, ChutesModel, CohereModel, DeepinfraModel, DeepseekModel, FireworksModel, GoogleModel, GroqModel, HuggingfaceModel, KevModel, LayaModel, MetaModel, MinimaxModel, MistralModel, MoonshotModel, NebiusModel, NovitaModel, NvidiaNimModel, OpenaiModel, OpenrouterModel, PerplexityModel, QwenModel, SambanovaModel, TencentModel, TogetherModel, TypesafeModel, VertexAiModel, VoyageModel, XaiModel, ZaiModel,
+    AnthropicModel, AwsBedrockModel, AzureOpenaiModel, BasetenModel, CerebrasModel, ChutesModel, CohereModel, DeepinfraModel, DeepseekModel, FireworksModel, GoogleModel, GroqModel, HuggingfaceModel, KevModel, LayaModel, MetaModel, MinimaxModel, MistralModel, MoonshotModel, NebiusModel, NovitaModel, NvidiaNimModel, OpenaiModel, OpenrouterModel, PerplexityModel, QwenModel, SambanovaModel, SiliconflowModel, StepfunModel, TencentModel, TogetherModel, TypesafeModel, UpstageModel, VertexAiModel, VoyageModel, XaiModel, ZaiModel,
 ]
 
 Capability = Literal[
@@ -1051,7 +1076,7 @@ Status = Literal[
 ]
 
 Provider = Literal[
-    "anthropic", "aws-bedrock", "azure-openai", "baseten", "cerebras", "chutes", "cohere", "deepinfra", "deepseek", "fireworks", "google", "groq", "huggingface", "kev", "laya", "meta", "minimax", "mistral", "moonshot", "nebius", "novita", "nvidia-nim", "openai", "openrouter", "perplexity", "qwen", "sambanova", "tencent", "together", "typesafe", "vertex-ai", "voyage", "xai", "zai",
+    "anthropic", "aws-bedrock", "azure-openai", "baseten", "cerebras", "chutes", "cohere", "deepinfra", "deepseek", "fireworks", "google", "groq", "huggingface", "kev", "laya", "meta", "minimax", "mistral", "moonshot", "nebius", "novita", "nvidia-nim", "openai", "openrouter", "perplexity", "qwen", "sambanova", "siliconflow", "stepfun", "tencent", "together", "typesafe", "upstage", "vertex-ai", "voyage", "xai", "zai",
 ]
 
 
@@ -1399,6 +1424,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@minimax/MiniMax-M2.7-highspeed",
     "@minimax/MiniMax-M3",
     "@minimax/MiniMax-M3.1-Flash",
+    "@minimax/MiniMax-M4",
     "@mistral/codestral-latest",
     "@mistral/deepseek-v4-1-flash-1017",
     "@mistral/devstral-2512",
@@ -1437,6 +1463,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@mistral/voxtral-small-latest",
     "@mistral/zai-glm-5-3",
     "@mistral/zai-glm-5-3-flash",
+    "@mistral/zai-glm-5-4",
     "@moonshot/kimi-k2-0711-preview",
     "@moonshot/kimi-k2-0905-preview",
     "@moonshot/kimi-k2-thinking",
@@ -1607,6 +1634,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@openai/gpt-6.1-terra",
     "@openai/gpt-6.2-astra",
     "@openai/gpt-6.2-sol",
+    "@openai/gpt-6.3-astra",
     "@openai/gpt-audio",
     "@openai/gpt-audio-2025-08-28",
     "@openai/gpt-audio-mini",
@@ -1703,6 +1731,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@openrouter/meta/muse-wonder",
     "@openrouter/minimax/minimax-m3",
     "@openrouter/minimax/minimax-m3.1-flash",
+    "@openrouter/minimax/minimax-m4",
     "@openrouter/mistralai/mistral-large",
     "@openrouter/mistralai/mistral-large-4-0",
     "@openrouter/mistralai/pixtral-large-2502",
@@ -1745,6 +1774,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@openrouter/openai/gpt-6.2-astra-pro",
     "@openrouter/openai/gpt-6.2-sol",
     "@openrouter/openai/gpt-6.2-sol-pro",
+    "@openrouter/openai/gpt-6.3-astra",
     "@openrouter/openai/text-embedding-3-large",
     "@openrouter/openai/text-embedding-ada-002",
     "@openrouter/particle-ai/particle-1",
@@ -1760,6 +1790,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@openrouter/qwen/qwen3.8-max-0902",
     "@openrouter/qwen/qwen3.8-max-prime",
     "@openrouter/qwen/qwen3.8-omni-flash",
+    "@openrouter/qwen/qwen4-35b-a3b",
     "@openrouter/qwen/qwen4-max",
     "@openrouter/radixark/daisyrose-27b",
     "@openrouter/recursive/flint-v1.0:free",
@@ -1798,6 +1829,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@openrouter/z-ai/glm-5.3-flashx",
     "@openrouter/z-ai/glm-5.3-flashx-legal",
     "@openrouter/z-ai/glm-5.3-prime",
+    "@openrouter/z-ai/glm-5.4",
     "@perplexity/sonar",
     "@perplexity/sonar-deep-research",
     "@perplexity/sonar-pro",
@@ -1856,6 +1888,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@qwen/qwen3.7-text-embedding",
     "@qwen/qwen3.8-flash",
     "@qwen/qwen3.8-max",
+    "@qwen/qwen4-35b-a3b",
     "@qwen/qwen4-max",
     "@qwen/qwq-plus",
     "@qwen/text-embedding-v3",
@@ -1863,6 +1896,11 @@ ALL_MODELS: Tuple[str, ...] = (
     "@sambanova/MiniMax-M3.1-Flash",
     "@sambanova/gemma-4-31B-it",
     "@sambanova/gpt-oss-120b",
+    "@siliconflow/deepseek-ai/DeepSeek-V4-Pro-0813",
+    "@siliconflow/zai-org/GLM-5.3",
+    "@siliconflow/zai-org/GLM-5.3-Flash",
+    "@stepfun/step-3.7-flash",
+    "@stepfun/step-5",
     "@tencent/hy3",
     "@tencent/hy4",
     "@tencent/hy4-flash",
@@ -1899,6 +1937,8 @@ ALL_MODELS: Tuple[str, ...] = (
     "@together/zai-org/GLM-5.1",
     "@together/zai-org/GLM-5.2",
     "@typesafe/jev-1.13.0",
+    "@upstage/solar-mini-4-5",
+    "@upstage/solar-pro-4",
     "@vertex-ai/claude-3-7-sonnet@20250219",
     "@vertex-ai/claude-fable-5-2@default",
     "@vertex-ai/claude-fable-5@default",
@@ -1969,6 +2009,7 @@ ALL_MODELS: Tuple[str, ...] = (
     "@zai/glm-5.3-flash",
     "@zai/glm-5.3-flashx",
     "@zai/glm-5.3-flashx-legal",
+    "@zai/glm-5.4",
     "@zai/glm-5v-turbo",
 )
 
@@ -5072,6 +5113,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         status="stable",
     ),
     ModelMetadata(
+        id="@minimax/MiniMax-M4",
+        provider="minimax",
+        model="MiniMax-M4",
+        display_name="MiniMax-M4",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
         id="@mistral/codestral-latest",
         provider="mistral",
         model="codestral-latest",
@@ -5409,6 +5459,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         provider="mistral",
         model="zai-glm-5-3-flash",
         display_name="Z.ai GLM 5.3 Flash",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1048576,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@mistral/zai-glm-5-4",
+        provider="mistral",
+        model="zai-glm-5-4",
+        display_name="GLM-5.4",
         capabilities=("chat", "function_calling", "vision", "reasoning",),
         max_tokens=1048576,
         status="stable",
@@ -6944,6 +7003,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         status="stable",
     ),
     ModelMetadata(
+        id="@openai/gpt-6.3-astra",
+        provider="openai",
+        model="gpt-6.3-astra",
+        display_name="GPT-6.3 Astra",
+        capabilities=("chat", "function_calling", "vision", "reasoning", "coding",),
+        max_tokens=1050000,
+        status="stable",
+    ),
+    ModelMetadata(
         id="@openai/gpt-audio",
         provider="openai",
         model="gpt-audio",
@@ -7808,6 +7876,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         status="stable",
     ),
     ModelMetadata(
+        id="@openrouter/minimax/minimax-m4",
+        provider="openrouter",
+        model="minimax/minimax-m4",
+        display_name="MiniMax-M4 (OpenRouter)",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
         id="@openrouter/mistralai/mistral-large",
         provider="openrouter",
         model="mistralai/mistral-large",
@@ -8186,6 +8263,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         status="stable",
     ),
     ModelMetadata(
+        id="@openrouter/openai/gpt-6.3-astra",
+        provider="openrouter",
+        model="openai/gpt-6.3-astra",
+        display_name="GPT-6.3 Astra (OpenRouter)",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1050000,
+        status="stable",
+    ),
+    ModelMetadata(
         id="@openrouter/openai/text-embedding-3-large",
         provider="openrouter",
         model="openai/text-embedding-3-large",
@@ -8318,6 +8404,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Qwen: Qwen3.8 Omni Flash (OpenRouter)",
         capabilities=("chat", "function_calling", "vision", "reasoning",),
         max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@openrouter/qwen/qwen4-35b-a3b",
+        provider="openrouter",
+        model="qwen/qwen4-35b-a3b",
+        display_name="Qwen4 35B-A3B (OpenRouter)",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1048576,
         status="stable",
     ),
     ModelMetadata(
@@ -8660,6 +8755,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Z.ai: GLM 5.3 Prime (OpenRouter)",
         capabilities=("chat", "function_calling", "reasoning",),
         max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@openrouter/z-ai/glm-5.4",
+        provider="openrouter",
+        model="z-ai/glm-5.4",
+        display_name="GLM-5.4 (OpenRouter)",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1048576,
         status="stable",
     ),
     ModelMetadata(
@@ -9185,6 +9289,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         status="stable",
     ),
     ModelMetadata(
+        id="@qwen/qwen4-35b-a3b",
+        provider="qwen",
+        model="qwen4-35b-a3b",
+        display_name="Qwen4 35B-A3B",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
         id="@qwen/qwen4-max",
         provider="qwen",
         model="qwen4-max",
@@ -9245,6 +9358,51 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="GPT OSS 120B (SambaNova)",
         capabilities=("chat", "function_calling", "reasoning",),
         max_tokens=131072,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@siliconflow/deepseek-ai/DeepSeek-V4-Pro-0813",
+        provider="siliconflow",
+        model="deepseek-ai/DeepSeek-V4-Pro-0813",
+        display_name="DeepSeek V4 Pro 0813 (SiliconFlow)",
+        capabilities=("chat", "function_calling", "reasoning",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@siliconflow/zai-org/GLM-5.3",
+        provider="siliconflow",
+        model="zai-org/GLM-5.3",
+        display_name="GLM-5.3 (SiliconFlow)",
+        capabilities=("chat", "function_calling", "reasoning",),
+        max_tokens=1049000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@siliconflow/zai-org/GLM-5.3-Flash",
+        provider="siliconflow",
+        model="zai-org/GLM-5.3-Flash",
+        display_name="GLM-5.3-Flash (SiliconFlow)",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1049000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@stepfun/step-3.7-flash",
+        provider="stepfun",
+        model="step-3.7-flash",
+        display_name="Step 3.7 Flash",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=256000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@stepfun/step-5",
+        provider="stepfun",
+        model="step-5",
+        display_name="Step 5",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1000000,
         status="stable",
     ),
     ModelMetadata(
@@ -9569,6 +9727,24 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         display_name="Jev 1.13",
         capabilities=("decisions",),
         max_tokens=64000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@upstage/solar-mini-4-5",
+        provider="upstage",
+        model="solar-mini-4-5",
+        display_name="Solar Mini 4.5",
+        capabilities=("chat", "function_calling", "reasoning",),
+        max_tokens=524288,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@upstage/solar-pro-4",
+        provider="upstage",
+        model="solar-pro-4",
+        display_name="Solar Pro 4",
+        capabilities=("chat", "function_calling", "reasoning",),
+        max_tokens=524288,
         status="stable",
     ),
     ModelMetadata(
@@ -10197,6 +10373,15 @@ MODEL_METADATA: Tuple[ModelMetadata, ...] = (
         provider="zai",
         model="glm-5.3-flashx-legal",
         display_name="GLM-5.3-FlashX-Legal",
+        capabilities=("chat", "function_calling", "vision", "reasoning",),
+        max_tokens=1000000,
+        status="stable",
+    ),
+    ModelMetadata(
+        id="@zai/glm-5.4",
+        provider="zai",
+        model="glm-5.4",
+        display_name="GLM-5.4",
         capabilities=("chat", "function_calling", "vision", "reasoning",),
         max_tokens=1000000,
         status="stable",

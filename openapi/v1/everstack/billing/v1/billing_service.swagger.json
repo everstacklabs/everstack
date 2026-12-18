@@ -316,6 +316,29 @@
       "default": "CLIENT_ACTION_KIND_UNSPECIFIED",
       "description": "ClientActionKind is a step the customer must finish in Stripe.\n\n - CLIENT_ACTION_KIND_CONFIRM_PAYMENT: Pay or authenticate (SCA) the upgrade invoice on Stripe's hosted page.\nThe change applies once it is paid; Stripe drops it if it is not paid\nwithin about a day.\n - CLIENT_ACTION_KIND_ADD_PAYMENT_METHOD: Add a payment method in the Stripe portal, then retry ChangePlan.\nNothing was changed."
     },
+    "v1ComputeAllowanceUsage": {
+      "type": "object",
+      "properties": {
+        "periodStart": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "periodEnd": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "coveredMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "projectedOverageMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "Projected excess above each separate pool at the current usage rate.\nOmitted if there is not enough data for a projection."
+        }
+      },
+      "description": "CPU, memory and hosted browser usage in the current allowance window.\nExcludes disk, other services, subscription charges and taxes."
+    },
     "v1CreateBillingPortalSessionResponse": {
       "type": "object",
       "properties": {
@@ -890,7 +913,7 @@
         "asOf": {
           "type": "string",
           "format": "date-time",
-          "description": "Attempts recorded up to this time are included. Unset until the rollup\njob has completed its first pass."
+          "description": "Last rollup watermark. Totals also include attempts recorded after it.\nUnset until the rollup job has completed its first pass."
         },
         "apiKeyLimitsAvailable": {
           "type": "boolean",
@@ -981,7 +1004,7 @@
         "sandboxComputeSeconds": {
           "type": "string",
           "format": "int64",
-          "description": "Sandbox compute charged in this billing period. Compute accrues per\nsecond while the VM is allocated, including idle time; sleeping and\nstopped sandboxes do not accrue compute."
+          "description": "Gross sandbox usage before allowances and credit settlement. It accrues per\nsecond while the VM is allocated, including idle time; sleeping and\nstopped sandboxes do not accrue compute."
         },
         "sandboxComputeCostMicros": {
           "type": "string",
@@ -990,7 +1013,7 @@
         "browserRuntimeSeconds": {
           "type": "string",
           "format": "int64",
-          "description": "Hosted-browser time charged in this billing period. Idle pool capacity is\nexcluded; the one-minute minimum and per-second increments are finalized\nby the browser serving plane before this cumulative meter is reported."
+          "description": "Gross hosted-browser usage before allowances. Idle pool capacity is\nexcluded; the one-minute minimum and per-second increments are finalized\nby the browser serving plane before this cumulative meter is reported."
         },
         "browserRuntimeCostMicros": {
           "type": "string",
@@ -999,7 +1022,7 @@
         "sandboxStarterCreditMicros": {
           "type": "string",
           "format": "int64",
-          "description": "One-time organization starter credit for managed sandbox compute. These\nvalues are lifetime scoped and do not reset with the billing period."
+          "description": "Lifetime signup grant and the settled usage allocated to it. Wallet\npurchases, outstanding holds and unused expired credit are excluded."
         },
         "sandboxStarterCreditUsedMicros": {
           "type": "string",
@@ -1007,11 +1030,12 @@
         },
         "sandboxStarterCreditRemainingMicros": {
           "type": "string",
-          "format": "int64"
+          "format": "int64",
+          "description": "Legacy name. Spendable balance of the entire wallet, including purchases\nand subtracting outstanding holds. This number can be negative."
         },
         "sandboxComputeAllowed": {
           "type": "boolean",
-          "description": "False once the starter credit is exhausted unless active billing (or an\nEnterprise contract) authorizes continued compute."
+          "description": "Admission uses the plan's available pools, a positive wallet balance,\nan Enterprise contract or an explicit internal exemption."
         },
         "sandboxBillingActive": {
           "type": "boolean"
@@ -1022,6 +1046,18 @@
             "type": "string"
           },
           "description": "Names of the top-level usage fields above that nothing reports for this\norganization yet, spelled as their proto field names (for example\n\"cache_savings_micros\", \"network_rx_bytes\"). Clients render these as not\nmetered instead of 0. Empty from servers older than this field, which\nmeans render every field as before."
+        },
+        "periodCreditUsage": {
+          "$ref": "#/definitions/v1PeriodCreditUsage",
+          "description": "Net credit consumption posted during [period_start, period_end).\nOrganization scope only. Absence means unavailable or inapplicable."
+        },
+        "computeAllowanceUsage": {
+          "$ref": "#/definitions/v1ComputeAllowanceUsage",
+          "description": "The current monthly allowances may have a different window from the\nsubscription (for example, on an annual plan)."
+        },
+        "modelUsageCoverage": {
+          "$ref": "#/definitions/v1ModelUsageCoverage",
+          "description": "Present when installed gateways have reported model estimates."
         }
       }
     },
@@ -1129,6 +1165,77 @@
         }
       },
       "description": "InferenceRequestAttempts is every attempt of one request, oldest first."
+    },
+    "v1InstanceUsageBatch": {
+      "type": "object",
+      "properties": {
+        "counterStartedUnixMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "firstRequest": {
+          "type": "string",
+          "format": "int64"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1InstanceUsageSample"
+          }
+        }
+      },
+      "description": "A gateway process begins a new request counter at activation. Intervals\nhave stable, zero-based request ordinals independent of calendar resets.\nAn empty batch signals a capable reporter with no new model activity."
+    },
+    "v1InstanceUsageSample": {
+      "type": "object",
+      "properties": {
+        "firstUnixMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "lastUnixMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "requests": {
+          "type": "string",
+          "format": "int64"
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "estimatedCostUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "cacheSavingsUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "cacheHits": {
+          "type": "string",
+          "format": "int64"
+        },
+        "cacheMisses": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedModelCalls": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedCachedCalls": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "Requests observed in one UTC second. Times describe the first and last\nactual requests in the sample. No prompt, model name or user data."
     },
     "v1Invoice": {
       "type": "object",
@@ -1275,6 +1382,27 @@
       "default": "MODEL_TRIAL_STATE_UNSPECIFIED",
       "description": "ModelTrialState is the state of an organization's free model requests.\n\n - MODEL_TRIAL_STATE_ACTIVE: Free requests can be used now.\n - MODEL_TRIAL_STATE_EXHAUSTED: Every free request is used.\n - MODEL_TRIAL_STATE_EXPIRED: The free requests expired (see expires_at).\n - MODEL_TRIAL_STATE_PAUSED: Free requests are paused for everyone: until resumes_at when set,\notherwise until further notice.\n - MODEL_TRIAL_STATE_NOT_ELIGIBLE: The organization has no free requests."
     },
+    "v1ModelUsageCoverage": {
+      "type": "object",
+      "properties": {
+        "measuredRequests": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedModelCalls": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedCachedCalls": {
+          "type": "string",
+          "format": "int64"
+        },
+        "partial": {
+          "type": "boolean",
+          "description": "Legacy values, missing reports or other sources prevent a full total."
+        }
+      }
+    },
     "v1PaymentMethod": {
       "type": "object",
       "properties": {
@@ -1414,6 +1542,28 @@
           "format": "date-time"
         }
       }
+    },
+    "v1PeriodCreditUsage": {
+      "type": "object",
+      "properties": {
+        "spentMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "sandboxMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "browserMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "inferenceMicros": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "Amounts are signed microdollars. Refunds can exceed debits in this period.\nGrants, purchases, expiries, holds, adjustments and invoices are excluded."
     },
     "v1PlanChangeDirection": {
       "type": "string",
@@ -1663,6 +1813,19 @@
         }
       }
     },
+    "v1RedeemCreditCodeResponse": {
+      "type": "object",
+      "properties": {
+        "amountMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "alreadyApplied": {
+          "type": "boolean",
+          "description": "A retry by the same organization returns the original grant."
+        }
+      }
+    },
     "v1RegenerateActivationResponse": {
       "type": "object",
       "properties": {
@@ -1699,6 +1862,10 @@
       "properties": {
         "success": {
           "type": "boolean"
+        },
+        "measuredUsageAccepted": {
+          "type": "boolean",
+          "description": "Echoed only by a receiver that persisted the timed usage."
         }
       }
     },
@@ -1733,6 +1900,35 @@
           "format": "int64"
         }
       }
+    },
+    "v1RequestUsageInterval": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        },
+        "counterStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "periodStart": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "periodEnd": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cumulativeRequests": {
+          "type": "string",
+          "format": "int64"
+        },
+        "requestCount": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "A source interval before any plan allowance. The range of request\nordinals is [cumulative_requests - request_count, cumulative_requests)."
     },
     "v1ResumeSubscriptionResponse": {
       "type": "object",
@@ -1968,6 +2164,11 @@
         "outputTokens": {
           "type": "string",
           "format": "int64"
+        },
+        "pendingMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "Reservations against a blocking budget. Excluded from spent_micros."
         }
       },
       "description": "SpendTotals is estimated inference spend over one window."

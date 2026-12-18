@@ -15,6 +15,7 @@
       "highlight": false,
       "seat_limit": 3,
       "instance_limit": 1,
+      "instance_idle_days": 7,
       "backups": {
         "schedule_allowed": false,
         "manual_per_instance_per_day": 5,
@@ -50,6 +51,10 @@
         },
         {
           "name": "custom_dashboards",
+          "enabled": false
+        },
+        {
+          "name": "sandbox_private_repo_deploy",
           "enabled": false
         },
         {
@@ -177,11 +182,18 @@
         {
           "type": "SESSION_RETENTION_DAYS",
           "value": 7
+        },
+        {
+          "type": "SANDBOX_LOG_RETENTION_DAYS",
+          "value": 1
         }
       ],
       "alerts": {
         "max_enabled_rules": 1,
         "target_types": [
+          "slack",
+          "discord",
+          "google_chat",
           "email"
         ]
       }
@@ -203,6 +215,7 @@
       "highlight": true,
       "seat_limit": 0,
       "instance_limit": 3,
+      "instance_idle_days": 14,
       "backups": {
         "schedule_allowed": true,
         "manual_per_instance_per_day": 10,
@@ -241,6 +254,10 @@
           "enabled": false
         },
         {
+          "name": "sandbox_private_repo_deploy",
+          "enabled": true
+        },
+        {
           "name": "sandbox_firecracker",
           "enabled": true
         },
@@ -269,7 +286,7 @@
         {
           "type": "REQUESTS",
           "value": 100000,
-          "subText": "+$0.01 per 1k requests over 100k"
+          "subText": "+$0.01 per 1k requests over 100k when your subscription includes request metering"
         },
         {
           "type": "SANDBOX_VCPU_HOURS",
@@ -298,7 +315,7 @@
         {
           "type": "STORAGE_BYTES",
           "value": 5368709120,
-          "subText": "+$0.03 per GB-month over 5 GB"
+          "subText": "+$0.03 per GB-month over 5 GiB (rate preview)"
         },
         {
           "type": "HOSTED_SITES",
@@ -371,14 +388,23 @@
         {
           "type": "SESSION_RETENTION_DAYS",
           "value": 30
+        },
+        {
+          "type": "SANDBOX_LOG_RETENTION_DAYS",
+          "value": 30
         }
       ],
       "alerts": {
         "max_enabled_rules": -1,
         "target_types": [
+          "slack",
+          "discord",
+          "google_chat",
           "email",
           "webhook",
-          "channel"
+          "channel",
+          "teams",
+          "pagerduty"
         ]
       }
     },
@@ -399,6 +425,7 @@
       "highlight": false,
       "seat_limit": 0,
       "instance_limit": 10,
+      "instance_idle_days": 30,
       "backups": {
         "schedule_allowed": true,
         "manual_per_instance_per_day": 20,
@@ -453,6 +480,10 @@
           "enabled": false
         },
         {
+          "name": "sandbox_private_repo_deploy",
+          "enabled": true
+        },
+        {
           "name": "sandbox_firecracker",
           "enabled": true
         },
@@ -481,7 +512,7 @@
         {
           "type": "REQUESTS",
           "value": 1000000,
-          "subText": "+$0.01 per 1k requests over 1M"
+          "subText": "+$0.01 per 1k requests over 1M when your subscription includes request metering"
         },
         {
           "type": "SANDBOX_VCPU_HOURS",
@@ -510,7 +541,7 @@
         {
           "type": "STORAGE_BYTES",
           "value": 53687091200,
-          "subText": "+$0.03 per GB-month over 50 GB"
+          "subText": "+$0.03 per GB-month over 50 GiB (rate preview)"
         },
         {
           "type": "HOSTED_SITES",
@@ -583,14 +614,23 @@
         {
           "type": "SESSION_RETENTION_DAYS",
           "value": 90
+        },
+        {
+          "type": "SANDBOX_LOG_RETENTION_DAYS",
+          "value": 90
         }
       ],
       "alerts": {
         "max_enabled_rules": -1,
         "target_types": [
+          "slack",
+          "discord",
+          "google_chat",
           "email",
           "webhook",
-          "channel"
+          "channel",
+          "teams",
+          "pagerduty"
         ]
       }
     },
@@ -610,6 +650,7 @@
       "highlight": false,
       "seat_limit": 0,
       "instance_limit": 0,
+      "instance_idle_days": 0,
       "backups": {
         "schedule_allowed": true,
         "manual_per_instance_per_day": -1,
@@ -669,6 +710,10 @@
         },
         {
           "name": "custom_dashboards",
+          "enabled": true
+        },
+        {
+          "name": "sandbox_private_repo_deploy",
           "enabled": true
         },
         {
@@ -794,14 +839,23 @@
         {
           "type": "SESSION_RETENTION_DAYS",
           "value": -1
+        },
+        {
+          "type": "SANDBOX_LOG_RETENTION_DAYS",
+          "value": 90
         }
       ],
       "alerts": {
         "max_enabled_rules": -1,
         "target_types": [
+          "slack",
+          "discord",
+          "google_chat",
           "email",
           "webhook",
-          "channel"
+          "channel",
+          "teams",
+          "pagerduty"
         ]
       }
     }
@@ -889,6 +943,12 @@
     "included_disk_gib": 20,
     "disk_tier2_threshold_gib": 50,
     "disk_tier2_multiplier": 1.25,
+    "tier_multipliers": {
+      "free": 1,
+      "basic": 1,
+      "pro": 0.93,
+      "enterprise": 0.88
+    },
     "sizes": [
       {
         "id": "nano",

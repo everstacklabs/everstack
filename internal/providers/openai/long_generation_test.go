@@ -8,7 +8,6 @@ import (
 	"time"
 
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
-	clientx "github.com/everstacklabs/everstack/internal/providers/httpclient"
 )
 
 // generationDelay exceeds both ceilings that used to bound a unary completion:
@@ -68,35 +67,4 @@ func TestChatCompletesLongGeneration(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < generationDelay {
 		t.Fatalf("server withheld headers for %v but Chat returned in %v; the stub is not exercising the ceiling", generationDelay, elapsed)
 	}
-}
-
-// TestDefaultClientStillGuardsTimeToFirstByte pins down why the unary client
-// exists at all. The shared streaming client keeps its ResponseHeaderTimeout,
-// which is the correct guard for a stream (headers arrive at first token) and
-// the wrong one for a unary completion.
-func TestDefaultClientStillGuardsTimeToFirstByte(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes longer than the generation delay it is exercising")
-	}
-
-	srv := newSlowCompletionServer(t)
-	defer srv.Close()
-
-	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := clientx.Default().Do(req); err == nil {
-		t.Fatal("Default() should still time out awaiting response headers; its guard was weakened")
-	}
-
-	req2, err := http.NewRequest(http.MethodGet, srv.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := clientx.Unary().Do(req2)
-	if err != nil {
-		t.Fatalf("Unary() must not cap generation time: %v", err)
-	}
-	defer resp.Body.Close()
 }

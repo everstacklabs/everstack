@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,10 +14,80 @@ import (
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	sandboxlc "github.com/everstacklabs/everstack/internal/orchestrator/sandbox"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/sandbox/recovery"
 	agentspb "github.com/everstacklabs/everstack/pkg/grpc/everstack/agents/v1"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/jmoiron/sqlx"
 )
+
+func TestRecoveryEstimateRequiresVerifiedManagedTerms(t *testing.T) {
+	for _, tc := range []struct {
+		name, tier, want      string
+		retainedGiB           int64
+		managed, missingScope bool
+	}{
+		{"standalone", "", "0.690000", 1, false, false},
+		{"build", " Build ", "0.010000", 10, true, false},
+		{"scale", "scale", "0.000000", 50, true, false},
+		{"lookup failed", "", "", 0, true, false},
+		{"empty plan", " ", "", 0, true, false},
+		{"unknown organization", "basic", "", 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			mgr := &sandbox.SandboxManager{}
+			mgr.SetDBForTest(sqlx.NewDb(db, "sqlmock"))
+			if tc.managed {
+				// The admission resolver may fall back to Starter. It is not
+				// evidence about the allowance for a historical estimate.
+				mgr.SetTenantTierResolver(func(string) string { return "" })
+				mgr.SetTenantScopeResolver(func(context.Context, string) (sandbox.TenantScope, bool) {
+					return sandbox.TenantScope{Key: "org:owner", Aliases: []string{"tenant", "sibling"}}, !tc.missingScope
+				})
+				mgr.SetComputeTierResolver(func(_ context.Context, id string) (string, error) {
+					if id != "tenant" {
+						t.Fatalf("tier lookup for %q", id)
+					}
+					if tc.tier == "" {
+						return "", errors.New("private lookup error")
+					}
+					return tc.tier, nil
+				})
+			}
+			// 101 GiB of work uses 32 GiB on Starter, 100 on Build and
+			// fits entirely within Scale. No estimate moves money.
+			if tc.want != "" {
+				mock.ExpectQuery("WITH intervals").
+					WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), tc.retainedGiB*recovery.GiB).
+					WillReturnRows(sqlmock.NewRows([]string{
+						"retained", "overage", "materialized", "restored", "scanned",
+					}).AddRow("0", "0", 101*recovery.GiB, 0, 0))
+			}
+			s := &Server{sandboxMgr: mgr}
+			ctx := contextkeys.WithTenantID(t.Context(), "tenant")
+			res, err := s.EstimateSandboxRecoveryCost(ctx, connect.NewRequest(&agentspb.EstimateSandboxRecoveryCostRequest{}))
+			if tc.want == "" {
+				if res != nil || connect.CodeOf(err) != connect.CodeUnavailable || strings.Contains(err.Error(), "private lookup error") {
+					t.Fatalf("unverified recovery estimate = %v, %v", res, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.Msg.Shadow || res.Msg.ChargeUsd != "0.000000" || res.Msg.TotalUsd != tc.want || res.Msg.WorkUsd != tc.want {
+				t.Errorf("recovery estimate = %v, want %s shadow usage", res.Msg, tc.want)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestRecoveryHistoricalOwnershipUsesExactScope(t *testing.T) {
 	for _, kind := range []string{"fork", "capture", "list"} {

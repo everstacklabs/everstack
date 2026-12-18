@@ -5,7 +5,7 @@
 #   INPUT_DIR      — directory containing the rootfs tree (populated by the
 #                    earlier init container that ran the sandbox-rootfs image)
 #   OUTPUT_PATH    — where to write the ext4 (e.g. /output/base.ext4)
-#   ROOTFS_SIZE_MB — optional, default 2048
+#   ROOTFS_SIZE_MB — optional floor, default 2048; grown to fit the tree
 #   VERSION_MARKER — optional path inside INPUT_DIR whose contents are used
 #                    as the idempotency key (defaults to /etc/everstack-rootfs-version)
 #
@@ -37,6 +37,19 @@ if [ -f "$DIGEST_FILE" ] && [ -f "$OUTPUT_PATH" ]; then
     exit 0
   fi
   echo "[rootfs-converter] Version changed: $SAVED -> $CURRENT_VERSION. Rebuilding."
+fi
+
+# Never build an ext4 the tree cannot fit in. ROOTFS_SIZE_MB is a floor:
+# when the image grows past it (the coding-agent CLIs added about 2.9 GiB
+# on 2026-12-06), mkfs -d would fail and firecracker-agent would never
+# start. Grow to the content plus 30% and 256 MiB for filesystem overhead
+# instead. The base is sparse and every sandbox clones it with reflinks,
+# so unused headroom costs no disk.
+CONTENT_MB="$(du -sm "$INPUT_DIR" | cut -f1)"
+NEED_MB=$((CONTENT_MB * 13 / 10 + 256))
+if [ "$NEED_MB" -gt "$SIZE_MB" ]; then
+  echo "[rootfs-converter] Rootfs holds ${CONTENT_MB}MB; growing ext4 from ${SIZE_MB}MB to ${NEED_MB}MB."
+  SIZE_MB="$NEED_MB"
 fi
 
 echo "[rootfs-converter] Creating ${SIZE_MB}MB ext4 from ${INPUT_DIR}..."

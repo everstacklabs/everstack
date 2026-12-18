@@ -161,10 +161,10 @@ export function ConnectBotSheet({
                                             aria-checked={selected}
                                             title={option.description}
                                             onClick={() => chooseKind(option.id)}
-                                            className={`flex min-w-0 items-center gap-2.5 rounded border px-2.5 py-2 text-left transition-colors ${selected ? 'border-brand-secondary-500/50 bg-brand-secondary-600/20' : 'border-brand-main-600/40 hover:bg-brand-main-800/60'}`}
+                                            className={`flex min-w-0 items-center gap-2.5 rounded border px-2.5 py-2 text-left transition-colors ${selected ? 'border-[var(--es-selected-border)] bg-[var(--es-press)]' : 'border-brand-main-600/40 hover:bg-brand-main-800/60'}`}
                                         >
                                             <BotLogo kind={option.id} />
-                                            <span className="min-w-0 break-words text-sm leading-4 text-brand-secondary-100">
+                                            <span className="min-w-0 break-words text-sm leading-4 text-brand-main-50">
                                                 {option.name}
                                             </span>
                                         </button>

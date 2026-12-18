@@ -59,8 +59,11 @@ import (
 	_ "github.com/everstacklabs/everstack/internal/providers/perplexity"
 	_ "github.com/everstacklabs/everstack/internal/providers/qwen"
 	_ "github.com/everstacklabs/everstack/internal/providers/sambanova"
+	_ "github.com/everstacklabs/everstack/internal/providers/siliconflow"
+	_ "github.com/everstacklabs/everstack/internal/providers/stepfun"
 	_ "github.com/everstacklabs/everstack/internal/providers/tencent"
 	_ "github.com/everstacklabs/everstack/internal/providers/together"
+	_ "github.com/everstacklabs/everstack/internal/providers/upstage"
 	_ "github.com/everstacklabs/everstack/internal/providers/vertex_ai"
 	_ "github.com/everstacklabs/everstack/internal/providers/voyage"
 	_ "github.com/everstacklabs/everstack/internal/providers/xai"
@@ -104,11 +107,6 @@ type Server struct {
 	defaultModelCache      string
 	defaultModelCacheMutex sync.RWMutex
 
-	// Wallet meter every platform-provenance provider built for this server
-	// settles through (internal/providers/billing). Built once, lazily, from
-	// the server context; see billingMeter.
-	billingOnce   sync.Once
-	billingMeter  *billingmeter.Meter
 	localKeyOnce  sync.Once
 	localKeyMeter *billingmeter.LocalKeyMeter
 
@@ -303,7 +301,6 @@ func CreateServerWithContext(ctx context.Context, cfg *validator.GatewayConfig, 
 					logger.Warnf("gateway: failed to seed from YAML: %v", err)
 				}
 			}
-			s.seedModelTrialRow(ctx, providerRepo)
 
 			// Load from database (either existing or just seeded). At
 			// boot we install as the default bundle — shared multi-tenant
@@ -1090,6 +1087,9 @@ func (s *Server) effectiveKeySource(ctx context.Context) string {
 
 // withKeySourceFromHeaders injects a sticky key into context based on configured key_source.
 func (s *Server) withKeySourceFromHeaders(ctx context.Context, headers http.Header) context.Context {
+	if client := headers.Get("x-everstack-client"); client != "" {
+		ctx = contextkeys.WithConsoleClient(ctx, client)
+	}
 	src := s.effectiveKeySource(ctx)
 	if src == "" {
 		return ctx
@@ -1103,6 +1103,9 @@ func (s *Server) withKeySourceFromHeaders(ctx context.Context, headers http.Head
 
 // withKeySourceFromMetadata injects a sticky key into context from gRPC metadata.
 func (s *Server) withKeySourceFromMetadata(ctx context.Context, md metadata.MD) context.Context {
+	if client := md.Get("x-everstack-client"); len(client) > 0 {
+		ctx = contextkeys.WithConsoleClient(ctx, client[0])
+	}
 	src := s.effectiveKeySource(ctx)
 	if src == "" {
 		return ctx
@@ -1325,12 +1328,12 @@ func (s *Server) EnsureProvidersForRequest(ctx context.Context) error {
 // Also records token usage to the trial manager when in trial mode.
 // Returns a SpendLimitExceededError if the spend limit is exceeded with BLOCK action,
 // which can be used to terminate the request/stream.
-func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCost, cacheSavings float64, cacheHit bool) error {
+func (s *Server) recordUsageMetrics(metrics enterprise.RequestMetrics) error {
 	if s.ctx == nil {
 		return nil
 	}
 
-	totalTokens := inputTokens + outputTokens
+	totalTokens := metrics.InputTokens + metrics.OutputTokens
 
 	// Record tokens to trial manager if in trial mode
 	le := enterprise.LicenseEnforcerFromContext(s.ctx)
@@ -1342,13 +1345,6 @@ func (s *Server) recordUsageMetrics(inputTokens, outputTokens int64, estimatedCo
 
 	// Record to license monitor (no-op in CE builds)
 	monitor := enterprise.LicenseMonitorFromContext(s.ctx)
-	metrics := enterprise.RequestMetrics{
-		InputTokens:   inputTokens,
-		OutputTokens:  outputTokens,
-		EstimatedCost: estimatedCost,
-		CacheSavings:  cacheSavings,
-		CacheHit:      cacheHit,
-	}
 	if err := monitor.RecordRequestWithMetrics(metrics); err != nil {
 		if licensemonitor.IsSpendLimitExceeded(err) {
 			logger.Warn("gateway: spend limit exceeded - request should be terminated")
@@ -1399,14 +1395,19 @@ func (s *Server) ShouldExecuteToolLoop(resp *gw.ChatCompletionResponse) bool {
 	return s.toolLoop.ShouldExecuteToolLoop(resp)
 }
 
-// CanExecuteToolLoop resolves every tool against the authenticated request tenant.
+// CanExecuteToolLoop reports whether the gateway, not the client, runs the
+// reply's tool calls: every call must resolve to an enabled function of the
+// authenticated request tenant. See toolloop.LoopManager.CanExecuteToolLoop.
 func (s *Server) CanExecuteToolLoop(ctx context.Context, tenantID string, resp *gw.ChatCompletionResponse) bool {
 	return s.toolLoop != nil && s.toolLoop.CanExecuteToolLoop(ctx, tenantID, resp)
 }
 
 // ExecuteToolLoop runs the tool execution loop and returns messages to append.
+// It executes every call in the reply, so a handler calls it only for a reply
+// that passed CanExecuteToolLoop with the same tenant. Without a tenant it
+// runs nothing.
 func (s *Server) ExecuteToolLoop(ctx context.Context, tenantID, requestID, correlationID string, resp *gw.ChatCompletionResponse) ([]gw.Message, error) {
-	if s.toolLoop == nil || !s.toolLoop.IsEnabled() {
+	if s.toolLoop == nil || !s.toolLoop.IsEnabled() || tenantID == "" {
 		return nil, nil
 	}
 

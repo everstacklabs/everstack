@@ -17,10 +17,6 @@ import type {
   DeleteProviderConfigurationResponse,
   GetSyncStatusRequest,
   GetSyncStatusResponse,
-  GetConfigYAMLRequest,
-  GetConfigYAMLResponse,
-  SaveConfigYAMLRequest,
-  SaveConfigYAMLResponse,
   ReloadConfigRequest,
   ReloadConfigResponse,
   ProviderCatalogEntry,
@@ -34,8 +30,6 @@ import {
   ToggleProviderRequestSchema,
   DeleteProviderConfigurationRequestSchema,
   GetSyncStatusRequestSchema,
-  GetConfigYAMLRequestSchema,
-  SaveConfigYAMLRequestSchema,
   ReloadConfigRequestSchema,
 } from '@everstack/proto/everstack/providers/providers_pb'
 
@@ -157,26 +151,6 @@ export async function deleteProviderConfiguration(
 export async function getSyncStatus(): Promise<GetSyncStatusResponse> {
   const req: GetSyncStatusRequest = create(GetSyncStatusRequestSchema, {})
   return providersClient.getSyncStatus(req)
-}
-
-/**
- * Gets the current YAML config content
- */
-export async function getConfigYAML(): Promise<GetConfigYAMLResponse> {
-  const req: GetConfigYAMLRequest = create(GetConfigYAMLRequestSchema, {})
-  return providersClient.getConfigYAML(req)
-}
-
-/**
- * Saves YAML config and syncs to database
- */
-export async function saveConfigYAML(
-  yamlContent: string,
-): Promise<SaveConfigYAMLResponse> {
-  const req: SaveConfigYAMLRequest = create(SaveConfigYAMLRequestSchema, {
-    yamlContent,
-  })
-  return providersClient.saveConfigYAML(req)
 }
 
 /**

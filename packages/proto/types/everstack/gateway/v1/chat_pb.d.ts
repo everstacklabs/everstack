@@ -769,6 +769,20 @@ export declare type UsageTokenDetails = Message$1<"everstack.gateway.v1.UsageTok
    * @generated from field: int32 audio_tokens = 3;
    */
   audioTokens: number;
+
+  /**
+   * Writes belong to prompt_tokens and are disjoint from cached_tokens (reads).
+   *
+   * @generated from field: int32 cache_write_tokens = 4;
+   */
+  cacheWriteTokens: number;
+
+  /**
+   * One-hour subset of cache_write_tokens.
+   *
+   * @generated from field: int32 cache_write_1h_tokens = 5;
+   */
+  cacheWrite1hTokens: number;
 };
 
 /**
@@ -792,6 +806,20 @@ export declare type UsageTokenDetailsJson = {
    * @generated from field: int32 audio_tokens = 3;
    */
   audioTokens?: number;
+
+  /**
+   * Writes belong to prompt_tokens and are disjoint from cached_tokens (reads).
+   *
+   * @generated from field: int32 cache_write_tokens = 4;
+   */
+  cacheWriteTokens?: number;
+
+  /**
+   * One-hour subset of cache_write_tokens.
+   *
+   * @generated from field: int32 cache_write_1h_tokens = 5;
+   */
+  cacheWrite1hTokens?: number;
 };
 
 /**

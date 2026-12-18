@@ -128,17 +128,20 @@ export function LogsViewControls({
               type="button"
               aria-pressed={isLive}
               onClick={toggleLive}
-              className="inline-flex items-center gap-1.5 px-2.5 outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:bg-[var(--es-hover)]"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--es-focus)]',
+                isLive ? 'bg-[var(--es-press)] font-medium text-brand-main-50 shadow-[var(--es-selected-shadow)]' : 'text-brand-main-200 hover:bg-[var(--es-hover)] hover:text-brand-main-50',
+              )}
             >
               {isLive ? (
                 <span className="relative grid size-2 place-items-center" aria-hidden>
-                  <span className="absolute size-2 rounded-full bg-brand-secondary-500/60 motion-safe:animate-ping" />
-                  <span className="relative size-2 rounded-full bg-brand-secondary-500" />
+                  <span className="absolute size-2 rounded-full bg-brand-main-50/50 motion-safe:animate-ping" />
+                  <span className="relative size-2 rounded-full bg-brand-main-50" />
                 </span>
               ) : (
                 <Play className="size-3 text-brand-main-400" aria-hidden />
               )}
-              {isLive ? 'Live' : 'Paused'}
+              <span data-tab-label>{isLive ? 'Live' : 'Paused'}</span>
             </button>
           </Tooltip>
           <PopoverTrigger asChild>
@@ -147,12 +150,12 @@ export function LogsViewControls({
               aria-label="Time range"
               className="inline-flex items-center gap-1.5 border-l border-[var(--es-edge-strong)] pr-2 pl-2.5 tabular-nums outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:bg-[var(--es-hover)] data-[state=open]:bg-[var(--es-press)]"
             >
-              <span className="whitespace-nowrap">{rangePhrase(range, from, to, true)}</span>
+              <span data-tab-label className="whitespace-nowrap">{rangePhrase(range, from, to, true)}</span>
               <ChevronDown className="size-3.5 text-brand-main-400" aria-hidden />
             </button>
           </PopoverTrigger>
         </div>
-        <PopoverContent align="end" sideOffset={6} className="w-auto max-w-[calc(100vw-2rem)] p-0">
+        <PopoverContent align="end" sideOffset={6} collisionPadding={16} className="w-auto max-w-[calc(100vw-2rem)] p-0">
           <DateTimePicker
             dateRange={custom}
             onDateRangeChange={pickCustom}

@@ -25,6 +25,17 @@ _HEADER_ORG_ID = "x-evs-org-id"
 _HEADER_USER_ID = "x-evs-user-id"
 
 
+
+def _request_timeout(default: float, read_timeout: Optional[float]) -> Any:
+    """The client's timeout, with the read timeout raised for one call when it needs longer.
+
+    A synchronous sandbox command sends nothing back until it ends, so the read
+    timeout has to outlast the command's own timeout.
+    """
+    if read_timeout is None or read_timeout <= default:
+        return httpx.USE_CLIENT_DEFAULT
+    return httpx.Timeout(default, read=read_timeout)
+
 class Transport:
     """Sync HTTP transport backed by httpx."""
 
@@ -40,6 +51,7 @@ class Transport:
         timeout: float = 60.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._timeout = timeout
 
         default_headers: Dict[str, str] = {
             _HEADER_API_KEY: api_key,
@@ -68,6 +80,7 @@ class Transport:
         json_body: Optional[Any] = None,
         raw_body: Optional[bytes] = None,
         params: Optional[Dict[str, Any]] = None,
+        read_timeout: Optional[float] = None,
     ) -> Any:
         """Make a synchronous HTTP request and return the parsed JSON body."""
         response = self._request_raw(
@@ -76,6 +89,7 @@ class Transport:
             json_body=json_body,
             raw_body=raw_body,
             params=params,
+            read_timeout=read_timeout,
         )
         return _decode_response(response, method, path)
 
@@ -87,6 +101,7 @@ class Transport:
         json_body: Optional[Any] = None,
         raw_body: Optional[bytes] = None,
         params: Optional[Dict[str, Any]] = None,
+        read_timeout: Optional[float] = None,
     ) -> httpx.Response:
         """Make a synchronous request and return the checked raw response."""
         headers = None
@@ -100,6 +115,7 @@ class Transport:
                 content=raw_body,
                 params=_clean_params(params),
                 headers=headers,
+                timeout=_request_timeout(self._timeout, read_timeout),
             )
         except httpx.TimeoutException as exc:
             raise TimeoutError(str(exc)) from exc
@@ -175,6 +191,7 @@ class AsyncTransport:
         timeout: float = 60.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._timeout = timeout
 
         default_headers: Dict[str, str] = {
             _HEADER_API_KEY: api_key,
@@ -203,6 +220,7 @@ class AsyncTransport:
         json_body: Optional[Any] = None,
         raw_body: Optional[bytes] = None,
         params: Optional[Dict[str, Any]] = None,
+        read_timeout: Optional[float] = None,
     ) -> Any:
         """Make an async HTTP request and return the parsed JSON body."""
         response = await self._request_raw(
@@ -211,6 +229,7 @@ class AsyncTransport:
             json_body=json_body,
             raw_body=raw_body,
             params=params,
+            read_timeout=read_timeout,
         )
         return _decode_response(response, method, path)
 
@@ -222,6 +241,7 @@ class AsyncTransport:
         json_body: Optional[Any] = None,
         raw_body: Optional[bytes] = None,
         params: Optional[Dict[str, Any]] = None,
+        read_timeout: Optional[float] = None,
     ) -> httpx.Response:
         """Make an async request and return the checked raw response."""
         headers = None
@@ -235,6 +255,7 @@ class AsyncTransport:
                 content=raw_body,
                 params=_clean_params(params),
                 headers=headers,
+                timeout=_request_timeout(self._timeout, read_timeout),
             )
         except httpx.TimeoutException as exc:
             raise TimeoutError(str(exc)) from exc

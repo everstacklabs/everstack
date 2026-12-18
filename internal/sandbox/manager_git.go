@@ -21,6 +21,14 @@ import (
 // that does not advertise the git_import runner capability.
 var ErrUnsupportedBackend = fmt.Errorf("git import is not supported by this sandbox runner")
 
+func (m *SandboxManager) supportsGitImport() bool {
+	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+		return false
+	}
+	backend := m.BackendName()
+	return backend == "docker" || SupportsGuestGitCheckout(backend)
+}
+
 // SetGitHubApp sets the GitHub App client for git operations (clone, pre-flight checks).
 func (m *SandboxManager) SetGitHubApp(app *github.App) {
 	m.githubApp = app
@@ -35,67 +43,66 @@ func (m *SandboxManager) dataDir() string {
 	return dir
 }
 
+const defaultGitMaxRepoMB = 500
+
+// GitHub reports repository size in KiB. Keep the same budget for all imports.
+func gitMaxRepoKB() int64 {
+	const maxMB = (1<<63 - 1) / (1024 * 1024)
+	return min(int64(envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", defaultGitMaxRepoMB)), maxMB) * 1024
+}
+
+// Bash job control puts the writer and Git's children in their own process
+// group so a size breach stops the active pack download and checkout.
+const gitCloneSizeMonitor = `
+checkout_with_size_limit() {
+  local dir=$1 limit=$2 child size
+  shift 2
+  set -m
+  "$@" &
+  child=$!
+  trap 'kill -KILL -- "-$child" 2>/dev/null || true; exit 1' HUP INT TERM
+  while kill -0 "$child" 2>/dev/null; do
+    if size=$(du -sk -- "$dir" 2>/dev/null); then
+      size=${size%%[!0-9]*}
+      if [ "$size" -gt "$limit" ]; then
+        kill -KILL -- "-$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+        echo "repository exceeded clone size limit" >&2
+        return 1
+      fi
+    fi
+    sleep 0.2
+  done
+  wait "$child"
+  trap - HUP INT TERM
+  set +m
+}
+`
+
 // cloneRepo performs a shallow git clone using a helper Docker container.
 // The clone runs as uid 1000:1000 (the sandbox user) so files have correct ownership.
-// Token is passed via env var (never in URL or args). Returns the actual HEAD SHA and on-disk repo size.
+// The credential arrives through stdin. Returns the HEAD SHA and on-disk repo size.
 func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID string, config SandboxConfig) (repoHostPath string, commitSHA string, repoSizeBytes int64, err error) {
-	if !CapabilitiesForBackend(m.backend).Features.GitImport {
+	if m.BackendName() != "docker" || !m.supportsGitImport() {
 		return "", "", 0, ErrUnsupportedBackend
 	}
 	if err := m.ensureDataDirWritable(); err != nil {
 		return "", "", 0, fmt.Errorf("sandbox data dir unavailable: %w", err)
 	}
 
-	appClient, err := m.resolveGitHubApp(ctx, tenantID)
+	cloneURL, err := GitHubCloneURL(config.GitRepoURL)
 	if err != nil {
 		return "", "", 0, err
 	}
-
-	// Parse owner/repo from URL
-	owner, repo, parseErr := parseGitHubRepoURL(config.GitRepoURL)
-	if parseErr != nil {
-		return "", "", 0, parseErr
-	}
-
-	branch := config.GitBranch
-	installationID := config.GitInstallationID
-
-	// The installation id comes from the caller's sandbox config. The shared
-	// (legacy, env-configured) app is installed by many tenants, so its
-	// installation tokens would open any tenant's repositories: require the
-	// installation to be linked to this tenant first. A tenant's own
-	// manifest app can only mint tokens for its own installations.
-	if m.githubApp != nil {
-		if err := m.requireTenantInstallation(ctx, tenantID, installationID); err != nil {
-			return "", "", 0, err
-		}
-	}
-
-	// Get installation token
-	token, err := appClient.GetInstallationToken(ctx, installationID)
+	access, repoInfo, err := m.openGitHubRepository(ctx, tenantID, config.GitRepoURL, config.GitInstallationID, true, false)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("failed to get installation token: %w", err)
+		return "", "", 0, err
 	}
-
-	// Pre-flight: validate repo exists and branch exists
-	repoInfo, err := appClient.GetRepository(ctx, installationID, owner, repo)
-	if err != nil {
-		return "", "", 0, fmt.Errorf("pre-flight: %w", err)
-	}
-
-	// Default to repo's default branch if not specified
-	if branch == "" {
-		branch = repoInfo.DefaultBranch
-	}
-
-	if _, err := appClient.GetBranch(ctx, installationID, owner, repo, branch); err != nil {
-		return "", "", 0, fmt.Errorf("pre-flight: %w", err)
-	}
-
-	// Pre-flight: check repo size against quota (heuristic from GitHub API)
-	maxSizeKB := 500 * 1024 // 500MB default
-	if repoInfo.Size > maxSizeKB {
-		return "", "", 0, fmt.Errorf("repository size (%d KB) exceeds limit (%d KB)", repoInfo.Size, maxSizeKB)
+	defer access.Close(ctx)
+	maxRepoKB := gitMaxRepoKB()
+	maxRepoBytes := maxRepoKB * 1024
+	if repoInfo != nil && int64(repoInfo.Size) > maxRepoKB {
+		return "", "", 0, fmt.Errorf("repository size (%d KB) exceeds limit (%d KB)", repoInfo.Size, maxRepoKB)
 	}
 
 	// Create a clean host-side clone directory.
@@ -114,55 +121,33 @@ func (m *SandboxManager) cloneRepo(ctx context.Context, sandboxID, tenantID stri
 			Warn("sandbox_manager: failed to chmod repo dir")
 	}
 
-	// Clone using a helper Docker container running as uid 1000:1000.
-	// Token passed via EVS_GIT_TOKEN env var (not in URL or args).
-	cloneURL := fmt.Sprintf("https://github.com/%s/%s.git", owner, repo)
-
 	cloneCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-
-	// Use docker run to clone with correct ownership.
-	// Clone into container-local /tmp first, then copy into the bind mount; this
-	// avoids checkout failures on bind-mounted destinations in some environments.
-	// We use tar instead of cp -a for the copy step because cp -a (--preserve=all)
-	// tries to preserve xattrs and security contexts, which can fail on bind mounts
-	// when running as a non-root user — causing cascading "No such file or directory"
-	// errors as cp removes partially-created directories it can't fully preserve.
-	cloneScript := fmt.Sprintf(
-		`set -eu
-printf '#!/bin/sh\necho $EVS_GIT_TOKEN' > /tmp/.askpass
-chmod 700 /tmp/.askpass
-if [ -e /clone ] && [ ! -d /clone ]; then
-  echo "/clone exists but is not a directory" >&2
-  exit 1
-fi
-mkdir -p /clone
-find /clone -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-rm -rf /tmp/repo
-GIT_ASKPASS=/tmp/.askpass git clone --depth 1 --branch %s --single-branch %s /tmp/repo
-(cd /tmp/repo && tar cf - .) | (cd /clone && tar xf -)
-rm -f /tmp/.askpass`,
-		shellEscape(branch), shellEscape(cloneURL),
-	)
-
-	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm",
+	// Keep the network clone separate from checkout and copy. The helper's
+	// bind mount retains the source without any stored credentials.
+	cmd := exec.CommandContext(cloneCtx, "docker", "run", "--rm", "-i",
 		"-v", repoHostPath+":/clone",
-		"-e", "EVS_GIT_TOKEN",
-		"-u", "1000:1000",
-		DefaultBaseImage,
-		"sh", "-c", cloneScript,
+		"-u", "1000:1000", "--entrypoint", "/usr/bin/timeout", DefaultBaseImage,
+		"--kill-after=5s", "285s", "/bin/bash", "-ec", "IFS= read -r EVS_GIT_HTTP_HEADER\n"+gitNetworking+gitCloneScript+gitCloneSizeMonitor+`
+cd /tmp
+set -o pipefail
+checkout_with_size_limit /tmp/repo "$3" clone_repo /tmp/repo "$1" "$2"
+tar -C /tmp/repo -cf - . | tar -C /clone -xf -`, "clone", cloneURL, config.GitBranch, strconv.FormatInt(maxRepoKB, 10),
 	)
-	// Token is provided through process environment only (never argv).
-	cmd.Env = append(os.Environ(), "EVS_GIT_TOKEN="+token)
+	header := ""
+	if access != nil {
+		header = access.HTTPHeader()
+	}
+	cmd.Stdin = strings.NewReader(header + "\n")
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		// Clean up on failure
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
-		return "", "", 0, fmt.Errorf("git clone failed: %w\noutput: %s", err, redactToken(string(output), token))
+		return "", "", 0, fmt.Errorf("git clone failed: %w\noutput: %s", err, access.Redact(string(output)))
 	}
 
-	logger.WithFields("sandbox_id", sandboxID, "repo", config.GitRepoURL, "branch", branch).
+	logger.WithFields("sandbox_id", sandboxID, "repo", config.GitRepoURL, "branch", config.GitBranch).
 		Debug("sandbox_manager: git clone completed")
 
 	// Record actual HEAD SHA
@@ -184,9 +169,7 @@ rm -f /tmp/.askpass`,
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
 		return "", "", 0, fmt.Errorf("failed to measure cloned repo size: %w", sizeErr)
 	}
-	maxRepoMB := envInt("EVS_SANDBOX_GIT_MAX_REPO_MB", 500)
-	maxRepoBytes := int64(maxRepoMB) * 1024 * 1024
-	if maxRepoBytes > 0 && actualSizeBytes > maxRepoBytes {
+	if actualSizeBytes > maxRepoBytes {
 		_ = os.RemoveAll(filepath.Join(m.dataDir(), sandboxID))
 		return "", "", 0, fmt.Errorf("cloned repository size (%d bytes) exceeds hard limit (%d bytes)", actualSizeBytes, maxRepoBytes)
 	}
@@ -215,7 +198,7 @@ rm -f /tmp/.askpass`,
 			SET git_repo_url = $2, git_branch = $3, git_commit_sha = $4,
 			    git_installation_id = $5, git_cloned_at = NOW()
 			WHERE id = $1`
-		_, _ = m.db.ExecContext(ctx, q, sandboxID, config.GitRepoURL, branch, commitSHA, installationID)
+		_, _ = m.db.ExecContext(ctx, q, sandboxID, config.GitRepoURL, config.GitBranch, commitSHA, config.GitInstallationID)
 	}
 
 	return repoHostPath, commitSHA, actualSizeBytes, nil
@@ -243,36 +226,6 @@ func (m *SandboxManager) cleanupSandboxData(sandboxID string) {
 	}
 }
 
-// parseGitHubRepoURL extracts owner and repo from a GitHub URL or "owner/repo" string.
-func parseGitHubRepoURL(repoURL string) (owner, repo string, err error) {
-	// Handle "owner/repo" format
-	if !strings.Contains(repoURL, "://") && strings.Count(repoURL, "/") == 1 {
-		parts := strings.SplitN(repoURL, "/", 2)
-		return parts[0], parts[1], nil
-	}
-
-	// Handle full URL: https://github.com/owner/repo or https://github.com/owner/repo.git
-	repoURL = strings.TrimSuffix(repoURL, ".git")
-	parts := strings.Split(repoURL, "/")
-	if len(parts) < 2 {
-		return "", "", fmt.Errorf("invalid repo URL: %s", repoURL)
-	}
-	return parts[len(parts)-2], parts[len(parts)-1], nil
-}
-
-// shellEscape escapes a string for safe use in a shell command.
-func shellEscape(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
-
-// redactToken replaces a token value with "[REDACTED]" in a string.
-func redactToken(s, token string) string {
-	if token == "" {
-		return s
-	}
-	return strings.ReplaceAll(s, token, "[REDACTED]")
-}
-
 // SetGitHubTenantKeyResolver installs the mapping from a sandbox's tenant
 // id to the key GitHub rows are stored under. On a managed instance the
 // sandbox carries the instance id while installations and apps are keyed by
@@ -287,36 +240,6 @@ func (m *SandboxManager) githubTenantID(ctx context.Context, tenantID string) st
 		return tenantID
 	}
 	return m.githubTenantKey(ctx, tenantID)
-}
-
-// requireTenantInstallation refuses a GitHub installation that is not
-// linked to tenantID. Missing and foreign installations look the same.
-func (m *SandboxManager) requireTenantInstallation(ctx context.Context, tenantID string, installationID int64) error {
-	if m.db == nil {
-		return fmt.Errorf("github installation ownership cannot be verified")
-	}
-	if _, err := github.NewStore(m.db).GetInstallationForTenant(ctx, m.githubTenantID(ctx, tenantID), installationID); err != nil {
-		return fmt.Errorf("github installation %d is not linked to this tenant", installationID)
-	}
-	return nil
-}
-
-func (m *SandboxManager) resolveGitHubApp(ctx context.Context, tenantID string) (*github.App, error) {
-	if m.githubApp != nil {
-		return m.githubApp, nil
-	}
-	if m.db == nil {
-		return nil, fmt.Errorf("github app is not configured")
-	}
-	store := github.NewStore(m.db)
-	appClient, _, err := store.LoadAppClientForTenant(ctx, m.githubTenantID(ctx, tenantID))
-	if err != nil {
-		if errors.Is(err, github.ErrGitHubAppNotFound) {
-			return nil, fmt.Errorf("github app is not connected for tenant %s", tenantID)
-		}
-		return nil, fmt.Errorf("failed to load github app credentials: %w", err)
-	}
-	return appClient, nil
 }
 
 func (m *SandboxManager) ensureDataDirWritable() error {
@@ -469,8 +392,8 @@ func (m *SandboxManager) releaseTenantStorage(ctx context.Context, tenantID, res
 		UPDATE tenant_storage_usage
 		SET total_bytes = GREATEST(total_bytes - $2, 0),
 		    updated_at = NOW()
-		WHERE resource_type = $1`
-	if _, err := m.db.ExecContext(ctx, q, resourceType, deltaBytes); err != nil {
+		WHERE tenant_id = $1 AND resource_type = $3`
+	if _, err := m.db.ExecContext(ctx, q, tenantID, deltaBytes, resourceType); err != nil {
 		return err
 	}
 	return nil

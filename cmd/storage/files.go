@@ -208,15 +208,19 @@ func newFilesUploadCmd() *cobra.Command {
 			if presigned.Msg.GetUploadUrl() == "" || presigned.Msg.GetObjectId() == "" {
 				return errors.New("storage service did not return an upload capability")
 			}
+			progress := cmdutil.StartProgress(cmd, "Uploading file")
+			defer progress.Stop()
 			if err := putFile(cmd, presigned.Msg.GetUploadUrl(), presigned.Msg.GetHeaders(), file); err != nil {
 				return err
 			}
+			progress.Update("Verifying upload")
 			completed, err := factory.Storage().CompleteUpload(cmd.Context(), connect.NewRequest(&storagev1.CompleteUploadRequest{
 				TenantId:       session.TenantID,
 				ObjectId:       presigned.Msg.GetObjectId(),
 				ChecksumSha256: file.checksum,
 				SizeBytes:      file.size,
 			}))
+			progress.Stop()
 			if err != nil {
 				return cmdutil.MapError(err)
 			}
@@ -228,6 +232,7 @@ func newFilesUploadCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded %s (%s) as %s\n", file.name, humanBytes(file.size), presigned.Msg.GetObjectId())
+			cmdutil.Next(cmd, "storage", "files", "list")
 			return nil
 		},
 	}
@@ -275,7 +280,9 @@ func newFilesDownloadCmd() *cobra.Command {
 			if presigned.Msg.GetDownloadUrl() == "" {
 				return errors.New("storage service did not return a download capability")
 			}
+			progress := cmdutil.StartProgress(cmd, "Downloading file")
 			bytesDownloaded, err := downloadFile(cmd, presigned.Msg.GetDownloadUrl(), resolved, objectSize, checksum, force)
+			progress.Stop()
 			if err != nil {
 				return err
 			}

@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"github.com/everstacklabs/everstack/internal/sandbox/previewurl"
 	"strings"
 	"testing"
 	"time"
@@ -26,10 +27,10 @@ func TestPreviewTTLDefaultsAndClamps(t *testing.T) {
 func TestPreviewSubdomain(t *testing.T) {
 	t.Parallel()
 
-	if got := previewSubdomain("sbx-1234567890", "abc123", 3000); got != "abc123-3000" {
+	if got := previewurl.Subdomain("sbx-1234567890", "abc123", 3000); got != "abc123-3000" {
 		t.Fatalf("unexpected short-code subdomain: %q", got)
 	}
-	if got := previewSubdomain("sbx-1234567890", "", 3000); got != "sbx-34567890-3000" {
+	if got := previewurl.Subdomain("sbx-1234567890", "", 3000); got != "sbx-234567890-3000" {
 		t.Fatalf("unexpected fallback subdomain: %q", got)
 	}
 }
@@ -82,5 +83,39 @@ func TestIssuePreviewURLRejectsIncompleteScope(t *testing.T) {
 	_, err = NewPreviewService(signer, PreviewURLConfig{}).IssuePreviewURL(IssuePreviewURLRequest{Port: 3000})
 	if err == nil {
 		t.Fatal("expected incomplete scope error")
+	}
+}
+
+// A port exposed under the legacy sbx-<id> label must get a URL on that
+// label, not on the short code, or the proxy answers "port mapping not found".
+func TestIssuePreviewURLUsesRegisteredSubdomain(t *testing.T) {
+	t.Parallel()
+
+	signer, err := previewtoken.NewSigner([]byte("test-preview-secret-32-bytes-long"))
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	svc := NewPreviewService(signer, PreviewURLConfig{BaseDomain: "preview.evs.run", TLSEnabled: true})
+	issued, err := svc.IssuePreviewURL(IssuePreviewURLRequest{
+		Scope: sandbox.SandboxScope{
+			OrganizationID: "org-a",
+			TenantID:       "workspace-a",
+			InstanceID:     "inst-a",
+			SandboxID:      "sbx-a",
+		},
+		ShortCode: "ey5hkkF3",
+		Subdomain: "sbx-497083f1a-3000",
+		Port:      3000,
+	})
+	if err != nil {
+		t.Fatalf("issue preview URL: %v", err)
+	}
+	const prefix = "https://sbx-497083f1a-3000.preview.evs.run?" + previewtoken.QueryParam + "="
+	if !strings.HasPrefix(issued.URL, prefix) {
+		t.Fatalf("URL must use the registered subdomain, got %q", issued.URL)
+	}
+	claims, err := signer.Verify(strings.TrimPrefix(issued.URL, prefix))
+	if err != nil || claims.Subdomain != "sbx-497083f1a-3000" {
+		t.Fatalf("token must carry the registered subdomain: %+v, %v", claims, err)
 	}
 }

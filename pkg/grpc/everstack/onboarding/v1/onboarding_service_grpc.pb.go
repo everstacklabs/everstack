@@ -19,6 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	OnboardingService_GetOnboardingProgress_FullMethodName = "/everstack.onboarding.v1.OnboardingService/GetOnboardingProgress"
+	OnboardingService_MarkOnboardingEvent_FullMethodName   = "/everstack.onboarding.v1.OnboardingService/MarkOnboardingEvent"
 	OnboardingService_GetOnboardingState_FullMethodName    = "/everstack.onboarding.v1.OnboardingService/GetOnboardingState"
 	OnboardingService_UpdateOnboardingState_FullMethodName = "/everstack.onboarding.v1.OnboardingService/UpdateOnboardingState"
 )
@@ -31,6 +33,10 @@ const (
 // survives a cleared browser cache or a fresh device. Connect-only: the admin
 // SPA talks to it over ConnectRPC, so no grpc-gateway REST mapping is wired.
 type OnboardingServiceClient interface {
+	// GetOnboardingProgress returns latched milestones and edition-specific steps.
+	GetOnboardingProgress(ctx context.Context, in *GetOnboardingProgressRequest, opts ...grpc.CallOption) (*GetOnboardingProgressResponse, error)
+	// MarkOnboardingEvent accepts the trace_opened console event.
+	MarkOnboardingEvent(ctx context.Context, in *MarkOnboardingEventRequest, opts ...grpc.CallOption) (*MarkOnboardingEventResponse, error)
 	// GetOnboardingState returns the stored state for the caller's tenant, or a
 	// zero-value state if nothing has been persisted yet.
 	GetOnboardingState(ctx context.Context, in *GetOnboardingStateRequest, opts ...grpc.CallOption) (*GetOnboardingStateResponse, error)
@@ -45,6 +51,26 @@ type onboardingServiceClient struct {
 
 func NewOnboardingServiceClient(cc grpc.ClientConnInterface) OnboardingServiceClient {
 	return &onboardingServiceClient{cc}
+}
+
+func (c *onboardingServiceClient) GetOnboardingProgress(ctx context.Context, in *GetOnboardingProgressRequest, opts ...grpc.CallOption) (*GetOnboardingProgressResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetOnboardingProgressResponse)
+	err := c.cc.Invoke(ctx, OnboardingService_GetOnboardingProgress_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *onboardingServiceClient) MarkOnboardingEvent(ctx context.Context, in *MarkOnboardingEventRequest, opts ...grpc.CallOption) (*MarkOnboardingEventResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MarkOnboardingEventResponse)
+	err := c.cc.Invoke(ctx, OnboardingService_MarkOnboardingEvent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *onboardingServiceClient) GetOnboardingState(ctx context.Context, in *GetOnboardingStateRequest, opts ...grpc.CallOption) (*GetOnboardingStateResponse, error) {
@@ -75,6 +101,10 @@ func (c *onboardingServiceClient) UpdateOnboardingState(ctx context.Context, in 
 // survives a cleared browser cache or a fresh device. Connect-only: the admin
 // SPA talks to it over ConnectRPC, so no grpc-gateway REST mapping is wired.
 type OnboardingServiceServer interface {
+	// GetOnboardingProgress returns latched milestones and edition-specific steps.
+	GetOnboardingProgress(context.Context, *GetOnboardingProgressRequest) (*GetOnboardingProgressResponse, error)
+	// MarkOnboardingEvent accepts the trace_opened console event.
+	MarkOnboardingEvent(context.Context, *MarkOnboardingEventRequest) (*MarkOnboardingEventResponse, error)
 	// GetOnboardingState returns the stored state for the caller's tenant, or a
 	// zero-value state if nothing has been persisted yet.
 	GetOnboardingState(context.Context, *GetOnboardingStateRequest) (*GetOnboardingStateResponse, error)
@@ -91,6 +121,12 @@ type OnboardingServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedOnboardingServiceServer struct{}
 
+func (UnimplementedOnboardingServiceServer) GetOnboardingProgress(context.Context, *GetOnboardingProgressRequest) (*GetOnboardingProgressResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetOnboardingProgress not implemented")
+}
+func (UnimplementedOnboardingServiceServer) MarkOnboardingEvent(context.Context, *MarkOnboardingEventRequest) (*MarkOnboardingEventResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MarkOnboardingEvent not implemented")
+}
 func (UnimplementedOnboardingServiceServer) GetOnboardingState(context.Context, *GetOnboardingStateRequest) (*GetOnboardingStateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetOnboardingState not implemented")
 }
@@ -116,6 +152,42 @@ func RegisterOnboardingServiceServer(s grpc.ServiceRegistrar, srv OnboardingServ
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&OnboardingService_ServiceDesc, srv)
+}
+
+func _OnboardingService_GetOnboardingProgress_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetOnboardingProgressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OnboardingServiceServer).GetOnboardingProgress(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OnboardingService_GetOnboardingProgress_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OnboardingServiceServer).GetOnboardingProgress(ctx, req.(*GetOnboardingProgressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OnboardingService_MarkOnboardingEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MarkOnboardingEventRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OnboardingServiceServer).MarkOnboardingEvent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OnboardingService_MarkOnboardingEvent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OnboardingServiceServer).MarkOnboardingEvent(ctx, req.(*MarkOnboardingEventRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _OnboardingService_GetOnboardingState_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -161,6 +233,14 @@ var OnboardingService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "everstack.onboarding.v1.OnboardingService",
 	HandlerType: (*OnboardingServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetOnboardingProgress",
+			Handler:    _OnboardingService_GetOnboardingProgress_Handler,
+		},
+		{
+			MethodName: "MarkOnboardingEvent",
+			Handler:    _OnboardingService_MarkOnboardingEvent_Handler,
+		},
 		{
 			MethodName: "GetOnboardingState",
 			Handler:    _OnboardingService_GetOnboardingState_Handler,

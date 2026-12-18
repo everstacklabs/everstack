@@ -163,7 +163,19 @@ class PublicRepoValidatorTest(unittest.TestCase):
         result = self.validate(root)
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("enterprise or dev build tag in public tree", result.stderr)
+        self.assertIn("private Go build tag in public tree", result.stderr)
+
+    def test_rejects_internal_operator_builds(self) -> None:
+        root = self.make_tree()
+        source = root / "internal/pricing/adapter.go"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("  //go:build linux && internal\n\npackage pricing\n", encoding="utf-8")
+        result = self.validate(root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("private Go build tag in public tree", result.stderr)
+        source.write_text("//go:build !internal && !enterprise\n\npackage pricing\n", encoding="utf-8")
+        result = self.validate(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_rejects_private_go_build_tag_below_long_header(self) -> None:
         root = self.make_tree()
@@ -177,7 +189,7 @@ class PublicRepoValidatorTest(unittest.TestCase):
         result = self.validate(root)
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("enterprise or dev build tag in public tree", result.stderr)
+        self.assertIn("private Go build tag in public tree", result.stderr)
 
     def test_ignores_build_tag_text_after_package_clause(self) -> None:
         root = self.make_tree()
@@ -454,7 +466,7 @@ class PublicRepoValidatorTest(unittest.TestCase):
             result = self.validate(root)
 
             self.assertNotEqual(result.returncode, 0, relative)
-            self.assertIn("enterprise or dev build tag in public tree", result.stderr)
+            self.assertIn("private Go build tag in public tree", result.stderr)
 
     def test_rejects_ee_and_dev_files_by_name(self) -> None:
         for name in ("feature_ee.go", "feature_dev.go", "feature_ee_test.go"):
@@ -504,6 +516,36 @@ class PublicRepoValidatorTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, relative)
             self.assertIn("private path leaked into public tree", result.stderr, relative)
 
+    def test_rejects_commercial_backends_and_unreviewed_embeds(self) -> None:
+        root = self.make_tree()
+        names = (
+            "internal/license/server.go",
+            "internal/services/license_monitor/monitor.go",
+            "internal/billingmeter/new_backend.go",
+            "internal/billingidentity/new_backend.go",
+            "internal/enterprise/new_backend.go",
+            "internal/sandbox/cloud_network_policy.go",
+            "internal/hosting/pricing/seed/new.json",
+            "internal/providers/billing/new_policy.go",
+            "internal/services/config/billing.go",
+            "cmd/serve/license_proxy.go",
+        )
+        for name in names:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package test\n")
+        result = self.validate(root)
+        self.assertNotEqual(result.returncode, 0)
+        for name in names:
+            self.assertIn(name, result.stderr)
+
+    def test_rejects_unprocessed_section_after_package(self) -> None:
+        root = self.make_tree()
+        (root / "main.go").write_text("package main\n  // everstack:private sample\n")
+        result = self.validate(root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unprocessed private section", result.stderr)
+
     def test_rejects_staff_console_and_identity_api_contracts(self) -> None:
         for relative in (
             "proto/everstack/operations/v1/operations.proto",
@@ -527,6 +569,17 @@ class PublicRepoValidatorTest(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0, relative)
             self.assertIn("private path leaked into public tree", result.stderr, relative)
+
+    def test_rejects_hosted_bucket_fixtures(self) -> None:
+        root = self.make_tree()
+        buckets = root / "internal/hosting/buckets"
+        buckets.mkdir(parents=True)
+        for name in ("custody", "dashboard", "lifecycle_integration", "lifecycle_safety"):
+            (buckets / f"{name}_test.go").write_text("package buckets\n", encoding="utf-8")
+        result = self.validate(root)
+        self.assertNotEqual(result.returncode, 0)
+        for path in buckets.iterdir():
+            self.assertIn(f"private path leaked into public tree: {path.relative_to(root)}", result.stderr)
 
     def test_rejects_founder_outreach_email_files(self) -> None:
         for relative in (
@@ -892,7 +945,7 @@ class PublicRepoValidatorTest(unittest.TestCase):
         result = self.validate(root)
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("enterprise or dev build tag in public tree", result.stderr)
+        self.assertIn("private Go build tag in public tree", result.stderr)
 
     def test_rejects_secrets_in_any_public_workflow(self) -> None:
         root = self.make_tree()

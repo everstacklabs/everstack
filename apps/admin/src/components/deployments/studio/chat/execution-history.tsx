@@ -1,7 +1,11 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useEffect } from 'react'
-import { Icon } from '@iconify/react'
+import { Check, ChevronRight, Clock, History, LoaderCircle, Play, RefreshCw, Webhook, X, type LucideIcon } from 'lucide-react'
 import { useExecutionStore } from '@/stores/execution-store'
 import { useStudioStore } from '@/stores/studio-store'
+import { ui } from '@everstack/ui'
+
+const { Button } = ui
 
 function formatTimestamp(unixMs: bigint | number): string {
     const ms = typeof unixMs === 'bigint' ? Number(unixMs) : unixMs
@@ -22,17 +26,17 @@ function formatDuration(ms: number): string {
     return `${(ms / 1000).toFixed(1)}s`
 }
 
-const statusConfig: Record<string, { icon: string; color: string; bg: string }> = {
-    running: { icon: 'lucide:loader-2', color: 'text-info', bg: 'bg-info-surface-strong' },
-    completed: { icon: 'lucide:check', color: 'text-success', bg: 'bg-success-surface-strong' },
-    failed: { icon: 'lucide:x', color: 'text-danger', bg: 'bg-danger-surface-strong' },
+const statusConfig: Record<string, { icon: LucideIcon; color: string; bg: string }> = {
+    running: { icon: LoaderCircle, color: 'text-info', bg: 'bg-info-surface-strong' },
+    completed: { icon: Check, color: 'text-success', bg: 'bg-success-surface-strong' },
+    failed: { icon: X, color: 'text-danger', bg: 'bg-danger-surface-strong' },
 }
 
-const triggerIcons: Record<string, string> = {
-    manual: 'lucide:play',
-    webhook: 'lucide:webhook',
-    schedule: 'lucide:clock',
-    replay: 'lucide:refresh-cw',
+const triggerIcons: Record<string, LucideIcon> = {
+    manual: Play,
+    webhook: Webhook,
+    schedule: Clock,
+    replay: RefreshCw,
 }
 
 export function ExecutionHistory() {
@@ -60,7 +64,7 @@ export function ExecutionHistory() {
     if (loadingExecutions && executions.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center py-12 text-brand-main-400">
-                <Icon icon="lucide:loader-2" className="h-8 w-8 animate-spin mb-2 opacity-50" />
+                <LoaderCircle aria-hidden className="h-8 w-8 animate-spin mb-2 opacity-50" />
                 <span className="text-sm">Loading executions...</span>
             </div>
         )
@@ -68,16 +72,9 @@ export function ExecutionHistory() {
 
     if (executions.length === 0) {
         return (
-            <div className="flex flex-col items-center justify-center py-12">
-                <div className="relative mb-5">
-                    <div className="absolute inset-0 bg-brand-secondary-500/15 rounded-full blur-lg" />
-                    <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-3">
-                        <Icon icon="lucide:history" className="size-6 text-brand-secondary-400" />
-                    </div>
-                </div>
-                <h3 className="text-sm font-medium text-white light:text-brand-main-50 mb-1">No executions yet</h3>
-                <p className="text-xs text-white/40 light:text-black/40">Execute the workflow to see history here</p>
-            </div>
+            <ListEmpty compact icon={History} title="No executions">
+                Run this workflow to see its execution history.
+            </ListEmpty>
         )
     }
 
@@ -85,7 +82,7 @@ export function ExecutionHistory() {
         <div className="flex flex-col">
             {executions.map((exec) => {
                 const status = statusConfig[exec.status] ?? statusConfig.running
-                const triggerIcon = triggerIcons[exec.triggerType] ?? 'lucide:play'
+                const TriggerIcon = triggerIcons[exec.triggerType] ?? Play
 
                 return (
                     <button
@@ -95,8 +92,7 @@ export function ExecutionHistory() {
                     >
                         {/* Status badge */}
                         <div className={`flex-shrink-0 h-5 w-5 rounded-full ${status.bg} flex items-center justify-center`}>
-                            <Icon
-                                icon={status.icon}
+                            <status.icon aria-hidden
                                 className={`h-3 w-3 ${status.color} ${exec.status === 'running' ? 'animate-spin' : ''}`}
                             />
                         </div>
@@ -104,7 +100,7 @@ export function ExecutionHistory() {
                         {/* Main info */}
                         <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
-                                <Icon icon={triggerIcon} className="h-3 w-3 text-brand-main-400 flex-shrink-0" />
+                                <TriggerIcon aria-hidden className="h-3 w-3 text-brand-main-400 flex-shrink-0" />
                                 <span className="text-xs text-brand-main-200 truncate">
                                     {exec.triggerType}
                                 </span>
@@ -131,27 +127,29 @@ export function ExecutionHistory() {
                             )}
                         </div>
 
-                        <Icon icon="lucide:chevron-right" className="h-3 w-3 text-brand-main-600 flex-shrink-0" />
+                        <ChevronRight aria-hidden className="h-3 w-3 text-brand-main-600 flex-shrink-0" />
                     </button>
                 )
             })}
 
             {/* Load more */}
             {executions.length < executionsTotal && (
-                <button
+                <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={handleLoadMore}
                     disabled={loadingExecutions}
-                    className="py-2.5 text-xs text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors disabled:opacity-50"
+                    className="h-9 text-xs"
                 >
                     {loadingExecutions ? (
                         <span className="flex items-center justify-center gap-1.5">
-                            <Icon icon="lucide:loader-2" className="h-3 w-3 animate-spin" />
+                            <LoaderCircle aria-hidden className="h-3 w-3 animate-spin" />
                             Loading...
                         </span>
                     ) : (
                         `Load more (${executions.length} of ${executionsTotal})`
                     )}
-                </button>
+                </Button>
             )}
         </div>
     )

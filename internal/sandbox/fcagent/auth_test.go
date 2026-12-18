@@ -42,6 +42,34 @@ func TestResolveAuthToken_EmptyWhenUnset(t *testing.T) {
 	}
 }
 
+func TestResolveRunnerTLS(t *testing.T) {
+	const prefix = "EVS_SANDBOX_FIRECRACKER_AGENT_TLS_"
+	for _, key := range []string{"CLIENT_CERT", "CLIENT_KEY", "SERVER_CA", "SERVER_NAME"} {
+		t.Setenv(prefix+key, "")
+	}
+	cfg := TLSConfig{ClientCert: "config.crt", ClientKey: "config.key", ServerCA: "ca.crt", ServerName: "service"}
+	if got := resolveTLS(cfg); got != cfg {
+		t.Fatal("overrode configured TLS without environment variables")
+	}
+	t.Setenv(prefix+"CLIENT_CERT", "  client.crt ")
+	t.Setenv(prefix+"CLIENT_KEY", "client.key")
+	t.Setenv(prefix+"SERVER_CA", "root.crt")
+	t.Setenv(prefix+"SERVER_NAME", "runner.test")
+	if got := resolveTLS(cfg); got != (TLSConfig{ClientCert: "client.crt", ClientKey: "client.key", ServerCA: "root.crt", ServerName: "runner.test"}) {
+		t.Fatal("did not apply the runner TLS environment")
+	}
+	// Deliberately incomplete credentials must fail before discovery in
+	// both the VM backend and the isolated-functions client.
+	t.Setenv(prefix+"CLIENT_KEY", "")
+	c := Config{Service: "127.0.0.1:1"}
+	if _, err := New(c); err == nil {
+		t.Error("sandbox backend accepted partial TLS")
+	}
+	if _, _, err := NewClientPool(c); err == nil {
+		t.Error("functions backend accepted partial TLS")
+	}
+}
+
 func TestBuildDialOptions_AttachesBearerWhenTokenSet(t *testing.T) {
 	with, err := buildDialOptions(TLSConfig{}, "tok")
 	if err != nil {

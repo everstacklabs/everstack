@@ -1,4 +1,7 @@
-import { ArrowDownRight, ArrowUpRight } from 'lucide-react'
+import { Minus } from 'lucide-react'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { SkelBlock } from '@everstack/ui/rows'
+import { ArrowDownRight, ArrowUpRight, ChartNoAxesCombined, Wrench } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import type { OutcomeSummary } from '@/hooks/observability/use-outcomes'
 import { deltaBadge } from '../metrics/delta'
@@ -106,11 +109,11 @@ export function OverviewTab({
       <div className="min-w-0 md:col-span-12 xl:col-span-8">
         <Panel title="What changed" info={MOVERS_INFO}>
           {valueState === 'loading' ? (
-            <div className="h-40 animate-pulse rounded bg-brand-main-800/40" />
+            <SkelBlock className="h-40" />
           ) : previousRuns === 0 ? (
-            <div className="rounded border border-dashed border-white/10 px-3 py-4 text-xs text-white/40 light:border-black/10 light:text-black/40">
-              The previous period has no scored runs, so there is nothing to compare against.
-            </div>
+            <ListEmpty compact icon={ChartNoAxesCombined} title="No comparison available">
+              The previous period has no scored runs.
+            </ListEmpty>
           ) : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <MoverList
@@ -138,14 +141,14 @@ export function OverviewTab({
           info={VERDICT_INFO}
           aside={
             win.samples > 0 ? (
-              <span className="text-[10px] text-white/35 light:text-black/35">
+              <span className="text-[10px] text-brand-main-450">
                 {formatCount(win.samples)} judged
               </span>
             ) : undefined
           }
         >
           {valueState === 'loading' ? (
-            <div className="h-40 animate-pulse rounded bg-brand-main-800/40" />
+            <SkelBlock className="h-40" />
           ) : (
             <VerdictMix shares={verdictShares(summary?.current.verdictRates)} winChange={winChange} />
           )}
@@ -170,14 +173,14 @@ function MoverList({
 }) {
   return (
     <div className="min-w-0">
-      <div className="mb-1.5 flex items-center gap-1.5 text-xs text-white/60 light:text-black/60">
+      <div className="mb-1.5 flex items-center gap-1.5 text-xs text-brand-main-300">
         {icon}
         {title}
       </div>
       {rows.length === 0 ? (
-        <div className="rounded border border-dashed border-white/10 px-3 py-4 text-xs text-white/40 light:border-black/10 light:text-black/40">
+        <ListEmpty compact icon={Minus} title="No significant change">
           {empty}
-        </div>
+        </ListEmpty>
       ) : (
         <div className="space-y-1.5">
           {rows.map((row) => (
@@ -185,16 +188,16 @@ function MoverList({
               key={row.name}
               type="button"
               onClick={() => onOpen(row.name)}
-              className="flex w-full items-center justify-between gap-3 rounded border border-white/5 bg-white/[0.025] px-2.5 py-2 text-left transition-colors hover:border-brand-secondary-500/40 hover:bg-white/[0.05] light:border-black/5 light:bg-black/[0.025] light:hover:bg-black/[0.04]"
+              className="flex w-full items-center justify-between gap-3 rounded-md bg-[var(--es-control-bg)] px-2.5 py-2 text-left shadow-[inset_0_0_0_0.5px_var(--es-edge)] outline-none transition-colors hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
             >
               <div className="min-w-0">
-                <div className="truncate text-xs text-white/85 light:text-black/85">{row.def.label}</div>
-                <div className="text-[10px] text-white/35 light:text-black/35">
+                <div className="truncate text-xs text-brand-main-100">{row.def.label}</div>
+                <div className="text-[10px] text-brand-main-450">
                   {CATEGORY_LABELS[row.def.category]}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="font-mono text-[11px] text-white/50 light:text-black/50">
+                <span className="font-mono text-[11px] text-brand-main-300">
                   {formatScore(row.def, row.previousValue)} to {formatScore(row.def, row.value)}
                 </span>
                 <DeltaPill badge={changeBadge(row.change)} />
@@ -211,7 +214,7 @@ const VERDICT_BAR_CLASS: Record<VerdictShare['key'], string> = {
   win: 'bg-success',
   fail: 'bg-danger',
   draw: 'bg-warning',
-  no_change: 'bg-white/25 light:bg-black/20',
+  no_change: 'bg-brand-main-450',
 }
 
 function VerdictMix({
@@ -223,14 +226,14 @@ function VerdictMix({
 }) {
   if (!shares) {
     return (
-      <div className="flex h-40 items-center justify-center text-center text-xs text-white/40 light:text-black/40">
-        No fix attempts were judged in this range.
-      </div>
+      <ListEmpty compact icon={Wrench} title="No judged fixes">
+        Try a time range with evaluated fix attempts.
+      </ListEmpty>
     )
   }
   return (
     <div className="space-y-3">
-      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/5 light:bg-black/5">
+      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--es-control-bg)]">
         {shares.map((s) =>
           s.value > 0 ? (
             <div
@@ -244,7 +247,7 @@ function VerdictMix({
       <div className="grid grid-cols-2 gap-x-4 gap-y-2">
         {shares.map((s) => (
           <div key={s.key} className="flex items-center justify-between gap-2 text-xs">
-            <span className="flex items-center gap-1.5 text-white/60 light:text-black/60">
+            <span className="flex items-center gap-1.5 text-brand-main-300">
               <span className={cn('inline-block size-2 rounded-full', VERDICT_BAR_CLASS[s.key])} />
               {s.label}
             </span>

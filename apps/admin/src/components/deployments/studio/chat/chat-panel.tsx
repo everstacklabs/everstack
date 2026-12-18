@@ -1,6 +1,8 @@
+import { TestWorkbench } from '../testing/test-workbench'
+import { TestMetadata, TestMode } from '../testing/test-controls'
 import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useState, useRef, useEffect } from 'react'
-import { Icon } from '@iconify/react'
+import { CircleAlert, CirclePlay, Download, MessageSquare, PanelBottom, PanelRight, Pause, Play, Send, Square, Trash2, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import { useExecutionStore, type StudioTab } from '@/stores/execution-store'
 import { useAnimatedText } from '@/hooks/use-animated-text'
@@ -11,6 +13,9 @@ import { NodeExecutionDetails } from './node-execution-details'
 import { BrowserRunPanel } from './browser-run-panel'
 import { WorkflowTriggers } from './workflow-triggers'
 import { useStudioStore } from '@/stores/studio-store'
+import { ui } from '@everstack/ui'
+
+const { Button } = ui
 
 interface ChatPanelContentProps {
   layout: 'right' | 'bottom'
@@ -19,18 +24,10 @@ interface ChatPanelContentProps {
 // In light mode, re-point the prose-invert palette vars at theme-aware tokens so
 // inverted prose renders dark text (dark mode untouched: the vars keep their defaults).
 const PROSE_CLASSES =
-  'prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-pre:bg-brand-main-950 prose-pre:border prose-pre:border-brand-main-700 prose-code:text-brand-secondary-300 prose-code:before:content-none prose-code:after:content-none prose-strong:text-white light:prose-strong:text-brand-main-50 prose-a:text-brand-secondary-400 light:[--tw-prose-invert-body:var(--color-brand-main-100)] light:[--tw-prose-invert-headings:var(--color-brand-main-50)] light:[--tw-prose-invert-bold:var(--color-brand-main-50)] light:[--tw-prose-invert-bullets:var(--color-brand-main-300)] light:[--tw-prose-invert-counters:var(--color-brand-main-300)] light:[--tw-prose-invert-quotes:var(--color-brand-main-100)] light:[--tw-prose-invert-hr:var(--color-brand-main-700)]'
-
-const TAB_ICONS: Record<StudioTab, string> = {
-  chat: 'lucide:message-square',
-  browser: 'lucide:mouse-pointer-click',
-  trace: 'lucide:activity',
-  nodes: 'lucide:layers',
-  runs: 'lucide:history',
-  triggers: 'lucide:zap',
-}
+  'prose prose-sm prose-invert max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0 prose-pre:my-2 prose-pre:bg-brand-main-950 prose-pre:border prose-pre:border-brand-main-700 prose-code:text-brand-main-50 prose-code:before:content-none prose-code:after:content-none prose-strong:text-white light:prose-strong:text-brand-main-50 prose-a:text-brand-main-50 light:[--tw-prose-invert-body:var(--color-brand-main-100)] light:[--tw-prose-invert-headings:var(--color-brand-main-50)] light:[--tw-prose-invert-bold:var(--color-brand-main-50)] light:[--tw-prose-invert-bullets:var(--color-brand-main-300)] light:[--tw-prose-invert-counters:var(--color-brand-main-300)] light:[--tw-prose-invert-quotes:var(--color-brand-main-100)] light:[--tw-prose-invert-hr:var(--color-brand-main-700)]'
 
 const TAB_LABELS: Record<StudioTab, string> = {
+  tests: 'Tests',
   chat: 'Chat',
   browser: 'Browser',
   trace: 'Trace',
@@ -74,6 +71,7 @@ function ChatAudioPlayer({
     return el
   }
 
+  const Playback = playing ? Pause : Play
   const toggle = () => {
     const el = ensureAudio()
     if (playing) {
@@ -122,8 +120,7 @@ function ChatAudioPlayer({
         onClick={toggle}
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-main-700 hover:bg-brand-main-600 transition-colors"
       >
-        <Icon
-          icon={playing ? 'lucide:pause' : 'lucide:play'}
+        <Playback aria-hidden
           className="h-3.5 w-3.5 text-white light:text-brand-main-50"
         />
       </button>
@@ -153,8 +150,7 @@ function ChatAudioPlayer({
         className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-brand-main-700 transition-colors"
         title="Download audio"
       >
-        <Icon
-          icon="lucide:download"
+        <Download aria-hidden
           className="h-3.5 w-3.5 text-white/50 light:text-black/50 hover:text-white light:hover:text-brand-main-50"
         />
       </button>
@@ -164,7 +160,6 @@ function ChatAudioPlayer({
 
 export function ChatPanelContent({ layout }: ChatPanelContentProps) {
   const [input, setInput] = useState('')
-  const [showHeaders, setShowHeaders] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const tabRowRef = useRef<HTMLDivElement>(null)
 
@@ -173,21 +168,19 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
   const messages = useExecutionStore((s) => s.messages)
   const events = useExecutionStore((s) => s.events)
   const tenantId = useStudioStore((s) => s.tenantId)
-  const metadata = useExecutionStore((s) => s.metadata)
   const isExecuting = useExecutionStore((s) => s.isExecuting)
   const rawStreamingContent = useExecutionStore((s) => s.streamingContent)
   const streamingContent = useAnimatedText(rawStreamingContent, isExecuting)
   const executionError = useExecutionStore((s) => s.executionError)
   const closeTestPanel = useExecutionStore((s) => s.closeTestPanel)
   const sendMessage = useExecutionStore((s) => s.sendMessage)
-  const setMetadata = useExecutionStore((s) => s.setMetadata)
   const clearMessages = useExecutionStore((s) => s.clearMessages)
   const selectedExecutionId = useExecutionStore((s) => s.selectedExecutionId)
   const togglePanelPosition = useExecutionStore((s) => s.togglePanelPosition)
   const panelPosition = useExecutionStore((s) => s.panelPosition)
+  const Dock = panelPosition === 'right' ? PanelBottom : PanelRight
   const cancelExecution = useExecutionStore((s) => s.cancelExecution)
 
-  const headerCount = Object.keys(metadata).filter((k) => k.trim()).length
 
   // Auto-scroll to bottom
   useEffect(() => {
@@ -196,7 +189,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
 
   const handleSend = () => {
     const trimmed = input.trim()
-    if (!trimmed) return
+    if (!trimmed || isExecuting) return
     sendMessage(trimmed)
     setInput('')
   }
@@ -208,44 +201,18 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
     }
   }
 
-  const updateHeader = (oldKey: string, newKey: string, newValue: string) => {
-    const updated = { ...metadata }
-    if (oldKey !== newKey) {
-      delete updated[oldKey]
-    }
-    updated[newKey] = newValue
-    setMetadata(updated)
-  }
-
-  const addHeader = () => {
-    let key = ''
-    let i = 0
-    while (key in metadata) {
-      i++
-      key = `header-${i}`
-    }
-    setMetadata({ ...metadata, [key]: '' })
-  }
-
-  const removeHeader = (key: string) => {
-    const updated = { ...metadata }
-    delete updated[key]
-    setMetadata(updated)
-  }
-
   const tabContent = (
     <>
-      {tab === 'chat' ? (
+      {tab === 'tests' ? <TestWorkbench /> : tab === 'chat' ? (
         <div className="flex flex-col gap-3 p-4">
           {messages.length === 0 && !isExecuting && (
             <div className="flex flex-col items-center justify-center py-12 text-brand-main-400">
-              <Icon
-                icon="lucide:message-square"
+              <MessageSquare aria-hidden
                 className="h-10 w-10 mb-3 opacity-40"
               />
               <p className="text-sm">Send a message to test your workflow</p>
               <p className="text-xs mt-1 opacity-60">
-                Messages will be sent through the workflow entry point
+                Each turn includes this conversation. Use Tests for independent examples.
               </p>
             </div>
           )}
@@ -258,7 +225,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
               <div
                 className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
                   msg.role === 'user'
-                    ? 'bg-brand-secondary-600 text-white'
+                    ? 'bg-[var(--es-press)] text-brand-main-50 shadow-[inset_0_0_0_0.5px_var(--es-edge-strong)]'
                     : 'bg-brand-main-800 text-brand-main-100'
                 }`}
               >
@@ -286,7 +253,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
                 <div className={PROSE_CLASSES}>
                   <Markdown>{streamingContent}</Markdown>
                 </div>
-                <span className="inline-block w-[1.5px] h-4 bg-brand-secondary-400 animate-pulse ml-0.5" />
+                <span className="inline-block w-[1.5px] h-4 bg-brand-main-50 animate-pulse ml-0.5" />
               </div>
             </div>
           )}
@@ -316,8 +283,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
             <div className="flex justify-start">
               <div className="max-w-[85%] rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger">
                 <div className="flex items-start gap-2">
-                  <Icon
-                    icon="lucide:alert-circle"
+                  <CircleAlert aria-hidden
                     className="mt-0.5 h-4 w-4 flex-shrink-0"
                   />
                   <pre className="whitespace-pre-wrap font-sans">
@@ -346,201 +312,66 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
     </>
   )
 
-  // Bottom layout: vertical icon sidebar + content
-  if (layout === 'bottom') {
-    return (
-      <div className="flex h-full bg-brand-main-900">
-        {/* Vertical icon sidebar */}
-        <div className="flex flex-col items-center justify-between border-r border-brand-main-700 w-10 py-2">
-          <div className="flex flex-col items-center gap-1">
-            {(['chat', 'browser', 'trace', 'nodes', 'runs', 'triggers'] as StudioTab[]).map(
-              (t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  className={`flex h-8 w-8 items-center justify-center rounded transition-colors ${
-                    tab === t
-                      ? 'bg-brand-secondary-600/20 text-brand-secondary-400 border-l-2 border-brand-secondary-400'
-                      : 'text-brand-main-400 hover:bg-brand-main-800 hover:text-brand-main-200'
-                  }`}
-                  title={TAB_LABELS[t]}
-                >
-                  <Icon icon={TAB_ICONS[t]} className="h-4 w-4" />
-                </button>
-              ),
-            )}
-          </div>
-          <div className="flex flex-col items-center gap-1">
-            <button
-              onClick={togglePanelPosition}
-              className="flex h-8 w-8 items-center justify-center rounded text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
-              title="Move panel to right"
-            >
-              <Icon icon="lucide:panel-right" className="h-4 w-4" />
-            </button>
-            <button
-              onClick={closeTestPanel}
-              className="flex h-8 w-8 items-center justify-center rounded text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
-              title="Close"
-            >
-              <Icon icon="lucide:x" className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Content area */}
-        <div className="flex flex-1 flex-col overflow-hidden">
-          {/* Compact header */}
-          <div className="flex items-center justify-between border-b border-brand-main-700 px-3 py-1.5">
-            <span className="text-xs font-medium text-brand-main-300">
-              {TAB_LABELS[tab]}
-            </span>
-            <button
-              onClick={clearMessages}
-              className="rounded p-1 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
-              title="Clear messages"
-            >
-              <Icon icon="lucide:trash-2" className="h-3 w-3" />
-            </button>
-          </div>
-
-          {/* Tab content */}
-          <div className="flex-1 overflow-y-auto">{tabContent}</div>
-
-          {/* Input area */}
-          {tab === 'chat' && (
-            <>
-              {/* Headers / metadata section */}
-              <div className="border-t border-brand-main-700">
-                <button
-                  onClick={() => setShowHeaders(!showHeaders)}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-xs text-brand-main-400 hover:text-brand-main-200 transition-colors"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <Icon icon="lucide:key" className="h-3 w-3" />
-                    <span>Headers / Auth</span>
-                    {headerCount > 0 && (
-                      <span className="rounded-full bg-brand-secondary-600/30 px-1.5 py-0.5 text-[10px] text-brand-secondary-400">
-                        {headerCount}
-                      </span>
-                    )}
-                  </div>
-                  <Icon
-                    icon="lucide:chevron-up"
-                    className={`h-3 w-3 transition-transform ${showHeaders ? '' : 'rotate-180'}`}
-                  />
-                </button>
-
-                {showHeaders &&
-                  renderHeaders(
-                    metadata,
-                    updateHeader,
-                    addHeader,
-                    removeHeader,
-                  )}
-              </div>
-
-              <div className="border-t border-brand-main-700 p-3">
-                <div className="flex items-end gap-2">
-                  <textarea
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    placeholder={
-                      isExecuting ? 'Executing...' : 'Type a message...'
-                    }
-                    disabled={isExecuting}
-                    rows={1}
-                    className="flex-1 resize-none rounded-lg border border-brand-main-600 bg-brand-main-800 px-3 py-2 text-sm text-white light:text-brand-main-50 placeholder-brand-main-400 focus:border-brand-secondary-500 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
-                    style={{ maxHeight: '120px' }}
-                  />
-                  {isExecuting ? (
-                    <button
-                      onClick={cancelExecution}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-danger-solid text-white hover:bg-danger-solid/90 transition-colors flex-shrink-0"
-                      title="Stop execution"
-                    >
-                      <Icon icon="lucide:square" className="h-4 w-4" />
-                    </button>
-                  ) : (
-                    <button
-                      onClick={handleSend}
-                      disabled={!input.trim()}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-secondary-600 text-white hover:bg-brand-secondary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
-                    >
-                      <Icon icon="lucide:send" className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  // Right layout (default)
   return (
-    <div className="flex flex-col h-full bg-brand-main-900">
+    <div data-layout={layout} className="flex min-h-0 min-w-0 flex-col h-full bg-brand-main-900">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-brand-main-700 px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-[var(--es-edge)] px-3 py-2">
         <div className="flex items-center gap-2">
-          <Icon
-            icon="lucide:play-circle"
-            className="h-4 w-4 text-brand-secondary-400"
+          <CirclePlay aria-hidden
+            className="h-4 w-4 text-brand-main-300"
           />
           <span className="text-sm font-medium text-white light:text-brand-main-50">
-            Test Workflow
+            {tab === 'triggers' ? 'Workflow triggers' : tab === 'runs' ? 'Workflow runs' : 'Test workflow'}
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <button
+          {tab !== 'triggers' && tab !== 'runs' && <>
+            <TestMode />
+            <TestMetadata />
+          </>}
+          <button hidden={tab !== 'chat'} disabled={isExecuting}
             onClick={clearMessages}
             className="rounded p-1 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
             title="Clear messages"
           >
-            <Icon icon="lucide:trash-2" className="h-3.5 w-3.5" />
+            <Trash2 aria-hidden className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={togglePanelPosition}
-            className="rounded p-1 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
+            className="max-lg:hidden rounded p-1 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
             title={
               panelPosition === 'right'
                 ? 'Move panel to bottom'
                 : 'Move panel to right'
             }
           >
-            <Icon
-              icon={
-                panelPosition === 'right'
-                  ? 'lucide:panel-bottom'
-                  : 'lucide:panel-right'
-              }
-              className="h-3.5 w-3.5"
+            <Dock aria-hidden className="h-3.5 w-3.5"
             />
           </button>
           <button
+            aria-label="Close test panel"
             onClick={closeTestPanel}
             className="rounded p-1 text-brand-main-400 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50 transition-colors"
             title="Close"
           >
-            <Icon icon="lucide:x" className="h-4 w-4" />
+            <X aria-hidden className="h-4 w-4" />
           </button>
         </div>
       </div>
 
       {/* Tab selector */}
-      <div ref={tabRowRef} className="relative flex border-b border-brand-main-700">
-        {(['chat', 'browser', 'trace', 'nodes', 'runs', 'triggers'] as StudioTab[]).map(
+      <div className="shrink-0 overflow-x-auto border-b border-[var(--es-edge)]">
+      <div ref={tabRowRef} className="relative flex min-w-max">
+        {(Object.keys(TAB_LABELS) as StudioTab[]).map(
           (t) => (
             <button
               key={t}
               data-tab-on={tab === t || undefined}
+              aria-pressed={t === tab}
               onClick={() => setTab(t)}
-              className={`relative flex-1 py-2 text-xs font-medium transition-colors ${
+              className={`relative grow px-2.5 py-2 text-xs font-medium transition-colors ${
                 tab === t
-                  ? 'text-brand-secondary-400'
+                  ? 'text-brand-main-50'
                   : 'text-brand-main-400 hover:text-brand-main-200'
               }`}
             >
@@ -548,39 +379,14 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
             </button>
           ),
         )}
-        <SlidingMark rowRef={tabRowRef} watch={tab} variant="underline" className="-bottom-px bg-brand-secondary-400" />
+        <SlidingMark rowRef={tabRowRef} watch={tab} variant="underline" className="bottom-0 bg-brand-main-50" />
       </div>
 
-      {/* Content area */}
-      <div className="flex-1 overflow-y-auto">{tabContent}</div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{tabContent}</div>
 
-      {/* Headers / metadata section (only in chat tab) */}
       {tab === 'chat' && (
         <>
-          <div className="border-t border-brand-main-700">
-            <button
-              onClick={() => setShowHeaders(!showHeaders)}
-              className="flex w-full items-center justify-between px-3 py-2 text-xs text-brand-main-400 hover:text-brand-main-200 transition-colors"
-            >
-              <div className="flex items-center gap-1.5">
-                <Icon icon="lucide:key" className="h-3 w-3" />
-                <span>Headers / Auth</span>
-                {headerCount > 0 && (
-                  <span className="rounded-full bg-brand-secondary-600/30 px-1.5 py-0.5 text-[10px] text-brand-secondary-400">
-                    {headerCount}
-                  </span>
-                )}
-              </div>
-              <Icon
-                icon="lucide:chevron-up"
-                className={`h-3 w-3 transition-transform ${showHeaders ? '' : 'rotate-180'}`}
-              />
-            </button>
-
-            {showHeaders &&
-              renderHeaders(metadata, updateHeader, addHeader, removeHeader)}
-          </div>
-
           {/* Input area */}
           <div className="border-t border-brand-main-700 p-3">
             <div className="flex items-end gap-2">
@@ -591,7 +397,7 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
                 placeholder={isExecuting ? 'Executing...' : 'Type a message...'}
                 disabled={isExecuting}
                 rows={1}
-                className="flex-1 resize-none rounded-lg border border-brand-main-600 bg-brand-main-800 px-3 py-2 text-sm text-white light:text-brand-main-50 placeholder-brand-main-400 focus:border-brand-secondary-500 focus:outline-none focus:ring-1 focus:ring-brand-secondary-500 disabled:opacity-50"
+                className="flex-1 resize-none rounded-lg border border-brand-main-600 bg-brand-main-800 px-3 py-2 text-sm text-white light:text-brand-main-50 placeholder-brand-main-400 focus:border-brand-main-300 focus:outline-none focus:ring-1 focus:ring-[var(--es-focus)] disabled:opacity-50"
                 style={{ maxHeight: '120px' }}
               />
               {isExecuting ? (
@@ -600,74 +406,23 @@ export function ChatPanelContent({ layout }: ChatPanelContentProps) {
                   className="flex h-9 w-9 items-center justify-center rounded-lg bg-danger-solid text-white hover:bg-danger-solid/90 transition-colors flex-shrink-0"
                   title="Stop execution"
                 >
-                  <Icon icon="lucide:square" className="h-4 w-4" />
+                  <Square aria-hidden className="h-4 w-4" />
                 </button>
               ) : (
-                <button
+                <Button
+                  size="icon"
+                  aria-label="Send message"
                   onClick={handleSend}
                   disabled={!input.trim()}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-secondary-600 text-white hover:bg-brand-secondary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
+                  className="h-9 w-9 rounded-lg flex-shrink-0"
                 >
-                  <Icon icon="lucide:send" className="h-4 w-4" />
-                </button>
+                  <Send aria-hidden className="h-4 w-4" />
+                </Button>
               )}
             </div>
           </div>
         </>
       )}
-    </div>
-  )
-}
-
-function renderHeaders(
-  metadata: Record<string, string>,
-  updateHeader: (oldKey: string, newKey: string, newValue: string) => void,
-  addHeader: () => void,
-  removeHeader: (key: string) => void,
-) {
-  return (
-    <div className="space-y-2 px-3 pb-3">
-      <p className="text-[10px] text-brand-main-500">
-        Key-value pairs sent as request metadata. Use this to provide API keys
-        or auth tokens for the Auth node.
-      </p>
-      {Object.entries(metadata).map(([key, value]) => (
-        <div key={key} className="flex gap-1.5 items-center">
-          <input
-            value={key}
-            onChange={(e) => updateHeader(key, e.target.value, value)}
-            placeholder="Key"
-            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
-          />
-          <input
-            value={value}
-            onChange={(e) => updateHeader(key, key, e.target.value)}
-            placeholder="Value"
-            type={
-              key.toLowerCase().includes('key') ||
-              key.toLowerCase().includes('auth') ||
-              key.toLowerCase().includes('token') ||
-              key.toLowerCase().includes('secret')
-                ? 'password'
-                : 'text'
-            }
-            className="flex-1 rounded border border-brand-main-600 bg-brand-main-800 px-2 py-1 text-xs text-white light:text-brand-main-50 placeholder-brand-main-500 focus:border-brand-secondary-500 focus:outline-none"
-          />
-          <button
-            onClick={() => removeHeader(key)}
-            className="p-0.5 text-brand-main-500 hover:text-danger transition-colors"
-          >
-            <Icon icon="lucide:x" className="h-3 w-3" />
-          </button>
-        </div>
-      ))}
-      <button
-        onClick={addHeader}
-        className="flex items-center gap-1 text-[11px] text-brand-secondary-400 hover:text-brand-secondary-300 transition-colors"
-      >
-        <Icon icon="lucide:plus" className="h-3 w-3" />
-        Add header
-      </button>
     </div>
   )
 }

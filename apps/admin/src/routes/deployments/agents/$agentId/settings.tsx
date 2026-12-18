@@ -1,21 +1,8 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import {
-  AlertTriangle,
-  Brain,
-  CheckCircle2,
-  Cpu,
-  Link2,
-  Loader2,
-  Pencil,
-  RotateCcw,
-  ScrollText,
-  ShieldCheck,
-  SlidersHorizontal,
-  Stethoscope,
-  Trash2,
-} from 'lucide-react'
+import { Bot, RotateCcw, Trash2, MessagesSquare } from 'lucide-react'
 import { ui } from '@everstack/ui'
 import { toast } from '@everstack/ui/components'
 import {
@@ -24,7 +11,6 @@ import {
   AgentLinkType,
   TaskPermissionMode,
   type AgentDefinition,
-  type AgentLink,
 } from '@/server/agents'
 import {
   useAgent,
@@ -43,12 +29,27 @@ import {
 } from '@/hooks/deployments/use-agent-memories'
 import { useSandboxInstances } from '@/hooks/deployments/use-sandbox'
 import {
+  IDENTITY_FILES,
   IdentityEditor,
   type IdentityKey,
 } from '@/components/deployments/agents/identity-editor'
 import { AgentFormDialog } from '@/components/deployments/agents'
-import { LifecycleStatusBadge } from '@/components/deployments/agents/lifecycle-status-badge'
-import { Loader } from '@everstack/ui/components'
+import { agentState } from '@/components/deployments/agents/agent-list'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import {
+  CARD,
+  SETTINGS_LINK,
+  SettingsCard,
+  SettingsNote,
+  SettingsRow,
+  SettingsSelect,
+  friendlyTime,
+} from '@/components/deployments/sandbox/settings-rows'
+import { ConsoleConfirm } from '@/components/deployments/sandbox/console-panel'
+import { BranchPicker, RepositoryPicker } from '@/components/github/repository-field'
+import { usePermissions } from '@/hooks/auth/use-permissions'
+import { replayMask } from '@/lib/replay-privacy'
+import { SkelRows } from '@everstack/ui/rows'
 
 const {
   AlertDialog,
@@ -59,10 +60,8 @@ const {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Badge,
   Button,
   Input,
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -103,177 +102,66 @@ type JsonObject = { [key: string]: JsonValue }
 type JsonValue = number | string | boolean | null | JsonObject | JsonValue[]
 type AgentConfig = JsonObject
 
-const SECTIONS: {
-  value: SettingsSection
-  label: string
-  description: string
-  icon: typeof ScrollText
-}[] = [
-  {
-    value: 'identity',
-    label: 'Identity',
-    description: 'Long-form operating identity',
-    icon: ScrollText,
-  },
-  {
-    value: 'runtime',
-    label: 'Runtime Policy',
-    description: 'Autonomy, limits, and working posture',
-    icon: SlidersHorizontal,
-  },
-  {
-    value: 'memory',
-    label: 'Memory Policy',
-    description: 'Recall, extraction, and memory hygiene',
-    icon: Brain,
-  },
-  {
-    value: 'environment',
-    label: 'Environment',
-    description: 'Sandbox, repo, resources, and network',
-    icon: Cpu,
-  },
-  {
-    value: 'collaboration',
-    label: 'Collaboration',
-    description: 'Peer links and delegation posture',
-    icon: Link2,
-  },
-  {
-    value: 'governance',
-    label: 'Governance',
-    description: 'Approval posture and risk controls',
-    icon: ShieldCheck,
-  },
-  {
-    value: 'diagnostics',
-    label: 'Diagnostics',
-    description: 'Effective prompt and live capability checks',
-    icon: Stethoscope,
-  },
-  {
-    value: 'danger',
-    label: 'Danger Zone',
-    description: 'Disable, delete, or clear active memory',
-    icon: AlertTriangle,
-  },
-]
+// Settings for one agent read like Sandbox settings: a summary of the
+// agent, then a titled card per area (identity, runtime, memory,
+// environment, collaboration, governance, diagnostics, danger zone).
+// Each form card keeps its own Save, so a card saves exactly what it
+// shows. Old links that name a section scroll to its card.
 
-const panelClass =
-  'rounded border border-brand-main-600 bg-brand-main-900/50'
-const inputClass = 'bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const selectTriggerClass =
-  'bg-brand-main-900/60 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const selectContentClass =
-  'bg-brand-main-900 border-brand-main-600 text-zinc-200 light:text-zinc-800'
-const brandActionButtonClass =
-  'h-8 gap-1.5 px-3 text-xs border-brand-main-600 text-zinc-400 light:text-zinc-600 hover:text-white light:hover:text-brand-main-50'
-const brandPrimaryButtonClass = 'h-8 gap-1.5 px-3 text-xs'
+/** The cards in page order, for the loading state. */
+const SECTION_TITLES: { id: SettingsSection; title: string; wide?: boolean }[] = [
+  { id: 'identity', title: 'Identity', wide: true },
+  { id: 'runtime', title: 'Runtime policy' },
+  { id: 'memory', title: 'Memory policy' },
+  { id: 'environment', title: 'Environment' },
+  { id: 'collaboration', title: 'Collaboration' },
+  { id: 'governance', title: 'Governance' },
+  { id: 'diagnostics', title: 'Diagnostics' },
+  { id: 'danger', title: 'Danger zone' },
+]
 
 function SettingsRoute() {
   const { agentId } = Route.useParams()
-  const { section = 'identity', file } = Route.useSearch()
+  const { section, file } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const { data: agent } = useAgent(agentId)
+  const { data: agent, isLoading, error } = useAgent(agentId)
+  const canEdit = usePermissions().can('resource:edit')
   const [editOpen, setEditOpen] = useState(false)
+  const loaded = !!agent
+
+  // A link that names a section lands on its card.
+  useEffect(() => {
+    if (loaded && section) document.getElementById(section)?.scrollIntoView({ block: 'start' })
+  }, [loaded, section])
 
   if (!agent) {
-    return (
-      <div className="flex-1 flex items-center justify-center h-full">
-        <Loader loaderText="Loading settings..." />
-      </div>
-    )
+    if (!isLoading && error) {
+      return <p role="alert" className="p-4 text-[13px] text-danger">Could not load this agent. {error.message}</p>
+    }
+    return <SettingsSkeleton />
   }
 
-  const activeSection = section as SettingsSection
-
   return (
-    <div className="h-full min-h-0 overflow-hidden px-3 pb-3">
-      <div className="grid h-full min-h-0 grid-cols-1 gap-3 lg:grid-cols-[236px_minmax(0,1fr)]">
-        <aside className="min-h-0 max-h-64 overflow-y-auto rounded border border-brand-main-600 bg-brand-main-900/50 p-2 scrollbar-macos lg:max-h-none">
-          <div className="px-2 pb-2 pt-1">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-white light:text-brand-main-50">
-                  Operational Settings
-                </h2>
-                <p className="mt-1 text-[11px] leading-relaxed text-white/50 light:text-black/50">
-                  Tune the live agent without duplicating basic setup.
-                </p>
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEditOpen(true)}
-              className={`${brandActionButtonClass} mt-3 w-full justify-center bg-brand-main-900/60 text-brand-main-100 hover:bg-brand-main-800/80`}
-            >
-              <Pencil className="size-3.5" />
-              Edit basic details
-            </Button>
-          </div>
-          <nav className="space-y-1">
-            {SECTIONS.map((item) => {
-              const Icon = item.icon
-              const isActive = item.value === activeSection
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() =>
-                    navigate({
-                      search: {
-                        section: item.value,
-                        ...(item.value === 'identity'
-                          ? { file: file ?? 'soulMd' }
-                          : {}),
-                      },
-                    })
-                  }
-                  className={`w-full rounded px-2.5 py-2 text-left transition-colors ${
-                    isActive
-                      ? 'border border-brand-secondary-500/35 bg-brand-secondary-600/15 text-brand-secondary-200'
-                      : 'border border-transparent text-brand-main-200 hover:border-brand-main-600 hover:bg-brand-main-800/60 hover:text-white light:hover:text-brand-main-50'
-                  } light:hover:text-brand-main-50`}
-                >
-                  <span className="flex items-center gap-2 text-xs font-medium">
-                    <Icon className="size-3.5 shrink-0" />
-                    {item.label}
-                  </span>
-                  <span className="mt-1 block pl-5 text-[10px] leading-snug text-white/40 light:text-black/40">
-                    {item.description}
-                  </span>
-                </button>
-              )
-            })}
-          </nav>
-        </aside>
-
-        <main className="min-h-0 overflow-hidden">
-          {activeSection === 'identity' && (
-            <IdentityPanel
-              agent={agent}
-              activeFile={(file ?? 'soulMd') as IdentityKey}
-              onFileChange={(nextFile) =>
-                navigate({ search: { section: 'identity', file: nextFile } })
-              }
-            />
-          )}
-          {activeSection === 'runtime' && <RuntimePolicyPanel agent={agent} />}
-          {activeSection === 'memory' && <MemoryPolicyPanel agent={agent} />}
-          {activeSection === 'environment' && (
-            <EnvironmentPanel agent={agent} onEdit={() => setEditOpen(true)} />
-          )}
-          {activeSection === 'collaboration' && (
-            <CollaborationPanel agent={agent} />
-          )}
-          {activeSection === 'governance' && <GovernancePanel agent={agent} />}
-          {activeSection === 'diagnostics' && (
-            <DiagnosticsPanel agent={agent} />
-          )}
-          {activeSection === 'danger' && <DangerZonePanel agent={agent} />}
-        </main>
+    <div className="h-full min-h-0 overflow-y-auto">
+      <div className="space-y-7 p-4 pb-10 md:p-6">
+        <SummaryCard agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
+        <IdentityCard
+          agent={agent}
+          canEdit={canEdit}
+          activeFile={(file ?? 'soulMd') as IdentityKey}
+          onFileChange={(nextFile) =>
+            navigate({ search: (prev) => ({ ...prev, file: nextFile }), replace: true })
+          }
+        />
+        <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
+          <RuntimeCard agent={agent} canEdit={canEdit} />
+          <MemoryCard agent={agent} canEdit={canEdit} />
+          <EnvironmentCards agent={agent} canEdit={canEdit} onEdit={() => setEditOpen(true)} />
+          <CollaborationCard agent={agent} canEdit={canEdit} />
+          <GovernanceCard agent={agent} />
+          <DiagnosticsCards agent={agent} />
+          <DangerCard agent={agent} />
+        </div>
       </div>
 
       <AgentFormDialog
@@ -285,36 +173,163 @@ function SettingsRoute() {
   )
 }
 
-function IdentityPanel({
-  agent,
-  activeFile,
-  onFileChange,
-}: {
-  agent: AgentDefinition
-  activeFile: IdentityKey
-  onFileChange: (file: IdentityKey) => void
-}) {
+/** Real titles over placeholder rows: only the data waits. */
+function SettingsSkeleton() {
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <PanelHeader
-        title="Identity"
-        description="A full-page workspace for the agent's long-form self, role, and user context."
-      />
-      <div className="min-h-0 flex-1">
-        <IdentityEditor
-          agentId={agent.id}
-          identity={agent.identity}
-          activeFile={activeFile}
-          onFileChange={onFileChange}
-        />
+    <div className="h-full min-h-0 overflow-y-auto">
+      <div className="space-y-7 p-4 pb-10 md:p-6">
+        <div className={`${CARD} p-4`}>
+          <SkelRows bare count={1} lead="tile" label="Loading agent" />
+        </div>
+        <div className="grid min-w-0 grid-cols-1 gap-7 xl:grid-cols-2">
+          {SECTION_TITLES.map((item) => (
+            <div key={item.id} className={item.wide ? 'xl:col-span-2' : undefined}>
+              <SettingsCard id={item.id} title={item.title}>
+                <SkelRows bare count={3} lines={1} lead="none" trail="text" label="Loading settings" className="py-3" />
+              </SettingsCard>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
 }
 
-function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
+function SummaryCard({ agent, canEdit, onEdit }: { agent: AgentDefinition; canEdit: boolean; onEdit: () => void }) {
+  const state = agentState(agent)
+  const isPersistent = agent.lifecycleMode === AgentLifecycleMode.PERSISTENT
+  const facts = [
+    agent.model || 'Default model',
+    isPersistent ? 'Persistent' : 'Ephemeral',
+    agent.createdAt ? `created ${friendlyTime(timestampDate(agent.createdAt))}` : null,
+  ].filter(Boolean)
+  return (
+    <section aria-label="Summary" className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-3 p-4 max-sm:items-start`}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300">
+        <Bot className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-[1_1_12rem] wrap-anywhere">
+        <p className="truncate text-[15px] max-sm:whitespace-normal font-medium text-brand-main-50" {...replayMask}>{agent.name}</p>
+        <p className="mt-0.5 text-xs text-brand-main-400" {...replayMask}>{facts.join(' · ')}</p>
+      </div>
+      <StateWord tone={state.tone} busy={state.busy} className="text-[13px]">{state.label}</StateWord>
+      {!agent.enabled && <span className="text-[13px] text-brand-main-400">Disabled</span>}
+      {canEdit && (
+        <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+          Edit basic details
+        </Button>
+      )}
+    </section>
+  )
+}
+
+/** A protobuf timestamp as a Date. */
+function timestampDate(ts: { seconds: bigint | number | string; nanos?: number }) {
+  return new Date(Number(ts.seconds) * 1000 + Math.floor((ts.nanos ?? 0) / 1e6))
+}
+
+function IdentityCard({
+  agent,
+  canEdit,
+  activeFile,
+  onFileChange,
+}: {
+  agent: AgentDefinition
+  canEdit: boolean
+  activeFile: IdentityKey
+  onFileChange: (file: IdentityKey) => void
+}) {
+  const written = IDENTITY_FILES.filter((item) => agent.identity?.[item.key]?.trim()).length
+  return (
+    <SettingsCard
+      id="identity"
+      title="Identity"
+      info="Long-form files the agent reads as its self, role and user context. Cmd or Ctrl+S saves while the editor has focus."
+      headline={written === 0 ? 'No identity files yet' : `${written} of ${IDENTITY_FILES.length} files written`}
+      sub={canEdit ? undefined : 'Your role can read these files but not change them.'}
+    >
+      <div className="h-[520px] border-t border-[var(--es-edge)] py-3">
+        <IdentityEditor
+          agentId={agent.id}
+          identity={agent.identity}
+          activeFile={activeFile}
+          onFileChange={onFileChange}
+          canEdit={canEdit}
+        />
+      </div>
+    </SettingsCard>
+  )
+}
+
+/** A text or number field on the right of a settings row. */
+function RowInput({
+  id,
+  value,
+  onChange,
+  placeholder,
+  canEdit,
+  type = 'text',
+  mono = false,
+  wide = false,
+}: {
+  /** Matches the row's labelFor, which names the field. */
+  id: string
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+  canEdit: boolean
+  type?: 'text' | 'number'
+  mono?: boolean
+  wide?: boolean
+}) {
+  return (
+    <Input
+      type={type}
+      min={type === 'number' ? 0 : undefined}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      disabled={!canEdit}
+      id={id}
+      title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+      className={`h-8 text-xs ${wide ? 'w-64' : 'w-48'} ${mono ? 'font-mono' : ''}`}
+      {...(mono ? replayMask : {})}
+    />
+  )
+}
+
+/** A card's Save, in its title row; hidden for a role that can't edit. */
+function SaveButton({ canEdit, saving, onSave }: { canEdit: boolean; saving: boolean; onSave: () => void }) {
+  if (!canEdit) return null
+  return (
+    <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onSave}>
+      {saving ? 'Saving…' : 'Save'}
+    </Button>
+  )
+}
+
+const PERMISSION_OPTIONS: { value: string; label: string }[] = [
+  { value: 'ask', label: 'Ask first' },
+  { value: 'always', label: 'Always allow' },
+  { value: 'deny', label: 'Always deny' },
+]
+
+const PERMISSION_DETAIL: Record<string, string> = {
+  ask: 'Asks before risky task work.',
+  always: 'Runs configured tasks without asking.',
+  deny: 'Refuses task execution.',
+}
+
+function disabledRuntimeToolsOf(agent: AgentDefinition): string[] {
+  const config = cloneConfig(agent.config)
+  return Array.isArray(config.disabled_runtime_tools)
+    ? (config.disabled_runtime_tools as unknown[]).filter(isString)
+    : []
+}
+
+function RuntimeCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boolean }) {
   const updateMutation = useUpdateAgent()
-  const config = useMemo(() => cloneConfig(agent.config), [agent.config])
+  const savedDisabledTools = disabledRuntimeToolsOf(agent).join(', ')
   const [permissionMode, setPermissionMode] = useState(
     taskPermissionEnumToValue(agent.taskPermissionMode),
   )
@@ -330,11 +345,26 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
   const [workingDirectory, setWorkingDirectory] = useState(
     agent.workingDirectory ?? '',
   )
-  const [disabledRuntimeTools, setDisabledRuntimeTools] = useState(
-    Array.isArray(config.disabled_runtime_tools)
-      ? (config.disabled_runtime_tools as unknown[]).filter(isString).join(', ')
-      : '',
-  )
+  const [disabledRuntimeTools, setDisabledRuntimeTools] = useState(savedDisabledTools)
+
+  // Every card stays mounted, so when the agent changes elsewhere (Edit
+  // basic details, another tab) the fields follow the saved values instead
+  // of writing a stale copy back on the next Save.
+  useEffect(() => {
+    setPermissionMode(taskPermissionEnumToValue(agent.taskPermissionMode))
+    setMaxSteps(agent.maxSteps != null && agent.maxSteps > 0 ? String(agent.maxSteps) : '')
+    setMaxTurns(agent.maxTurns > 0 ? String(agent.maxTurns) : '')
+    setMaxToolCalls(agent.maxToolCallsPerTurn > 0 ? String(agent.maxToolCallsPerTurn) : '')
+    setWorkingDirectory(agent.workingDirectory ?? '')
+    setDisabledRuntimeTools(savedDisabledTools)
+  }, [
+    agent.taskPermissionMode,
+    agent.maxSteps,
+    agent.maxTurns,
+    agent.maxToolCallsPerTurn,
+    agent.workingDirectory,
+    savedDisabledTools,
+  ])
 
   const handleSave = async () => {
     const nextConfig = cloneConfig(agent.config)
@@ -369,106 +399,65 @@ function RuntimePolicyPanel({ agent }: { agent: AgentDefinition }) {
     }
   }
 
+  const toolCount = agent.tools?.length ?? 0
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Runtime Policy"
-        description="Set how much autonomy this agent has when it is actively working."
-      />
-      <div className="grid gap-3 lg:grid-cols-2">
-        <SettingsCard
-          title="Autonomy"
-          description="Approval posture for task execution and tool usage."
-        >
-          <div className="space-y-2">
-            <Label className="text-xs text-white/60 light:text-black/60">
-              Task permission mode
-            </Label>
-            <Select value={permissionMode} onValueChange={setPermissionMode}>
-              <SelectTrigger className={selectTriggerClass}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className={selectContentClass}>
-                <SelectItem value="ask">Ask before risky task work</SelectItem>
-                <SelectItem value="always">
-                  Always allow configured tasks
-                </SelectItem>
-                <SelectItem value="deny">Deny task execution</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <FieldGrid>
-            <NumberField
-              label="Max steps"
-              value={maxSteps}
-              onChange={setMaxSteps}
-              placeholder="Default"
-            />
-            <NumberField
-              label="Max turns"
-              value={maxTurns}
-              onChange={setMaxTurns}
-              placeholder="Default"
-            />
-            <NumberField
-              label="Tool calls / turn"
-              value={maxToolCalls}
-              onChange={setMaxToolCalls}
-              placeholder="Default"
-            />
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Working directory</Label>
-              <Input
-                value={workingDirectory}
-                onChange={(event) => setWorkingDirectory(event.target.value)}
-                placeholder="/workspace"
-                className={inputClass}
-              />
-            </div>
-          </FieldGrid>
-        </SettingsCard>
-
-        <SettingsCard
-          title="Runtime tool overrides"
-          description="Disable platform-injected runtime tools without changing the agent's basic tool list."
-        >
-          <div className="space-y-2">
-            <Label className="text-xs text-white/60 light:text-black/60">
-              Disabled runtime tools
-            </Label>
-            <Input
-              value={disabledRuntimeTools}
-              onChange={(event) => setDisabledRuntimeTools(event.target.value)}
-              placeholder="shell, browser, memory_store"
-              className={inputClass}
-            />
-            <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-              Comma-separated tool names. The basic enabled tools still live in
-              the Edit panel.
-            </p>
-          </div>
-          <SummaryList
-            rows={[
-              ['Enabled tools', String(agent.tools?.length ?? 0)],
-              ['Model', agent.model || 'Not configured'],
-              ['Lifecycle', lifecycleModeLabel(agent.lifecycleMode)],
-            ]}
-          />
-        </SettingsCard>
-      </div>
-      <SaveBar
-        label="Save runtime policy"
-        isSaving={updateMutation.isPending}
-        onSave={handleSave}
-      />
-    </SettingsScroll>
+    <SettingsCard
+      id="runtime"
+      title="Runtime policy"
+      info="How much autonomy the agent has while it works. Empty limits fall back to the defaults for how a run starts. Changes apply when you press Save."
+      action={<SaveButton canEdit={canEdit} saving={updateMutation.isPending} onSave={handleSave} />}
+      headline={permissionLabel(agent.taskPermissionMode)}
+      sub={`${toolCount.toLocaleString()} basic ${toolCount === 1 ? 'tool' : 'tools'} · ${lifecycleModeLabel(agent.lifecycleMode)}`}
+    >
+      <SettingsRow label="Task permission" detail={PERMISSION_DETAIL[permissionMode]}>
+        <SettingsSelect
+          label="Task permission"
+          value={permissionMode}
+          options={PERMISSION_OPTIONS}
+          onChange={setPermissionMode}
+          disabled={!canEdit}
+          title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+        />
+      </SettingsRow>
+      <SettingsRow label="Max steps" labelFor="agent-max-steps">
+        <RowInput id="agent-max-steps" type="number" value={maxSteps} onChange={setMaxSteps} placeholder="Default" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow label="Max turns" labelFor="agent-max-turns">
+        <RowInput id="agent-max-turns" type="number" value={maxTurns} onChange={setMaxTurns} placeholder="Default" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow label="Tool calls per turn" labelFor="agent-tool-calls-per-turn">
+        <RowInput id="agent-tool-calls-per-turn" type="number" value={maxToolCalls} onChange={setMaxToolCalls} placeholder="Default" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow label="Working directory" labelFor="agent-working-directory">
+        <RowInput id="agent-working-directory" value={workingDirectory} onChange={setWorkingDirectory} placeholder="/workspace" canEdit={canEdit} mono />
+      </SettingsRow>
+      <SettingsRow
+        label="Disabled runtime tools"
+        detail="Comma separated. Turns off tools the platform adds; the basic tools stay in Edit basic details."
+        labelFor="agent-disabled-runtime-tools"
+      >
+        <RowInput
+          id="agent-disabled-runtime-tools"
+          value={disabledRuntimeTools}
+          onChange={setDisabledRuntimeTools}
+          placeholder="shell, browser, memory_store"
+          canEdit={canEdit}
+          mono
+        />
+      </SettingsRow>
+    </SettingsCard>
   )
 }
 
-function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
+const SCOPE_OPTIONS = [
+  { value: 'agent', label: 'Agent' },
+  { value: 'user', label: 'User' },
+  { value: 'global', label: 'Global' },
+]
+
+function MemoryCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boolean }) {
   const updateMutation = useUpdateAgent()
-  const deactivateMemory = useDeactivateAgentMemory()
-  const { data: memories = [] } = useAgentMemories(agent.id, {
+  const { data: memories = [], isLoading: memoriesLoading } = useAgentMemories(agent.id, {
     activeOnly: true,
     limit: 50,
   })
@@ -486,6 +475,21 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
       ? String(memoryConfig.autoRetrieveTopK)
       : '10',
   )
+
+  // Follow the saved policy when it changes elsewhere; see RuntimeCard.
+  useEffect(() => {
+    setEnabled(memoryConfig?.enabled ?? false)
+    setScope(memoryConfig?.scope || 'agent')
+    setAutoRetrieve(memoryConfig?.autoRetrieve ?? true)
+    setAutoExtract(memoryConfig?.autoExtract ?? false)
+    setTopK(memoryConfig?.autoRetrieveTopK ? String(memoryConfig.autoRetrieveTopK) : '10')
+  }, [
+    memoryConfig?.enabled,
+    memoryConfig?.scope,
+    memoryConfig?.autoRetrieve,
+    memoryConfig?.autoExtract,
+    memoryConfig?.autoRetrieveTopK,
+  ])
 
   const memoryCounts = useMemo(() => {
     return memories.reduce<Record<string, number>>((acc, memory) => {
@@ -517,132 +521,69 @@ function MemoryPolicyPanel({ agent }: { agent: AgentDefinition }) {
     }
   }
 
-  const handleDeactivateMemories = async () => {
-    if (memories.length === 0) return
-    const confirmed = window.confirm(
-      `Deactivate ${memories.length} active memory entries for this agent?`,
-    )
-    if (!confirmed) return
-    try {
-      await Promise.all(
-        memories.map((memory) =>
-          deactivateMemory.mutateAsync({ memoryId: memory.id }),
-        ),
-      )
-      toast.success('Active memories deactivated')
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? `Failed to deactivate memories: ${error.message}`
-          : 'Failed to deactivate memories',
-      )
-    }
-  }
-
+  const savedScope = memoryConfig?.scope || 'agent'
+  const countWords = [
+    [memoryCounts.fact ?? 0, 'fact', 'facts'],
+    [memoryCounts.instruction ?? 0, 'instruction', 'instructions'],
+    [memoryCounts.session_summary ?? 0, 'summary', 'summaries'],
+    [memoryCounts.document ?? 0, 'document', 'documents'],
+  ] as const
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Memory Policy"
-        description="Control what the agent recalls automatically and how memory is curated over time."
-      />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <SettingsCard
-          title="Automatic memory"
-          description="These controls use the existing persistent memory configuration."
-        >
-          <ToggleRow
-            title="Enable persistent memory"
-            description="Allow this agent to use long-term memory entries."
-            checked={enabled}
-            onCheckedChange={setEnabled}
-          />
-          <ToggleRow
-            title="Auto-retrieve context"
-            description="Inject relevant memories into the prompt before a turn."
-            checked={autoRetrieve}
-            onCheckedChange={setAutoRetrieve}
-          />
-          <ToggleRow
-            title="Auto-extract memories"
-            description="Let completed sessions write useful facts and instructions."
-            checked={autoExtract}
-            onCheckedChange={setAutoExtract}
-          />
-          <FieldGrid>
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Scope</Label>
-              <Select value={scope} onValueChange={setScope}>
-                <SelectTrigger className={selectTriggerClass}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className={selectContentClass}>
-                  <SelectItem value="agent">Agent</SelectItem>
-                  <SelectItem value="user">User</SelectItem>
-                  <SelectItem value="global">Global</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <NumberField
-              label="Auto-retrieve top K"
-              value={topK}
-              onChange={setTopK}
-              placeholder="10"
-            />
-          </FieldGrid>
-        </SettingsCard>
-
-        <SettingsCard
-          title="Memory hygiene"
-          description="Inspect and prune memory without hiding the dedicated Memory tab."
-        >
-          <SummaryList
-            rows={[
-              ['Active entries', String(memories.length)],
-              ['Facts', String(memoryCounts.fact ?? 0)],
-              ['Instructions', String(memoryCounts.instruction ?? 0)],
-              ['Summaries', String(memoryCounts.session_summary ?? 0)],
-              ['Documents', String(memoryCounts.document ?? 0)],
-            ]}
-          />
-          <div className="flex flex-wrap gap-2 pt-2">
-            <Button asChild variant="outline" size="sm">
-              <Link
-                to="/deployments/agents/$agentId/memory"
-                params={{ agentId: agent.id }}
-                className={brandActionButtonClass}
-              >
-                Inspect memory entries
-              </Link>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={memories.length === 0 || deactivateMemory.isPending}
-              onClick={handleDeactivateMemories}
-              className={`${brandActionButtonClass} border-danger-border text-danger hover:bg-danger-surface`}
-            >
-              {deactivateMemory.isPending ? 'Clearing...' : 'Deactivate active'}
-            </Button>
-          </div>
-        </SettingsCard>
-      </div>
-      <SaveBar
-        label="Save memory policy"
-        isSaving={updateMutation.isPending}
-        onSave={handleSave}
-      />
-    </SettingsScroll>
+    <SettingsCard
+      id="memory"
+      title="Memory policy"
+      info="What the agent recalls on its own and what it writes back to long-term memory. Changes apply when you press Save."
+      action={<SaveButton canEdit={canEdit} saving={updateMutation.isPending} onSave={handleSave} />}
+      headline={memoryConfig?.enabled ? `On, ${savedScope} scope` : 'Off'}
+      sub={memoryConfig?.enabled ? 'The agent keeps long-term memory between sessions.' : 'The agent starts each session without long-term memory.'}
+    >
+      <SettingsRow label="Persistent memory" detail="Lets the agent use long-term memory entries.">
+        <Switch checked={enabled} onCheckedChange={setEnabled} disabled={!canEdit} aria-label="Persistent memory" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+      </SettingsRow>
+      <SettingsRow label="Recall before each turn" detail="Adds relevant memories to the prompt before a turn.">
+        <Switch checked={autoRetrieve} onCheckedChange={setAutoRetrieve} disabled={!canEdit} aria-label="Recall before each turn" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+      </SettingsRow>
+      <SettingsRow label="Save from finished sessions" detail="Writes useful facts and instructions when a session completes.">
+        <Switch checked={autoExtract} onCheckedChange={setAutoExtract} disabled={!canEdit} aria-label="Save from finished sessions" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+      </SettingsRow>
+      <SettingsRow label="Scope">
+        <SettingsSelect
+          label="Scope"
+          value={scope}
+          options={SCOPE_OPTIONS}
+          onChange={setScope}
+          disabled={!canEdit}
+          title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+        />
+      </SettingsRow>
+      <SettingsRow label="Memories recalled per turn" labelFor="agent-memories-recalled-per-turn">
+        <RowInput id="agent-memories-recalled-per-turn" type="number" value={topK} onChange={setTopK} placeholder="10" canEdit={canEdit} />
+      </SettingsRow>
+      <SettingsRow
+        label="Active entries"
+        detail={memoriesLoading ? 'Counting…' : countWords.map(([n, one, many]) => `${n.toLocaleString()} ${n === 1 ? one : many}`).join(', ')}
+      >
+        <span className="tabular-nums text-[13px] text-brand-main-50">{memoriesLoading ? '' : memories.length.toLocaleString()}</span>
+        <Link to="/deployments/agents/$agentId/memory" params={{ agentId: agent.id }} className={SETTINGS_LINK}>
+          Inspect
+        </Link>
+      </SettingsRow>
+    </SettingsCard>
   )
 }
 
 type SandboxMode = 'new' | 'existing'
 
-function EnvironmentPanel({
+// The sandbox shape is staged across four cards (Environment, Resources,
+// Source control, Network) and applied together from the Environment
+// card, because applying recreates the sandbox.
+function EnvironmentCards({
   agent,
+  canEdit,
   onEdit,
 }: {
   agent: AgentDefinition
+  canEdit: boolean
   onEdit: () => void
 }) {
   const sandbox = agent.sandboxConfig
@@ -684,8 +625,15 @@ function EnvironmentPanel({
   )
   const [gitRepoUrl, setGitRepoUrl] = useState(sandbox?.gitRepoUrl ?? '')
   const [gitBranch, setGitBranch] = useState(sandbox?.gitBranch ?? '')
+  // The connected GitHub installation the repository is cloned through; 0 for a public clone.
+  const savedInstallationId = Number(sandbox?.gitInstallationId ?? 0)
+  const [gitInstallationId, setGitInstallationId] = useState(savedInstallationId)
   const [sshEnabled, setSshEnabled] = useState(sandbox?.sshEnabled ?? false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+
+  // A string, so a refetch that returns the same hosts in a new array
+  // doesn't wipe staged edits.
+  const savedHostsKey = (sandbox?.allowedHosts ?? []).join('\n')
 
   // Re-seed when the underlying agent record changes (e.g. read-model
   // refetch after a successful save). Without this the staged fields keep
@@ -701,9 +649,10 @@ function EnvironmentPanel({
       sandbox?.timeoutSeconds ? String(sandbox.timeoutSeconds) : '',
     )
     setNetworkMode(sandbox?.networkMode || 'whitelist')
-    setAllowedHosts((sandbox?.allowedHosts ?? []).join('\n'))
+    setAllowedHosts(savedHostsKey)
     setGitRepoUrl(sandbox?.gitRepoUrl ?? '')
     setGitBranch(sandbox?.gitBranch ?? '')
+    setGitInstallationId(savedInstallationId)
     setSshEnabled(sandbox?.sshEnabled ?? false)
   }, [
     sandbox?.linkedSessionId,
@@ -713,9 +662,10 @@ function EnvironmentPanel({
     sandbox?.diskMb,
     sandbox?.timeoutSeconds,
     sandbox?.networkMode,
-    sandbox?.allowedHosts,
+    savedHostsKey,
     sandbox?.gitRepoUrl,
     sandbox?.gitBranch,
+    savedInstallationId,
     sandbox?.sshEnabled,
   ])
 
@@ -745,6 +695,7 @@ function EnvironmentPanel({
         (sandbox?.allowedHosts ?? []).join(',') ||
       gitRepoUrl !== (sandbox?.gitRepoUrl ?? '') ||
       gitBranch !== (sandbox?.gitBranch ?? '') ||
+      gitInstallationId !== savedInstallationId ||
       sshEnabled !== (sandbox?.sshEnabled ?? false)
     )
   }, [
@@ -760,12 +711,16 @@ function EnvironmentPanel({
     parsedAllowedHosts,
     gitRepoUrl,
     gitBranch,
+    gitInstallationId,
+    savedInstallationId,
     sshEnabled,
     sandbox,
   ])
 
   const handleConfirm = async () => {
     setConfirmOpen(false)
+    const repoChanged = gitRepoUrl.trim() !== (sandbox?.gitRepoUrl ?? '')
+    const branchChanged = gitBranch.trim() !== (sandbox?.gitBranch ?? '')
     const params: Parameters<typeof updateMutation.mutateAsync>[0] =
       mode === 'existing' && linkedSessionId
         ? { id: agent.id, sandboxConfig: { linkedSessionId } }
@@ -782,8 +737,12 @@ function EnvironmentPanel({
                 networkMode === 'whitelist' && parsedAllowedHosts.length > 0
                   ? parsedAllowedHosts
                   : [],
-              gitRepoUrl: gitRepoUrl.trim() || undefined,
-              gitBranch: gitBranch.trim() || undefined,
+              // Sent only when changed: left out keeps the saved value, and an
+              // empty repository removes it with its branch and installation.
+              gitRepoUrl: repoChanged ? gitRepoUrl.trim() : undefined,
+              gitBranch: repoChanged || branchChanged ? gitBranch.trim() : undefined,
+              // 0 clears a saved installation (a typed public address).
+              gitInstallationId: gitRepoUrl.trim() ? gitInstallationId : undefined,
               sshEnabled,
             },
           }
@@ -791,7 +750,7 @@ function EnvironmentPanel({
     try {
       await updateMutation.mutateAsync(params)
       toast.success(
-        'Sandbox config saved — the runtime will restart the sandbox if infra fields changed.',
+        'Sandbox config saved. The runtime restarts the sandbox if its shape changed.',
       )
     } catch (error) {
       toast.error(
@@ -802,288 +761,213 @@ function EnvironmentPanel({
     }
   }
 
-  return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Environment"
-        description="Edit the sandbox shape, source binding, and egress posture inline. Changes are staged until you click Apply & restart."
-      />
-      <div className="grid gap-3 lg:grid-cols-2">
-        <SettingsCard
-          title="Sandbox status"
-          description="Live persistent runtime"
-        >
-          <div className="flex items-center gap-2">
-            <Badge
-              variant="outline"
-              className="border-brand-main-600 bg-brand-main-800/70 text-brand-main-100"
-            >
-              {agent.sandboxId ? agent.sandboxId : 'No sandbox id'}
-            </Badge>
-            {agent.lifecycleStatus != null && (
-              <LifecycleStatusBadge status={agent.lifecycleStatus} />
-            )}
-          </div>
-          <SummaryList
-            rows={[
-              ['Lifecycle', lifecycleStatusLabel(agent.lifecycleStatus)],
-              ['Mode', lifecycleModeLabel(agent.lifecycleMode)],
-              ['Primary session', agent.primarySessionId || 'Not assigned'],
-              ['Env vars', `${envVarCount} configured`],
-            ]}
-          />
-        </SettingsCard>
+  const savedShape = [
+    sandbox?.cpuLimit ? `${sandbox.cpuLimit} vCPU` : null,
+    sandbox?.memoryMb ? `${sandbox.memoryMb.toString()} MB memory` : null,
+    sandbox?.diskMb ? `${sandbox.diskMb.toString()} MB disk` : null,
+    sandbox?.timeoutSeconds ? `${sandbox.timeoutSeconds}s timeout` : null,
+  ].filter(Boolean)
+  const savedNetwork = sandbox?.networkMode || 'whitelist'
+  const savedHosts = sandbox?.allowedHosts?.length ?? 0
+  const instances = runningSandboxes?.instances ?? []
 
-        <SettingsCard
-          title="Sandbox source"
-          description="Provision a new sandbox or share an existing one"
+  return (
+    <>
+      <SettingsCard
+        id="environment"
+        title="Environment"
+        info="Where the agent runs. Changes to the source, resources, repository or network wait until you apply them, and applying recreates the sandbox."
+        action={canEdit && (
+          <>
+            <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+              Env vars and advanced
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!dirty || updateMutation.isPending || (mode === 'existing' && !linkedSessionId)}
+              onClick={() => setConfirmOpen(true)}
+            >
+              {updateMutation.isPending ? 'Applying…' : 'Apply and restart'}
+            </Button>
+          </>
+        )}
+        headline={agent.sandboxId ? <span className="font-mono text-[14px]" {...replayMask}>{agent.sandboxId}</span> : 'No sandbox yet'}
+        sub={`${lifecycleStatusLabel(agent.lifecycleStatus)} · ${lifecycleModeLabel(agent.lifecycleMode)} · ${envVarCount} env ${envVarCount === 1 ? 'var' : 'vars'}${dirty ? ' · changes waiting, apply and restart to use them' : ''}`}
+      >
+        <SettingsRow label="Primary session">
+          {agent.primarySessionId
+            ? <span className="break-all font-mono text-xs text-brand-main-100" {...replayMask}>{agent.primarySessionId}</span>
+            : <span className="text-[13px] text-brand-main-50">Not assigned</span>}
+        </SettingsRow>
+        <SettingsRow
+          label="Sandbox source"
+          detail={mode === 'existing'
+            ? 'Shares a running sandbox instead of creating its own. Resource fields are ignored while linked.'
+            : 'A dedicated sandbox with the resources and network below.'}
         >
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('new')
-                setLinkedSessionId('')
-              }}
-              className={modeButtonClass(mode === 'new')}
-            >
-              New sandbox
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('existing')}
-              className={modeButtonClass(mode === 'existing')}
-            >
-              Use existing
-            </button>
-          </div>
-          {mode === 'existing' ? (
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Running sandbox</Label>
-              <Select
-                value={linkedSessionId}
-                onValueChange={setLinkedSessionId}
-              >
-                <SelectTrigger className={selectTriggerClass}>
-                  <SelectValue placeholder="Select a running sandbox…" />
-                </SelectTrigger>
-                <SelectContent className={selectContentClass}>
-                  {(runningSandboxes?.instances ?? []).map((inst) => (
-                    <SelectItem key={inst.sessionId} value={inst.sessionId}>
-                      {inst.name || inst.sessionId} — {inst.image}
-                    </SelectItem>
-                  ))}
-                  {(!runningSandboxes?.instances ||
-                    runningSandboxes.instances.length === 0) && (
-                    <SelectItem value="__none__" disabled>
-                      No running sandboxes
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-                The agent will share this sandbox instead of creating its own.
-                Resource fields are ignored while linked.
-              </p>
+          <SettingsSelect
+            label="Sandbox source"
+            value={mode}
+            options={SOURCE_OPTIONS}
+            onChange={(next) => {
+              setMode(next)
+              if (next === 'new') setLinkedSessionId('')
+            }}
+            disabled={!canEdit}
+            title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+          />
+        </SettingsRow>
+        {mode === 'existing' && (
+          <SettingsRow label="Running sandbox">
+            <Select value={linkedSessionId} onValueChange={setLinkedSessionId} disabled={!canEdit}>
+              <SelectTrigger aria-label="Running sandbox" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} className="h-8 w-64 text-xs">
+                <SelectValue placeholder="Select a running sandbox" />
+              </SelectTrigger>
+              <SelectContent>
+                {instances.map((inst) => (
+                  <SelectItem key={inst.sessionId} value={inst.sessionId} className="text-xs">
+                    <span {...replayMask}>{inst.name || inst.sessionId} · {inst.image}</span>
+                  </SelectItem>
+                ))}
+                {instances.length === 0 && (
+                  <SelectItem value="__none__" disabled className="text-xs">
+                    No running sandboxes
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </SettingsRow>
+        )}
+        <SettingsNote>
+          Applying recreates the sandbox, so work running inside it may be interrupted. A linked sandbox is attached without a restart.
+        </SettingsNote>
+      </SettingsCard>
+
+      {mode === 'new' && (
+        <SettingsCard
+          id="agent-resources"
+          title="Resources"
+          headline={<span className="font-mono text-[14px]" {...replayMask}>{sandbox?.image || 'Default image'}</span>}
+          sub={savedShape.length > 0 ? savedShape.join(' · ') : 'Default size'}
+        >
+          <SettingsRow label="Image" labelFor="agent-sandbox-image">
+            <RowInput id="agent-sandbox-image" value={image} onChange={setImage} placeholder="ghcr.io/everstacklabs/sandbox:base" canEdit={canEdit} mono wide />
+          </SettingsRow>
+          <SettingsRow label="CPU (vCPU)" labelFor="agent-sandbox-cpu">
+            <RowInput id="agent-sandbox-cpu" type="number" value={cpuLimit} onChange={setCpuLimit} placeholder="1" canEdit={canEdit} />
+          </SettingsRow>
+          <SettingsRow label="Memory (MB)" labelFor="agent-sandbox-memory">
+            <RowInput id="agent-sandbox-memory" type="number" value={memoryMb} onChange={setMemoryMb} placeholder="512" canEdit={canEdit} />
+          </SettingsRow>
+          <SettingsRow label="Disk (MB)" labelFor="agent-sandbox-disk">
+            <RowInput id="agent-sandbox-disk" type="number" value={diskMb} onChange={setDiskMb} placeholder="1024" canEdit={canEdit} />
+          </SettingsRow>
+          <SettingsRow label="Timeout (seconds)" labelFor="agent-sandbox-timeout">
+            <RowInput id="agent-sandbox-timeout" type="number" value={timeoutSeconds} onChange={setTimeoutSeconds} placeholder="300" canEdit={canEdit} />
+          </SettingsRow>
+        </SettingsCard>
+      )}
+
+      {mode === 'new' && (
+        <SettingsCard
+          id="agent-source-control"
+          title="Source control"
+          headline={sandbox?.gitRepoUrl
+            ? <span className="break-all font-mono text-[14px]" {...replayMask}>{sandbox.gitRepoUrl}</span>
+            : 'No repository'}
+          sub={sandbox?.gitRepoUrl ? `Mounted at /repo${sandbox.gitBranch ? `, branch ${sandbox.gitBranch}` : ''}${savedInstallationId > 0 ? ', cloned through the connected GitHub account' : ''}` : 'A repository set here is mounted at /repo.'}
+        >
+          <SettingsRow label="Repository">
+            <div className="w-64 max-w-full">
+              <RepositoryPicker
+                value={gitRepoUrl}
+                installationId={gitInstallationId}
+                disabled={!canEdit}
+                onChange={(repo) => {
+                  setGitRepoUrl(repo.url)
+                  setGitBranch(repo.defaultBranch)
+                  setGitInstallationId(repo.installationId)
+                }}
+                onUrlChange={(url) => {
+                  setGitRepoUrl(url)
+                  setGitInstallationId(0)
+                }}
+                onClear={() => {
+                  setGitRepoUrl('')
+                  setGitBranch('')
+                  setGitInstallationId(0)
+                }}
+                urlPlaceholder="https://github.com/owner/repo"
+                urlHint="A public repository, cloned without your GitHub account."
+                missingAccount="Connect it in Settings, Integrations, to pick from your repositories."
+              />
             </div>
-          ) : (
-            <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-              The agent gets a dedicated sandbox with the resource and network
-              shape you configure below.
-            </p>
+          </SettingsRow>
+          {gitRepoUrl.trim() && (
+            <SettingsRow label="Branch">
+              <div className="w-64 max-w-full">
+                <BranchPicker installationId={gitInstallationId} repo={gitRepoUrl} value={gitBranch} onChange={setGitBranch} disabled={!canEdit} />
+              </div>
+            </SettingsRow>
+          )}
+          <SettingsRow label="SSH access" detail="Lets operators SSH into the sandbox to diagnose it.">
+            <Switch checked={sshEnabled} onCheckedChange={setSshEnabled} disabled={!canEdit} aria-label="SSH access" title={canEdit ? undefined : 'Your role can view these settings but not change them.'} />
+          </SettingsRow>
+        </SettingsCard>
+      )}
+
+      {mode === 'new' && (
+        <SettingsCard
+          id="agent-network"
+          title="Network"
+          headline={NETWORK_OPTIONS.find((option) => option.value === savedNetwork)?.label ?? savedNetwork}
+          sub={savedNetwork === 'whitelist' ? `${savedHosts.toLocaleString()} allowed ${savedHosts === 1 ? 'host' : 'hosts'}` : NETWORK_DETAIL[savedNetwork]}
+        >
+          <SettingsRow label="Outbound traffic" detail={NETWORK_DETAIL[networkMode]}>
+            <SettingsSelect
+              label="Outbound traffic"
+              value={networkMode}
+              options={NETWORK_OPTIONS}
+              onChange={setNetworkMode}
+              disabled={!canEdit}
+              title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+            />
+          </SettingsRow>
+          {networkMode === 'whitelist' && (
+            <SettingsRow
+              label="Allowed hosts"
+              detail={<>One host per line. Wildcards like <code>*.example.com</code> are matched at the DNS proxy.</>}
+              labelFor="agent-sandbox-hosts"
+            >
+              <Textarea
+                id="agent-sandbox-hosts"
+                value={allowedHosts}
+                onChange={(event) => setAllowedHosts(event.target.value)}
+                placeholder={'registry.npmjs.org\n*.pypi.org\ngithub.com'}
+                rows={4}
+                disabled={!canEdit}
+                title={canEdit ? undefined : 'Your role can view these settings but not change them.'}
+                className="w-64 font-mono text-xs"
+                {...replayMask}
+              />
+            </SettingsRow>
           )}
         </SettingsCard>
-
-        {mode ==='new' && (
-          <SettingsCard
-            title="Resources"
-            description="Configured sandbox envelope"
-          >
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Image</Label>
-              <Input
-                value={image}
-                onChange={(event) => setImage(event.target.value)}
-                placeholder="ghcr.io/everstacklabs/sandbox:base"
-                className={inputClass}
-              />
-            </div>
-            <FieldGrid>
-              <NumberField
-                label="CPU (vCPU)"
-                value={cpuLimit}
-                onChange={setCpuLimit}
-                placeholder="1"
-              />
-              <NumberField
-                label="Memory (MB)"
-                value={memoryMb}
-                onChange={setMemoryMb}
-                placeholder="512"
-              />
-              <NumberField
-                label="Disk (MB)"
-                value={diskMb}
-                onChange={setDiskMb}
-                placeholder="1024"
-              />
-              <NumberField
-                label="Timeout (sec)"
-                value={timeoutSeconds}
-                onChange={setTimeoutSeconds}
-                placeholder="300"
-              />
-            </FieldGrid>
-          </SettingsCard>
-        )}
-
-        {mode ==='new' && (
-          <SettingsCard
-            title="Source control"
-            description="Optional repository pre-mounted at /repo"
-          >
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Repo URL</Label>
-              <Input
-                value={gitRepoUrl}
-                onChange={(event) => setGitRepoUrl(event.target.value)}
-                placeholder="https://github.com/owner/repo.git"
-                className={inputClass}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Branch</Label>
-              <Input
-                value={gitBranch}
-                onChange={(event) => setGitBranch(event.target.value)}
-                placeholder="main"
-                className={inputClass}
-              />
-            </div>
-            <ToggleRow
-              title="SSH access"
-              description="Allow operators to SSH into the sandbox for diagnostics."
-              checked={sshEnabled}
-              onCheckedChange={setSshEnabled}
-            />
-          </SettingsCard>
-        )}
-
-        {mode ==='new' && (
-          <SettingsCard
-            title="Network"
-            description="Egress mode and allowed hosts"
-          >
-            <div className="space-y-2">
-              <Label className="text-xs text-white/60 light:text-black/60">Network mode</Label>
-              <Select value={networkMode} onValueChange={setNetworkMode}>
-                <SelectTrigger className={selectTriggerClass}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className={selectContentClass}>
-                  <SelectItem value="allow">
-                    Allow — unrestricted egress
-                  </SelectItem>
-                  <SelectItem value="whitelist">
-                    Whitelist — gated via DNS allowlist
-                  </SelectItem>
-                  <SelectItem value="deny">Deny — no outbound</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {networkMode ==='whitelist' && (
-              <div className="space-y-2">
-                <Label className="text-xs text-white/60 light:text-black/60">Allowed hosts</Label>
-                <Textarea
-                  value={allowedHosts}
-                  onChange={(event) => setAllowedHosts(event.target.value)}
-                  placeholder={'registry.npmjs.org\n*.pypi.org\ngithub.com'
-                  }
-                  rows={5}
-                  className={`${inputClass} font-mono text-xs`}
-                />
-                <p className="text-[11px] leading-relaxed text-white/40 light:text-black/40">
-                  One host per line. Wildcards like <code>*.example.com</code>{' '}
-                  are matched at the DNS proxy.
-                </p>
-              </div>
-            )}
-          </SettingsCard>
-        )}
-      </div>
-
-      <div
-        className={`${panelClass} mt-3 flex flex-wrap items-center justify-between gap-3 p-3`}
-      >
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning/80" />
-          <div>
-            <p className="text-sm font-medium text-white light:text-brand-main-50">
-              Changes restart the sandbox
-            </p>
-            <p className="mt-1 text-xs text-white/50 light:text-black/50">
-              Applying a new resource shape, network mode, repo binding, or
-              source toggle recreates the sandbox. In-flight session work may
-              be interrupted. Environment variables are still managed in the
-              full Edit panel.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onEdit}
-            className={brandActionButtonClass}
-          >
-            <Pencil className="size-3.5" />
-            Env vars & advanced
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={
-              !dirty ||
-              updateMutation.isPending ||
-              (mode ==='existing' && !linkedSessionId)
-            }
-            onClick={() => setConfirmOpen(true)}
-            className={brandPrimaryButtonClass}
-          >
-            {updateMutation.isPending && (
-              <Loader2 className="size-3.5 animate-spin" />
-            )}
-            Apply & restart
-          </Button>
-        </div>
-      </div>
+      )}
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent className="bg-brand-main-900 border border-brand-main-700 text-brand-main-100 p-0 gap-0 sm:max-w-md shadow-2xl shadow-black/60">
-          <AlertDialogHeader className="p-5 pb-4 sm:text-left">
-            <div className="flex items-start gap-3">
-              <div className="shrink-0 size-9 rounded-md bg-warning-surface border border-warning-border flex items-center justify-center">
-                <AlertTriangle size={18} className="text-warning" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <AlertDialogTitle className="text-white light:text-brand-main-50 text-[15px] font-semibold leading-tight">
-                  Restart the sandbox?
-                </AlertDialogTitle>
-                <AlertDialogDescription className="mt-1.5 text-sm text-white/55 light:text-black/55 leading-relaxed">
-                  Saving these changes recreates the agent's sandbox with the
-                  new shape. Any in-flight session work running inside the
-                  sandbox will be lost. Linked sandboxes are re-attached
-                  without restart.
-                </AlertDialogDescription>
-              </div>
-            </div>
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restart the sandbox?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Saving these changes recreates the agent's sandbox with the
+              new shape. Any session work running inside it will be lost.
+              A linked sandbox is attached without a restart.
+            </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="px-5 py-3 border-t border-brand-main-700 bg-brand-main-950/40 sm:justify-end gap-2">
-            <AlertDialogCancel
-              disabled={updateMutation.isPending}
-              className="mt-0 h-8 px-3.5 text-sm bg-transparent border border-brand-main-600 text-white/75 light:text-black/75 hover:bg-brand-main-800 hover:text-white light:hover:text-brand-main-50"
-            >
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={updateMutation.isPending}>
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
@@ -1092,24 +976,32 @@ function EnvironmentPanel({
                 event.preventDefault()
                 handleConfirm()
               }}
-              className="h-8 px-3.5 text-sm bg-warning-solid/90 hover:bg-warning-solid text-warning-solid-foreground border-0 inline-flex items-center gap-1.5 shadow-sm shadow-warning-solid/30"
             >
-              <RotateCcw size={14} />
-              {updateMutation.isPending ? 'Applying…' : 'Apply & restart'}
+              <RotateCcw className="size-3.5" />
+              {updateMutation.isPending ? 'Applying…' : 'Apply and restart'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SettingsScroll>
+    </>
   )
 }
 
-function modeButtonClass(active: boolean) {
-  return `inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs transition-colors ${
-    active
-      ? 'border-brand-secondary-500 bg-brand-secondary-500/15 text-brand-secondary-400'
-      : 'border-brand-main-700 bg-brand-main-900/60 text-zinc-400 light:text-zinc-600 hover:border-brand-main-500 hover:text-zinc-200 light:hover:text-zinc-800'
-  }`
+const SOURCE_OPTIONS: { value: SandboxMode; label: string }[] = [
+  { value: 'new', label: 'New sandbox' },
+  { value: 'existing', label: 'A running sandbox' },
+]
+
+const NETWORK_OPTIONS = [
+  { value: 'allow', label: 'Allow all outbound' },
+  { value: 'whitelist', label: 'Allowlist only' },
+  { value: 'deny', label: 'No outbound' },
+]
+
+const NETWORK_DETAIL: Record<string, string> = {
+  allow: 'Any host can be reached.',
+  whitelist: 'Only the hosts listed, checked at the DNS proxy.',
+  deny: 'No outbound connections.',
 }
 
 function parseNumber(value: string): number | undefined {
@@ -1119,8 +1011,8 @@ function parseNumber(value: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
-function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
-  const { data: links = [] } = useAgentLinks(agent.id)
+function CollaborationCard({ agent, canEdit }: { agent: AgentDefinition; canEdit: boolean }) {
+  const { data: links = [], isLoading: linksLoading } = useAgentLinks(agent.id)
   const { data: agents = [] } = useAgents({
     lifecycleMode: 'persistent',
     includeHidden: true,
@@ -1153,80 +1045,77 @@ function CollaborationPanel({ agent }: { agent: AgentDefinition }) {
   }
 
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Collaboration"
-        description="Manage the live agent graph for messaging, delegation, and shared work."
-      />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <SettingsCard
-          title="Add peer link"
-          description="Connect this agent to another persistent agent."
+    <SettingsCard
+      id="collaboration"
+      title="Collaboration"
+      info="Linked agents can message this agent, take delegated work and share it. Only persistent agents can be linked."
+      headline={linksLoading ? 'Linked agents' : links.length === 0 ? 'No linked agents' : `${links.length.toLocaleString()} linked ${links.length === 1 ? 'agent' : 'agents'}`}
+    >
+      {linksLoading && <SkelRows bare count={2} lines={2} lead="none" trail="icon" label="Loading linked agents" className="border-t border-[var(--es-edge)] py-3" />}
+      {links.map((link) => (
+        <SettingsRow
+          key={link.id}
+          label={<span {...replayMask}>{link.targetName || link.targetId}</span>}
+          detail={`${linkTypeLabel(link.linkType)} · ${linkProtocolLabel(link.protocol)}`}
         >
-          <div className="space-y-2">
-            <Label className="text-xs text-white/60 light:text-black/60">Target agent</Label>
-            <Select value={targetId} onValueChange={setTargetId}>
-              <SelectTrigger className={selectTriggerClass}>
-                <SelectValue placeholder="Select an agent" />
-              </SelectTrigger>
-              <SelectContent className={selectContentClass}>
-                {candidates.length === 0 ? (
-                  <SelectItem value="_none" disabled>
-                    No other persistent agents
+          {canEdit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Remove link"
+              disabled={deleteLink.isPending}
+              onClick={() => deleteLink.mutate(link.id)}
+              className="size-8 text-brand-main-400 hover:text-danger"
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          )}
+        </SettingsRow>
+      ))}
+      {canEdit && (
+        <SettingsRow label="Add a peer" detail="Connect this agent to another persistent agent.">
+          <Select value={targetId} onValueChange={setTargetId}>
+            <SelectTrigger aria-label="Agent to link" className="h-8 w-48 text-xs">
+              <SelectValue placeholder="Select an agent" />
+            </SelectTrigger>
+            <SelectContent>
+              {candidates.length === 0 ? (
+                <SelectItem value="_none" disabled className="text-xs">
+                  No other persistent agents
+                </SelectItem>
+              ) : (
+                candidates.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id} className="text-xs">
+                    <span {...replayMask}>{candidate.name}</span>
                   </SelectItem>
-                ) : (
-                  candidates.map((candidate) => (
-                    <SelectItem key={candidate.id} value={candidate.id}>
-                      {candidate.name}
-                    </SelectItem>
-                  ))
-                )}
-              </SelectContent>
-            </Select>
-          </div>
+                ))
+              )}
+            </SelectContent>
+          </Select>
           <Button
             type="button"
             size="sm"
+            variant="outline"
             disabled={!targetId || createLink.isPending}
             onClick={handleCreate}
-            className={brandPrimaryButtonClass}
           >
-            {createLink.isPending ? 'Linking...' : 'Create peer link'}
+            {createLink.isPending ? 'Linking…' : 'Link'}
           </Button>
-        </SettingsCard>
-
-        <SettingsCard
-          title="Linked agents"
-          description="Existing connections available to the runtime."
-        >
-          {links.length === 0 ? (
-            <EmptyState label="No linked agents yet." />
-          ) : (
-            <div className="space-y-2">
-              {links.map((link) => (
-                <LinkedAgentRow
-                  key={link.id}
-                  link={link}
-                  onDelete={() => deleteLink.mutate(link.id)}
-                  isDeleting={deleteLink.isPending}
-                />
-              ))}
-            </div>
-          )}
-        </SettingsCard>
-      </div>
-    </SettingsScroll>
+        </SettingsRow>
+      )}
+    </SettingsCard>
   )
 }
 
-function GovernancePanel({ agent }: { agent: AgentDefinition }) {
-  const disabledRuntimeTools = Array.isArray(
-    cloneConfig(agent.config).disabled_runtime_tools,
-  )
-    ? (cloneConfig(agent.config).disabled_runtime_tools as unknown[]).filter(
-        isString,
-      )
-    : []
+/** A read-only value on the right of a settings row. */
+function Value({ children }: { children: ReactNode }) {
+  return <span className="text-[13px] text-brand-main-50">{children}</span>
+}
+
+function GovernanceCard({ agent }: { agent: AgentDefinition }) {
+  const disabledRuntimeTools = disabledRuntimeToolsOf(agent)
+  const toolCount = agent.tools?.length ?? 0
   const hasSandboxTools =
     agent.tools?.some((tool) =>
       ['shell', 'sandbox', 'browser', 'file_write', 'apply_patch'].some(
@@ -1235,129 +1124,92 @@ function GovernancePanel({ agent }: { agent: AgentDefinition }) {
     ) ?? false
 
   return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Governance"
-        description="A readable control posture for approvals, risky capabilities, and audit-facing defaults."
-      />
-      <div className="grid gap-3 lg:grid-cols-3">
-        <PostureCard
-          title="Approval posture"
-          value={permissionLabel(agent.taskPermissionMode)}
-          tone={
-            agent.taskPermissionMode === TaskPermissionMode.ALWAYS
-              ? 'warn'
-              : agent.taskPermissionMode === TaskPermissionMode.DENY
-                ? 'muted'
-                : 'good'
-          }
-          description="Configured through Runtime Policy."
-        />
-        <PostureCard
-          title="Tool risk"
-          value={hasSandboxTools ? 'High-capability tools' : 'Limited tools'}
-          tone={hasSandboxTools ? 'warn' : 'good'}
-          description={`${agent.tools?.length ?? 0} basic tools enabled.`}
-        />
-        <PostureCard
-          title="Runtime overrides"
-          value={
-            disabledRuntimeTools.length
-              ? `${disabledRuntimeTools.length} disabled`
-              : 'No overrides'
-          }
-          tone={disabledRuntimeTools.length ? 'good' : 'muted'}
-          description="Platform-injected tools can be restricted separately."
-        />
-      </div>
-      <SettingsCard
-        title="Policy notes"
-        description="Settings summarizes current posture; advanced policy engines can be layered in later."
-        className="mt-3"
+    <SettingsCard
+      id="governance"
+      title="Governance"
+      info="A summary of the current posture. Basic identity edits stay in Edit basic details or the Identity card, approval posture saves through Runtime policy, destructive actions ask first, and audit and traces live in Observability."
+      headline={permissionLabel(agent.taskPermissionMode)}
+      sub="Approval posture, set in Runtime policy."
+    >
+      <SettingsRow label="Approval posture"><Value>{permissionLabel(agent.taskPermissionMode)}</Value></SettingsRow>
+      <SettingsRow label="Tool risk" detail={`${toolCount.toLocaleString()} basic ${toolCount === 1 ? 'tool' : 'tools'} enabled`}>
+        <Value>{hasSandboxTools ? 'High-capability tools' : 'Limited tools'}</Value>
+      </SettingsRow>
+      <SettingsRow
+        label="Runtime overrides"
+        detail={disabledRuntimeTools.length > 0
+          ? <span {...replayMask}>{disabledRuntimeTools.join(', ')}</span>
+          : 'Tools the platform adds can be turned off in Runtime policy.'}
       >
-        <div className="grid gap-2 md:grid-cols-2">
-          <CheckItem label="Basic identity edits stay in the Edit panel or Identity workspace." />
-          <CheckItem label="Approval posture is saved through the existing execution policy fields." />
-          <CheckItem label="Dangerous destructive actions require confirmation in this UI." />
-          <CheckItem label="Audit and trace inspection links remain in dedicated observability surfaces." />
-        </div>
-      </SettingsCard>
-    </SettingsScroll>
+        <Value>{disabledRuntimeTools.length > 0 ? `${disabledRuntimeTools.length.toLocaleString()} disabled` : 'No overrides'}</Value>
+      </SettingsRow>
+    </SettingsCard>
   )
 }
 
-function DiagnosticsPanel({ agent }: { agent: AgentDefinition }) {
+function DiagnosticsCards({ agent }: { agent: AgentDefinition }) {
   const { data: capabilities } = useAgentCapabilities()
-  const { data: sessions = [] } = useSessions({ agentId: agent.id, limit: 5 })
+  const { data: sessions = [], isLoading: sessionsLoading } = useSessions({ agentId: agent.id, limit: 5 })
   const config = cloneConfig(agent.config)
   const promptPreview = buildEffectivePromptPreview(agent)
+  const promptLines = promptPreview ? promptPreview.split('\n').filter(Boolean).length : 0
+  const recent = sessions.slice(0, 5)
 
   return (
-    <SettingsScroll>
-      <PanelHeader
+    <>
+      <SettingsCard
+        id="diagnostics"
         title="Diagnostics"
-        description="Inspect what the runtime will see without turning Settings into a basic edit form."
-      />
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-        <SettingsCard
-          title="Effective prompt preview"
-          description="System prompt plus persistent identity files."
-        >
-          <pre className="max-h-[360px] overflow-auto whitespace-pre-wrap rounded border border-brand-main-600 bg-brand-main-950/70 p-3 text-xs leading-relaxed text-brand-main-100 scrollbar-macos">
-            {promptPreview || 'No prompt or identity content configured.'}
+        info="What the runtime sees for this agent, from its saved settings."
+        headline={<span className="font-mono text-[14px]">{agent.model || 'No model set'}</span>}
+        sub={`${(agent.tools?.length ?? 0).toLocaleString()} tools · ${Object.keys(config).length.toLocaleString()} config keys`}
+      >
+        <SettingsRow label="Web search available">
+          <Value>{capabilities?.web_search_available ? 'Yes' : 'No'}</Value>
+        </SettingsRow>
+        <div className="border-t border-[var(--es-edge)] pt-3 pb-1 text-xs text-brand-main-400">Recent sessions</div>
+        {sessionsLoading && <SkelRows bare count={2} lines={2} lead="none" trail="text" label="Loading recent sessions" className="pb-3" />}
+        {!sessionsLoading && recent.length === 0 && <ListEmpty compact icon={MessagesSquare} title="No sessions">
+          Start a conversation to see the agent’s sessions here.
+        </ListEmpty>}
+        {recent.map((session) => (
+          <SettingsRow
+            key={session.id}
+            label={<span className="font-mono text-xs" {...replayMask}>{session.id}</span>}
+            detail={`${session.turnCount.toLocaleString()} ${session.turnCount === 1 ? 'turn' : 'turns'}`}
+          >
+            <span className="text-xs text-brand-main-400">{sessionStatusLabel(session.status)}</span>
+          </SettingsRow>
+        ))}
+      </SettingsCard>
+
+      <SettingsCard
+        id="agent-effective-prompt"
+        title="Effective prompt"
+        info="The system prompt followed by the identity files, as the runtime assembles them."
+        headline={promptPreview ? `${promptLines.toLocaleString()} ${promptLines === 1 ? 'line' : 'lines'}` : 'No prompt or identity content'}
+        sub={promptPreview ? undefined : "The agent runs on the model's defaults and the context each run passes in."}
+      >
+        {promptPreview && (
+          <pre
+            className="max-h-[360px] overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--es-edge)] py-3 font-mono text-xs leading-relaxed text-brand-main-100 scrollbar-macos"
+            {...replayMask}
+          >
+            {promptPreview}
           </pre>
-        </SettingsCard>
-        <div className="space-y-3">
-          <SettingsCard title="Capability summary">
-            <SummaryList
-              rows={[
-                ['Model', agent.model || 'Not configured'],
-                ['Tools', String(agent.tools?.length ?? 0)],
-                [
-                  'Web search available',
-                  capabilities?.web_search_available ? 'Yes' : 'No',
-                ],
-                ['Config keys', String(Object.keys(config).length)],
-              ]}
-            />
-          </SettingsCard>
-          <SettingsCard title="Recent sessions">
-            {sessions.length === 0 ? (
-              <EmptyState label="No recent sessions found." />
-            ) : (
-              <div className="space-y-2">
-                {sessions.slice(0, 5).map((session) => (
-                  <div
-                    key={session.id}
-                    className="rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[11px] text-white/70 light:text-black/70">
-                        {session.id}
-                      </span>
-                      <Badge
-                        variant="outline"
-                        className="border-brand-main-600 text-[10px] text-white/55 light:text-black/55"
-                      >
-                        {sessionStatusLabel(session.status)}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-[11px] text-white/40 light:text-black/40">
-                      {session.turnCount} turns
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </SettingsCard>
-        </div>
-      </div>
-    </SettingsScroll>
+        )}
+      </SettingsCard>
+    </>
   )
 }
 
-function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
+type DangerQuestion = 'toggle' | 'memory' | 'delete'
+
+function DangerCard({ agent }: { agent: AgentDefinition }) {
   const navigate = Route.useNavigate()
+  const { can } = usePermissions()
+  const canEdit = can('resource:edit')
+  const canDelete = can('resource:delete')
   const updateMutation = useUpdateAgent()
   const deleteMutation = useDeleteAgent()
   const { data: memories = [] } = useAgentMemories(agent.id, {
@@ -1365,13 +1217,12 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
     limit: 50,
   })
   const deactivateMemory = useDeactivateAgentMemory()
+  const [question, setQuestion] = useState<DangerQuestion | null>(null)
+
+  if (!canEdit && !canDelete) return null
 
   const handleToggleEnabled = async () => {
     const nextEnabled = !agent.enabled
-    const confirmed = window.confirm(
-      `${nextEnabled ? 'Enable' : 'Disable'} ${agent.name}?`,
-    )
-    if (!confirmed) return
     try {
       await updateMutation.mutateAsync({
         id: agent.id,
@@ -1385,15 +1236,13 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
           ? `Failed to update agent: ${error.message}`
           : 'Failed to update agent',
       )
+    } finally {
+      setQuestion(null)
     }
   }
 
   const handleClearMemory = async () => {
     if (memories.length === 0) return
-    const confirmed = window.confirm(
-      `Deactivate ${memories.length} active memory entries for ${agent.name}?`,
-    )
-    if (!confirmed) return
     try {
       await Promise.all(
         memories.map((memory) =>
@@ -1407,19 +1256,19 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
           ? `Failed to clear memory: ${error.message}`
           : 'Failed to clear memory',
       )
+    } finally {
+      setQuestion(null)
     }
   }
 
   const handleDelete = async () => {
-    const confirmed = window.confirm(
-      `Delete ${agent.name}? This cannot be undone.`,
-    )
-    if (!confirmed) return
     try {
       await deleteMutation.mutateAsync(agent.id)
       toast.success('Agent deleted')
+      setQuestion(null)
       navigate({ to: '/deployments/agents' })
     } catch (error) {
+      setQuestion(null)
       toast.error(
         error instanceof Error
           ? `Failed to delete agent: ${error.message}`
@@ -1428,318 +1277,76 @@ function DangerZonePanel({ agent }: { agent: AgentDefinition }) {
     }
   }
 
-  return (
-    <SettingsScroll>
-      <PanelHeader
-        title="Danger Zone"
-        description="Destructive actions that affect the live agent or its retained context."
-      />
-      <div className="space-y-3">
-        <DangerAction
-          title={agent.enabled ? 'Disable agent' : 'Enable agent'}
-          description={
-            agent.enabled
-              ? 'Stop new invocations without deleting configuration or history.'
-              : 'Allow the agent to receive new invocations again.'
-          }
-          action={agent.enabled ? 'Disable' : 'Enable'}
-          onClick={handleToggleEnabled}
-          isPending={updateMutation.isPending}
-        />
-        <DangerAction
-          title="Deactivate active memory"
-          description="Soft-clear active memory entries while preserving the Memory tab audit trail."
-          action="Deactivate active"
-          onClick={handleClearMemory}
-          isPending={deactivateMemory.isPending}
-          disabled={memories.length === 0}
-        />
-        <DangerAction
-          title="Delete agent"
-          description="Remove this agent definition. Existing sessions may remain as historical records."
-          action="Delete"
-          onClick={handleDelete}
-          isPending={deleteMutation.isPending}
-          destructive
-        />
-      </div>
-    </SettingsScroll>
-  )
-}
+  const confirm = {
+    toggle: {
+      title: agent.enabled ? 'Disable this agent?' : 'Enable this agent?',
+      description: agent.enabled
+        ? 'It stops taking new invocations. Its configuration and history are kept.'
+        : 'It starts taking new invocations again.',
+      confirmLabel: agent.enabled ? 'Disable' : 'Enable',
+      pending: updateMutation.isPending,
+      onConfirm: handleToggleEnabled,
+    },
+    memory: {
+      title: 'Deactivate active memory?',
+      description: `${memories.length.toLocaleString()} active ${memories.length === 1 ? 'entry stops' : 'entries stop'} being recalled. The Memory tab keeps the record.`,
+      confirmLabel: 'Deactivate',
+      pending: deactivateMemory.isPending,
+      onConfirm: handleClearMemory,
+    },
+    delete: {
+      title: 'Delete this agent?',
+      description: "This can't be undone. Existing sessions may remain as historical records.",
+      confirmLabel: 'Delete agent',
+      pending: deleteMutation.isPending,
+      onConfirm: handleDelete,
+    },
+  }[question ?? 'toggle']
 
-function PanelHeader({
-  title,
-  description,
-}: {
-  title: string
-  description: string
-}) {
   return (
-    <div className="mb-3 shrink-0 rounded border border-brand-main-600 bg-brand-main-900/50 px-4 py-3">
-      <h1 className="text-base font-semibold text-white light:text-brand-main-50">{title}</h1>
-      <p className="mt-1 max-w-3xl text-xs leading-relaxed text-white/50 light:text-black/50">
-        {description}
-      </p>
-    </div>
-  )
-}
-
-function SettingsScroll({ children }: { children: ReactNode }) {
-  return (
-    <div className="h-full min-h-0 overflow-y-auto pr-1 scrollbar-macos">
-      {children}
-    </div>
-  )
-}
-
-function SettingsCard({
-  title,
-  description,
-  children,
-  className = '',
-}: {
-  title: string
-  description?: string
-  children?: ReactNode
-  className?: string
-}) {
-  return (
-    <section className={`${panelClass} p-4 ${className}`}>
-      <div className="mb-3">
-        <h2 className="text-sm font-medium text-white light:text-brand-main-50">{title}</h2>
-        {description && (
-          <p className="mt-1 text-xs leading-relaxed text-white/50 light:text-black/50">
-            {description}
-          </p>
-        )}
-      </div>
-      <div className="space-y-3">{children}</div>
-    </section>
-  )
-}
-
-function FieldGrid({ children }: { children: ReactNode }) {
-  return <div className="grid gap-3 sm:grid-cols-2">{children}</div>
-}
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  placeholder,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  placeholder: string
-}) {
-  return (
-    <div className="space-y-2">
-      <Label className="text-xs text-white/60 light:text-black/60">{label}</Label>
-      <Input
-        type="number"
-        min={0}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        className={inputClass}
-      />
-    </div>
-  )
-}
-
-function ToggleRow({
-  title,
-  description,
-  checked,
-  onCheckedChange,
-}: {
-  title: string
-  description: string
-  checked: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div>
-        <p className="text-sm text-white/80 light:text-black/80">{title}</p>
-        <p className="mt-1 text-[11px] leading-relaxed text-white/40 light:text-black/40">
-          {description}
-        </p>
-      </div>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} />
-    </div>
-  )
-}
-
-function SaveBar({
-  label,
-  isSaving,
-  onSave,
-}: {
-  label: string
-  isSaving: boolean
-  onSave: () => void
-}) {
-  return (
-    <div className="sticky bottom-0 mt-4 rounded border border-brand-main-600 bg-brand-main-900/95 px-4 py-3 backdrop-blur">
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          size="sm"
-          onClick={onSave}
-          disabled={isSaving}
-          className={brandPrimaryButtonClass}
+    <SettingsCard id="danger" title="Danger zone">
+      {canEdit && (
+        <SettingsRow
+          label={agent.enabled ? 'Disable agent' : 'Enable agent'}
+          detail={agent.enabled
+            ? 'Stops new invocations without deleting configuration or history.'
+            : 'Lets the agent take new invocations again.'}
         >
-          {isSaving && <Loader2 className="size-3.5 animate-spin" />}
-          {label}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function SummaryList({ rows }: { rows: [string, string][] }) {
-  return (
-    <dl className="divide-y divide-brand-main-700/50 rounded border border-brand-main-600 bg-brand-main-900/50">
-      {rows.map(([label, value]) => (
-        <div
-          key={label}
-          className="grid grid-cols-[132px_minmax(0,1fr)] gap-3 px-3 py-2"
-        >
-          <dt className="text-[11px] text-white/40 light:text-black/40">{label}</dt>
-          <dd className="min-w-0 truncate text-xs text-white/70 light:text-black/70">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-function PostureCard({
-  title,
-  value,
-  tone,
-  description,
-}: {
-  title: string
-  value: string
-  tone: 'good' | 'warn' | 'muted'
-  description: string
-}) {
-  const toneClass =
-    tone === 'good'
-      ? 'border-success-border bg-success-surface text-success'
-      : tone === 'warn'
-        ? 'border-warning-border bg-warning-surface text-warning'
-        : 'border-brand-main-600 bg-brand-main-900/60 text-white/60 light:text-black/60'
-  return (
-    <div className={`${panelClass} p-4`}>
-      <p className="text-xs text-white/50 light:text-black/50">{title}</p>
-      <div className={`mt-3 rounded border px-3 py-2 text-sm ${toneClass}`}>
-        {value}
-      </div>
-      <p className="mt-3 text-[11px] leading-relaxed text-white/40 light:text-black/40">
-        {description}
-      </p>
-    </div>
-  )
-}
-
-function CheckItem({ label }: { label: string }) {
-  return (
-    <div className="flex items-start gap-2 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2">
-      <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success/80" />
-      <span className="text-xs leading-relaxed text-white/60 light:text-black/60">{label}</span>
-    </div>
-  )
-}
-
-function LinkedAgentRow({
-  link,
-  onDelete,
-  isDeleting,
-}: {
-  link: AgentLink
-  onDelete: () => void
-  isDeleting: boolean
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded border border-brand-main-600 bg-brand-main-900/50 px-3 py-2.5">
-      <div className="min-w-0">
-        <p className="truncate text-sm text-white/80 light:text-black/80">
-          {link.targetName || link.targetId}
-        </p>
-        <p className="mt-1 flex items-center gap-2 text-[11px] text-white/35 light:text-black/35">
-          <span>{linkTypeLabel(link.linkType)}</span>
-          <span>/</span>
-          <span>{linkProtocolLabel(link.protocol)}</span>
-        </p>
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        disabled={isDeleting}
-        onClick={onDelete}
-        className="h-8 px-2 text-white/45 light:text-black/45 hover:text-danger"
-      >
-        <Trash2 className="size-3.5" />
-      </Button>
-    </div>
-  )
-}
-
-function DangerAction({
-  title,
-  description,
-  action,
-  onClick,
-  isPending,
-  disabled,
-  destructive,
-}: {
-  title: string
-  description: string
-  action: string
-  onClick: () => void
-  isPending: boolean
-  disabled?: boolean
-  destructive?: boolean
-}) {
-  return (
-    <div
-      className={`${panelClass} flex items-center justify-between gap-4 p-4`}
-    >
-      <div>
-        <h2 className="text-sm font-medium text-white light:text-brand-main-50">{title}</h2>
-        <p className="mt-1 text-xs leading-relaxed text-white/50 light:text-black/50">
-          {description}
-        </p>
-      </div>
-      <Button
-        type="button"
-        size="sm"
-        variant={destructive ? 'destructive' : 'outline'}
-        disabled={disabled || isPending}
-        onClick={onClick}
-        className={
-          destructive
-            ? brandPrimaryButtonClass
-            : `${brandActionButtonClass} shrink-0`
-        }
-      >
-        {destructive && <Trash2 className="size-3.5" />}
-        {isPending ? 'Working...' : action}
-      </Button>
-    </div>
-  )
-}
-
-function EmptyState({ label }: { label: string }) {
-  return (
-    <div className="rounded border border-dashed border-brand-main-600 bg-brand-main-900/40 px-3 py-6 text-center text-xs text-white/40 light:text-black/40">
-      {label}
-    </div>
+          <Button type="button" size="sm" variant="outline" disabled={updateMutation.isPending} onClick={() => setQuestion('toggle')}>
+            {agent.enabled ? 'Disable' : 'Enable'}
+          </Button>
+        </SettingsRow>
+      )}
+      {canEdit && (
+        <SettingsRow label="Deactivate active memory" detail="Soft-clears active entries; the Memory tab keeps the record.">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={memories.length === 0 || deactivateMemory.isPending}
+            onClick={() => setQuestion('memory')}
+          >
+            {deactivateMemory.isPending ? 'Clearing…' : 'Deactivate'}
+          </Button>
+        </SettingsRow>
+      )}
+      {canDelete && (
+        <SettingsRow label="Delete agent" detail="Removes this agent definition. Existing sessions may remain as historical records.">
+          <Button type="button" size="sm" variant="outline" className="text-danger" disabled={deleteMutation.isPending} onClick={() => setQuestion('delete')}>
+            Delete
+          </Button>
+        </SettingsRow>
+      )}
+      <ConsoleConfirm
+        open={question !== null}
+        title={confirm.title}
+        description={confirm.description}
+        confirmLabel={confirm.confirmLabel}
+        pending={confirm.pending}
+        onCancel={() => setQuestion(null)}
+        onConfirm={() => void confirm.onConfirm()}
+      />
+    </SettingsCard>
   )
 }
 

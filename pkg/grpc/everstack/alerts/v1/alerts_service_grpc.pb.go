@@ -19,22 +19,25 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AlertsService_CreateAlertRule_FullMethodName          = "/everstack.alerts.v1.AlertsService/CreateAlertRule"
-	AlertsService_GetAlertRule_FullMethodName             = "/everstack.alerts.v1.AlertsService/GetAlertRule"
-	AlertsService_UpdateAlertRule_FullMethodName          = "/everstack.alerts.v1.AlertsService/UpdateAlertRule"
-	AlertsService_DeleteAlertRule_FullMethodName          = "/everstack.alerts.v1.AlertsService/DeleteAlertRule"
-	AlertsService_ListAlertRules_FullMethodName           = "/everstack.alerts.v1.AlertsService/ListAlertRules"
-	AlertsService_CreateNotificationTarget_FullMethodName = "/everstack.alerts.v1.AlertsService/CreateNotificationTarget"
-	AlertsService_GetNotificationTarget_FullMethodName    = "/everstack.alerts.v1.AlertsService/GetNotificationTarget"
-	AlertsService_UpdateNotificationTarget_FullMethodName = "/everstack.alerts.v1.AlertsService/UpdateNotificationTarget"
-	AlertsService_DeleteNotificationTarget_FullMethodName = "/everstack.alerts.v1.AlertsService/DeleteNotificationTarget"
-	AlertsService_ListNotificationTargets_FullMethodName  = "/everstack.alerts.v1.AlertsService/ListNotificationTargets"
-	AlertsService_TestNotificationTarget_FullMethodName   = "/everstack.alerts.v1.AlertsService/TestNotificationTarget"
-	AlertsService_ListAlertEvents_FullMethodName          = "/everstack.alerts.v1.AlertsService/ListAlertEvents"
-	AlertsService_AcknowledgeAlert_FullMethodName         = "/everstack.alerts.v1.AlertsService/AcknowledgeAlert"
-	AlertsService_ResolveAlert_FullMethodName             = "/everstack.alerts.v1.AlertsService/ResolveAlert"
-	AlertsService_SeedBuiltinRules_FullMethodName         = "/everstack.alerts.v1.AlertsService/SeedBuiltinRules"
-	AlertsService_GetAlertsSummary_FullMethodName         = "/everstack.alerts.v1.AlertsService/GetAlertsSummary"
+	AlertsService_CreateAlertRule_FullMethodName                  = "/everstack.alerts.v1.AlertsService/CreateAlertRule"
+	AlertsService_GetAlertRule_FullMethodName                     = "/everstack.alerts.v1.AlertsService/GetAlertRule"
+	AlertsService_UpdateAlertRule_FullMethodName                  = "/everstack.alerts.v1.AlertsService/UpdateAlertRule"
+	AlertsService_DeleteAlertRule_FullMethodName                  = "/everstack.alerts.v1.AlertsService/DeleteAlertRule"
+	AlertsService_ListAlertRules_FullMethodName                   = "/everstack.alerts.v1.AlertsService/ListAlertRules"
+	AlertsService_GetSlackDestinationAuthorization_FullMethodName = "/everstack.alerts.v1.AlertsService/GetSlackDestinationAuthorization"
+	AlertsService_CreateNotificationTarget_FullMethodName         = "/everstack.alerts.v1.AlertsService/CreateNotificationTarget"
+	AlertsService_GetNotificationTarget_FullMethodName            = "/everstack.alerts.v1.AlertsService/GetNotificationTarget"
+	AlertsService_UpdateNotificationTarget_FullMethodName         = "/everstack.alerts.v1.AlertsService/UpdateNotificationTarget"
+	AlertsService_DeleteNotificationTarget_FullMethodName         = "/everstack.alerts.v1.AlertsService/DeleteNotificationTarget"
+	AlertsService_ListNotificationTargets_FullMethodName          = "/everstack.alerts.v1.AlertsService/ListNotificationTargets"
+	AlertsService_TestNotificationTarget_FullMethodName           = "/everstack.alerts.v1.AlertsService/TestNotificationTarget"
+	AlertsService_ListAlertEvents_FullMethodName                  = "/everstack.alerts.v1.AlertsService/ListAlertEvents"
+	AlertsService_AcknowledgeAlert_FullMethodName                 = "/everstack.alerts.v1.AlertsService/AcknowledgeAlert"
+	AlertsService_ResolveAlert_FullMethodName                     = "/everstack.alerts.v1.AlertsService/ResolveAlert"
+	AlertsService_SeedBuiltinRules_FullMethodName                 = "/everstack.alerts.v1.AlertsService/SeedBuiltinRules"
+	AlertsService_ListBuiltinRules_FullMethodName                 = "/everstack.alerts.v1.AlertsService/ListBuiltinRules"
+	AlertsService_ListAlertScoreNames_FullMethodName              = "/everstack.alerts.v1.AlertsService/ListAlertScoreNames"
+	AlertsService_GetAlertsSummary_FullMethodName                 = "/everstack.alerts.v1.AlertsService/GetAlertsSummary"
 )
 
 // AlertsServiceClient is the client API for AlertsService service.
@@ -47,6 +50,7 @@ type AlertsServiceClient interface {
 	UpdateAlertRule(ctx context.Context, in *UpdateAlertRuleRequest, opts ...grpc.CallOption) (*UpdateAlertRuleResponse, error)
 	DeleteAlertRule(ctx context.Context, in *DeleteAlertRuleRequest, opts ...grpc.CallOption) (*DeleteAlertRuleResponse, error)
 	ListAlertRules(ctx context.Context, in *ListAlertRulesRequest, opts ...grpc.CallOption) (*ListAlertRulesResponse, error)
+	GetSlackDestinationAuthorization(ctx context.Context, in *GetSlackDestinationAuthorizationRequest, opts ...grpc.CallOption) (*GetSlackDestinationAuthorizationResponse, error)
 	// NotificationTarget CRUD
 	CreateNotificationTarget(ctx context.Context, in *CreateNotificationTargetRequest, opts ...grpc.CallOption) (*CreateNotificationTargetResponse, error)
 	GetNotificationTarget(ctx context.Context, in *GetNotificationTargetRequest, opts ...grpc.CallOption) (*GetNotificationTargetResponse, error)
@@ -60,6 +64,8 @@ type AlertsServiceClient interface {
 	ResolveAlert(ctx context.Context, in *ResolveAlertRequest, opts ...grpc.CallOption) (*ResolveAlertResponse, error)
 	// Builtin + Summary
 	SeedBuiltinRules(ctx context.Context, in *SeedBuiltinRulesRequest, opts ...grpc.CallOption) (*SeedBuiltinRulesResponse, error)
+	ListBuiltinRules(ctx context.Context, in *ListBuiltinRulesRequest, opts ...grpc.CallOption) (*ListBuiltinRulesResponse, error)
+	ListAlertScoreNames(ctx context.Context, in *ListAlertScoreNamesRequest, opts ...grpc.CallOption) (*ListAlertScoreNamesResponse, error)
 	GetAlertsSummary(ctx context.Context, in *GetAlertsSummaryRequest, opts ...grpc.CallOption) (*GetAlertsSummaryResponse, error)
 }
 
@@ -115,6 +121,16 @@ func (c *alertsServiceClient) ListAlertRules(ctx context.Context, in *ListAlertR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAlertRulesResponse)
 	err := c.cc.Invoke(ctx, AlertsService_ListAlertRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertsServiceClient) GetSlackDestinationAuthorization(ctx context.Context, in *GetSlackDestinationAuthorizationRequest, opts ...grpc.CallOption) (*GetSlackDestinationAuthorizationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSlackDestinationAuthorizationResponse)
+	err := c.cc.Invoke(ctx, AlertsService_GetSlackDestinationAuthorization_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +237,26 @@ func (c *alertsServiceClient) SeedBuiltinRules(ctx context.Context, in *SeedBuil
 	return out, nil
 }
 
+func (c *alertsServiceClient) ListBuiltinRules(ctx context.Context, in *ListBuiltinRulesRequest, opts ...grpc.CallOption) (*ListBuiltinRulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListBuiltinRulesResponse)
+	err := c.cc.Invoke(ctx, AlertsService_ListBuiltinRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertsServiceClient) ListAlertScoreNames(ctx context.Context, in *ListAlertScoreNamesRequest, opts ...grpc.CallOption) (*ListAlertScoreNamesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAlertScoreNamesResponse)
+	err := c.cc.Invoke(ctx, AlertsService_ListAlertScoreNames_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *alertsServiceClient) GetAlertsSummary(ctx context.Context, in *GetAlertsSummaryRequest, opts ...grpc.CallOption) (*GetAlertsSummaryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetAlertsSummaryResponse)
@@ -241,6 +277,7 @@ type AlertsServiceServer interface {
 	UpdateAlertRule(context.Context, *UpdateAlertRuleRequest) (*UpdateAlertRuleResponse, error)
 	DeleteAlertRule(context.Context, *DeleteAlertRuleRequest) (*DeleteAlertRuleResponse, error)
 	ListAlertRules(context.Context, *ListAlertRulesRequest) (*ListAlertRulesResponse, error)
+	GetSlackDestinationAuthorization(context.Context, *GetSlackDestinationAuthorizationRequest) (*GetSlackDestinationAuthorizationResponse, error)
 	// NotificationTarget CRUD
 	CreateNotificationTarget(context.Context, *CreateNotificationTargetRequest) (*CreateNotificationTargetResponse, error)
 	GetNotificationTarget(context.Context, *GetNotificationTargetRequest) (*GetNotificationTargetResponse, error)
@@ -254,6 +291,8 @@ type AlertsServiceServer interface {
 	ResolveAlert(context.Context, *ResolveAlertRequest) (*ResolveAlertResponse, error)
 	// Builtin + Summary
 	SeedBuiltinRules(context.Context, *SeedBuiltinRulesRequest) (*SeedBuiltinRulesResponse, error)
+	ListBuiltinRules(context.Context, *ListBuiltinRulesRequest) (*ListBuiltinRulesResponse, error)
+	ListAlertScoreNames(context.Context, *ListAlertScoreNamesRequest) (*ListAlertScoreNamesResponse, error)
 	GetAlertsSummary(context.Context, *GetAlertsSummaryRequest) (*GetAlertsSummaryResponse, error)
 	mustEmbedUnimplementedAlertsServiceServer()
 }
@@ -279,6 +318,9 @@ func (UnimplementedAlertsServiceServer) DeleteAlertRule(context.Context, *Delete
 }
 func (UnimplementedAlertsServiceServer) ListAlertRules(context.Context, *ListAlertRulesRequest) (*ListAlertRulesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAlertRules not implemented")
+}
+func (UnimplementedAlertsServiceServer) GetSlackDestinationAuthorization(context.Context, *GetSlackDestinationAuthorizationRequest) (*GetSlackDestinationAuthorizationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSlackDestinationAuthorization not implemented")
 }
 func (UnimplementedAlertsServiceServer) CreateNotificationTarget(context.Context, *CreateNotificationTargetRequest) (*CreateNotificationTargetResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateNotificationTarget not implemented")
@@ -309,6 +351,12 @@ func (UnimplementedAlertsServiceServer) ResolveAlert(context.Context, *ResolveAl
 }
 func (UnimplementedAlertsServiceServer) SeedBuiltinRules(context.Context, *SeedBuiltinRulesRequest) (*SeedBuiltinRulesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SeedBuiltinRules not implemented")
+}
+func (UnimplementedAlertsServiceServer) ListBuiltinRules(context.Context, *ListBuiltinRulesRequest) (*ListBuiltinRulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListBuiltinRules not implemented")
+}
+func (UnimplementedAlertsServiceServer) ListAlertScoreNames(context.Context, *ListAlertScoreNamesRequest) (*ListAlertScoreNamesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAlertScoreNames not implemented")
 }
 func (UnimplementedAlertsServiceServer) GetAlertsSummary(context.Context, *GetAlertsSummaryRequest) (*GetAlertsSummaryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAlertsSummary not implemented")
@@ -420,6 +468,24 @@ func _AlertsService_ListAlertRules_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AlertsServiceServer).ListAlertRules(ctx, req.(*ListAlertRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertsService_GetSlackDestinationAuthorization_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSlackDestinationAuthorizationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertsServiceServer).GetSlackDestinationAuthorization(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertsService_GetSlackDestinationAuthorization_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertsServiceServer).GetSlackDestinationAuthorization(ctx, req.(*GetSlackDestinationAuthorizationRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -604,6 +670,42 @@ func _AlertsService_SeedBuiltinRules_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AlertsService_ListBuiltinRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListBuiltinRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertsServiceServer).ListBuiltinRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertsService_ListBuiltinRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertsServiceServer).ListBuiltinRules(ctx, req.(*ListBuiltinRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertsService_ListAlertScoreNames_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAlertScoreNamesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertsServiceServer).ListAlertScoreNames(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertsService_ListAlertScoreNames_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertsServiceServer).ListAlertScoreNames(ctx, req.(*ListAlertScoreNamesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AlertsService_GetAlertsSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAlertsSummaryRequest)
 	if err := dec(in); err != nil {
@@ -650,6 +752,10 @@ var AlertsService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AlertsService_ListAlertRules_Handler,
 		},
 		{
+			MethodName: "GetSlackDestinationAuthorization",
+			Handler:    _AlertsService_GetSlackDestinationAuthorization_Handler,
+		},
+		{
 			MethodName: "CreateNotificationTarget",
 			Handler:    _AlertsService_CreateNotificationTarget_Handler,
 		},
@@ -688,6 +794,14 @@ var AlertsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SeedBuiltinRules",
 			Handler:    _AlertsService_SeedBuiltinRules_Handler,
+		},
+		{
+			MethodName: "ListBuiltinRules",
+			Handler:    _AlertsService_ListBuiltinRules_Handler,
+		},
+		{
+			MethodName: "ListAlertScoreNames",
+			Handler:    _AlertsService_ListAlertScoreNames_Handler,
 		},
 		{
 			MethodName: "GetAlertsSummary",

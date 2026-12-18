@@ -4343,6 +4343,218 @@ var _ interface {
 	ErrorName() string
 } = PushConfigResponseValidationError{}
 
+// Validate checks the field values on RenameInstanceAddressRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RenameInstanceAddressRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RenameInstanceAddressRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// RenameInstanceAddressRequestMultiError, or nil if none found.
+func (m *RenameInstanceAddressRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RenameInstanceAddressRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for InstanceId
+
+	// no validation rules for Slug
+
+	if len(errors) > 0 {
+		return RenameInstanceAddressRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// RenameInstanceAddressRequestMultiError is an error wrapping multiple
+// validation errors returned by RenameInstanceAddressRequest.ValidateAll() if
+// the designated constraints aren't met.
+type RenameInstanceAddressRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RenameInstanceAddressRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RenameInstanceAddressRequestMultiError) AllErrors() []error { return m }
+
+// RenameInstanceAddressRequestValidationError is the validation error returned
+// by RenameInstanceAddressRequest.Validate if the designated constraints
+// aren't met.
+type RenameInstanceAddressRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RenameInstanceAddressRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RenameInstanceAddressRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RenameInstanceAddressRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RenameInstanceAddressRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RenameInstanceAddressRequestValidationError) ErrorName() string {
+	return "RenameInstanceAddressRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RenameInstanceAddressRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRenameInstanceAddressRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RenameInstanceAddressRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RenameInstanceAddressRequestValidationError{}
+
+// Validate checks the field values on RenameInstanceAddressResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *RenameInstanceAddressResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on RenameInstanceAddressResponse with
+// the rules defined in the proto definition for this message. If any rules
+// are violated, the result is a list of violation errors wrapped in
+// RenameInstanceAddressResponseMultiError, or nil if none found.
+func (m *RenameInstanceAddressResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *RenameInstanceAddressResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for GatewayUrl
+
+	if len(errors) > 0 {
+		return RenameInstanceAddressResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// RenameInstanceAddressResponseMultiError is an error wrapping multiple
+// validation errors returned by RenameInstanceAddressResponse.ValidateAll()
+// if the designated constraints aren't met.
+type RenameInstanceAddressResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m RenameInstanceAddressResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m RenameInstanceAddressResponseMultiError) AllErrors() []error { return m }
+
+// RenameInstanceAddressResponseValidationError is the validation error
+// returned by RenameInstanceAddressResponse.Validate if the designated
+// constraints aren't met.
+type RenameInstanceAddressResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e RenameInstanceAddressResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e RenameInstanceAddressResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e RenameInstanceAddressResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e RenameInstanceAddressResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e RenameInstanceAddressResponseValidationError) ErrorName() string {
+	return "RenameInstanceAddressResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e RenameInstanceAddressResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sRenameInstanceAddressResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = RenameInstanceAddressResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = RenameInstanceAddressResponseValidationError{}
+
 // Validate checks the field values on SetCustomDomainRequest with the rules
 // defined in the proto definition for this message. If any rules are
 // violated, the first error encountered is returned, or nil if there are no violations.

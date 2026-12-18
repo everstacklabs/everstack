@@ -362,6 +362,20 @@ html[data-theme="light"] {
   --es-info: var(--color-brand-secondary-600);
   --es-info-soft: #f1effe;
 }
+/* Template syntax ({{input}}, {{expected}}). Violet stays out of the chrome,
+   but a prompt's variables must never read as prose, so template syntax is
+   the one place it is kept. */
+:root,
+[data-theme="dark"] {
+  --es-template-var: #cba6f7;
+  --es-template-brace: #b4befe;
+  --es-template-soft: rgb(203 166 247 / 0.14);
+}
+html[data-theme="light"] {
+  --es-template-var: #8839ef;
+  --es-template-brace: #6a72e6;
+  --es-template-soft: rgb(136 57 239 / 0.09);
+}
 @utility es-tone-bad {
   --tone: var(--es-bad);
   --tone-soft: var(--es-bad-soft);
@@ -570,6 +584,16 @@ html:not([data-theme="light"]) .es-banner.es-banner-info {
 [data-button][data-variant="destructive"] {
   box-shadow: var(--es-shadow-control);
 }
+/* In light the red button carries red text on its pink fill. The variant
+   asks for it with light:text-danger, but each app's own text-white lands
+   in a later stylesheet and wins, leaving white on pink. Hover fills solid
+   red, so the text turns white there. */
+html[data-theme="light"] [data-button][data-variant="destructive"] {
+  color: var(--color-danger) !important;
+}
+html[data-theme="light"] [data-button][data-variant="destructive"]:hover:not(:disabled) {
+  color: var(--color-danger-solid-foreground) !important;
+}
 [data-button]:focus-visible {
   outline: 2px solid var(--es-focus);
   outline-offset: 2px;
@@ -633,6 +657,27 @@ html[data-theme="dark"] [data-slot="input-group"] > [data-slot="input-prefix"] {
 [data-slot="input-group"] > [data-slot="input"],
 [data-slot="input-group"] > [data-slot="input"]:focus-visible {
   background-color: transparent;
+  box-shadow: none;
+}
+
+/* Search fields share a single focus surface, including the icon and clear
+   button. A query left in the field should stay readable after focus moves. */
+:is(
+  [data-tab-search],
+  [data-search-field],
+  [data-slot="command-input-wrapper"],
+  [data-slot="input-group"]:has(> input[type="search"]),
+  input[data-slot="input"][type="search"]:not([data-slot="input-group"] > input)
+) {
+  background-color: transparent;
+  &:focus-within {
+    background-color: var(--es-hover);
+  }
+}
+:is(
+  [data-slot="input-group"]:has(> input[type="search"]),
+  input[data-slot="input"][type="search"]:not([aria-invalid="true"])
+):not(:focus-within) {
   box-shadow: none;
 }
 
@@ -757,15 +802,47 @@ html[data-theme="dark"] [data-slot="tabs-pill"] {
   font-weight: 500;
   line-height: 1.5rem;
 }
+/* Muted text. The raw 400 is a border grey in dark (0.40 lightness), so
+   descriptions all but vanished; the meta grey is what text-brand-main-400
+   resolves to for text. Light keeps the 400, which is already a text grey. */
 :is([data-slot="dialog-description"], [data-slot="alert-dialog-description"]) {
   margin-top: 0;
-  color: var(--color-brand-main-400) !important;
+  color: var(--es-text-meta) !important;
   font-size: var(--text-sm);
   line-height: 1.375rem;
+}
+html[data-theme="light"] :is([data-slot="dialog-description"], [data-slot="alert-dialog-description"]) {
+  color: var(--color-brand-main-400) !important;
 }
 :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) {
   margin-top: 0.25rem;
   gap: 0.5rem;
+}
+/* Confirmations sit on the button face: the control fill laid over the
+   raised surface, so the dialog reads as the same grey as the buttons
+   (owner's call, 2026-12-08). In light the face is the paper, so nothing
+   changes there. */
+[data-slot="alert-dialog-content"] {
+  background-image: linear-gradient(var(--es-control-bg), var(--es-control-bg));
+}
+/* A confirmation that destroys something commits on a solid danger button.
+   Unlayered like the rest of the button finish, so the variant's soft fill
+   and its light-theme red text don't show through. */
+html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"] {
+  border-color: transparent;
+  background-color: var(--color-danger-solid);
+  color: var(--color-danger-solid-foreground) !important;
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.14),
+    0 0 0 0.5px color-mix(in oklab, var(--color-danger-solid) 70%, black),
+    0 1px 2px 0 var(--es-drop);
+}
+html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"]:hover:not(:disabled) {
+  background-image: linear-gradient(rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.08));
+  color: var(--color-danger-solid-foreground) !important;
+}
+html [data-slot="alert-dialog-footer"] [data-button][data-variant="destructive"]:focus-visible {
+  outline-color: color-mix(in oklab, var(--color-danger-solid) 60%, transparent);
 }
 /* The close control is a quiet icon button in the title band. */
 [data-slot="dialog-close"] {
@@ -819,4 +896,35 @@ html[data-theme="dark"] [data-slot="tabs-pill"] {
   *:hover {
     scrollbar-color: var(--es-scroll-thumb) transparent;
   }
+}
+
+/* The framed artwork on the sign-in pages (admin and cloud), and cloud's
+   terminal pane that shows a request (quickstart). The pages follow the app
+   theme, but these are night-time surfaces, so they keep the canonical
+   Everstack charcoal and violet ramps in light mode too. */
+.everstack-auth,
+.everstack-terminal {
+  color-scheme: dark;
+  --color-brand-main-50: oklch(0.8796 0.0055 275.0906);
+  --color-brand-main-100: oklch(0.7606 0.0088 271.3593);
+  --color-brand-main-200: oklch(0.6383 0.015 276.9631);
+  --color-brand-main-300: oklch(0.5193 0.0207 275.3585);
+  --color-brand-main-400: oklch(0.3988 0.0245 269.7803);
+  --color-brand-main-500: oklch(0.2785 0.0309 268.4584);
+  --color-brand-main-600: oklch(0.254 0.0253 271.2464);
+  --color-brand-main-700: oklch(0.2313 0.0203 267.7859);
+  --color-brand-main-800: oklch(0.2091 0.0147 266.8769);
+  --color-brand-main-900: oklch(0.1823 0.0107 268.1014);
+  --color-brand-main-950: oklch(0.1456 0.0088 273.8726);
+  --color-brand-secondary-50: oklch(0.958 0.02 292.22);
+  --color-brand-secondary-100: oklch(0.925 0.035 289.26);
+  --color-brand-secondary-200: oklch(0.841 0.078 289.54);
+  --color-brand-secondary-300: oklch(0.768 0.118 288.85);
+  --color-brand-secondary-400: oklch(0.694 0.158 287.83);
+  --color-brand-secondary-500: oklch(0.622 0.197 286.55);
+  --color-brand-secondary-600: oklch(0.545 0.239 284.39);
+  --color-brand-secondary-700: oklch(0.453 0.25 281.95);
+  --color-brand-secondary-800: oklch(0.351 0.194 282.15);
+  --color-brand-secondary-900: oklch(0.25 0.138 281.71);
+  --color-brand-secondary-950: oklch(0.203 0.111 282.03);
 }

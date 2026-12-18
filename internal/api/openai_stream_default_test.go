@@ -77,50 +77,46 @@ func TestOpenAISurfaceTreatsAbsentStreamAsFalse(t *testing.T) {
 	}
 }
 
-// A request that offers tools keeps the instance default. The handler's unary
-// branch runs the server-side tool loop on any tool call, so sending a client
-// that runs its own tools down it would change its answer and multiply its
-// upstream calls.
-func TestOpenAISurfaceLeavesStreamAbsentWhenToolsAreOffered(t *testing.T) {
+// A request that offers tools is no exception: absent `stream` is false. The
+// unary branch it then takes runs the server-side tool loop only for calls to
+// the tenant's own registered functions (pinned in the gateway handler tests,
+// TestLiveProcessorToolOwnership: a client's own tool comes back as tool_calls
+// after exactly one unary upstream call), so a client that runs its own tools
+// gets the same answer it got when this surface left such requests on the
+// instance streaming default.
+func TestOpenAISurfaceTreatsAbsentStreamAsFalseWhenToolsAreOffered(t *testing.T) {
 	const messages = `"model":"gpt-5.5","messages":[{"role":"user","content":"weather in Paris?"}]`
 	const tool = `{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}`
 
-	offered := []struct {
-		name string
-		body string
+	cases := []struct {
+		name  string
+		entry func(http.Handler) http.Handler
+		path  string
+		body  string
+		want  interface{}
 	}{
-		{"one tool", `{` + messages + `,"tools":[` + tool + `]}`},
-		{"malformed tools", `{` + messages + `,"tools":"get_weather"}`},
+		{"alias, one tool", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":[` + tool + `]}`, false},
+		{"alias, one tool, stream null", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":[` + tool + `],"stream":null}`, false},
+		{"v1 bearer, one tool", withV1OpenAICompat, "/v1/chat/completions", `{` + messages + `,"tools":[` + tool + `]}`, false},
+		{"alias, empty tools", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":[]}`, false},
+		{"alias, null tools", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":null}`, false},
+		// A malformed tools value is the handler's to refuse; it does not
+		// change how the request is routed.
+		{"alias, malformed tools", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":"get_weather"}`, false},
+		// An explicit choice is the caller's, tools or not.
+		{"alias, one tool, stream false", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":[` + tool + `],"stream":false}`, false},
+		{"alias, one tool, stream true", withOpenAIRoundTrip, "/openai/v1/chat/completions", `{` + messages + `,"tools":[` + tool + `],"stream":true}`, true},
 	}
-	for _, tc := range offered {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, present := forwardedStream(t, withOpenAIRoundTrip, "/openai/v1/chat/completions", tc.body, bearer(liveKey)); present {
-				t.Fatalf("stream was forced to %v for a request that offers tools", got)
+			got, present := forwardedStream(t, tc.entry, tc.path, tc.body, bearer(liveKey))
+			if !present {
+				t.Fatalf("stream was not forwarded; the native handler would apply the instance default")
+			}
+			if got != tc.want {
+				t.Fatalf("forwarded stream = %v, want %v", got, tc.want)
 			}
 		})
-	}
-
-	// No tools to call means no tool loop to trip: these are plain chat calls.
-	none := []struct {
-		name string
-		body string
-	}{
-		{"empty tools", `{` + messages + `,"tools":[]}`},
-		{"null tools", `{` + messages + `,"tools":null}`},
-	}
-	for _, tc := range none {
-		t.Run(tc.name, func(t *testing.T) {
-			got, present := forwardedStream(t, withOpenAIRoundTrip, "/openai/v1/chat/completions", tc.body, bearer(liveKey))
-			if !present || got != false {
-				t.Fatalf("forwarded stream = %v (present %v), want false", got, present)
-			}
-		})
-	}
-
-	// An explicit choice is the caller's, tools or not.
-	if got, present := forwardedStream(t, withOpenAIRoundTrip, "/openai/v1/chat/completions",
-		`{`+messages+`,"tools":[`+tool+`],"stream":false}`, bearer(liveKey)); !present || got != false {
-		t.Fatalf("explicit stream:false with tools was not forwarded as given: %v (present %v)", got, present)
 	}
 }
 

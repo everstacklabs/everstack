@@ -1,6 +1,8 @@
+import { Code, ConnectError } from '@everstack/client'
 import { useQuery, useMutation, useQueryClient, type UseMutationResult, type UseQueryResult } from '@tanstack/react-query'
 import {
     listWorkflows,
+    listWorkflowActions,
     getWorkflow,
     createWorkflow,
     updateWorkflow,
@@ -30,38 +32,45 @@ import { useSession } from '@/hooks/auth/use-auth'
 
 const WORKFLOWS_QUERY_KEY = ['workflows']
 
-function useOrganizationId(): string {
-    const { data: session } = useSession()
-    return session?.user?.organizations?.[0]?.id ?? ''
+// Managed gateway workflows belong to the instance selected by the host.
+// The authenticated shell supplies its ID. The session's organizations can
+// own multiple instances, and the first one need not own the current host.
+export function useWorkflowScope() {
+    const { data: session, isLoading, error } = useSession()
+    const instanceId = typeof window === 'undefined'
+        ? undefined
+        : (window as { __env?: { INSTANCE_ID?: string } }).__env?.INSTANCE_ID
+    const tenantId = session?.authenticated ? instanceId?.trim() || session.user?.organizations?.[0]?.id || '' : ''
+    return { tenantId, isLoading, error }
 }
 
-export function useWorkflows(params: Omit<ListWorkflowsParams, 'tenantId'> = {}): UseQueryResult<Workflow[], Error> {
-    const orgId = useOrganizationId()
+export function useWorkflows(params: Omit<ListWorkflowsParams, 'tenantId'> = {}, enabled = true): UseQueryResult<Workflow[], Error> {
+    const { tenantId } = useWorkflowScope()
 
     return useQuery({
-        queryKey: [...WORKFLOWS_QUERY_KEY, orgId, params],
+        queryKey: [...WORKFLOWS_QUERY_KEY, tenantId, params],
         queryFn: async () => {
-            const response = await listWorkflows({ ...params, tenantId: orgId })
+            const response = await listWorkflows({ ...params, tenantId })
             return response.workflows ?? []
         },
-        enabled: !!orgId,
+        enabled: enabled && !!tenantId,
         refetchOnWindowFocus: true,
         refetchOnMount: true,
         staleTime: 0,
     })
 }
 
-export function useWorkflow(id: string): UseQueryResult<Workflow | undefined, Error> {
-    const orgId = useOrganizationId()
+export function useWorkflow(id: string): UseQueryResult<Workflow, Error> {
+    const { tenantId } = useWorkflowScope()
 
     return useQuery({
-        queryKey: [...WORKFLOWS_QUERY_KEY, orgId, id],
+        queryKey: [...WORKFLOWS_QUERY_KEY, tenantId, id],
         queryFn: async () => {
-            if (!id) return undefined
-            const response = await getWorkflow(id, orgId)
-            return response.workflow
+            const { workflow } = await getWorkflow(id, tenantId)
+            if (!workflow) throw new Error('The gateway did not return a workflow.')
+            return workflow
         },
-        enabled: !!id && !!orgId,
+        enabled: !!id && !!tenantId,
         refetchOnWindowFocus: true,
         refetchOnMount: true,
         staleTime: 0,
@@ -72,10 +81,10 @@ export function useWorkflow(id: string): UseQueryResult<Workflow | undefined, Er
 
 export function useCreateWorkflow(): UseMutationResult<CreateWorkflowResponse, Error, Omit<CreateWorkflowParams, 'tenantId'>> {
     const queryClient = useQueryClient()
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useMutation({
-        mutationFn: (params) => createWorkflow({ ...params, tenantId: orgId }),
+        mutationFn: (params) => createWorkflow({ ...params, tenantId }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: WORKFLOWS_QUERY_KEY })
         },
@@ -84,10 +93,10 @@ export function useCreateWorkflow(): UseMutationResult<CreateWorkflowResponse, E
 
 export function useUpdateWorkflow(): UseMutationResult<UpdateWorkflowResponse, Error, Omit<UpdateWorkflowParams, 'tenantId'>> {
     const queryClient = useQueryClient()
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useMutation({
-        mutationFn: (params) => updateWorkflow({ ...params, tenantId: orgId }),
+        mutationFn: (params) => updateWorkflow({ ...params, tenantId }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: WORKFLOWS_QUERY_KEY })
         },
@@ -96,10 +105,10 @@ export function useUpdateWorkflow(): UseMutationResult<UpdateWorkflowResponse, E
 
 export function useDeleteWorkflow(): UseMutationResult<DeleteWorkflowResponse, Error, string> {
     const queryClient = useQueryClient()
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useMutation({
-        mutationFn: (id) => deleteWorkflow(id, orgId),
+        mutationFn: (id) => deleteWorkflow(id, tenantId),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: WORKFLOWS_QUERY_KEY })
         },
@@ -107,15 +116,15 @@ export function useDeleteWorkflow(): UseMutationResult<DeleteWorkflowResponse, E
 }
 
 export function useWorkflowVersionHistory(workflowId: string | null): UseQueryResult<WorkflowVersionEntry[], Error> {
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useQuery({
-        queryKey: [...WORKFLOWS_QUERY_KEY, orgId, workflowId, 'versions'],
+        queryKey: [...WORKFLOWS_QUERY_KEY, tenantId, workflowId, 'versions'],
         queryFn: async () => {
-            const response = await getWorkflowVersionHistory(workflowId!, orgId)
+            const response = await getWorkflowVersionHistory(workflowId!, tenantId)
             return response.versions ?? []
         },
-        enabled: !!workflowId && !!orgId,
+        enabled: !!workflowId && !!tenantId,
         staleTime: 30_000,
     })
 }
@@ -124,31 +133,34 @@ export function useWorkflowAtVersion(
     workflowId: string | null,
     version: number | null,
 ): UseQueryResult<GetWorkflowAtVersionResponse, Error> {
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useQuery({
-        queryKey: [...WORKFLOWS_QUERY_KEY, orgId, workflowId, 'version', version],
-        queryFn: () => getWorkflowAtVersion(workflowId!, orgId, version!),
-        enabled: !!workflowId && !!orgId && version !== null && version >= 1,
+        queryKey: [...WORKFLOWS_QUERY_KEY, tenantId, workflowId, 'version', version],
+        queryFn: () => getWorkflowAtVersion(workflowId!, tenantId, version!),
+        enabled: !!workflowId && !!tenantId && version !== null && version >= 1,
+        // Legacy published workflows can predate snapshots. Open the draft
+        // immediately when that version is absent, but retry transient failures.
+        retry: (count, error) => ConnectError.from(error).code !== Code.NotFound && count < 3,
         staleTime: 60_000,
     })
 }
 
 export function useSaveWorkflowDraft(): UseMutationResult<SaveWorkflowDraftResponse, Error, Omit<SaveWorkflowDraftParams, 'tenantId'>> {
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useMutation({
-        mutationFn: (params) => saveWorkflowDraft({ ...params, tenantId: orgId }),
+        mutationFn: (params) => saveWorkflowDraft({ ...params, tenantId }),
         // No query invalidation — draft saves are frequent and don't change list state
     })
 }
 
 export function usePublishWorkflow(): UseMutationResult<PublishWorkflowResponse, Error, string> {
     const queryClient = useQueryClient()
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useMutation({
-        mutationFn: (id) => publishWorkflow(id, orgId),
+        mutationFn: (id) => publishWorkflow(id, tenantId),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: WORKFLOWS_QUERY_KEY })
         },
@@ -157,12 +169,23 @@ export function usePublishWorkflow(): UseMutationResult<PublishWorkflowResponse,
 
 export function useUnpublishWorkflow(): UseMutationResult<UnpublishWorkflowResponse, Error, string> {
     const queryClient = useQueryClient()
-    const orgId = useOrganizationId()
+    const { tenantId } = useWorkflowScope()
 
     return useMutation({
-        mutationFn: (id) => unpublishWorkflow(id, orgId),
+        mutationFn: (id) => unpublishWorkflow(id, tenantId),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: WORKFLOWS_QUERY_KEY })
         },
+    })
+}
+
+export function useWorkflowActions(enabled = true) {
+    const { tenantId } = useWorkflowScope()
+    return useQuery({
+        queryKey: ['workflow-actions', tenantId],
+        queryFn: listWorkflowActions,
+        enabled: enabled && !!tenantId,
+        staleTime: 60_000,
+        retry: false,
     })
 }

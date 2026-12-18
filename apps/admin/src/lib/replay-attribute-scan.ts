@@ -17,7 +17,14 @@ export const RECORDED_TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'aria-de
  * element. Any other capitalized component's `title` is a prop it renders
  * as text, which the text mask covers.
  */
-const FORWARDING_COMPONENTS = new Set(['Button', 'Badge', 'Link', 'Input', 'Textarea', 'Label', 'Iconify.Icon', 'Icon'])
+const FORWARDING_COMPONENTS = new Set(['Button', 'Badge', 'Link', 'Input', 'Textarea', 'Label', 'Iconify.Icon', 'Icon', 'QuietIconButton'])
+
+/**
+ * Shell controls that take their accessible name as a `label` prop and
+ * render it as `aria-label` on a DOM element (components/layout/shell). The
+ * prop is scanned like the attribute it becomes, and reported as `label`.
+ */
+const LABEL_PROP_COMPONENTS = new Set(['QuietIconButton', 'RowMenu', 'PrimaryAction', 'ToolbarSearch', 'OverflowMenu'])
 
 export type AttributeFinding = { file: string; line: number; attribute: string; expression: string }
 
@@ -60,10 +67,13 @@ export function scanSource(file: string, source: string): AttributeFinding[] {
     if (ts.isJsxAttribute(node)) {
       const name = node.name.getText(sf)
       const owner = node.parent.parent
+      const isElement = ts.isJsxOpeningElement(owner) || ts.isJsxSelfClosingElement(owner)
+      const tag = isElement ? owner.tagName.getText(sf) : ''
+      const recorded =
+        (RECORDED_TEXT_ATTRIBUTES.has(name) && isIntrinsic(tag)) || (name === 'label' && LABEL_PROP_COMPONENTS.has(tag))
       if (
-        RECORDED_TEXT_ATTRIBUTES.has(name) &&
-        (ts.isJsxOpeningElement(owner) || ts.isJsxSelfClosingElement(owner)) &&
-        isIntrinsic(owner.tagName.getText(sf)) &&
+        isElement &&
+        recorded &&
         !isReplayBlocked(owner, sf) &&
         node.initializer &&
         ts.isJsxExpression(node.initializer) &&

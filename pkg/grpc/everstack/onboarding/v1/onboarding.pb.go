@@ -110,6 +110,246 @@ func (x *OnboardingState) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// OnboardingMilestone records the first occurrence of a real setup event.
+type OnboardingMilestone struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	FirstAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=first_at,json=firstAt,proto3" json:"first_at,omitempty"`
+	Backfilled bool                   `protobuf:"varint,3,opt,name=backfilled,proto3" json:"backfilled,omitempty"`
+	Client     string                 `protobuf:"bytes,4,opt,name=client,proto3" json:"client,omitempty"`
+}
+
+func (x *OnboardingMilestone) Reset() {
+	*x = OnboardingMilestone{}
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OnboardingMilestone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OnboardingMilestone) ProtoMessage() {}
+
+func (x *OnboardingMilestone) ProtoReflect() protoreflect.Message {
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OnboardingMilestone.ProtoReflect.Descriptor instead.
+func (*OnboardingMilestone) Descriptor() ([]byte, []int) {
+	return file_everstack_onboarding_v1_onboarding_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *OnboardingMilestone) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *OnboardingMilestone) GetFirstAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FirstAt
+	}
+	return nil
+}
+
+func (x *OnboardingMilestone) GetBackfilled() bool {
+	if x != nil {
+		return x.Backfilled
+	}
+	return false
+}
+
+func (x *OnboardingMilestone) GetClient() string {
+	if x != nil {
+		return x.Client
+	}
+	return ""
+}
+
+type GetOnboardingProgressRequest struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+}
+
+func (x *GetOnboardingProgressRequest) Reset() {
+	*x = GetOnboardingProgressRequest{}
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetOnboardingProgressRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetOnboardingProgressRequest) ProtoMessage() {}
+
+func (x *GetOnboardingProgressRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetOnboardingProgressRequest.ProtoReflect.Descriptor instead.
+func (*GetOnboardingProgressRequest) Descriptor() ([]byte, []int) {
+	return file_everstack_onboarding_v1_onboarding_proto_rawDescGZIP(), []int{2}
+}
+
+type GetOnboardingProgressResponse struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Steps      []string               `protobuf:"bytes,1,rep,name=steps,proto3" json:"steps,omitempty"`
+	Milestones []*OnboardingMilestone `protobuf:"bytes,2,rep,name=milestones,proto3" json:"milestones,omitempty"`
+}
+
+func (x *GetOnboardingProgressResponse) Reset() {
+	*x = GetOnboardingProgressResponse{}
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetOnboardingProgressResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetOnboardingProgressResponse) ProtoMessage() {}
+
+func (x *GetOnboardingProgressResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetOnboardingProgressResponse.ProtoReflect.Descriptor instead.
+func (*GetOnboardingProgressResponse) Descriptor() ([]byte, []int) {
+	return file_everstack_onboarding_v1_onboarding_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetOnboardingProgressResponse) GetSteps() []string {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+func (x *GetOnboardingProgressResponse) GetMilestones() []*OnboardingMilestone {
+	if x != nil {
+		return x.Milestones
+	}
+	return nil
+}
+
+type MarkOnboardingEventRequest struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Event string `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+}
+
+func (x *MarkOnboardingEventRequest) Reset() {
+	*x = MarkOnboardingEventRequest{}
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MarkOnboardingEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MarkOnboardingEventRequest) ProtoMessage() {}
+
+func (x *MarkOnboardingEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MarkOnboardingEventRequest.ProtoReflect.Descriptor instead.
+func (*MarkOnboardingEventRequest) Descriptor() ([]byte, []int) {
+	return file_everstack_onboarding_v1_onboarding_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *MarkOnboardingEventRequest) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+type MarkOnboardingEventResponse struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+}
+
+func (x *MarkOnboardingEventResponse) Reset() {
+	*x = MarkOnboardingEventResponse{}
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MarkOnboardingEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MarkOnboardingEventResponse) ProtoMessage() {}
+
+func (x *MarkOnboardingEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_everstack_onboarding_v1_onboarding_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MarkOnboardingEventResponse.ProtoReflect.Descriptor instead.
+func (*MarkOnboardingEventResponse) Descriptor() ([]byte, []int) {
+	return file_everstack_onboarding_v1_onboarding_proto_rawDescGZIP(), []int{5}
+}
+
 var File_everstack_onboarding_v1_onboarding_proto protoreflect.FileDescriptor
 
 var file_everstack_onboarding_v1_onboarding_proto_rawDesc = []byte{
@@ -133,7 +373,32 @@ var file_everstack_onboarding_v1_onboarding_proto_rawDesc = []byte{
 	0x64, 0x12, 0x39, 0x0a, 0x0a, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x5f, 0x61, 0x74, 0x18,
 	0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e, 0x70,
 	0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d,
-	0x70, 0x52, 0x09, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x41, 0x74, 0x42, 0x52, 0x5a, 0x50,
+	0x70, 0x52, 0x09, 0x75, 0x70, 0x64, 0x61, 0x74, 0x65, 0x64, 0x41, 0x74, 0x22, 0x94, 0x01, 0x0a,
+	0x13, 0x4f, 0x6e, 0x62, 0x6f, 0x61, 0x72, 0x64, 0x69, 0x6e, 0x67, 0x4d, 0x69, 0x6c, 0x65, 0x73,
+	0x74, 0x6f, 0x6e, 0x65, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09,
+	0x52, 0x02, 0x69, 0x64, 0x12, 0x35, 0x0a, 0x08, 0x66, 0x69, 0x72, 0x73, 0x74, 0x5f, 0x61, 0x74,
+	0x18, 0x02, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e,
+	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61,
+	0x6d, 0x70, 0x52, 0x07, 0x66, 0x69, 0x72, 0x73, 0x74, 0x41, 0x74, 0x12, 0x1e, 0x0a, 0x0a, 0x62,
+	0x61, 0x63, 0x6b, 0x66, 0x69, 0x6c, 0x6c, 0x65, 0x64, 0x18, 0x03, 0x20, 0x01, 0x28, 0x08, 0x52,
+	0x0a, 0x62, 0x61, 0x63, 0x6b, 0x66, 0x69, 0x6c, 0x6c, 0x65, 0x64, 0x12, 0x16, 0x0a, 0x06, 0x63,
+	0x6c, 0x69, 0x65, 0x6e, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x63, 0x6c, 0x69,
+	0x65, 0x6e, 0x74, 0x22, 0x1e, 0x0a, 0x1c, 0x47, 0x65, 0x74, 0x4f, 0x6e, 0x62, 0x6f, 0x61, 0x72,
+	0x64, 0x69, 0x6e, 0x67, 0x50, 0x72, 0x6f, 0x67, 0x72, 0x65, 0x73, 0x73, 0x52, 0x65, 0x71, 0x75,
+	0x65, 0x73, 0x74, 0x22, 0x83, 0x01, 0x0a, 0x1d, 0x47, 0x65, 0x74, 0x4f, 0x6e, 0x62, 0x6f, 0x61,
+	0x72, 0x64, 0x69, 0x6e, 0x67, 0x50, 0x72, 0x6f, 0x67, 0x72, 0x65, 0x73, 0x73, 0x52, 0x65, 0x73,
+	0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x14, 0x0a, 0x05, 0x73, 0x74, 0x65, 0x70, 0x73, 0x18, 0x01,
+	0x20, 0x03, 0x28, 0x09, 0x52, 0x05, 0x73, 0x74, 0x65, 0x70, 0x73, 0x12, 0x4c, 0x0a, 0x0a, 0x6d,
+	0x69, 0x6c, 0x65, 0x73, 0x74, 0x6f, 0x6e, 0x65, 0x73, 0x18, 0x02, 0x20, 0x03, 0x28, 0x0b, 0x32,
+	0x2c, 0x2e, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2e, 0x6f, 0x6e, 0x62, 0x6f,
+	0x61, 0x72, 0x64, 0x69, 0x6e, 0x67, 0x2e, 0x76, 0x31, 0x2e, 0x4f, 0x6e, 0x62, 0x6f, 0x61, 0x72,
+	0x64, 0x69, 0x6e, 0x67, 0x4d, 0x69, 0x6c, 0x65, 0x73, 0x74, 0x6f, 0x6e, 0x65, 0x52, 0x0a, 0x6d,
+	0x69, 0x6c, 0x65, 0x73, 0x74, 0x6f, 0x6e, 0x65, 0x73, 0x22, 0x32, 0x0a, 0x1a, 0x4d, 0x61, 0x72,
+	0x6b, 0x4f, 0x6e, 0x62, 0x6f, 0x61, 0x72, 0x64, 0x69, 0x6e, 0x67, 0x45, 0x76, 0x65, 0x6e, 0x74,
+	0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x14, 0x0a, 0x05, 0x65, 0x76, 0x65, 0x6e, 0x74,
+	0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x22, 0x1d, 0x0a,
+	0x1b, 0x4d, 0x61, 0x72, 0x6b, 0x4f, 0x6e, 0x62, 0x6f, 0x61, 0x72, 0x64, 0x69, 0x6e, 0x67, 0x45,
+	0x76, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42, 0x52, 0x5a, 0x50,
 	0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73,
 	0x74, 0x61, 0x63, 0x6b, 0x6c, 0x61, 0x62, 0x73, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61,
 	0x63, 0x6b, 0x2f, 0x70, 0x6b, 0x67, 0x2f, 0x67, 0x72, 0x70, 0x63, 0x2f, 0x65, 0x76, 0x65, 0x72,
@@ -154,18 +419,25 @@ func file_everstack_onboarding_v1_onboarding_proto_rawDescGZIP() []byte {
 	return file_everstack_onboarding_v1_onboarding_proto_rawDescData
 }
 
-var file_everstack_onboarding_v1_onboarding_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_everstack_onboarding_v1_onboarding_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_everstack_onboarding_v1_onboarding_proto_goTypes = []any{
-	(*OnboardingState)(nil),       // 0: everstack.onboarding.v1.OnboardingState
-	(*timestamppb.Timestamp)(nil), // 1: google.protobuf.Timestamp
+	(*OnboardingState)(nil),               // 0: everstack.onboarding.v1.OnboardingState
+	(*OnboardingMilestone)(nil),           // 1: everstack.onboarding.v1.OnboardingMilestone
+	(*GetOnboardingProgressRequest)(nil),  // 2: everstack.onboarding.v1.GetOnboardingProgressRequest
+	(*GetOnboardingProgressResponse)(nil), // 3: everstack.onboarding.v1.GetOnboardingProgressResponse
+	(*MarkOnboardingEventRequest)(nil),    // 4: everstack.onboarding.v1.MarkOnboardingEventRequest
+	(*MarkOnboardingEventResponse)(nil),   // 5: everstack.onboarding.v1.MarkOnboardingEventResponse
+	(*timestamppb.Timestamp)(nil),         // 6: google.protobuf.Timestamp
 }
 var file_everstack_onboarding_v1_onboarding_proto_depIdxs = []int32{
-	1, // 0: everstack.onboarding.v1.OnboardingState.updated_at:type_name -> google.protobuf.Timestamp
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6, // 0: everstack.onboarding.v1.OnboardingState.updated_at:type_name -> google.protobuf.Timestamp
+	6, // 1: everstack.onboarding.v1.OnboardingMilestone.first_at:type_name -> google.protobuf.Timestamp
+	1, // 2: everstack.onboarding.v1.GetOnboardingProgressResponse.milestones:type_name -> everstack.onboarding.v1.OnboardingMilestone
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_everstack_onboarding_v1_onboarding_proto_init() }
@@ -179,7 +451,7 @@ func file_everstack_onboarding_v1_onboarding_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_everstack_onboarding_v1_onboarding_proto_rawDesc,
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

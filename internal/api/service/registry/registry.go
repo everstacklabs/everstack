@@ -1,24 +1,22 @@
 package registry
 
 import (
+	"net/http"
+
 	"connectrpc.com/connect"
 	grpcserver "github.com/everstacklabs/everstack/internal/api/grpc/server"
 	"github.com/everstacklabs/everstack/internal/api/grpc/server/middleware"
-	httpmw "github.com/everstacklabs/everstack/internal/api/http/middleware"
 	apilic "github.com/everstacklabs/everstack/internal/api/policy"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/retention"
-	licensemonitor "github.com/everstacklabs/everstack/internal/services/license_monitor"
 	"github.com/jmoiron/sqlx"
 )
 
 type Registry struct {
 	DBConn          *database.Conn
 	Writer          database.Writer
-	LE              *httpmw.LicenseEnforcer
 	LP              *apilic.Policy
-	Monitor         *licensemonitor.Monitor // License monitor for spend limit enforcement
 	cliDeviceTokens *deviceauth.TokenManager
 	cliAuthDB       *sqlx.DB
 	entryDB         *sqlx.DB
@@ -55,19 +53,6 @@ func New() *Registry {
 func (r *Registry) SetDatabase(conn *database.Conn, writer database.Writer) {
 	r.DBConn = conn
 	r.Writer = writer
-}
-
-// SetLicense attaches a shared license enforcer and policy.
-func (r *Registry) SetLicense(enforcer *httpmw.LicenseEnforcer, policy *apilic.Policy) {
-	r.LE = enforcer
-	if policy != nil {
-		r.LP = policy
-	}
-}
-
-// SetLicenseMonitor attaches a license monitor for spend limit enforcement.
-func (r *Registry) SetLicenseMonitor(monitor *licensemonitor.Monitor) {
-	r.Monitor = monitor
 }
 
 // SetManagedMode records whether this gateway serves other people's tenants.
@@ -115,12 +100,6 @@ func (r *Registry) BuildInterceptors(service grpcserver.ConnectServer) []connect
 		apiKeyInterceptor,
 		middleware.NewLocalTenantInterceptor(db, r.Managed),
 		retention.Interceptor{},
-		middleware.NewLicenseConnectInterceptor(r.LE, r.LP),
-	}
-
-	// Add spend limit interceptor if monitor is available
-	if r.Monitor != nil {
-		base = append(base, middleware.NewSpendLimitInterceptor(r.Monitor, r.LP))
 	}
 
 	base = append(base,
@@ -152,3 +131,9 @@ func dbFromConn(conn *database.Conn) *sqlx.DB {
 
 // SetEntryAuthorizationDB explicitly selects the platform Controls pool.
 func (r *Registry) SetEntryAuthorizationDB(db *sqlx.DB) { r.entryDB = db; r.entryDBSet = true }
+
+// WithSandboxCLIAuth shares the Connect token verifier and authorization pools
+// with the in-process sandbox REST handlers.
+func (r *Registry) WithSandboxCLIAuth(next http.Handler) http.Handler {
+	return middleware.WithSandboxCLIAuth(next, r.cliDeviceTokens, r.cliAuthDB, r.entryDB)
+}

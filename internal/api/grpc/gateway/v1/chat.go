@@ -150,6 +150,9 @@ func (s *Server) ChatCompletion(ctx context.Context, req *connect.Request[gatewa
 
 	// Seed sticky key from incoming headers per gateway.yaml load_balancer.key_source
 	ctx = s.withKeySourceFromHeaders(ctx, req.Header())
+	if !req.Msg.GetStream() {
+		ctx = withEvaluationCost(ctx, req.Header(), stream.ResponseHeader().Set)
+	}
 
 	// Get resolved model for CQRS (use omitted model selection if needed)
 	resolvedModel := req.Msg.Model
@@ -296,6 +299,11 @@ func (g *GrpcServer) ChatCompletion(req *gatewaypb.ChatCompletionRequest, srv ga
 			}
 		}
 		ctx := g.base.withKeySourceFromHeaders(srv.Context(), hdr)
+		if !req.GetStream() {
+			ctx = withEvaluationCost(ctx, hdr, func(key, value string) {
+				_ = srv.SetHeader(metadata.Pairs(key, value))
+			})
+		}
 		ctx, trialNote := billingmeter.WithModelTrialNote(ctx)
 		trialHeaderSent := false
 

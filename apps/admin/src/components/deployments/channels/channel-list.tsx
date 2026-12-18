@@ -1,37 +1,62 @@
+import { MessageSquare, SearchX } from 'lucide-react'
+import { ListError } from '@/components/layout/shell/list-error'
+/**
+ * The channel list: one row per channel with whether it is connected, its
+ * name, platform, the agent it routes to and how it groups conversations.
+ * Search and Add channel sit in the product's tab row; this draws the rows,
+ * their menu and the list's empty, loading and error states.
+ */
 import { useMemo, useState } from 'react'
-import { Trash2, Pencil, ui } from '@everstack/ui'
+import { ui } from '@everstack/ui'
 import { Iconify } from '@everstack/ui/icons'
-import { toast } from '@everstack/ui/components'
-import { useSearch } from '@tanstack/react-router'
+import { Button, toast } from '@everstack/ui/components'
+import { SkelRows } from '@everstack/ui/rows'
 import { useChannels, useDeleteChannel, useChannelStatuses } from '@/hooks/deployments/use-channels'
 import { useAgents } from '@/hooks/deployments/use-agents'
+import { usePermissions } from '@/hooks/auth'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
-import { ChannelStatusBadge, platformLabel, sessionModeLabel } from './channel-status-badge'
 import { ChannelConfigSheet } from './channel-config-sheet'
-import { ChannelStatus, type ChannelConfig } from '@/server/channels'
+import { ChannelStatus, Platform, SessionMode, type ChannelConfig } from '@/server/channels'
 import { usePlanLimit } from '@/hooks/license/use-license-status'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
+import { PrimaryAction, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu, RowMenuItem } from '@/components/layout/shell/row-menu'
+import { StateWord } from '@/components/deployments/sandbox/status-line'
+import type { SandboxTone } from '@/components/deployments/sandbox/sandbox-model'
+import { replayMask } from '@/lib/replay-privacy'
 
-const CHANNEL_STATUS_NAMES: Record<number, string> = {
-    [ChannelStatus.CONNECTED]: 'CHANNEL_STATUS_CONNECTED',
-    [ChannelStatus.DISCONNECTED]: 'CHANNEL_STATUS_DISCONNECTED',
-    [ChannelStatus.ERROR]: 'CHANNEL_STATUS_ERROR',
-    [ChannelStatus.CONNECTING]: 'CHANNEL_STATUS_CONNECTING',
+const { Dialog, DialogContent, DialogTitle, DialogDescription, Switch } = ui
+
+const PLATFORMS: Record<number, { label: string; icon: string }> = {
+    [Platform.DISCORD]: { label: 'Discord', icon: 'simple-icons:discord' },
+    [Platform.SLACK]: { label: 'Slack', icon: 'simple-icons:slack' },
+    [Platform.TELEGRAM]: { label: 'Telegram', icon: 'simple-icons:telegram' },
 }
 
-const {
-    Dialog,
-    DialogContent,
-    DialogTitle,
-    DialogDescription,
-    Button,
-    Switch,
-} = ui
+const SESSION_MODES: Record<number, string> = {
+    [SessionMode.SHARED]: 'Shared',
+    [SessionMode.PER_USER]: 'Per user',
+    [SessionMode.THREAD]: 'Thread',
+}
 
-export function ChannelList() {
-    const { data: channels } = useChannels()
+const STATES: Record<number, { tone: SandboxTone; label: string; busy?: boolean }> = {
+    [ChannelStatus.CONNECTED]: { tone: 'ok', label: 'Connected' },
+    [ChannelStatus.CONNECTING]: { tone: 'warn', label: 'Connecting', busy: true },
+    [ChannelStatus.ERROR]: { tone: 'bad', label: 'Error' },
+    [ChannelStatus.DISCONNECTED]: { tone: 'idle', label: 'Disconnected' },
+}
+
+function platformOf(channel: ChannelConfig) {
+    return PLATFORMS[channel.platform] ?? { label: 'Unknown', icon: 'lucide:circle-help' }
+}
+
+export function ChannelList({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
+    const { data: channels, isLoading, error, refetch } = useChannels()
     const { data: statuses } = useChannelStatuses()
     const { data: agents } = useAgents()
     const deleteMutation = useDeleteChannel()
+    const { can } = usePermissions()
     // No local ceiling to fall back on: self-hosted instances have no channel
     // cap, so guessing one here would show an upgrade banner to someone who
     // has nothing to upgrade to. Show a cap only when the gateway reports one.
@@ -39,11 +64,11 @@ export function ChannelList() {
     const channelCount = channels?.length ?? 0
     const showChannelLimitBanner = channelLimit !== null && channelCount >= channelLimit
 
-    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
-    const [deleteConfirmName, setDeleteConfirmName] = useState<string>('')
+    const [creating, setCreating] = useState(false)
+    const [deleteTarget, setDeleteTarget] = useState<ChannelConfig | null>(null)
     const [editChannelId, setEditChannelId] = useState<string | null>(null)
 
-    const search = useSearch({ strict: false })
+    const create = can('resource:create') ? () => setCreating(true) : undefined
     const sourceChannels = channels ?? []
 
     const agentNameMap = useMemo(() => {
@@ -58,72 +83,63 @@ export function ChannelList() {
         return new Map((statuses ?? []).map((s) => [s.channelId, s.status]))
     }, [statuses])
 
-    const filteredChannels = useMemo(() => {
-        let filtered = [...sourceChannels]
-
-        const searchTerm = (search as Record<string, unknown>)?.search as string | undefined
-        if (searchTerm) {
-            const term = searchTerm.toLowerCase()
-            filtered = filtered.filter(c =>
+    const rows = useMemo(() => {
+        const term = query.trim().toLowerCase()
+        if (!term) return sourceChannels
+        return sourceChannels.filter(
+            (c) =>
                 c.name.toLowerCase().includes(term) ||
-                platformLabel(c.platform?.toString() ?? '').label.toLowerCase().includes(term) ||
-                (c.agentId ? agentNameMap.get(c.agentId) ?? '' : 'dispatcher').toLowerCase().includes(term)
-            )
-        }
-
-        return filtered
-    }, [sourceChannels, search, agentNameMap])
+                platformOf(c).label.toLowerCase().includes(term) ||
+                (c.agentId ? agentNameMap.get(c.agentId) ?? '' : 'dispatcher').toLowerCase().includes(term),
+        )
+    }, [sourceChannels, query, agentNameMap])
 
     const handleDelete = async (id: string) => {
         try {
             await deleteMutation.mutateAsync(id)
-            setDeleteConfirmId(null)
-            setDeleteConfirmName('')
-            toast.success('Channel deleted successfully')
+            setDeleteTarget(null)
+            toast.success('Channel deleted')
         } catch {
-            toast.error('Failed to delete channel')
+            toast.error('Could not delete the channel')
         }
     }
 
     const columns: ColumnConfig<ChannelConfig>[] = [
         {
-            id: 'name',
-            header: 'Name',
-            width: 220,
-            minWidth: 140,
-            render: (channel: ChannelConfig) => {
-                const status = statusMap.get(channel.id) ?? ChannelStatus.DISCONNECTED
-                const statusColor = status === ChannelStatus.CONNECTED
-                    ? 'var(--color-success-solid)'
-                    : status === ChannelStatus.ERROR
-                        ? 'var(--color-danger-solid)'
-                        : status === ChannelStatus.CONNECTING
-                            ? 'var(--color-warning-solid)'
-                            : 'var(--color-neutral-solid)'
-
+            id: 'state',
+            header: 'State',
+            width: 144,
+            minWidth: 120,
+            render: (channel) => {
+                const state = STATES[statusMap.get(channel.id) ?? ChannelStatus.DISCONNECTED] ?? STATES[ChannelStatus.DISCONNECTED]
                 return (
-                    <div className="flex min-w-0 items-center gap-2">
-                        <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20 light:border-black/20"
-                            style={{ backgroundColor: statusColor }}
-                        />
-                        <span className="truncate font-medium text-brand-secondary-100 text-xs">
-                            {channel.name}
-                        </span>
-                    </div>
+                    <StateWord tone={state.tone} busy={state.busy} className="text-sm">
+                        {state.label}
+                    </StateWord>
                 )
             },
         },
         {
+            id: 'name',
+            header: 'Name',
+            sizing: 'fluid',
+            minWidth: 180,
+            render: (channel) => (
+                <span className="truncate text-sm font-medium text-brand-main-50" {...replayMask}>
+                    {channel.name}
+                </span>
+            ),
+        },
+        {
             id: 'platform',
             header: 'Platform',
-            width: 130,
-            minWidth: 100,
-            render: (channel: ChannelConfig) => {
-                const info = platformLabel(channel.platform?.toString() ?? '')
+            width: 128,
+            minWidth: 104,
+            render: (channel) => {
+                const info = platformOf(channel)
                 return (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-white/80 light:text-black/80">
-                        <Iconify.Icon icon={info.icon} className="h-3.5 w-3.5" />
+                    <span className="inline-flex items-center gap-1.5 text-brand-main-200">
+                        <Iconify.Icon icon={info.icon} className="size-3.5 text-brand-main-400" />
                         {info.label}
                     </span>
                 )
@@ -132,19 +148,19 @@ export function ChannelList() {
         {
             id: 'agent',
             header: 'Agent',
-            width: 180,
+            width: 184,
             minWidth: 120,
-            render: (channel: ChannelConfig) => {
+            render: (channel) => {
                 if (!channel.agentId) {
                     return (
-                        <span className="inline-flex items-center gap-1 text-xs text-warning/80">
-                            <Iconify.Icon icon="lucide:route" className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-1.5 text-brand-main-200">
+                            <Iconify.Icon icon="lucide:route" className="size-3.5 text-brand-main-400" />
                             Dispatcher
                         </span>
                     )
                 }
                 return (
-                    <span className="truncate text-xs text-brand-main-100">
+                    <span className="truncate text-brand-main-200" {...replayMask}>
                         {agentNameMap.get(channel.agentId) ?? channel.agentId.slice(0, 12) + '...'}
                     </span>
                 )
@@ -152,128 +168,125 @@ export function ChannelList() {
         },
         {
             id: 'sessionMode',
-            header: 'Session Mode',
-            width: 120,
-            minWidth: 90,
-            render: (channel: ChannelConfig) => {
-                const label = sessionModeLabel(channel.sessionMode?.toString() ?? '')
-                return (
-                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-info-surface-strong text-info">
-                        {label}
-                    </span>
-                )
-            },
-        },
-        {
-            id: 'status',
-            header: 'Status',
-            width: 120,
-            minWidth: 100,
-            render: (channel: ChannelConfig) => {
-                const status = statusMap.get(channel.id) ?? ChannelStatus.DISCONNECTED
-                return <ChannelStatusBadge status={CHANNEL_STATUS_NAMES[status] ?? 'CHANNEL_STATUS_DISCONNECTED'} />
-            },
+            header: 'Sessions',
+            width: 112,
+            minWidth: 96,
+            render: (channel) => (
+                <span className="text-brand-main-200">
+                    {channel.sessionMode ? SESSION_MODES[channel.sessionMode] ?? '-' : '-'}
+                </span>
+            ),
         },
         {
             id: 'enabled',
             header: 'Enabled',
-            width: 80,
+            width: 88,
             minWidth: 80,
-            render: (channel: ChannelConfig) => (
+            render: (channel) => (
                 <div data-row-actions>
-                    <Switch checked={channel.enabled} disabled />
+                    <Switch aria-label="Enabled" checked={channel.enabled} disabled />
                 </div>
             ),
         },
         {
             id: 'actions',
             header: '',
-            width: 80,
-            minWidth: 80,
-            maxWidth: 80,
+            width: 56,
+            minWidth: 56,
+            maxWidth: 56,
             resizable: false,
-            render: (channel: ChannelConfig) => (
-                <div className="flex items-center gap-2 justify-center" data-row-actions>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-info-surface-strong hover:text-info transition-colors"
-                        onClick={() => setEditChannelId(channel.id)}
-                        title="Edit channel"
-                    >
-                        <Pencil size={14} />
-                    </button>
-                    <button
-                        type="button"
-                        className="p-1 rounded hover:bg-danger-surface-strong hover:text-danger transition-colors"
-                        onClick={() => {
-                            setDeleteConfirmId(channel.id)
-                            setDeleteConfirmName(channel.name)
-                        }}
-                        title="Delete channel"
-                    >
-                        <Trash2 size={14} />
-                    </button>
+            render: (channel) => (
+                <div data-row-actions className="flex justify-end">
+                    <RowMenu label="Channel actions">
+                        <RowMenuItem icon="lucide:square-pen" label="Edit" onSelect={() => setEditChannelId(channel.id)} />
+                        <RowMenuItem icon="lucide:trash-2" label="Delete" danger onSelect={() => setDeleteTarget(channel)} />
+                    </RowMenu>
                 </div>
             ),
         },
     ]
 
     return (
-        <div className="flex-1 min-h-0 w-full h-full overflow-hidden flex flex-col">
+        <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+            <PageTabsTrailing>
+                {(sourceChannels.length > 0 || query) && (
+                    <ToolbarSearch
+                        value={query}
+                        onChange={onQueryChange}
+                        placeholder="Search channels"
+                        label="Search channels"
+                        compact
+                    />
+                )}
+                {create && <PrimaryAction compact label="Add channel" className="h-7" onClick={create} />}
+            </PageTabsTrailing>
+
             {showChannelLimitBanner && (
-                <div className="flex items-center gap-2 border-b border-warning-border bg-warning-surface/60 px-4 py-2.5 shrink-0">
-                    <Iconify.Icon icon="lucide:info" className="h-4 w-4 text-warning shrink-0" />
+                <div className="flex shrink-0 items-center gap-2 border-b border-warning-border bg-warning-surface px-4 py-2.5">
+                    <Iconify.Icon icon="lucide:info" className="size-4 shrink-0 text-warning" />
                     <span className="text-xs text-warning">
-                        Channel limit reached ({channelCount}/{channelLimit}).
-                        Upgrade your plan to connect more channels.
+                        Channel limit reached ({channelCount}/{channelLimit}). Upgrade your plan to connect more channels.
                     </span>
                     <a
                         href="https://everstack.ai/pricing"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="ml-auto text-xs text-warning underline shrink-0"
+                        className="ml-auto shrink-0 text-xs text-warning underline"
                     >
                         View plans
                     </a>
                 </div>
             )}
-            <ResponsiveTable
-                columns={columns}
-                data={filteredChannels}
-                enableResizing={true}
-                minTableWidth="100%"
-                emptyMessage={sourceChannels.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-12">
-                        <div className="relative mb-6">
-                            <div className="absolute inset-0 bg-brand-secondary-500/20 rounded-full blur-xl" />
-                            <div className="relative rounded-xl border border-brand-main-600 bg-brand-main-800/80 p-4">
-                                <Iconify.Icon icon="lucide:message-square" className="size-8 text-brand-secondary-400" />
-                            </div>
-                        </div>
-                        <h3 className="text-base font-medium text-white light:text-brand-main-50 mb-2">No channels configured</h3>
-                        <p className="text-sm text-white/50 light:text-black/50 max-w-sm text-center leading-relaxed">
-                            Add a channel to connect an agent to a messaging platform.
-                        </p>
-                    </div>
-                ) : 'No channels match your search.'}
-                rowKey={(channel) => channel.id}
-            />
 
-            {/* Delete Confirmation */}
-            <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
+            {isLoading ? (
+                <SkelRows count={5} label="Loading channels" lead="dot" lines={1} meta trail="icon" flush className="es-rule-b" />
+            ) : error ? (
+                <ListError title="Couldn't load channels" error={error} onRetry={refetch} />
+            ) : sourceChannels.length === 0 ? (
+                <ListEmpty
+                    icon={MessageSquare}
+                    title="No channels yet"
+                >
+                    A channel connects an agent to Discord, Slack or Telegram, so people can talk to it where they already
+                    are.
+                </ListEmpty>
+            ) : rows.length === 0 ? (
+                <ListEmpty
+                    icon={SearchX}
+                    title="No channels match"
+                    action={
+                        <Button variant="outline" onClick={() => onQueryChange('')}>
+                            Show all channels
+                        </Button>
+                    }
+                >
+                    Nothing here has those words in its name, platform or agent.
+                </ListEmpty>
+            ) : (
+                <ResponsiveTable
+                    tableId="deployments.channels"
+                    columns={columns}
+                    data={rows}
+                    rowKey={(channel) => channel.id}
+                    rowClassName="min-h-11"
+                    minTableWidth="100%"
+                    forceLeftAlign
+                />
+            )}
+
+            <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <DialogContent className="w-[500px]">
-                    <DialogTitle>Delete Channel</DialogTitle>
-                    <DialogDescription className="text-brand-main-100">
-                        Are you sure you want to delete <strong className="text-brand-main-100">{deleteConfirmName}</strong>? This will disconnect the bot and terminate active sessions.
+                    <DialogTitle>Delete channel</DialogTitle>
+                    <DialogDescription className="text-brand-main-200">
+                        Delete <strong className="font-medium text-brand-main-50" {...replayMask}>{deleteTarget?.name}</strong>? This disconnects the bot and ends its active sessions.
                     </DialogDescription>
-                    <div className="flex justify-end gap-3 mt-4">
-                        <Button variant="outline" onClick={() => setDeleteConfirmId(null)} disabled={deleteMutation.isPending}>
+                    <div className="mt-4 flex justify-end gap-3">
+                        <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteMutation.isPending}>
                             Cancel
                         </Button>
                         <Button
                             variant="destructive"
-                            className="bg-destructive/60 text-brand-main-100 hover:bg-destructive/90"
-                            onClick={() => deleteConfirmId && handleDelete(deleteConfirmId)}
+                            onClick={() => deleteTarget && handleDelete(deleteTarget.id)}
                             disabled={deleteMutation.isPending}
                         >
                             {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
@@ -282,10 +295,13 @@ export function ChannelList() {
                 </DialogContent>
             </Dialog>
 
-            {/* Edit Sheet */}
+            <ChannelConfigSheet open={creating} onOpenChange={setCreating} mode="create" />
+
             <ChannelConfigSheet
                 open={editChannelId !== null}
-                onOpenChange={(open) => { if (!open) setEditChannelId(null) }}
+                onOpenChange={(open) => {
+                    if (!open) setEditChannelId(null)
+                }}
                 mode="edit"
                 channelId={editChannelId ?? undefined}
             />

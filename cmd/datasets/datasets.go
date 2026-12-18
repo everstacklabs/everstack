@@ -183,6 +183,8 @@ func newPushCmd() *cobra.Command {
 				return fmt.Errorf("server returned an empty dataset")
 			}
 			uploaded := 0
+			progress := cmdutil.StartProgress(cmd, "Uploading dataset")
+			defer progress.Stop()
 			for start := 0; start < len(rows); start += int(datasetPageSize) {
 				end := start + int(datasetPageSize)
 				if end > len(rows) {
@@ -201,7 +203,9 @@ func newPushCmd() *cobra.Command {
 					return fmt.Errorf("sent %d row(s) before the failure; re-running would duplicate them, resume with --skip %d: %w", uploaded, skip+uploaded, cmdutil.MapError(err))
 				}
 				uploaded += len(resp.Msg.GetItems())
+				progress.Update(fmt.Sprintf("Uploaded %d of %d rows", uploaded, len(rows)))
 			}
+			progress.Stop()
 			result := map[string]any{"dataset_id": dataset.GetId(), "name": dataset.GetName(), "rows_appended": uploaded, "dataset_created": created}
 			if handled, err := cmdutil.PrintStructured(cmd, result); handled || err != nil {
 				return err
@@ -210,6 +214,7 @@ func newPushCmd() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(), "Created dataset %s (%s).\n", dataset.GetName(), dataset.GetId())
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Appended %d row(s) to dataset %s.\n", uploaded, dataset.GetName())
+			cmdutil.Next(cmd, "datasets", "get", dataset.GetId())
 			return nil
 		},
 	}

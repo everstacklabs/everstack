@@ -1,0 +1,300 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { useState, type ReactNode } from 'react'
+import { replayMask } from '@/lib/replay-privacy'
+import { ui } from '@everstack/ui'
+import { toast } from '@everstack/ui/components'
+import { CalendarClock, Copy, Plus, Webhook } from 'lucide-react'
+import { SkelRows } from '@everstack/ui/rows'
+import {
+    useDeleteCron, useDeleteWebhook, useRunCronNow, useSandboxCrons, useSandboxWebhooks, useUpdateCron,
+} from '@/hooks/deployments/use-sandbox'
+import type { SandboxCron, SandboxWebhookDef } from '@/server/sandbox'
+import { QuietIconButton } from '@/components/layout/shell/toolbar-controls'
+import { RowMenu } from '@/components/layout/shell/row-menu'
+import { useSandboxContext } from './sandbox-context'
+import { describeCron } from './cron-schedule'
+import { CreateCronDialog } from './create-cron-dialog'
+import { CreateWebhookDialog } from './create-webhook-dialog'
+import { at, relative } from './activity-view'
+
+const { Button, DropdownMenuItem, Tooltip, TooltipProvider } = ui
+
+// Automations for one sandbox: commands it runs on a schedule (cron jobs)
+// and when something calls it (webhooks). What they did shows on Activity.
+
+// Keep the name and actions together in narrow panes. Schedule, command
+// and the most recent result remain available without horizontal scrolling.
+const ROW = 'grid items-center gap-x-4 gap-y-1.5 px-4 grid-cols-1 @min-[26rem]/jobs:grid-cols-[minmax(0,1fr)_auto] @min-[58rem]/jobs:grid-cols-[150px_minmax(0,1.3fr)_minmax(0,1.2fr)_110px_minmax(0,1fr)_auto]'
+const ACTIONS = 'flex items-center justify-end gap-1 @min-[26rem]/jobs:@max-[58rem]/jobs:col-start-2 @min-[26rem]/jobs:@max-[58rem]/jobs:row-start-1'
+
+function Field({ label, children, detail, className = '' }: {
+    label: string
+    children: ReactNode
+    detail?: string
+    className?: string
+}) {
+    const content = <span {...replayMask} className={`min-w-0 text-[13px] wrap-anywhere @min-[58rem]/jobs:truncate ${className}`}>{children}</span>
+    return (
+        <span className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] items-baseline text-brand-main-100 @max-[58rem]/jobs:col-span-full @min-[58rem]/jobs:grid-cols-1">
+            <span className="text-xs text-brand-main-400 @min-[58rem]/jobs:hidden">{label}</span>
+            {detail ? <Tooltip content={<span {...replayMask} className="wrap-anywhere">{detail}</span>}>{content}</Tooltip> : content}
+        </span>
+    )
+}
+
+const ICON_TILE = 'grid shrink-0 place-items-center rounded-lg bg-[var(--es-control-bg)] text-brand-main-300 shadow-[var(--es-shadow-control)]'
+
+const KINDS = {
+    cron: {
+        icon: CalendarClock,
+        title: 'Cron jobs',
+        lead: 'Run on a schedule',
+        about: 'Runs a command in this sandbox at set times, in UTC.',
+        add: 'New cron job',
+        columns: ['When', 'Runs', 'Next', 'Last'] as const,
+    },
+    webhook: {
+        icon: Webhook,
+        title: 'Webhooks',
+        lead: 'Run when called',
+        about: 'Gives this sandbox a URL. Each POST to it runs a command.',
+        add: 'New webhook',
+        columns: ['Path', 'Runs', 'Calls', 'Last'] as const,
+    },
+}
+type Kind = keyof typeof KINDS
+
+export function AutomationsView() {
+    const { activeSessionId, activeSandboxId } = useSandboxContext()
+    const crons = useSandboxCrons(activeSessionId, activeSandboxId)
+    const webhooks = useSandboxWebhooks(activeSessionId)
+    const [creating, setCreating] = useState<Kind | null>(null)
+
+    const cronList = crons.data?.crons ?? []
+    const webhookList = webhooks.data?.webhooks ?? []
+    const loading = crons.isLoading || webhooks.isLoading
+    const none = !loading && !crons.error && !webhooks.error && cronList.length === 0 && webhookList.length === 0
+    const nextCron = cronList
+        .filter((c) => c.enabled && c.nextRunAt)
+        .sort((a, b) => Date.parse(a.nextRunAt!) - Date.parse(b.nextRunAt!))[0]
+    const add = activeSessionId ? (kind: Kind) => setCreating(kind) : undefined
+
+    return (
+        <TooltipProvider>
+            <div className="flex h-full min-h-0 flex-col">
+                <div className="min-h-0 flex-1 overflow-auto">
+                    {(crons.error || webhooks.error) && (
+                        <p className="border-b border-[var(--es-edge)] px-4 py-2.5 text-[13px] text-danger">
+                            Couldn’t load this sandbox’s {crons.error && webhooks.error ? 'cron jobs and webhooks' : crons.error ? 'cron jobs' : 'webhooks'}. Reload to try again.
+                        </p>
+                    )}
+                    {loading ? (
+                        <SkelRows count={4} label="Loading automations" lead="none" lines={1} meta trail="icon" flush className="es-rule-b" />
+                    ) : none ? (
+                        <Starters onAdd={add} />
+                    ) : (
+                        <>
+                            <Section kind="cron" count={cronList.length} onAdd={add}>
+                                {cronList.map((cron) => <CronRow key={cron.id} cron={cron} />)}
+                            </Section>
+                            <Section kind="webhook" count={webhookList.length} onAdd={add}>
+                                {webhookList.map((webhook) => <WebhookRow key={webhook.id} webhook={webhook} />)}
+                            </Section>
+                        </>
+                    )}
+                </div>
+
+                <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 border-t border-[var(--es-edge)] px-4 text-xs text-brand-main-400">
+                    <Count n={cronList.length} one="cron job" many="cron jobs" />
+                    <Sep />
+                    <Count n={webhookList.length} one="webhook" many="webhooks" />
+                    {nextCron && (
+                        <span className="hidden sm:inline">
+                            <Sep /> next run <b className="font-medium text-brand-main-100">{nextCron.name}</b> {relative(nextCron.nextRunAt!)}
+                        </span>
+                    )}
+                </div>
+            </div>
+
+            {activeSessionId && (
+                <>
+                    <CreateCronDialog sessionId={activeSessionId} open={creating === 'cron'} onOpenChange={(open) => setCreating(open ? 'cron' : null)} />
+                    <CreateWebhookDialog sessionId={activeSessionId} open={creating === 'webhook'} onOpenChange={(open) => setCreating(open ? 'webhook' : null)} />
+                </>
+            )}
+        </TooltipProvider>
+    )
+}
+
+// ─── Sections ───────────────────────────────────────────────────────
+
+function Starters({ onAdd }: { onAdd?: (kind: Kind) => void }) {
+    return (
+        <ListEmpty
+            icon={CalendarClock}
+            title="No automations"
+            action={onAdd && (Object.keys(KINDS) as Kind[]).map((kind) => (
+                <Button key={kind} variant="outline" size="sm" onClick={() => onAdd(kind)}>
+                    <Plus aria-hidden className="size-3.5" />
+                    {KINDS[kind].add}
+                </Button>
+            ))}
+        >
+            Run commands on a schedule with a cron job or trigger them over HTTP with a webhook.
+        </ListEmpty>
+    )
+}
+
+function Section({ kind, count, onAdd, children }: {
+    kind: Kind
+    count: number
+    onAdd?: (kind: Kind) => void
+    children: ReactNode
+}) {
+    const { icon: Icon, title, lead, about, add, columns } = KINDS[kind]
+    return (
+        <section aria-label={title} className="@container/jobs pt-4">
+            <div className="flex flex-wrap items-center gap-2 px-4 pb-2.5 sm:gap-3">
+                <span className={`${ICON_TILE} size-7`}><Icon aria-hidden className="size-4" /></span>
+                <h2 className="text-sm font-medium text-brand-main-50">{title}</h2>
+                <span className="hidden text-xs text-brand-main-400 sm:inline">{lead.toLowerCase()}</span>
+                <span className="flex-1" />
+                {onAdd && (
+                    <Button variant="outline" size="sm" onClick={() => onAdd(kind)}>
+                        <Plus aria-hidden className="size-3.5" />
+                        {add}
+                    </Button>
+                )}
+            </div>
+            {count === 0 ? (
+                <ListEmpty compact icon={Icon} title={kind === 'cron' ? 'No cron jobs' : 'No webhooks'}>{about}</ListEmpty>
+            ) : (
+                <>
+                    <div className={`${ROW} @max-[58rem]/jobs:hidden h-8 border-t border-[var(--es-edge)] text-xs text-brand-main-400`}>
+                        <span>Name</span>
+                        <span>{columns[0]}</span>
+                        <span>{columns[1]}</span>
+                        <span>{columns[2]}</span>
+                        <span>{columns[3]}</span>
+                        <span />
+                    </div>
+                    <ul className="border-t border-[var(--es-edge)]">{children}</ul>
+                </>
+            )}
+        </section>
+    )
+}
+
+function CronRow({ cron }: { cron: SandboxCron }) {
+    const runNow = useRunCronNow()
+    const update = useUpdateCron()
+    const remove = useDeleteCron()
+    const human = describeCron(cron.schedule)
+    const failed = !!cron.lastError
+
+    return (
+        <li className={`${ROW} min-h-11 border-b border-[var(--es-edge)] py-2 ${cron.enabled ? '' : 'opacity-60'}`}>
+            <span className="min-w-0 font-mono text-[13px] font-semibold text-brand-main-50 wrap-anywhere @min-[58rem]/jobs:truncate">{cron.name}</span>
+            <Field label="When">
+                {human ?? ''}
+                <span className={`font-mono text-xs text-brand-main-400 ${human ? 'ml-2' : ''}`}>{cron.schedule}</span>
+                {human && <span className="ml-1 text-xs text-brand-main-450">UTC</span>}
+                {!cron.enabled && <span className="ml-2 text-xs text-brand-main-400">paused</span>}
+            </Field>
+            <Field label="Runs" detail={cron.command} className="font-mono text-brand-main-300">{cron.command}</Field>
+            <Field label="Next">{cron.enabled && cron.nextRunAt ? relative(cron.nextRunAt) : '-'}</Field>
+            <Field label="Last" detail={cron.lastError} className={failed ? 'text-danger' : ''}>
+                {cron.lastRunAt ? (failed ? `failed ${at(cron.lastRunAt)}: ${cron.lastError}` : at(cron.lastRunAt)) : 'Not run yet'}
+            </Field>
+            <span className={ACTIONS}>
+                <Button
+                    variant="outline"
+                    size="xs"
+                    className="mr-1 px-2"
+                    disabled={runNow.isPending}
+                    onClick={() => runNow.mutate(cron.id, {
+                        onSuccess: () => toast.success(`Running ${cron.name}`),
+                        onError: (err) => toast.error(err.message),
+                    })}
+                >
+                    {runNow.isPending ? 'Starting…' : 'Run now'}
+                </Button>
+                <RowMenu label="More for this schedule">
+                    <DropdownMenuItem
+                        onSelect={() => update.mutate({ cronId: cron.id, enabled: !cron.enabled }, {
+                            onSuccess: () => toast.success(cron.enabled ? `${cron.name} paused` : `${cron.name} resumed`),
+                            onError: (err) => toast.error(err.message),
+                        })}
+                    >
+                        {cron.enabled ? 'Pause' : 'Resume'}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                        className="text-danger"
+                        onSelect={() => remove.mutate(cron.id, {
+                            onSuccess: () => toast.success(`Deleted ${cron.name}`),
+                            onError: (err) => toast.error(err.message),
+                        })}
+                    >
+                        Delete
+                    </DropdownMenuItem>
+                </RowMenu>
+            </span>
+        </li>
+    )
+}
+
+function WebhookRow({ webhook }: { webhook: SandboxWebhookDef }) {
+    const remove = useDeleteWebhook()
+    const url = `/wh/${webhook.path}`
+    const failedCalls = webhook.errorCount
+    const calls = `${webhook.triggerCount}, ${failedCalls === 0 ? 'none failed' : `${failedCalls} failed`}`
+
+    const copy = () => {
+        navigator.clipboard.writeText(url).then(
+            () => toast.success('Webhook path copied'),
+            () => toast.error('Couldn’t copy the path'),
+        )
+    }
+
+    return (
+        <li className={`${ROW} min-h-11 border-b border-[var(--es-edge)] py-2 ${webhook.enabled ? '' : 'opacity-60'}`}>
+            <span className="min-w-0 font-mono text-[13px] font-semibold text-brand-main-50 wrap-anywhere @min-[58rem]/jobs:truncate">{webhook.name}</span>
+            <Field label="Path" detail={`POST to ${url} on your sandbox gateway`} className="font-mono text-brand-main-200">{url}</Field>
+            <Field label="Runs" detail={webhook.command} className="font-mono text-brand-main-300">{webhook.command}</Field>
+            <Field label="Calls" className={failedCalls > 0 ? 'text-danger' : ''}>{calls}</Field>
+            <Field label="Last" detail={webhook.lastError} className={webhook.lastError ? 'text-danger' : ''}>
+                {webhook.lastTriggeredAt
+                    ? `${at(webhook.lastTriggeredAt)}, ${webhook.lastError ? webhook.lastError : 'ok'}`
+                    : 'Not called yet'}
+            </Field>
+            <span className={ACTIONS}>
+                <QuietIconButton label="Copy path" icon={<Copy className="size-3.5" />} onClick={copy} />
+                <RowMenu label="More for this webhook">
+                    <DropdownMenuItem
+                        className="text-danger"
+                        onSelect={() => remove.mutate(webhook.id, {
+                            onSuccess: () => toast.success(`Deleted ${webhook.name}`),
+                            onError: (err) => toast.error(err.message),
+                        })}
+                    >
+                        Delete
+                    </DropdownMenuItem>
+                </RowMenu>
+            </span>
+        </li>
+    )
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────
+
+function Count({ n, one, many }: { n: number; one: string; many: string }) {
+    return (
+        <span>
+            <b className="font-medium tabular-nums text-brand-main-100">{n}</b> {n === 1 ? one : many}
+        </span>
+    )
+}
+
+function Sep() {
+    return <span aria-hidden="true">·</span>
+}

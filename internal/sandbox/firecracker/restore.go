@@ -144,6 +144,7 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 		ID:         opts.SandboxID,
 		SocketPath: boot.socketPath,
 		Process:    boot.process,
+		procDone:   boot.procDone,
 		VsockPath:  boot.vsockPath,
 		RootfsPath: boot.rootfsPath,
 		Status:     sandbox.StatusRunning,
@@ -183,6 +184,7 @@ func RestoreSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpts
 type snapshotBoot struct {
 	scopeName  string
 	process    *os.Process
+	procDone   <-chan struct{}
 	socketPath string
 	vsockPath  string
 	rootfsPath string
@@ -282,6 +284,7 @@ func bootFromSnapshot(ctx context.Context, store snapshot.Store, opts RestoreOpt
 	keep = true
 	return &snapshotBoot{
 		process:    launched.Process,
+		procDone:   launched.procDone,
 		scopeName:  launched.ScopeName,
 		socketPath: socketPath,
 		vsockPath:  vsockPath,

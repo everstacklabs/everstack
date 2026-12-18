@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package everstack.datasets.v1;
 
+import "everstack/usage/v1/inference.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -103,6 +104,115 @@ message ScoreConfig {
   bool use_cot = 23;                          // chain-of-thought before the choice
   optional double pass_threshold = 24;        // 0..1 pass/fail cutoff
   bytes dag_definition = 25;                  // JSON DAG scorer definition
+  repeated ScorerUse uses = 26; // populated by ListScoreConfigs with include_uses
+}
+
+message ScorerUse {
+  string id = 1;
+  string name = 2;
+  string kind = 3; // evaluation | live
+}
+
+// A saved evaluation is a reusable run definition. A schedule is optional.
+// Older schedules are also evaluations and retain their original IDs.
+message Evaluation {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string dataset_id = 4;
+  string dataset_version_id = 5; // empty follows the active dataset
+  string eval_target_type = 6;
+  string eval_target_id = 7;
+  google.protobuf.Struct eval_config = 8;
+  repeated string scorer_config_ids = 9;
+  repeated EvalGate gates = 10;
+  string cron_expression = 11; // empty means manual or CI only
+  string timezone = 12;
+  bool enabled = 13; // only controls the timer
+  int32 revision = 14; // required on edits to prevent lost updates
+  google.protobuf.Timestamp next_run_at = 15;
+  google.protobuf.Timestamp updated_at = 16;
+  EvalRun latest_run = 17;
+  string baseline_run_id = 18;
+  int32 run_count = 19;
+  string schedule_error = 20;
+  repeated EvaluationActivity recent_runs = 21; // most recent 12, oldest first
+}
+
+message EvaluationActivity {
+  string id = 1;
+  string status = 2;
+  bool below_minimum = 3;
+  bool has_regression = 4;
+  google.protobuf.Timestamp created_at = 5;
+  int32 run_number = 6;
+}
+
+message EvalGate {
+  string scorer_config_id = 1;
+  double minimum = 2; // minimum mean score across all examples
+}
+
+message EvalGateResult {
+  EvalGate gate = 1;
+  string scorer_name = 2;
+  optional double actual = 3; // absent if missing or incomplete
+  bool passed = 4;
+}
+
+message SaveEvaluationRequest { Evaluation evaluation = 1; }
+message SaveEvaluationResponse { Evaluation evaluation = 1; }
+message GetEvaluationRequest { string id = 1; }
+message GetEvaluationResponse { Evaluation evaluation = 1; }
+message ListEvaluationsRequest {
+  int32 limit = 1;
+  int32 offset = 2;
+  string dataset_id = 3;
+  string prompt_id = 4;
+}
+message ListEvaluationsResponse {
+  repeated Evaluation evaluations = 1;
+  int32 total = 2;
+}
+message DeleteEvaluationRequest { string id = 1; }
+message DeleteEvaluationResponse {}
+
+// A CI key may launch an existing definition and inspect aggregate results.
+// No arbitrary model, prompt, row, trace, or scorer payload crosses this API.
+message StartEvaluationCheckRequest {
+  string evaluation_id = 1;
+  string name = 2;
+}
+message StartEvaluationCheckResponse {
+  string run_id = 1;
+  int32 evaluation_revision = 2;
+  string baseline_run_id = 3;
+  repeated EvalGate gates = 4;
+}
+message GetEvaluationCheckRequest {
+  string evaluation_id = 1;
+  string run_id = 2;
+}
+message GetEvaluationCheckResponse {
+  string run_id = 1;
+  int32 evaluation_revision = 2;
+  string baseline_run_id = 3;
+  string status = 4;
+  int32 total_items = 5;
+  int32 completed_items = 6;
+  int32 failed_items = 7;
+  repeated EvalGateResult gate_results = 8;
+  repeated EvaluationCheckScore scores = 9;
+  ComparisonVerdict overall = 10;
+  repeated ComparisonScorerResult scorer_results = 11;
+  string match_mode = 12;
+}
+message EvaluationCheckScore {
+  string name = 1;
+  int32 count = 2;
+  optional double average = 3;
+  // Only the four predefined fix_attempt_verdict buckets are exposed.
+  map<string, int32> verdict_counts = 4;
 }
 
 // EvalRun represents an evaluation run against a dataset
@@ -128,6 +238,13 @@ message EvalRun {
   bool is_baseline = 19;
   string baseline_run_id = 20;
   google.protobuf.Struct regression_result = 21;
+  string evaluation_id = 22;
+  string dataset_version_id = 23;
+  string failure_reason = 24;
+  repeated EvalGateResult gate_results = 25;
+  string trigger = 26; // manual, schedule, playground or ci
+  int32 evaluation_revision = 27;
+  int32 run_number = 28; // stable within the saved evaluation
 }
 
 // RetryEvalRunRequest restarts an eval run, optionally retrying all items.
@@ -151,7 +268,7 @@ message EvalRunItem {
   google.protobuf.Struct output = 6;
   string trace_id = 7;
   int64 latency_ms = 8;
-  double cost = 9;
+  double cost = 9; // Legacy answer estimate. Zero alone cannot distinguish unavailable and cached.
   google.protobuf.Struct token_usage = 10;
   string error = 11;
   google.protobuf.Struct scores = 12;
@@ -159,6 +276,10 @@ message EvalRunItem {
   google.protobuf.Timestamp updated_at = 14;
   google.protobuf.Struct input = 15;
   google.protobuf.Struct expected_output = 16;
+  string correlation_id = 17; // gateway request, never a provider completion id
+  everstack.usage.v1.InferenceReceipt answer_inference = 18;
+  // Model usage for judges and retrieval, separate from the answer.
+  everstack.usage.v1.InferenceReceipt grading_inference = 19;
 }
 
 // --- Dataset CRUD ---
@@ -319,6 +440,9 @@ message ListDatasetItemsRequest {
   optional string status = 3;
   optional int32 limit = 4;
   optional int32 offset = 5;
+  string search = 6;
+  // Read immutable examples from this version of dataset_id.
+  string dataset_version_id = 7;
 }
 
 message ListDatasetItemsResponse {
@@ -393,6 +517,7 @@ message ListScoreConfigsRequest {
   string tenant_id = 1;
   optional int32 limit = 2;
   optional int32 offset = 3;
+  bool include_uses = 4;
 }
 
 message ListScoreConfigsResponse {
@@ -425,6 +550,9 @@ message UpdateScoreConfigRequest {
   optional bool use_cot = 21;
   optional double pass_threshold = 22;
   bytes dag_definition = 23;
+  // A complete editor save clears omitted optional settings. Legacy patches
+  // keep all omitted fields, including constraints and judge parameters.
+  bool replace_definition = 24;
 }
 
 message UpdateScoreConfigResponse {
@@ -477,6 +605,13 @@ message CreateEvalRunRequest {
   optional google.protobuf.Struct eval_config = 7;
   repeated string scorer_config_ids = 8;
   string dataset_version_id = 9;
+  // If supplied, the server resolves all inputs from this saved definition.
+  string evaluation_id = 10;
+  bool ci = 11;
+  // Optional precondition for CI or a launch from an open editor.
+  int32 evaluation_revision = 12;
+  // Optional one-off run of a prompt against a prior run's frozen inputs.
+  PlaygroundSelection playground = 13;
 }
 
 message CreateEvalRunResponse {
@@ -493,6 +628,8 @@ message GetEvalRunResponse {
 }
 
 message ListEvalRunsRequest {
+  optional string evaluation_id = 6;
+  optional string run_trigger = 7;
   string tenant_id = 1;
   optional string dataset_id = 2;
   optional string status = 3;
@@ -530,6 +667,9 @@ message GetEvalRunItemsRequest {
   optional string status = 3;
   optional int32 limit = 4;
   optional int32 offset = 5;
+  string search = 6; // literal match on inputs, outputs, expected answers and errors
+  bool zero_scores = 7; // completed rows with a numeric zero or false
+  string item_id = 8; // drill into one side of a paired comparison
 }
 
 message GetEvalRunItemsResponse {
@@ -585,6 +725,11 @@ message ComparisonScorerResult {
   string verdict = 8;
   // Number of paired items backing this scorer's comparison.
   int32 n = 9;
+  int32 worse = 10;
+  int32 better = 11;
+  int32 unchanged = 12;
+  bool is_boolean = 13;
+  string scorer_id = 14;
 }
 
 // Composite comparison verdict across scorer quality, cost, latency, and
@@ -601,6 +746,17 @@ message ComparisonVerdict {
   double error_rate_delta = 5;
   // Fraction of items that were paired: paired / max(baseline, candidate).
   double coverage = 6;
+  int32 paired = 7;
+  int32 baseline_count = 8;
+  int32 candidate_count = 9;
+  // Matched, completed responses only. A missing price is never a free call.
+  int32 latency_pairs = 10;
+  double baseline_p50_ms = 11;
+  double candidate_p50_ms = 12;
+  int32 cost_pairs = 13;
+  double baseline_cost_usd = 14;
+  double candidate_cost_usd = 15;
+  repeated string changed_scorers = 16;
 }
 
 enum ComparisonGrade {
@@ -620,7 +776,11 @@ message ListComparisonRowsRequest {
   string comparison_id = 2;
   int32 limit = 3;
   int32 offset = 4;
-  bool only_regressions = 5;
+  bool only_regressions = 5; // legacy equivalent of change=worse
+  string change = 6; // worse, better, unchanged, unscored or empty for all
+  string search = 7;
+  string scorer = 8; // scope changes and ordering to this scorer
+  string sort = 9; // drop, gain or row
 }
 
 message ComparisonRow {
@@ -630,6 +790,22 @@ message ComparisonRow {
   string candidate_output = 4;
   repeated ScorerCellDelta scorer_deltas = 5;
   bool regression = 6;
+  string baseline_item_id = 7;
+  string candidate_item_id = 8;
+  int32 row_number = 9; // one-based position in the candidate run
+  google.protobuf.Struct input = 10;
+  google.protobuf.Struct expected_output = 11;
+  string candidate_trace_id = 12;
+  string candidate_correlation_id = 13;
+  google.protobuf.Timestamp candidate_updated_at = 14;
+  string candidate_error = 15;
+  string baseline_error = 16;
+  string candidate_status = 17;
+  string baseline_status = 18;
+  string dataset_item_id = 19;
+  double candidate_cost_usd = 20;
+  google.protobuf.Struct candidate_scores = 21;
+  google.protobuf.Struct baseline_scores = 22;
 }
 
 message ScorerCellDelta {
@@ -637,11 +813,20 @@ message ScorerCellDelta {
   double baseline = 2;
   double candidate = 3;
   double delta = 4;
+  string reason = 5;
+  string baseline_reason = 6;
+  bool is_boolean = 7;
 }
 
 message ListComparisonRowsResponse {
   repeated ComparisonRow rows = 1;
   int32 total = 2;
+  // After search but before filtering by change. Mixed rows count as worse
+  // unless the request focuses on a single scorer.
+  int32 worse = 3;
+  int32 better = 4;
+  int32 unchanged = 5;
+  int32 unscored = 6;
 }
 
 // --- Baseline ---
@@ -772,6 +957,11 @@ message SamplingEvalRule {
   google.protobuf.Timestamp last_processed_trace_at = 14;
   google.protobuf.Timestamp created_at = 15;
   google.protobuf.Timestamp updated_at = 16;
+  string evaluation_id = 17;
+  int32 revision = 18;
+  int32 last_run_matched = 19;
+  int32 last_run_scores = 20;
+  bool running = 21;
 }
 
 message CreateSamplingEvalRuleRequest {
@@ -784,6 +974,7 @@ message CreateSamplingEvalRuleRequest {
   optional int32 lookback_seconds = 7;
   optional int32 interval_seconds = 8;
   optional bool enabled = 9;
+  optional string evaluation_id = 10;
 }
 message CreateSamplingEvalRuleResponse { SamplingEvalRule rule = 1; }
 
@@ -795,6 +986,7 @@ message ListSamplingEvalRulesRequest {
   optional bool enabled_only = 2;
   optional int32 limit = 3;
   optional int32 offset = 4;
+  optional string evaluation_id = 5;
 }
 message ListSamplingEvalRulesResponse { repeated SamplingEvalRule rules = 1; int32 total = 2; }
 
@@ -809,6 +1001,8 @@ message UpdateSamplingEvalRuleRequest {
   optional int32 lookback_seconds = 8;
   optional int32 interval_seconds = 9;
   optional bool enabled = 10;
+  optional string evaluation_id = 11;
+  optional int32 expected_revision = 12;
 }
 message UpdateSamplingEvalRuleResponse { SamplingEvalRule rule = 1; }
 
@@ -887,6 +1081,8 @@ message ScoreOutputRequest {
   google.protobuf.Struct metadata = 5;
   // Score configs to run (must belong to the caller's tenant).
   repeated string scorer_config_ids = 6;
+  // Test a draft without creating a persistent scorer. Exclusive with IDs.
+  CreateScoreConfigRequest draft = 7;
 }
 
 message ScoreOutputResponse {
@@ -940,3 +1136,162 @@ message UpdatePlaygroundResponse { Playground playground = 1; }
 
 message DeletePlaygroundRequest { string tenant_id = 1; string id = 2; }
 message DeletePlaygroundResponse { bool success = 1; }
+
+// One read model, with separate read permissions for each source. Contents
+// of runs, traces and reviews remain in their owning service.
+message ScoreEvidence {
+  string id = 1;
+  string scorer_id = 2;
+  string scorer_name = 3;
+  google.protobuf.Timestamp recorded_at = 4;
+  google.protobuf.Value value = 5;
+  string source = 6;
+  string parent_id = 7; // Run, review queue or live rule, if available.
+  string parent_name = 8;
+  string item_id = 9; // Example, review item or trace.
+}
+message ListScoreEvidenceRequest {
+  string scorer_id = 1;
+  string rule_id = 2; // Live traffic only, alternative to scorer_id.
+  int32 limit = 3;
+  int32 offset = 4;
+}
+message ListScoreEvidenceResponse {
+  repeated ScoreEvidence scores = 1;
+  bool has_more = 2;
+}
+
+// Quality is a projection. Dataset answers, live traces and human grades
+// remain in their owning stores behind independent read permissions.
+message GetDatasetQualityRequest {
+  string evaluation_id = 1;
+}
+
+message DatasetMeasure {
+  string scorer_id = 1;
+  string dataset_id = 2;
+  string dataset_name = 3;
+  string evaluation_id = 4;
+  string run_id = 5;
+  int32 run_number = 6;
+  string status = 7;
+  google.protobuf.Timestamp created_at = 8;
+  string model = 9;
+  string failure_reason = 10;
+  int32 total = 11;
+  int32 failed = 12;
+  int32 scored = 13;
+  optional double mean = 14;
+  optional double minimum = 15;
+  string baseline_run_id = 16;
+  optional double baseline_mean = 17;
+  optional double paired_mean = 18;
+  int32 paired = 19;
+  int32 worse = 20;
+  string verdict = 21;
+  bool is_baseline = 22;
+  string run_name = 23;
+}
+
+message GetDatasetQualityResponse {
+  repeated DatasetMeasure measures = 1;
+}
+
+message GetTrafficQualityRequest {
+  int32 days = 1; // 1, 7, 14 or 30
+  string evaluation_id = 2;
+}
+
+message TrafficDay {
+  string day = 1; // UTC calendar day
+  int32 scored = 2;
+  int32 numeric_count = 3;
+  optional double mean = 4;
+  int32 flagged = 5; // false or below a threshold captured at scoring time
+}
+
+message TrafficMeasure {
+  string scorer_id = 1;
+  string rule_id = 2;
+  repeated TrafficDay days = 3;
+  string latest_flagged_trace_id = 4;
+  google.protobuf.Timestamp last_scored_at = 5;
+}
+
+message GetTrafficQualityResponse {
+  repeated TrafficMeasure measures = 1;
+}
+
+message GetReviewQualityRequest {
+  int32 days = 1;
+  string evaluation_id = 2;
+  // With a run, also find visible queue links for this page of answers.
+  string run_id = 3;
+  repeated string item_ids = 4;
+  // If set, only link to reviews for this scorer. Does not filter the
+  // aggregate measures. An answer may be in several queues at once.
+  string link_scorer_id = 5;
+}
+
+message ReviewMeasure {
+  string scorer_id = 1;
+  string queue_id = 2;
+  string queue_name = 3;
+  int32 waiting = 4;
+  int32 reviewed = 5;
+  int32 comparable = 6;
+  int32 agreed = 7;
+  string next_item_id = 8;
+}
+
+message ReviewLink {
+  string run_item_id = 1;
+  string queue_id = 2;
+  string queue_item_id = 3;
+}
+
+message GetReviewQualityResponse {
+  repeated ReviewMeasure measures = 1;
+  repeated ReviewLink links = 2;
+}
+
+// The gateway resolves membership. The same selection can be previewed
+// and launched, without sending examples or scores back to the server.
+message PlaygroundSelection {
+  string run_id = 1;
+  string comparison_id = 2;
+  string scorer_id = 3;
+  string subset = 4; // worse | random (up to 20) | all
+  string seed = 5;
+}
+
+message GetPlaygroundPageRequest {
+  PlaygroundSelection selection = 1;
+  // When set, read the selection frozen on this draft instead.
+  string draft_run_id = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}
+
+message PlaygroundMetric {
+  string name = 1;
+  string scorer_id = 2; // empty for word count and estimated model cost
+  bool is_boolean = 3;
+  int32 count = 4;
+  optional double original = 5;
+  optional double draft = 6;
+  int32 better = 7;
+  int32 worse = 8;
+  string kind = 9; // score | words | cost
+}
+
+message GetPlaygroundPageResponse {
+  PlaygroundSelection selection = 1;
+  repeated ComparisonRow rows = 2;
+  int32 total = 3;
+  repeated PlaygroundMetric metrics = 4;
+  repeated string changed_scorers = 5;
+  string against_run_id = 6;
+  int32 completed = 7;
+  int32 failed = 8;
+}

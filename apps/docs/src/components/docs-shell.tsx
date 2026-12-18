@@ -13,7 +13,7 @@ import {
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { BookOpen, Boxes, Code, Rocket, Terminal } from "lucide-react";
 import type { MDXContent } from "mdx/types";
-import { useMemo } from "react";
+import { type ComponentProps, useMemo } from "react";
 import {
   APIContent,
   APIHeader,
@@ -61,6 +61,55 @@ const mdxComponents = {
   ...ProviderIcons,
 };
 
+// Resolve legacy links before TanStack builds the href. A shared URL goes
+// through Cloudflare's _redirects, but client-side navigation bypasses it.
+function pageComponents(page: NonNullable<ReturnType<typeof source.getPage>>) {
+  function resolve(href?: string) {
+    if (!href) return href;
+    // Resolve the pathname independently so a query or hash survives the alias.
+    const [pathname] = href.split(/[?#]/, 1);
+    const suffix = href.slice(pathname.length);
+    if (pathname.startsWith("./") && page.url.startsWith("/api-reference/")) {
+      // The endpoint paths in older API indexes are relative to the MDX
+      // file, not to the trailing-slash URL served for that file.
+      const file = pathname.replace(/^(\.\/[\w/-]+)$/, "$1.mdx");
+      const target = source.resolveHref(file, page);
+      return target === file ? href : target + suffix;
+    }
+    const unprefixed = pathname.replace(
+      /^\/docs(?=\/(?:api-reference|getting-started|deployment|cli|sdks)(?:\/|$)|\/?$)/,
+      "",
+    );
+    const path = unprefixed.replace(/\/$/, "");
+    const match = /^\/getting-started\/([^/]+)$/.exec(path);
+    if (match) {
+      const first = match[1] === "vault" ? "api-keys" : "overview";
+      const target = source.getPage(["getting-started", match[1], first]);
+      if (target) return target.url + suffix;
+    }
+    switch (path) {
+      case "/sdks/client-libraries/typescript":
+        return `/sdks/typescript${suffix}`;
+      case "/api-reference/sandbox/sandbox":
+        return `/api-reference/sandbox${suffix}`;
+      default:
+        return unprefixed !== pathname ? (unprefixed || "/") + suffix : href;
+    }
+  }
+  return {
+    ...mdxComponents,
+    a: ({ href, ...props }: ComponentProps<"a">) => (
+      <defaultMdxComponents.a href={resolve(href)} {...props} />
+    ),
+    Card: ({
+      href,
+      ...props
+    }: ComponentProps<typeof defaultMdxComponents.Card>) => (
+      <defaultMdxComponents.Card href={resolve(href)} {...props} />
+    ),
+  };
+}
+
 /**
  * Renders one docs page inside the shared layout.
  *
@@ -70,6 +119,7 @@ const mdxComponents = {
  */
 export function DocsShell({ slugs }: { slugs: string[] }) {
   const page = source.getPage(slugs);
+  const components = useMemo(() => page && pageComponents(page), [page]);
   const tree = useMemo(() => addMethodBadges(source.getPageTree()), []);
 
   if (!page) {
@@ -123,7 +173,7 @@ export function DocsShell({ slugs }: { slugs: string[] }) {
           <DocsDescription>{page.data.description as string}</DocsDescription>
         )}
         <DocsBody>
-          <MDX components={mdxComponents} />
+          <MDX components={components} />
         </DocsBody>
       </DocsPage>
     </DocsLayout>

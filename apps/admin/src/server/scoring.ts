@@ -8,6 +8,7 @@
  * passed here is ignored by the server (kept only to satisfy the wire shape).
  */
 
+import { scoreConfigRequest, type CreateScoreConfigParams } from './datasets'
 import { createServerTransport } from '@/server'
 import { createClientFor, create, fromJson, ValueSchema } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
@@ -43,6 +44,7 @@ export type ScoreOutputParams = {
     expectedOutput?: unknown
     /** Score configs to run (must belong to the caller's tenant). */
     scorerConfigIds: string[]
+    draft?: Omit<CreateScoreConfigParams, "tenantId">
     metadata?: Record<string, unknown>
     signal?: AbortSignal
 }
@@ -52,7 +54,7 @@ export type ScoreOutputParams = {
  * map, or an empty object if no scorers were requested.
  */
 export async function scoreOutput(params: ScoreOutputParams): Promise<ScoreMap> {
-    if (!params.scorerConfigIds.length) return {}
+    if (!params.draft && !params.scorerConfigIds.length) return {}
 
     const req = create(ScoreOutputRequestSchema, {
         input: params.input === undefined ? undefined : fromJson(ValueSchema, params.input as never),
@@ -63,6 +65,7 @@ export async function scoreOutput(params: ScoreOutputParams): Promise<ScoreMap> 
                 : fromJson(ValueSchema, params.expectedOutput as never),
         metadata: params.metadata as never,
         scorerConfigIds: params.scorerConfigIds,
+        draft: params.draft && scoreConfigRequest({...params.draft, tenantId: ""}),
     })
 
     const resp = await evalClient.scoreOutput(req, { signal: params.signal })

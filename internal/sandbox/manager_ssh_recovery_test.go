@@ -37,9 +37,9 @@ func TestShellBySandboxIDRecoversPersistedInstance(t *testing.T) {
 	backend := &recoveredShellBackend{}
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock"), backend: backend}
 	const id = "sbx-created-by-another-gateway"
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).WithArgs(id).
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"session-a","tenant_id":"tenant-a"}`), "alpine"))
-	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, instance_id, destroyed_at`).WithArgs(id).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs(id).
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"session-a","tenant_id":"tenant-a"}`), "alpine", "tenant-a", "session-a"))
+	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at`).WithArgs(id).
 		WillReturnRows(sqlmock.NewRows([]string{"container_id", "backend", "status", "lifecycle_state", "created_at", "billing_started_at", "billing_ended_at", "name", "agent_id", "persistent", "instance_id", "destroyed_at"}).
 			AddRow("vm-a", "test", "running", "running", time.Now(), nil, nil, "sandbox-a", nil, false, "instance-a", nil))
 	expectTouch := func() {
@@ -71,7 +71,7 @@ func TestShellBySandboxIDRecoversPersistedInstance(t *testing.T) {
 	waitForWrites()
 	// Input on the standalone proxy must keep the sandbox alive even though
 	// the session has never been in this process's in-memory registry.
-	m.lastTouchWrite.Delete(id)
+	m.lastTouchWrite.Delete("id:" + id)
 	expectTouch()
 	if _, err := io.WriteString(sess.Conn, "echo hello\n"); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestShellBySandboxIDDoesNotOpenMissingPersistedInstance(t *testing.T) {
 	defer raw.Close()
 	backend := &recoveredShellBackend{}
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock"), backend: backend}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).WithArgs("missing-id").WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs("missing-id").WillReturnError(sql.ErrNoRows)
 	if _, err := m.ShellBySandboxID(context.Background(), "missing-id", nil, ""); err == nil {
 		t.Fatal("missing sandbox opened")
 	}
@@ -110,5 +110,23 @@ func TestShellBySandboxIDKeepsInMemoryBackendSupport(t *testing.T) {
 	defer sess.Conn.Close()
 	if backend.openedID != inst.ID {
 		t.Fatal("in-memory sandbox did not open without a database")
+	}
+}
+
+// The console always sends the shell-session id it minted for its tab. A
+// backend without persistent sessions (Docker) must open a fresh shell for it
+// instead of refusing, and must not claim the session was resumed.
+func TestOpenShellIgnoresSessionIDOnNonPersistentBackend(t *testing.T) {
+	backend := &recoveredShellBackend{}
+	m := &SandboxManager{backend: backend}
+	sess, err := m.openShell(context.Background(), "sbx_1", "client-minted-id", []string{"/bin/sh"})
+	if err != nil {
+		t.Fatalf("openShell: %v", err)
+	}
+	if backend.openedID != "sbx_1" {
+		t.Fatalf("backend opened %q, want sbx_1", backend.openedID)
+	}
+	if sess.ShellSessionID != "" {
+		t.Fatalf("ShellSessionID = %q, want empty (no resume on this backend)", sess.ShellSessionID)
 	}
 }

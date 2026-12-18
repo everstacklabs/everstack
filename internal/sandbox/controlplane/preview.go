@@ -2,7 +2,8 @@ package controlplane
 
 import (
 	"fmt"
-	"strconv"
+	"strings"
+
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -28,8 +29,14 @@ type PreviewURLConfig struct {
 }
 
 type IssuePreviewURLRequest struct {
-	Scope            sandbox.SandboxScope
-	ShortCode        string
+	Scope       sandbox.SandboxScope
+	FrameOrigin string
+	ShortCode   string
+	// Subdomain, when set, is the hostname label the port was registered
+	// under. It wins over ShortCode so the URL always matches the row the
+	// proxy looks up, even when the port was exposed under the legacy
+	// sbx-<id> label.
+	Subdomain        string
 	Port             int
 	ExpiresInSeconds int32
 }
@@ -59,17 +66,21 @@ func (s *PreviewService) IssuePreviewURL(req IssuePreviewURLRequest) (*IssuePrev
 		return nil, fmt.Errorf("port must be between 1 and 65535")
 	}
 	ttl := previewTTL(req.ExpiresInSeconds)
-	subdomain := previewSubdomain(scope.SandboxID, req.ShortCode, req.Port)
+	subdomain := strings.ToLower(req.Subdomain)
+	if subdomain == "" {
+		subdomain = previewurl.Subdomain(scope.SandboxID, req.ShortCode, req.Port)
+	}
 	baseURL := previewurl.SignedURLBase(previewurl.Config{
 		BaseDomain: s.config.BaseDomain,
 		TLSEnabled: s.config.TLSEnabled,
 		ListenPort: s.config.ListenPort,
 	}, subdomain)
 	claims := previewtoken.Claims{
-		SandboxID: scope.SandboxID,
-		Subdomain: subdomain,
-		TenantID:  scope.SandboxTenantID(),
-		Port:      req.Port,
+		SandboxID:   scope.SandboxID,
+		FrameOrigin: req.FrameOrigin,
+		Subdomain:   subdomain,
+		TenantID:    scope.SandboxTenantID(),
+		Port:        req.Port,
 	}
 	token, err := s.signer.Sign(claims, ttl)
 	if err != nil {
@@ -106,17 +117,6 @@ func previewTTL(seconds int32) time.Duration {
 		seconds = maxPreviewTTLSeconds
 	}
 	return time.Duration(seconds) * time.Second
-}
-
-func previewSubdomain(sandboxID, shortCode string, port int) string {
-	if shortCode != "" {
-		return shortCode + "-" + strconv.Itoa(port)
-	}
-	id := sandboxID
-	if len(id) > 8 {
-		id = id[len(id)-8:]
-	}
-	return "sbx-" + id + "-" + strconv.Itoa(port)
 }
 
 func logPreviewAudit(event string, fields ...interface{}) *logger.Entry {

@@ -1,3 +1,4 @@
+import { PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * The top of the issue pane: the line above the title (signal, first seen,
  * where, and the split view's own controls), the headline with the raw error
@@ -8,7 +9,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ui } from '@everstack/ui'
-import { Bell, BellOff, Check, ChevronDown, ChevronUp, Maximize2, RotateCcw, User, UserMinus, X } from 'lucide-react'
+import { Bell, BellOff, Check, Maximize2, RotateCcw, User, UserMinus, X } from 'lucide-react'
 import { cn } from '@everstack/utils/functions/cn'
 import { IssueStatus, type GetIssueResponse, type Issue } from '@everstack/proto/everstack/issues/v1/issues_pb'
 import { QUIET_ICON_BUTTON } from '@/components/traces/saved-views'
@@ -60,105 +61,89 @@ function initials(email: string): string {
 }
 
 /** The line above the title. */
-export function IssueEyebrow({
-  issue,
-  mode,
-  context,
-  nav,
-}: {
-  issue: Issue
-  mode: 'split' | 'page'
-  /** The list's context, carried by "Open as a page" and the way back. */
-  context: IssuesContext
-  nav?: PaneNav
-}) {
+export function IssueEyebrow({ issue }: { issue: Issue }) {
   const signals = issueSignals(issue)
   const firstSeen = timestampToMillis(issue.firstSeen)
   const resolvedAt = timestampToMillis(issue.resolvedAt)
-  const carried = contextSearch(context)
   const extraProviders = Math.max(0, issue.providers.length - 1)
 
   return (
-    <div className="flex min-h-7 items-center gap-2 text-[12.5px] text-brand-main-400">
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
-        {signals.map((s) => (
-          <Tooltip key={s} content={signalMeta(s).hint} side="bottom" align="start">
-            <span className={cn('inline-flex shrink-0 cursor-default items-center gap-2 font-medium', SIGNAL_TEXT[s])}>
-              <span aria-hidden className={cn('size-[7px] rounded-full', signalMeta(s).dot)} />
-              {signalMeta(s).label}
-            </span>
-          </Tooltip>
-        ))}
-        {issue.status === IssueStatus.RESOLVED && (
-          <span className="shrink-0 font-medium text-brand-main-200">Resolved{resolvedAt ? ` ${shortAgo(resolvedAt)}` : ''}</span>
-        )}
-        {issue.status === IssueStatus.IGNORED && <span className="shrink-0 font-medium text-brand-main-200">Ignored</span>}
-        {issue.status === IssueStatus.REGRESSED && resolvedAt ? (
-          <span className="shrink-0">resolved {shortAgo(resolvedAt)}, then seen again</span>
-        ) : null}
-        {firstSeen ? <span className="shrink-0">first seen {shortAgo(firstSeen)}</span> : null}
-        {(issue.provider || issue.where) && <Sep />}
-        {issue.provider ? (
-          <span className="min-w-0 truncate">
-            <span className="font-mono text-xs text-brand-main-200">{[issue.provider, issue.model].filter(Boolean).join(' · ')}</span>
-            {extraProviders > 0 && (
-              <Tooltip content={issue.providers.map(formatProviderName).join(', ')} side="bottom">
-                <span className="ml-2 cursor-default">
-                  +{extraProviders} {extraProviders === 1 ? 'provider' : 'providers'}
-                </span>
-              </Tooltip>
-            )}
+    <div className="flex min-h-7 min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-[12.5px] text-brand-main-400">
+      {signals.map((s) => (
+        <Tooltip key={s} content={signalMeta(s).hint} side="bottom" align="start">
+          <span className={cn('inline-flex shrink-0 cursor-default items-center gap-2 font-medium', SIGNAL_TEXT[s])}>
+            <span aria-hidden className={cn('size-[7px] rounded-full', signalMeta(s).dot)} />
+            {signalMeta(s).label}
           </span>
-        ) : (
-          issue.where && <span className="min-w-0 truncate font-mono text-xs text-brand-main-200">{issue.where}</span>
-        )}
-        {issue.assignee && (
-          <>
-            <Sep />
-            <Tooltip content={`Assigned to ${issue.assignee}`} side="bottom">
-              <span className="inline-flex min-w-0 cursor-default items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className="inline-grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-main-100 text-[9px] font-semibold text-brand-main-950"
-                >
-                  {initials(issue.assignee)}
-                </span>
-                <span className="truncate">{issue.assignee.split('@')[0]}</span>
+        </Tooltip>
+      ))}
+      {issue.status === IssueStatus.RESOLVED && (
+        <span className="shrink-0 font-medium text-brand-main-200">Resolved{resolvedAt ? ` ${shortAgo(resolvedAt)}` : ''}</span>
+      )}
+      {issue.status === IssueStatus.IGNORED && <span className="shrink-0 font-medium text-brand-main-200">Ignored</span>}
+      {issue.status === IssueStatus.REGRESSED && resolvedAt ? (
+        <span className="shrink-0">resolved {shortAgo(resolvedAt)}, then seen again</span>
+      ) : null}
+      {firstSeen ? <span className="shrink-0">first seen {shortAgo(firstSeen)}</span> : null}
+      {(issue.provider || issue.where) && <Sep />}
+      {issue.provider ? (
+        <span className="min-w-0 truncate">
+          <span className="font-mono text-xs text-brand-main-200">{[issue.provider, issue.model].filter(Boolean).join(' · ')}</span>
+          {extraProviders > 0 && (
+            <Tooltip content={issue.providers.map(formatProviderName).join(', ')} side="bottom">
+              <span className="ml-2 cursor-default">
+                +{extraProviders} {extraProviders === 1 ? 'provider' : 'providers'}
               </span>
             </Tooltip>
-          </>
-        )}
-      </div>
-      {mode === 'split' && nav && (
-        <div className="-mr-1 flex shrink-0 items-center gap-0.5">
-          <Tooltip content="Previous issue (K)">
-            <button type="button" aria-label="Previous issue" disabled={!nav.onPrevious} onClick={nav.onPrevious} className={cn(QUIET_ICON_BUTTON, 'disabled:pointer-events-none disabled:opacity-40')}>
-              <ChevronUp className="size-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Next issue (J)">
-            <button type="button" aria-label="Next issue" disabled={!nav.onNext} onClick={nav.onNext} className={cn(QUIET_ICON_BUTTON, 'disabled:pointer-events-none disabled:opacity-40')}>
-              <ChevronDown className="size-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Open as a page">
-            <Link
-              to="/observability/issues/$issueId"
-              params={{ issueId: issue.fingerprint }}
-              search={carried}
-              aria-label="Open as a page"
-              className={QUIET_ICON_BUTTON}
-            >
-              <Maximize2 className="size-3.5" />
-            </Link>
-          </Tooltip>
-          <Tooltip content="Close (Esc)">
-            <button type="button" aria-label="Close" onClick={nav.onClose} className={QUIET_ICON_BUTTON}>
-              <X className="size-3.5" />
-            </button>
-          </Tooltip>
-        </div>
+          )}
+        </span>
+      ) : (
+        issue.where && <span className="min-w-0 truncate font-mono text-xs text-brand-main-200">{issue.where}</span>
       )}
+      {issue.assignee && (
+        <>
+          <Sep />
+          <Tooltip content={`Assigned to ${issue.assignee}`} side="bottom">
+            <span className="inline-flex min-w-0 cursor-default items-center gap-1.5">
+              <span
+                aria-hidden
+                className="inline-grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-main-100 text-[9px] font-semibold text-brand-main-950"
+              >
+                {initials(issue.assignee)}
+              </span>
+              <span className="truncate">{issue.assignee.split('@')[0]}</span>
+            </span>
+          </Tooltip>
+        </>
+      )}
+    </div>
+  )
+}
+
+export function IssuePanelNavigation({ fingerprint, context, nav }: {
+  fingerprint: string
+  context: IssuesContext
+  nav: PaneNav
+}) {
+  return (
+    <div className="-mr-1 flex shrink-0 items-center gap-0.5">
+      <PanelNavigation item="issue" previous={nav.onPrevious} next={nav.onNext} />
+      <Tooltip content="Open as a page">
+        <Link
+          to="/observability/issues/$issueId"
+          params={{ issueId: fingerprint }}
+          search={contextSearch(context)}
+          aria-label="Open as a page"
+          className={QUIET_ICON_BUTTON}
+        >
+          <Maximize2 className="size-3.5" />
+        </Link>
+      </Tooltip>
+      <Tooltip content="Close (Esc)">
+        <button type="button" aria-label="Close" onClick={nav.onClose} className={QUIET_ICON_BUTTON}>
+          <X className="size-3.5" />
+        </button>
+      </Tooltip>
     </div>
   )
 }

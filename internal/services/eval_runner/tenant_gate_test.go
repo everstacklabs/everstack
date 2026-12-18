@@ -10,6 +10,8 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+
+	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
 )
 
 func pausedGate(paused ...string) func(context.Context, string) bool {
@@ -59,7 +61,7 @@ func TestExecuteSchedulePausedTenantAdvancesWithoutRun(t *testing.T) {
 	now := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
 	// Only the next_run_at advance: no INSERT INTO eval_runs, no last_run_at.
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET next_run_at = $2, updated_at = NOW() WHERE id = $1")).
-		WithArgs("schedule-1", time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)).
+		WithArgs("schedule-1", time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC), "tenant-paused", 0).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	err := s.executeSchedule(context.Background(), scheduleRow{
 		ID: "schedule-1", TenantID: "tenant-paused", CronExpression: "0 * * * *", Timezone: "UTC",
@@ -78,9 +80,13 @@ func TestExecuteScheduleActiveTenantStillCreatesRun(t *testing.T) {
 	s.db = db
 	s.SetTenantActiveFn(pausedGate("someone-else"))
 	now := time.Date(2026, 9, 11, 9, 0, 0, 0, time.UTC)
-	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO eval_runs")).WillReturnResult(sqlmock.NewResult(0, 1))
+	var dispatched bool
+	s.launch = func(ctx context.Context, tenant, id, run string, revision int32) error {
+		dispatched = tenant == "tenant-1" && id == "schedule-1" && run != ""
+		return nil
+	}
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_schedules SET last_run_at = $2, next_run_at = $3")).
-		WithArgs("schedule-1", now, time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC)).
+		WithArgs("schedule-1", now, time.Date(2026, 9, 11, 10, 0, 0, 0, time.UTC), "tenant-1", 0).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	err := s.executeSchedule(context.Background(), scheduleRow{
 		ID: "schedule-1", TenantID: "tenant-1", CronExpression: "0 * * * *", Timezone: "UTC",
@@ -88,6 +94,9 @@ func TestExecuteScheduleActiveTenantStillCreatesRun(t *testing.T) {
 	}, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !dispatched {
+		t.Fatal("active tenant did not launch a run")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -99,9 +108,10 @@ func TestRunnerTickDefersPausedTenantRun(t *testing.T) {
 	r := &Runner{db: db, workerID: "worker-1", leaseTTL: defaultEvalRunLeaseTTL, claimBatch: 10}
 	r.SetTenantActiveFn(pausedGate("tenant-paused"))
 
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT tenant_id FROM eval_runs")).WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-paused"))
 	mock.ExpectQuery(regexp.QuoteMeta("UPDATE eval_runs")).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "lease_epoch"}).AddRow("run-1", int64(3)))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_run_items")).WithArgs("run-1").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "lease_epoch"}).AddRow("run-1", "tenant-paused", int64(3)))
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE eval_run_items")).WithArgs("run-1", "tenant-paused", "worker-1", int64(3)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta("FROM eval_runs")).WithArgs("run-1", "worker-1", int64(3)).
 		WillReturnRows(sqlmock.NewRows([]string{
@@ -204,5 +214,39 @@ func TestPausedTenantRunDeferredPG(t *testing.T) {
 	}
 	if len(claims) != 1 || claims[0].ID != run.ID {
 		t.Fatalf("resumed run not claimable: %v", claims)
+	}
+}
+
+// The first poll runs synchronously in the worker goroutine, before any
+// post-start configuration by the gateway can be relied on.
+func TestPGSchedulerChecksPolicyOnStartup(t *testing.T) {
+	db := migratedpg.New(t, "eval_scheduler_start")
+	db.MustExec(`INSERT INTO datasets (id,tenant_id,name) VALUES ('d','paused','Cities');
+	INSERT INTO eval_schedules (id,tenant_id,name,dataset_id,eval_target_type,eval_target_id,cron_expression,next_run_at)
+		VALUES ('due','paused','Daily','d','model','sample','0 0 * * *',now()-interval '1 hour')`)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	launched := make(chan struct{}, 1)
+	StartScheduler(ctx, db, func(context.Context, string, string, string, int32) error {
+		launched <- struct{}{}
+		return nil
+	}, pausedGate("paused"))
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-launched:
+			t.Fatal("startup dispatched work for a paused tenant")
+		case <-ctx.Done():
+			t.Fatal("did not advance paused schedule on startup")
+		case <-tick.C:
+			var skipped bool
+			if err := db.GetContext(ctx, &skipped, `SELECT next_run_at>now() AND last_run_at IS NULL FROM eval_schedules WHERE id='due'`); err != nil {
+				t.Fatal(err)
+			}
+			if skipped {
+				return
+			}
+		}
 	}
 }

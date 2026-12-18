@@ -17,10 +17,12 @@ import { Route as ChatRouteImport } from './routes/chat'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SitesIndexRouteImport } from './routes/sites/index'
 import { Route as ObservabilityIndexRouteImport } from './routes/observability/index'
+import { Route as HostingIndexRouteImport } from './routes/hosting/index'
 import { Route as GatewayIndexRouteImport } from './routes/gateway/index'
 import { Route as EvaluationsIndexRouteImport } from './routes/evaluations/index'
 import { Route as DeviceIndexRouteImport } from './routes/device/index'
 import { Route as DeploymentsIndexRouteImport } from './routes/deployments/index'
+import { Route as VaultConfigRouteImport } from './routes/vault/config'
 import { Route as StorageOverviewRouteImport } from './routes/storage/overview'
 import { Route as SitesSlugRouteImport } from './routes/sites/$slug'
 import { Route as SettingsTeamRouteImport } from './routes/settings/team'
@@ -56,11 +58,15 @@ import { Route as EvaluationsPromptPartialsRouteImport } from './routes/evaluati
 import { Route as EvaluationsPlaygroundsRouteImport } from './routes/evaluations/playgrounds'
 import { Route as EvaluationsPlaygroundRouteImport } from './routes/evaluations/playground'
 import { Route as EvaluationsOnlineEvalsRouteImport } from './routes/evaluations/online-evals'
+import { Route as EvaluationsNewRouteImport } from './routes/evaluations/new'
 import { Route as EvaluationsDatasetsRouteImport } from './routes/evaluations/datasets'
 import { Route as EvaluationsAnnotationQueuesRouteImport } from './routes/evaluations/annotation-queues'
+import { Route as EvaluationsEvaluationIdRouteImport } from './routes/evaluations/$evaluationId'
 import { Route as DeploymentsVoiceRouteImport } from './routes/deployments/voice'
+import { Route as DeploymentsTroopersRouteImport } from './routes/deployments/troopers'
 import { Route as DeploymentsStudioRouteImport } from './routes/deployments/studio'
 import { Route as DeploymentsSandboxesRouteImport } from './routes/deployments/sandboxes'
+import { Route as DeploymentsProjectsRouteImport } from './routes/deployments/projects'
 import { Route as DeploymentsModelsRouteImport } from './routes/deployments/models'
 import { Route as DeploymentsMemoryRouteImport } from './routes/deployments/memory'
 import { Route as DeploymentsFunctionsRouteImport } from './routes/deployments/functions'
@@ -69,9 +75,7 @@ import { Route as DeploymentsAgentsRouteImport } from './routes/deployments/agen
 import { Route as DemoTanstackQueryRouteImport } from './routes/demo.tanstack-query'
 import { Route as AccountProfileRouteImport } from './routes/account/profile'
 import { Route as VaultLlmProvidersIndexRouteImport } from './routes/vault/llm-providers/index'
-import { Route as VaultConfigIndexRouteImport } from './routes/vault/config/index'
 import { Route as VaultApiKeysIndexRouteImport } from './routes/vault/api-keys/index'
-import { Route as DeploymentsTroopersIndexRouteImport } from './routes/deployments/troopers/index'
 import { Route as DeploymentsStudioIndexRouteImport } from './routes/deployments/studio/index'
 import { Route as DeploymentsSandboxesIndexRouteImport } from './routes/deployments/sandboxes/index'
 import { Route as DeploymentsMemoryIndexRouteImport } from './routes/deployments/memory/index'
@@ -80,6 +84,9 @@ import { Route as ObservabilityUsersUserIdRouteImport } from './routes/observabi
 import { Route as ObservabilityTracesCompareRouteImport } from './routes/observability/traces_.compare'
 import { Route as ObservabilitySessionsSessionIdRouteImport } from './routes/observability/sessions_.$sessionId'
 import { Route as ObservabilityIssuesIssueIdRouteImport } from './routes/observability/issues_.$issueId'
+import { Route as HostingDatabasesDatabaseIdRouteImport } from './routes/hosting/databases/$databaseId'
+import { Route as HostingProjectUsageRouteImport } from './routes/hosting/$project/usage'
+import { Route as HostingProjectProductionRouteImport } from './routes/hosting/$project/production'
 import { Route as EvaluationsScoreConfigsNewRouteImport } from './routes/evaluations/score-configs_.new'
 import { Route as EvaluationsScoreConfigsConfigIdRouteImport } from './routes/evaluations/score-configs_.$configId'
 import { Route as EvaluationsRunsNewRouteImport } from './routes/evaluations/runs_.new'
@@ -90,16 +97,23 @@ import { Route as EvaluationsPromptsLibraryPromptIdRouteImport } from './routes/
 import { Route as EvaluationsDatasetsDatasetIdRouteImport } from './routes/evaluations/datasets_.$datasetId'
 import { Route as EvaluationsAnnotationQueuesNewRouteImport } from './routes/evaluations/annotation-queues_.new'
 import { Route as EvaluationsAnnotationQueuesQueueIdRouteImport } from './routes/evaluations/annotation-queues_.$queueId'
-import { Route as DeploymentsTroopersTrooperIdRouteImport } from './routes/deployments/troopers/$trooperId'
 import { Route as DeploymentsStudioNewRouteImport } from './routes/deployments/studio/new'
 import { Route as DeploymentsStudioWorkflowIdRouteImport } from './routes/deployments/studio/$workflowId'
+import { Route as DeploymentsSandboxesStartRouteImport } from './routes/deployments/sandboxes/start'
 import { Route as DeploymentsSandboxesNewRouteImport } from './routes/deployments/sandboxes/new'
 import { Route as DeploymentsSandboxesSandboxIdRouteImport } from './routes/deployments/sandboxes/$sandboxId'
 import { Route as DeploymentsMemoryCollectionNameRouteImport } from './routes/deployments/memory/$collectionName'
 import { Route as DeploymentsAgentsDashboardRouteImport } from './routes/deployments/agents/dashboard'
 import { Route as DeploymentsAgentsAgentIdRouteImport } from './routes/deployments/agents/$agentId'
+import { Route as HostingAppsSandboxIdIndexRouteImport } from './routes/hosting/apps/$sandboxId/index'
+import { Route as DeploymentsSandboxesSandboxIdIndexRouteImport } from './routes/deployments/sandboxes/$sandboxId/index'
 import { Route as DeploymentsAgentsAgentIdIndexRouteImport } from './routes/deployments/agents/$agentId/index'
 import { Route as EvaluationsAnnotationQueuesQueueIdAnnotateRouteImport } from './routes/evaluations/annotation-queues_.$queueId_.annotate'
+import { Route as DeploymentsSandboxesSandboxIdSettingsRouteImport } from './routes/deployments/sandboxes/$sandboxId/settings'
+import { Route as DeploymentsSandboxesSandboxIdNetworkRouteImport } from './routes/deployments/sandboxes/$sandboxId/network'
+import { Route as DeploymentsSandboxesSandboxIdLogsRouteImport } from './routes/deployments/sandboxes/$sandboxId/logs'
+import { Route as DeploymentsSandboxesSandboxIdAutomationsRouteImport } from './routes/deployments/sandboxes/$sandboxId/automations'
+import { Route as DeploymentsSandboxesSandboxIdActivityRouteImport } from './routes/deployments/sandboxes/$sandboxId/activity'
 import { Route as DeploymentsAgentsSessionsSessionIdRouteImport } from './routes/deployments/agents/sessions.$sessionId'
 import { Route as DeploymentsAgentsOpenaiSessionsSessionIdRouteImport } from './routes/deployments/agents/openai-sessions.$sessionId'
 import { Route as DeploymentsAgentsAgentIdTriggersRouteImport } from './routes/deployments/agents/$agentId/triggers'
@@ -111,6 +125,12 @@ import { Route as DeploymentsAgentsAgentIdChatRouteImport } from './routes/deplo
 import { Route as DeploymentsAgentsAgentIdAutomationsRouteImport } from './routes/deployments/agents/$agentId/automations'
 import { Route as DeploymentsAgentsAgentIdApiRouteImport } from './routes/deployments/agents/$agentId/api'
 import { Route as DeploymentsAgentsAgentIdA2aRouteImport } from './routes/deployments/agents/$agentId/a2a'
+import { Route as DeploymentsSandboxesSandboxIdDeploymentsIndexRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/index'
+import { Route as HostingAppsSandboxIdReleasesReleaseIdRouteImport } from './routes/hosting/apps/$sandboxId/releases/$releaseId'
+import { Route as DeploymentsSandboxesSandboxIdDeploymentsVariablesRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/variables'
+import { Route as DeploymentsSandboxesSandboxIdDeploymentsNewRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/new'
+import { Route as DeploymentsSandboxesSandboxIdDeploymentsDomainRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/domain'
+import { Route as DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/$releaseId'
 
 const VerifyMagicLinkRoute = VerifyMagicLinkRouteImport.update({
   id: '/verify-magic-link',
@@ -152,6 +172,11 @@ const ObservabilityIndexRoute = ObservabilityIndexRouteImport.update({
   path: '/observability/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HostingIndexRoute = HostingIndexRouteImport.update({
+  id: '/hosting/',
+  path: '/hosting/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const GatewayIndexRoute = GatewayIndexRouteImport.update({
   id: '/gateway/',
   path: '/gateway/',
@@ -170,6 +195,11 @@ const DeviceIndexRoute = DeviceIndexRouteImport.update({
 const DeploymentsIndexRoute = DeploymentsIndexRouteImport.update({
   id: '/deployments/',
   path: '/deployments/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VaultConfigRoute = VaultConfigRouteImport.update({
+  id: '/vault/config',
+  path: '/vault/config',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StorageOverviewRoute = StorageOverviewRouteImport.update({
@@ -350,6 +380,11 @@ const EvaluationsOnlineEvalsRoute = EvaluationsOnlineEvalsRouteImport.update({
   path: '/evaluations/online-evals',
   getParentRoute: () => rootRouteImport,
 } as any)
+const EvaluationsNewRoute = EvaluationsNewRouteImport.update({
+  id: '/evaluations/new',
+  path: '/evaluations/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EvaluationsDatasetsRoute = EvaluationsDatasetsRouteImport.update({
   id: '/evaluations/datasets',
   path: '/evaluations/datasets',
@@ -361,9 +396,19 @@ const EvaluationsAnnotationQueuesRoute =
     path: '/evaluations/annotation-queues',
     getParentRoute: () => rootRouteImport,
   } as any)
+const EvaluationsEvaluationIdRoute = EvaluationsEvaluationIdRouteImport.update({
+  id: '/evaluations/$evaluationId',
+  path: '/evaluations/$evaluationId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DeploymentsVoiceRoute = DeploymentsVoiceRouteImport.update({
   id: '/deployments/voice',
   path: '/deployments/voice',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DeploymentsTroopersRoute = DeploymentsTroopersRouteImport.update({
+  id: '/deployments/troopers',
+  path: '/deployments/troopers',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DeploymentsStudioRoute = DeploymentsStudioRouteImport.update({
@@ -374,6 +419,11 @@ const DeploymentsStudioRoute = DeploymentsStudioRouteImport.update({
 const DeploymentsSandboxesRoute = DeploymentsSandboxesRouteImport.update({
   id: '/deployments/sandboxes',
   path: '/deployments/sandboxes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DeploymentsProjectsRoute = DeploymentsProjectsRouteImport.update({
+  id: '/deployments/projects',
+  path: '/deployments/projects',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DeploymentsModelsRoute = DeploymentsModelsRouteImport.update({
@@ -416,22 +466,11 @@ const VaultLlmProvidersIndexRoute = VaultLlmProvidersIndexRouteImport.update({
   path: '/vault/llm-providers/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const VaultConfigIndexRoute = VaultConfigIndexRouteImport.update({
-  id: '/vault/config/',
-  path: '/vault/config/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const VaultApiKeysIndexRoute = VaultApiKeysIndexRouteImport.update({
   id: '/vault/api-keys/',
   path: '/vault/api-keys/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DeploymentsTroopersIndexRoute =
-  DeploymentsTroopersIndexRouteImport.update({
-    id: '/deployments/troopers/',
-    path: '/deployments/troopers/',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const DeploymentsStudioIndexRoute = DeploymentsStudioIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -475,6 +514,23 @@ const ObservabilityIssuesIssueIdRoute =
   ObservabilityIssuesIssueIdRouteImport.update({
     id: '/observability/issues_/$issueId',
     path: '/observability/issues/$issueId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const HostingDatabasesDatabaseIdRoute =
+  HostingDatabasesDatabaseIdRouteImport.update({
+    id: '/hosting/databases/$databaseId',
+    path: '/hosting/databases/$databaseId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const HostingProjectUsageRoute = HostingProjectUsageRouteImport.update({
+  id: '/hosting/$project/usage',
+  path: '/hosting/$project/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HostingProjectProductionRoute =
+  HostingProjectProductionRouteImport.update({
+    id: '/hosting/$project/production',
+    path: '/hosting/$project/production',
     getParentRoute: () => rootRouteImport,
   } as any)
 const EvaluationsScoreConfigsNewRoute =
@@ -534,12 +590,6 @@ const EvaluationsAnnotationQueuesQueueIdRoute =
     path: '/evaluations/annotation-queues/$queueId',
     getParentRoute: () => rootRouteImport,
   } as any)
-const DeploymentsTroopersTrooperIdRoute =
-  DeploymentsTroopersTrooperIdRouteImport.update({
-    id: '/deployments/troopers/$trooperId',
-    path: '/deployments/troopers/$trooperId',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const DeploymentsStudioNewRoute = DeploymentsStudioNewRouteImport.update({
   id: '/new',
   path: '/new',
@@ -550,6 +600,12 @@ const DeploymentsStudioWorkflowIdRoute =
     id: '/$workflowId',
     path: '/$workflowId',
     getParentRoute: () => DeploymentsStudioRoute,
+  } as any)
+const DeploymentsSandboxesStartRoute =
+  DeploymentsSandboxesStartRouteImport.update({
+    id: '/start',
+    path: '/start',
+    getParentRoute: () => DeploymentsSandboxesRoute,
   } as any)
 const DeploymentsSandboxesNewRoute = DeploymentsSandboxesNewRouteImport.update({
   id: '/new',
@@ -580,6 +636,18 @@ const DeploymentsAgentsAgentIdRoute =
     path: '/$agentId',
     getParentRoute: () => DeploymentsAgentsRoute,
   } as any)
+const HostingAppsSandboxIdIndexRoute =
+  HostingAppsSandboxIdIndexRouteImport.update({
+    id: '/hosting/apps/$sandboxId/',
+    path: '/hosting/apps/$sandboxId/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DeploymentsSandboxesSandboxIdIndexRoute =
+  DeploymentsSandboxesSandboxIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
 const DeploymentsAgentsAgentIdIndexRoute =
   DeploymentsAgentsAgentIdIndexRouteImport.update({
     id: '/',
@@ -591,6 +659,36 @@ const EvaluationsAnnotationQueuesQueueIdAnnotateRoute =
     id: '/evaluations/annotation-queues_/$queueId_/annotate',
     path: '/evaluations/annotation-queues/$queueId/annotate',
     getParentRoute: () => rootRouteImport,
+  } as any)
+const DeploymentsSandboxesSandboxIdSettingsRoute =
+  DeploymentsSandboxesSandboxIdSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdNetworkRoute =
+  DeploymentsSandboxesSandboxIdNetworkRouteImport.update({
+    id: '/network',
+    path: '/network',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdLogsRoute =
+  DeploymentsSandboxesSandboxIdLogsRouteImport.update({
+    id: '/logs',
+    path: '/logs',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdAutomationsRoute =
+  DeploymentsSandboxesSandboxIdAutomationsRouteImport.update({
+    id: '/automations',
+    path: '/automations',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdActivityRoute =
+  DeploymentsSandboxesSandboxIdActivityRouteImport.update({
+    id: '/activity',
+    path: '/activity',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
   } as any)
 const DeploymentsAgentsSessionsSessionIdRoute =
   DeploymentsAgentsSessionsSessionIdRouteImport.update({
@@ -658,6 +756,42 @@ const DeploymentsAgentsAgentIdA2aRoute =
     path: '/a2a',
     getParentRoute: () => DeploymentsAgentsAgentIdRoute,
   } as any)
+const DeploymentsSandboxesSandboxIdDeploymentsIndexRoute =
+  DeploymentsSandboxesSandboxIdDeploymentsIndexRouteImport.update({
+    id: '/deployments/',
+    path: '/deployments/',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const HostingAppsSandboxIdReleasesReleaseIdRoute =
+  HostingAppsSandboxIdReleasesReleaseIdRouteImport.update({
+    id: '/hosting/apps/$sandboxId/releases/$releaseId',
+    path: '/hosting/apps/$sandboxId/releases/$releaseId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute =
+  DeploymentsSandboxesSandboxIdDeploymentsVariablesRouteImport.update({
+    id: '/deployments/variables',
+    path: '/deployments/variables',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdDeploymentsNewRoute =
+  DeploymentsSandboxesSandboxIdDeploymentsNewRouteImport.update({
+    id: '/deployments/new',
+    path: '/deployments/new',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdDeploymentsDomainRoute =
+  DeploymentsSandboxesSandboxIdDeploymentsDomainRouteImport.update({
+    id: '/deployments/domain',
+    path: '/deployments/domain',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute =
+  DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRouteImport.update({
+    id: '/deployments/$releaseId',
+    path: '/deployments/$releaseId',
+    getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -673,11 +807,15 @@ export interface FileRoutesByFullPath {
   '/deployments/functions': typeof DeploymentsFunctionsRoute
   '/deployments/memory': typeof DeploymentsMemoryRouteWithChildren
   '/deployments/models': typeof DeploymentsModelsRoute
+  '/deployments/projects': typeof DeploymentsProjectsRoute
   '/deployments/sandboxes': typeof DeploymentsSandboxesRouteWithChildren
   '/deployments/studio': typeof DeploymentsStudioRouteWithChildren
+  '/deployments/troopers': typeof DeploymentsTroopersRoute
   '/deployments/voice': typeof DeploymentsVoiceRoute
+  '/evaluations/$evaluationId': typeof EvaluationsEvaluationIdRoute
   '/evaluations/annotation-queues': typeof EvaluationsAnnotationQueuesRoute
   '/evaluations/datasets': typeof EvaluationsDatasetsRoute
+  '/evaluations/new': typeof EvaluationsNewRoute
   '/evaluations/online-evals': typeof EvaluationsOnlineEvalsRoute
   '/evaluations/playground': typeof EvaluationsPlaygroundRoute
   '/evaluations/playgrounds': typeof EvaluationsPlaygroundsRoute
@@ -713,20 +851,22 @@ export interface FileRoutesByFullPath {
   '/settings/team': typeof SettingsTeamRoute
   '/sites/$slug': typeof SitesSlugRoute
   '/storage/overview': typeof StorageOverviewRoute
+  '/vault/config': typeof VaultConfigRoute
   '/deployments/': typeof DeploymentsIndexRoute
   '/device/': typeof DeviceIndexRoute
   '/evaluations/': typeof EvaluationsIndexRoute
   '/gateway/': typeof GatewayIndexRoute
+  '/hosting/': typeof HostingIndexRoute
   '/observability/': typeof ObservabilityIndexRoute
   '/sites/': typeof SitesIndexRoute
   '/deployments/agents/$agentId': typeof DeploymentsAgentsAgentIdRouteWithChildren
   '/deployments/agents/dashboard': typeof DeploymentsAgentsDashboardRoute
   '/deployments/memory/$collectionName': typeof DeploymentsMemoryCollectionNameRoute
-  '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdRoute
+  '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdRouteWithChildren
   '/deployments/sandboxes/new': typeof DeploymentsSandboxesNewRoute
+  '/deployments/sandboxes/start': typeof DeploymentsSandboxesStartRoute
   '/deployments/studio/$workflowId': typeof DeploymentsStudioWorkflowIdRoute
   '/deployments/studio/new': typeof DeploymentsStudioNewRoute
-  '/deployments/troopers/$trooperId': typeof DeploymentsTroopersTrooperIdRoute
   '/evaluations/annotation-queues/$queueId': typeof EvaluationsAnnotationQueuesQueueIdRoute
   '/evaluations/annotation-queues/new': typeof EvaluationsAnnotationQueuesNewRoute
   '/evaluations/datasets/$datasetId': typeof EvaluationsDatasetsDatasetIdRoute
@@ -737,6 +877,9 @@ export interface FileRoutesByFullPath {
   '/evaluations/runs/new': typeof EvaluationsRunsNewRoute
   '/evaluations/score-configs/$configId': typeof EvaluationsScoreConfigsConfigIdRoute
   '/evaluations/score-configs/new': typeof EvaluationsScoreConfigsNewRoute
+  '/hosting/$project/production': typeof HostingProjectProductionRoute
+  '/hosting/$project/usage': typeof HostingProjectUsageRoute
+  '/hosting/databases/$databaseId': typeof HostingDatabasesDatabaseIdRoute
   '/observability/issues/$issueId': typeof ObservabilityIssuesIssueIdRoute
   '/observability/sessions/$sessionId': typeof ObservabilitySessionsSessionIdRoute
   '/observability/traces/compare': typeof ObservabilityTracesCompareRoute
@@ -745,9 +888,7 @@ export interface FileRoutesByFullPath {
   '/deployments/memory/': typeof DeploymentsMemoryIndexRoute
   '/deployments/sandboxes/': typeof DeploymentsSandboxesIndexRoute
   '/deployments/studio/': typeof DeploymentsStudioIndexRoute
-  '/deployments/troopers/': typeof DeploymentsTroopersIndexRoute
   '/vault/api-keys/': typeof VaultApiKeysIndexRoute
-  '/vault/config/': typeof VaultConfigIndexRoute
   '/vault/llm-providers/': typeof VaultLlmProvidersIndexRoute
   '/deployments/agents/$agentId/a2a': typeof DeploymentsAgentsAgentIdA2aRoute
   '/deployments/agents/$agentId/api': typeof DeploymentsAgentsAgentIdApiRoute
@@ -760,8 +901,21 @@ export interface FileRoutesByFullPath {
   '/deployments/agents/$agentId/triggers': typeof DeploymentsAgentsAgentIdTriggersRoute
   '/deployments/agents/openai-sessions/$sessionId': typeof DeploymentsAgentsOpenaiSessionsSessionIdRoute
   '/deployments/agents/sessions/$sessionId': typeof DeploymentsAgentsSessionsSessionIdRoute
+  '/deployments/sandboxes/$sandboxId/activity': typeof DeploymentsSandboxesSandboxIdActivityRoute
+  '/deployments/sandboxes/$sandboxId/automations': typeof DeploymentsSandboxesSandboxIdAutomationsRoute
+  '/deployments/sandboxes/$sandboxId/logs': typeof DeploymentsSandboxesSandboxIdLogsRoute
+  '/deployments/sandboxes/$sandboxId/network': typeof DeploymentsSandboxesSandboxIdNetworkRoute
+  '/deployments/sandboxes/$sandboxId/settings': typeof DeploymentsSandboxesSandboxIdSettingsRoute
   '/evaluations/annotation-queues/$queueId/annotate': typeof EvaluationsAnnotationQueuesQueueIdAnnotateRoute
   '/deployments/agents/$agentId/': typeof DeploymentsAgentsAgentIdIndexRoute
+  '/deployments/sandboxes/$sandboxId/': typeof DeploymentsSandboxesSandboxIdIndexRoute
+  '/hosting/apps/$sandboxId/': typeof HostingAppsSandboxIdIndexRoute
+  '/deployments/sandboxes/$sandboxId/deployments/$releaseId': typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
+  '/deployments/sandboxes/$sandboxId/deployments/domain': typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
+  '/deployments/sandboxes/$sandboxId/deployments/new': typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
+  '/deployments/sandboxes/$sandboxId/deployments/variables': typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  '/hosting/apps/$sandboxId/releases/$releaseId': typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  '/deployments/sandboxes/$sandboxId/deployments/': typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -775,9 +929,13 @@ export interface FileRoutesByTo {
   '/deployments/channels': typeof DeploymentsChannelsRoute
   '/deployments/functions': typeof DeploymentsFunctionsRoute
   '/deployments/models': typeof DeploymentsModelsRoute
+  '/deployments/projects': typeof DeploymentsProjectsRoute
+  '/deployments/troopers': typeof DeploymentsTroopersRoute
   '/deployments/voice': typeof DeploymentsVoiceRoute
+  '/evaluations/$evaluationId': typeof EvaluationsEvaluationIdRoute
   '/evaluations/annotation-queues': typeof EvaluationsAnnotationQueuesRoute
   '/evaluations/datasets': typeof EvaluationsDatasetsRoute
+  '/evaluations/new': typeof EvaluationsNewRoute
   '/evaluations/online-evals': typeof EvaluationsOnlineEvalsRoute
   '/evaluations/playground': typeof EvaluationsPlaygroundRoute
   '/evaluations/playgrounds': typeof EvaluationsPlaygroundsRoute
@@ -813,19 +971,20 @@ export interface FileRoutesByTo {
   '/settings/team': typeof SettingsTeamRoute
   '/sites/$slug': typeof SitesSlugRoute
   '/storage/overview': typeof StorageOverviewRoute
+  '/vault/config': typeof VaultConfigRoute
   '/deployments': typeof DeploymentsIndexRoute
   '/device': typeof DeviceIndexRoute
   '/evaluations': typeof EvaluationsIndexRoute
   '/gateway': typeof GatewayIndexRoute
+  '/hosting': typeof HostingIndexRoute
   '/observability': typeof ObservabilityIndexRoute
   '/sites': typeof SitesIndexRoute
   '/deployments/agents/dashboard': typeof DeploymentsAgentsDashboardRoute
   '/deployments/memory/$collectionName': typeof DeploymentsMemoryCollectionNameRoute
-  '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdRoute
   '/deployments/sandboxes/new': typeof DeploymentsSandboxesNewRoute
+  '/deployments/sandboxes/start': typeof DeploymentsSandboxesStartRoute
   '/deployments/studio/$workflowId': typeof DeploymentsStudioWorkflowIdRoute
   '/deployments/studio/new': typeof DeploymentsStudioNewRoute
-  '/deployments/troopers/$trooperId': typeof DeploymentsTroopersTrooperIdRoute
   '/evaluations/annotation-queues/$queueId': typeof EvaluationsAnnotationQueuesQueueIdRoute
   '/evaluations/annotation-queues/new': typeof EvaluationsAnnotationQueuesNewRoute
   '/evaluations/datasets/$datasetId': typeof EvaluationsDatasetsDatasetIdRoute
@@ -836,6 +995,9 @@ export interface FileRoutesByTo {
   '/evaluations/runs/new': typeof EvaluationsRunsNewRoute
   '/evaluations/score-configs/$configId': typeof EvaluationsScoreConfigsConfigIdRoute
   '/evaluations/score-configs/new': typeof EvaluationsScoreConfigsNewRoute
+  '/hosting/$project/production': typeof HostingProjectProductionRoute
+  '/hosting/$project/usage': typeof HostingProjectUsageRoute
+  '/hosting/databases/$databaseId': typeof HostingDatabasesDatabaseIdRoute
   '/observability/issues/$issueId': typeof ObservabilityIssuesIssueIdRoute
   '/observability/sessions/$sessionId': typeof ObservabilitySessionsSessionIdRoute
   '/observability/traces/compare': typeof ObservabilityTracesCompareRoute
@@ -844,9 +1006,7 @@ export interface FileRoutesByTo {
   '/deployments/memory': typeof DeploymentsMemoryIndexRoute
   '/deployments/sandboxes': typeof DeploymentsSandboxesIndexRoute
   '/deployments/studio': typeof DeploymentsStudioIndexRoute
-  '/deployments/troopers': typeof DeploymentsTroopersIndexRoute
   '/vault/api-keys': typeof VaultApiKeysIndexRoute
-  '/vault/config': typeof VaultConfigIndexRoute
   '/vault/llm-providers': typeof VaultLlmProvidersIndexRoute
   '/deployments/agents/$agentId/a2a': typeof DeploymentsAgentsAgentIdA2aRoute
   '/deployments/agents/$agentId/api': typeof DeploymentsAgentsAgentIdApiRoute
@@ -859,8 +1019,21 @@ export interface FileRoutesByTo {
   '/deployments/agents/$agentId/triggers': typeof DeploymentsAgentsAgentIdTriggersRoute
   '/deployments/agents/openai-sessions/$sessionId': typeof DeploymentsAgentsOpenaiSessionsSessionIdRoute
   '/deployments/agents/sessions/$sessionId': typeof DeploymentsAgentsSessionsSessionIdRoute
+  '/deployments/sandboxes/$sandboxId/activity': typeof DeploymentsSandboxesSandboxIdActivityRoute
+  '/deployments/sandboxes/$sandboxId/automations': typeof DeploymentsSandboxesSandboxIdAutomationsRoute
+  '/deployments/sandboxes/$sandboxId/logs': typeof DeploymentsSandboxesSandboxIdLogsRoute
+  '/deployments/sandboxes/$sandboxId/network': typeof DeploymentsSandboxesSandboxIdNetworkRoute
+  '/deployments/sandboxes/$sandboxId/settings': typeof DeploymentsSandboxesSandboxIdSettingsRoute
   '/evaluations/annotation-queues/$queueId/annotate': typeof EvaluationsAnnotationQueuesQueueIdAnnotateRoute
   '/deployments/agents/$agentId': typeof DeploymentsAgentsAgentIdIndexRoute
+  '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdIndexRoute
+  '/hosting/apps/$sandboxId': typeof HostingAppsSandboxIdIndexRoute
+  '/deployments/sandboxes/$sandboxId/deployments/$releaseId': typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
+  '/deployments/sandboxes/$sandboxId/deployments/domain': typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
+  '/deployments/sandboxes/$sandboxId/deployments/new': typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
+  '/deployments/sandboxes/$sandboxId/deployments/variables': typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  '/hosting/apps/$sandboxId/releases/$releaseId': typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  '/deployments/sandboxes/$sandboxId/deployments': typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -877,11 +1050,15 @@ export interface FileRoutesById {
   '/deployments/functions': typeof DeploymentsFunctionsRoute
   '/deployments/memory': typeof DeploymentsMemoryRouteWithChildren
   '/deployments/models': typeof DeploymentsModelsRoute
+  '/deployments/projects': typeof DeploymentsProjectsRoute
   '/deployments/sandboxes': typeof DeploymentsSandboxesRouteWithChildren
   '/deployments/studio': typeof DeploymentsStudioRouteWithChildren
+  '/deployments/troopers': typeof DeploymentsTroopersRoute
   '/deployments/voice': typeof DeploymentsVoiceRoute
+  '/evaluations/$evaluationId': typeof EvaluationsEvaluationIdRoute
   '/evaluations/annotation-queues': typeof EvaluationsAnnotationQueuesRoute
   '/evaluations/datasets': typeof EvaluationsDatasetsRoute
+  '/evaluations/new': typeof EvaluationsNewRoute
   '/evaluations/online-evals': typeof EvaluationsOnlineEvalsRoute
   '/evaluations/playground': typeof EvaluationsPlaygroundRoute
   '/evaluations/playgrounds': typeof EvaluationsPlaygroundsRoute
@@ -917,20 +1094,22 @@ export interface FileRoutesById {
   '/settings/team': typeof SettingsTeamRoute
   '/sites/$slug': typeof SitesSlugRoute
   '/storage/overview': typeof StorageOverviewRoute
+  '/vault/config': typeof VaultConfigRoute
   '/deployments/': typeof DeploymentsIndexRoute
   '/device/': typeof DeviceIndexRoute
   '/evaluations/': typeof EvaluationsIndexRoute
   '/gateway/': typeof GatewayIndexRoute
+  '/hosting/': typeof HostingIndexRoute
   '/observability/': typeof ObservabilityIndexRoute
   '/sites/': typeof SitesIndexRoute
   '/deployments/agents/$agentId': typeof DeploymentsAgentsAgentIdRouteWithChildren
   '/deployments/agents/dashboard': typeof DeploymentsAgentsDashboardRoute
   '/deployments/memory/$collectionName': typeof DeploymentsMemoryCollectionNameRoute
-  '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdRoute
+  '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdRouteWithChildren
   '/deployments/sandboxes/new': typeof DeploymentsSandboxesNewRoute
+  '/deployments/sandboxes/start': typeof DeploymentsSandboxesStartRoute
   '/deployments/studio/$workflowId': typeof DeploymentsStudioWorkflowIdRoute
   '/deployments/studio/new': typeof DeploymentsStudioNewRoute
-  '/deployments/troopers/$trooperId': typeof DeploymentsTroopersTrooperIdRoute
   '/evaluations/annotation-queues_/$queueId': typeof EvaluationsAnnotationQueuesQueueIdRoute
   '/evaluations/annotation-queues_/new': typeof EvaluationsAnnotationQueuesNewRoute
   '/evaluations/datasets_/$datasetId': typeof EvaluationsDatasetsDatasetIdRoute
@@ -941,6 +1120,9 @@ export interface FileRoutesById {
   '/evaluations/runs_/new': typeof EvaluationsRunsNewRoute
   '/evaluations/score-configs_/$configId': typeof EvaluationsScoreConfigsConfigIdRoute
   '/evaluations/score-configs_/new': typeof EvaluationsScoreConfigsNewRoute
+  '/hosting/$project/production': typeof HostingProjectProductionRoute
+  '/hosting/$project/usage': typeof HostingProjectUsageRoute
+  '/hosting/databases/$databaseId': typeof HostingDatabasesDatabaseIdRoute
   '/observability/issues_/$issueId': typeof ObservabilityIssuesIssueIdRoute
   '/observability/sessions_/$sessionId': typeof ObservabilitySessionsSessionIdRoute
   '/observability/traces_/compare': typeof ObservabilityTracesCompareRoute
@@ -949,9 +1131,7 @@ export interface FileRoutesById {
   '/deployments/memory/': typeof DeploymentsMemoryIndexRoute
   '/deployments/sandboxes/': typeof DeploymentsSandboxesIndexRoute
   '/deployments/studio/': typeof DeploymentsStudioIndexRoute
-  '/deployments/troopers/': typeof DeploymentsTroopersIndexRoute
   '/vault/api-keys/': typeof VaultApiKeysIndexRoute
-  '/vault/config/': typeof VaultConfigIndexRoute
   '/vault/llm-providers/': typeof VaultLlmProvidersIndexRoute
   '/deployments/agents/$agentId/a2a': typeof DeploymentsAgentsAgentIdA2aRoute
   '/deployments/agents/$agentId/api': typeof DeploymentsAgentsAgentIdApiRoute
@@ -964,8 +1144,21 @@ export interface FileRoutesById {
   '/deployments/agents/$agentId/triggers': typeof DeploymentsAgentsAgentIdTriggersRoute
   '/deployments/agents/openai-sessions/$sessionId': typeof DeploymentsAgentsOpenaiSessionsSessionIdRoute
   '/deployments/agents/sessions/$sessionId': typeof DeploymentsAgentsSessionsSessionIdRoute
+  '/deployments/sandboxes/$sandboxId/activity': typeof DeploymentsSandboxesSandboxIdActivityRoute
+  '/deployments/sandboxes/$sandboxId/automations': typeof DeploymentsSandboxesSandboxIdAutomationsRoute
+  '/deployments/sandboxes/$sandboxId/logs': typeof DeploymentsSandboxesSandboxIdLogsRoute
+  '/deployments/sandboxes/$sandboxId/network': typeof DeploymentsSandboxesSandboxIdNetworkRoute
+  '/deployments/sandboxes/$sandboxId/settings': typeof DeploymentsSandboxesSandboxIdSettingsRoute
   '/evaluations/annotation-queues_/$queueId_/annotate': typeof EvaluationsAnnotationQueuesQueueIdAnnotateRoute
   '/deployments/agents/$agentId/': typeof DeploymentsAgentsAgentIdIndexRoute
+  '/deployments/sandboxes/$sandboxId/': typeof DeploymentsSandboxesSandboxIdIndexRoute
+  '/hosting/apps/$sandboxId/': typeof HostingAppsSandboxIdIndexRoute
+  '/deployments/sandboxes/$sandboxId/deployments/$releaseId': typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
+  '/deployments/sandboxes/$sandboxId/deployments/domain': typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
+  '/deployments/sandboxes/$sandboxId/deployments/new': typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
+  '/deployments/sandboxes/$sandboxId/deployments/variables': typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  '/hosting/apps/$sandboxId/releases/$releaseId': typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  '/deployments/sandboxes/$sandboxId/deployments/': typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -983,11 +1176,15 @@ export interface FileRouteTypes {
     | '/deployments/functions'
     | '/deployments/memory'
     | '/deployments/models'
+    | '/deployments/projects'
     | '/deployments/sandboxes'
     | '/deployments/studio'
+    | '/deployments/troopers'
     | '/deployments/voice'
+    | '/evaluations/$evaluationId'
     | '/evaluations/annotation-queues'
     | '/evaluations/datasets'
+    | '/evaluations/new'
     | '/evaluations/online-evals'
     | '/evaluations/playground'
     | '/evaluations/playgrounds'
@@ -1023,10 +1220,12 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/sites/$slug'
     | '/storage/overview'
+    | '/vault/config'
     | '/deployments/'
     | '/device/'
     | '/evaluations/'
     | '/gateway/'
+    | '/hosting/'
     | '/observability/'
     | '/sites/'
     | '/deployments/agents/$agentId'
@@ -1034,9 +1233,9 @@ export interface FileRouteTypes {
     | '/deployments/memory/$collectionName'
     | '/deployments/sandboxes/$sandboxId'
     | '/deployments/sandboxes/new'
+    | '/deployments/sandboxes/start'
     | '/deployments/studio/$workflowId'
     | '/deployments/studio/new'
-    | '/deployments/troopers/$trooperId'
     | '/evaluations/annotation-queues/$queueId'
     | '/evaluations/annotation-queues/new'
     | '/evaluations/datasets/$datasetId'
@@ -1047,6 +1246,9 @@ export interface FileRouteTypes {
     | '/evaluations/runs/new'
     | '/evaluations/score-configs/$configId'
     | '/evaluations/score-configs/new'
+    | '/hosting/$project/production'
+    | '/hosting/$project/usage'
+    | '/hosting/databases/$databaseId'
     | '/observability/issues/$issueId'
     | '/observability/sessions/$sessionId'
     | '/observability/traces/compare'
@@ -1055,9 +1257,7 @@ export interface FileRouteTypes {
     | '/deployments/memory/'
     | '/deployments/sandboxes/'
     | '/deployments/studio/'
-    | '/deployments/troopers/'
     | '/vault/api-keys/'
-    | '/vault/config/'
     | '/vault/llm-providers/'
     | '/deployments/agents/$agentId/a2a'
     | '/deployments/agents/$agentId/api'
@@ -1070,8 +1270,21 @@ export interface FileRouteTypes {
     | '/deployments/agents/$agentId/triggers'
     | '/deployments/agents/openai-sessions/$sessionId'
     | '/deployments/agents/sessions/$sessionId'
+    | '/deployments/sandboxes/$sandboxId/activity'
+    | '/deployments/sandboxes/$sandboxId/automations'
+    | '/deployments/sandboxes/$sandboxId/logs'
+    | '/deployments/sandboxes/$sandboxId/network'
+    | '/deployments/sandboxes/$sandboxId/settings'
     | '/evaluations/annotation-queues/$queueId/annotate'
     | '/deployments/agents/$agentId/'
+    | '/deployments/sandboxes/$sandboxId/'
+    | '/hosting/apps/$sandboxId/'
+    | '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
+    | '/deployments/sandboxes/$sandboxId/deployments/domain'
+    | '/deployments/sandboxes/$sandboxId/deployments/new'
+    | '/deployments/sandboxes/$sandboxId/deployments/variables'
+    | '/hosting/apps/$sandboxId/releases/$releaseId'
+    | '/deployments/sandboxes/$sandboxId/deployments/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1085,9 +1298,13 @@ export interface FileRouteTypes {
     | '/deployments/channels'
     | '/deployments/functions'
     | '/deployments/models'
+    | '/deployments/projects'
+    | '/deployments/troopers'
     | '/deployments/voice'
+    | '/evaluations/$evaluationId'
     | '/evaluations/annotation-queues'
     | '/evaluations/datasets'
+    | '/evaluations/new'
     | '/evaluations/online-evals'
     | '/evaluations/playground'
     | '/evaluations/playgrounds'
@@ -1123,19 +1340,20 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/sites/$slug'
     | '/storage/overview'
+    | '/vault/config'
     | '/deployments'
     | '/device'
     | '/evaluations'
     | '/gateway'
+    | '/hosting'
     | '/observability'
     | '/sites'
     | '/deployments/agents/dashboard'
     | '/deployments/memory/$collectionName'
-    | '/deployments/sandboxes/$sandboxId'
     | '/deployments/sandboxes/new'
+    | '/deployments/sandboxes/start'
     | '/deployments/studio/$workflowId'
     | '/deployments/studio/new'
-    | '/deployments/troopers/$trooperId'
     | '/evaluations/annotation-queues/$queueId'
     | '/evaluations/annotation-queues/new'
     | '/evaluations/datasets/$datasetId'
@@ -1146,6 +1364,9 @@ export interface FileRouteTypes {
     | '/evaluations/runs/new'
     | '/evaluations/score-configs/$configId'
     | '/evaluations/score-configs/new'
+    | '/hosting/$project/production'
+    | '/hosting/$project/usage'
+    | '/hosting/databases/$databaseId'
     | '/observability/issues/$issueId'
     | '/observability/sessions/$sessionId'
     | '/observability/traces/compare'
@@ -1154,9 +1375,7 @@ export interface FileRouteTypes {
     | '/deployments/memory'
     | '/deployments/sandboxes'
     | '/deployments/studio'
-    | '/deployments/troopers'
     | '/vault/api-keys'
-    | '/vault/config'
     | '/vault/llm-providers'
     | '/deployments/agents/$agentId/a2a'
     | '/deployments/agents/$agentId/api'
@@ -1169,8 +1388,21 @@ export interface FileRouteTypes {
     | '/deployments/agents/$agentId/triggers'
     | '/deployments/agents/openai-sessions/$sessionId'
     | '/deployments/agents/sessions/$sessionId'
+    | '/deployments/sandboxes/$sandboxId/activity'
+    | '/deployments/sandboxes/$sandboxId/automations'
+    | '/deployments/sandboxes/$sandboxId/logs'
+    | '/deployments/sandboxes/$sandboxId/network'
+    | '/deployments/sandboxes/$sandboxId/settings'
     | '/evaluations/annotation-queues/$queueId/annotate'
     | '/deployments/agents/$agentId'
+    | '/deployments/sandboxes/$sandboxId'
+    | '/hosting/apps/$sandboxId'
+    | '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
+    | '/deployments/sandboxes/$sandboxId/deployments/domain'
+    | '/deployments/sandboxes/$sandboxId/deployments/new'
+    | '/deployments/sandboxes/$sandboxId/deployments/variables'
+    | '/hosting/apps/$sandboxId/releases/$releaseId'
+    | '/deployments/sandboxes/$sandboxId/deployments'
   id:
     | '__root__'
     | '/'
@@ -1186,11 +1418,15 @@ export interface FileRouteTypes {
     | '/deployments/functions'
     | '/deployments/memory'
     | '/deployments/models'
+    | '/deployments/projects'
     | '/deployments/sandboxes'
     | '/deployments/studio'
+    | '/deployments/troopers'
     | '/deployments/voice'
+    | '/evaluations/$evaluationId'
     | '/evaluations/annotation-queues'
     | '/evaluations/datasets'
+    | '/evaluations/new'
     | '/evaluations/online-evals'
     | '/evaluations/playground'
     | '/evaluations/playgrounds'
@@ -1226,10 +1462,12 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/sites/$slug'
     | '/storage/overview'
+    | '/vault/config'
     | '/deployments/'
     | '/device/'
     | '/evaluations/'
     | '/gateway/'
+    | '/hosting/'
     | '/observability/'
     | '/sites/'
     | '/deployments/agents/$agentId'
@@ -1237,9 +1475,9 @@ export interface FileRouteTypes {
     | '/deployments/memory/$collectionName'
     | '/deployments/sandboxes/$sandboxId'
     | '/deployments/sandboxes/new'
+    | '/deployments/sandboxes/start'
     | '/deployments/studio/$workflowId'
     | '/deployments/studio/new'
-    | '/deployments/troopers/$trooperId'
     | '/evaluations/annotation-queues_/$queueId'
     | '/evaluations/annotation-queues_/new'
     | '/evaluations/datasets_/$datasetId'
@@ -1250,6 +1488,9 @@ export interface FileRouteTypes {
     | '/evaluations/runs_/new'
     | '/evaluations/score-configs_/$configId'
     | '/evaluations/score-configs_/new'
+    | '/hosting/$project/production'
+    | '/hosting/$project/usage'
+    | '/hosting/databases/$databaseId'
     | '/observability/issues_/$issueId'
     | '/observability/sessions_/$sessionId'
     | '/observability/traces_/compare'
@@ -1258,9 +1499,7 @@ export interface FileRouteTypes {
     | '/deployments/memory/'
     | '/deployments/sandboxes/'
     | '/deployments/studio/'
-    | '/deployments/troopers/'
     | '/vault/api-keys/'
-    | '/vault/config/'
     | '/vault/llm-providers/'
     | '/deployments/agents/$agentId/a2a'
     | '/deployments/agents/$agentId/api'
@@ -1273,8 +1512,21 @@ export interface FileRouteTypes {
     | '/deployments/agents/$agentId/triggers'
     | '/deployments/agents/openai-sessions/$sessionId'
     | '/deployments/agents/sessions/$sessionId'
+    | '/deployments/sandboxes/$sandboxId/activity'
+    | '/deployments/sandboxes/$sandboxId/automations'
+    | '/deployments/sandboxes/$sandboxId/logs'
+    | '/deployments/sandboxes/$sandboxId/network'
+    | '/deployments/sandboxes/$sandboxId/settings'
     | '/evaluations/annotation-queues_/$queueId_/annotate'
     | '/deployments/agents/$agentId/'
+    | '/deployments/sandboxes/$sandboxId/'
+    | '/hosting/apps/$sandboxId/'
+    | '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
+    | '/deployments/sandboxes/$sandboxId/deployments/domain'
+    | '/deployments/sandboxes/$sandboxId/deployments/new'
+    | '/deployments/sandboxes/$sandboxId/deployments/variables'
+    | '/hosting/apps/$sandboxId/releases/$releaseId'
+    | '/deployments/sandboxes/$sandboxId/deployments/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1291,11 +1543,15 @@ export interface RootRouteChildren {
   DeploymentsFunctionsRoute: typeof DeploymentsFunctionsRoute
   DeploymentsMemoryRoute: typeof DeploymentsMemoryRouteWithChildren
   DeploymentsModelsRoute: typeof DeploymentsModelsRoute
+  DeploymentsProjectsRoute: typeof DeploymentsProjectsRoute
   DeploymentsSandboxesRoute: typeof DeploymentsSandboxesRouteWithChildren
   DeploymentsStudioRoute: typeof DeploymentsStudioRouteWithChildren
+  DeploymentsTroopersRoute: typeof DeploymentsTroopersRoute
   DeploymentsVoiceRoute: typeof DeploymentsVoiceRoute
+  EvaluationsEvaluationIdRoute: typeof EvaluationsEvaluationIdRoute
   EvaluationsAnnotationQueuesRoute: typeof EvaluationsAnnotationQueuesRoute
   EvaluationsDatasetsRoute: typeof EvaluationsDatasetsRoute
+  EvaluationsNewRoute: typeof EvaluationsNewRoute
   EvaluationsOnlineEvalsRoute: typeof EvaluationsOnlineEvalsRoute
   EvaluationsPlaygroundRoute: typeof EvaluationsPlaygroundRoute
   EvaluationsPlaygroundsRoute: typeof EvaluationsPlaygroundsRoute
@@ -1331,13 +1587,14 @@ export interface RootRouteChildren {
   SettingsTeamRoute: typeof SettingsTeamRoute
   SitesSlugRoute: typeof SitesSlugRoute
   StorageOverviewRoute: typeof StorageOverviewRoute
+  VaultConfigRoute: typeof VaultConfigRoute
   DeploymentsIndexRoute: typeof DeploymentsIndexRoute
   DeviceIndexRoute: typeof DeviceIndexRoute
   EvaluationsIndexRoute: typeof EvaluationsIndexRoute
   GatewayIndexRoute: typeof GatewayIndexRoute
+  HostingIndexRoute: typeof HostingIndexRoute
   ObservabilityIndexRoute: typeof ObservabilityIndexRoute
   SitesIndexRoute: typeof SitesIndexRoute
-  DeploymentsTroopersTrooperIdRoute: typeof DeploymentsTroopersTrooperIdRoute
   EvaluationsAnnotationQueuesQueueIdRoute: typeof EvaluationsAnnotationQueuesQueueIdRoute
   EvaluationsAnnotationQueuesNewRoute: typeof EvaluationsAnnotationQueuesNewRoute
   EvaluationsDatasetsDatasetIdRoute: typeof EvaluationsDatasetsDatasetIdRoute
@@ -1348,15 +1605,18 @@ export interface RootRouteChildren {
   EvaluationsRunsNewRoute: typeof EvaluationsRunsNewRoute
   EvaluationsScoreConfigsConfigIdRoute: typeof EvaluationsScoreConfigsConfigIdRoute
   EvaluationsScoreConfigsNewRoute: typeof EvaluationsScoreConfigsNewRoute
+  HostingProjectProductionRoute: typeof HostingProjectProductionRoute
+  HostingProjectUsageRoute: typeof HostingProjectUsageRoute
+  HostingDatabasesDatabaseIdRoute: typeof HostingDatabasesDatabaseIdRoute
   ObservabilityIssuesIssueIdRoute: typeof ObservabilityIssuesIssueIdRoute
   ObservabilitySessionsSessionIdRoute: typeof ObservabilitySessionsSessionIdRoute
   ObservabilityTracesCompareRoute: typeof ObservabilityTracesCompareRoute
   ObservabilityUsersUserIdRoute: typeof ObservabilityUsersUserIdRoute
-  DeploymentsTroopersIndexRoute: typeof DeploymentsTroopersIndexRoute
   VaultApiKeysIndexRoute: typeof VaultApiKeysIndexRoute
-  VaultConfigIndexRoute: typeof VaultConfigIndexRoute
   VaultLlmProvidersIndexRoute: typeof VaultLlmProvidersIndexRoute
   EvaluationsAnnotationQueuesQueueIdAnnotateRoute: typeof EvaluationsAnnotationQueuesQueueIdAnnotateRoute
+  HostingAppsSandboxIdIndexRoute: typeof HostingAppsSandboxIdIndexRoute
+  HostingAppsSandboxIdReleasesReleaseIdRoute: typeof HostingAppsSandboxIdReleasesReleaseIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1417,6 +1677,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ObservabilityIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/hosting/': {
+      id: '/hosting/'
+      path: '/hosting'
+      fullPath: '/hosting/'
+      preLoaderRoute: typeof HostingIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/gateway/': {
       id: '/gateway/'
       path: '/gateway'
@@ -1443,6 +1710,13 @@ declare module '@tanstack/react-router' {
       path: '/deployments'
       fullPath: '/deployments/'
       preLoaderRoute: typeof DeploymentsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vault/config': {
+      id: '/vault/config'
+      path: '/vault/config'
+      fullPath: '/vault/config'
+      preLoaderRoute: typeof VaultConfigRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/storage/overview': {
@@ -1690,6 +1964,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EvaluationsOnlineEvalsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/evaluations/new': {
+      id: '/evaluations/new'
+      path: '/evaluations/new'
+      fullPath: '/evaluations/new'
+      preLoaderRoute: typeof EvaluationsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/evaluations/datasets': {
       id: '/evaluations/datasets'
       path: '/evaluations/datasets'
@@ -1704,11 +1985,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EvaluationsAnnotationQueuesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/evaluations/$evaluationId': {
+      id: '/evaluations/$evaluationId'
+      path: '/evaluations/$evaluationId'
+      fullPath: '/evaluations/$evaluationId'
+      preLoaderRoute: typeof EvaluationsEvaluationIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/deployments/voice': {
       id: '/deployments/voice'
       path: '/deployments/voice'
       fullPath: '/deployments/voice'
       preLoaderRoute: typeof DeploymentsVoiceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/troopers': {
+      id: '/deployments/troopers'
+      path: '/deployments/troopers'
+      fullPath: '/deployments/troopers'
+      preLoaderRoute: typeof DeploymentsTroopersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/deployments/studio': {
@@ -1723,6 +2018,13 @@ declare module '@tanstack/react-router' {
       path: '/deployments/sandboxes'
       fullPath: '/deployments/sandboxes'
       preLoaderRoute: typeof DeploymentsSandboxesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/projects': {
+      id: '/deployments/projects'
+      path: '/deployments/projects'
+      fullPath: '/deployments/projects'
+      preLoaderRoute: typeof DeploymentsProjectsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/deployments/models': {
@@ -1781,25 +2083,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VaultLlmProvidersIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/vault/config/': {
-      id: '/vault/config/'
-      path: '/vault/config'
-      fullPath: '/vault/config/'
-      preLoaderRoute: typeof VaultConfigIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/vault/api-keys/': {
       id: '/vault/api-keys/'
       path: '/vault/api-keys'
       fullPath: '/vault/api-keys/'
       preLoaderRoute: typeof VaultApiKeysIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/deployments/troopers/': {
-      id: '/deployments/troopers/'
-      path: '/deployments/troopers'
-      fullPath: '/deployments/troopers/'
-      preLoaderRoute: typeof DeploymentsTroopersIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/deployments/studio/': {
@@ -1856,6 +2144,27 @@ declare module '@tanstack/react-router' {
       path: '/observability/issues/$issueId'
       fullPath: '/observability/issues/$issueId'
       preLoaderRoute: typeof ObservabilityIssuesIssueIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hosting/databases/$databaseId': {
+      id: '/hosting/databases/$databaseId'
+      path: '/hosting/databases/$databaseId'
+      fullPath: '/hosting/databases/$databaseId'
+      preLoaderRoute: typeof HostingDatabasesDatabaseIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hosting/$project/usage': {
+      id: '/hosting/$project/usage'
+      path: '/hosting/$project/usage'
+      fullPath: '/hosting/$project/usage'
+      preLoaderRoute: typeof HostingProjectUsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hosting/$project/production': {
+      id: '/hosting/$project/production'
+      path: '/hosting/$project/production'
+      fullPath: '/hosting/$project/production'
+      preLoaderRoute: typeof HostingProjectProductionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/evaluations/score-configs_/new': {
@@ -1928,13 +2237,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EvaluationsAnnotationQueuesQueueIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/deployments/troopers/$trooperId': {
-      id: '/deployments/troopers/$trooperId'
-      path: '/deployments/troopers/$trooperId'
-      fullPath: '/deployments/troopers/$trooperId'
-      preLoaderRoute: typeof DeploymentsTroopersTrooperIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/deployments/studio/new': {
       id: '/deployments/studio/new'
       path: '/new'
@@ -1948,6 +2250,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/deployments/studio/$workflowId'
       preLoaderRoute: typeof DeploymentsStudioWorkflowIdRouteImport
       parentRoute: typeof DeploymentsStudioRoute
+    }
+    '/deployments/sandboxes/start': {
+      id: '/deployments/sandboxes/start'
+      path: '/start'
+      fullPath: '/deployments/sandboxes/start'
+      preLoaderRoute: typeof DeploymentsSandboxesStartRouteImport
+      parentRoute: typeof DeploymentsSandboxesRoute
     }
     '/deployments/sandboxes/new': {
       id: '/deployments/sandboxes/new'
@@ -1984,6 +2293,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeploymentsAgentsAgentIdRouteImport
       parentRoute: typeof DeploymentsAgentsRoute
     }
+    '/hosting/apps/$sandboxId/': {
+      id: '/hosting/apps/$sandboxId/'
+      path: '/hosting/apps/$sandboxId'
+      fullPath: '/hosting/apps/$sandboxId/'
+      preLoaderRoute: typeof HostingAppsSandboxIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/sandboxes/$sandboxId/': {
+      id: '/deployments/sandboxes/$sandboxId/'
+      path: '/'
+      fullPath: '/deployments/sandboxes/$sandboxId/'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdIndexRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
     '/deployments/agents/$agentId/': {
       id: '/deployments/agents/$agentId/'
       path: '/'
@@ -1997,6 +2320,41 @@ declare module '@tanstack/react-router' {
       fullPath: '/evaluations/annotation-queues/$queueId/annotate'
       preLoaderRoute: typeof EvaluationsAnnotationQueuesQueueIdAnnotateRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/deployments/sandboxes/$sandboxId/settings': {
+      id: '/deployments/sandboxes/$sandboxId/settings'
+      path: '/settings'
+      fullPath: '/deployments/sandboxes/$sandboxId/settings'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdSettingsRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/network': {
+      id: '/deployments/sandboxes/$sandboxId/network'
+      path: '/network'
+      fullPath: '/deployments/sandboxes/$sandboxId/network'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdNetworkRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/logs': {
+      id: '/deployments/sandboxes/$sandboxId/logs'
+      path: '/logs'
+      fullPath: '/deployments/sandboxes/$sandboxId/logs'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdLogsRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/automations': {
+      id: '/deployments/sandboxes/$sandboxId/automations'
+      path: '/automations'
+      fullPath: '/deployments/sandboxes/$sandboxId/automations'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdAutomationsRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/activity': {
+      id: '/deployments/sandboxes/$sandboxId/activity'
+      path: '/activity'
+      fullPath: '/deployments/sandboxes/$sandboxId/activity'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdActivityRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
     }
     '/deployments/agents/sessions/$sessionId': {
       id: '/deployments/agents/sessions/$sessionId'
@@ -2075,6 +2433,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeploymentsAgentsAgentIdA2aRouteImport
       parentRoute: typeof DeploymentsAgentsAgentIdRoute
     }
+    '/deployments/sandboxes/$sandboxId/deployments/': {
+      id: '/deployments/sandboxes/$sandboxId/deployments/'
+      path: '/deployments'
+      fullPath: '/deployments/sandboxes/$sandboxId/deployments/'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/hosting/apps/$sandboxId/releases/$releaseId': {
+      id: '/hosting/apps/$sandboxId/releases/$releaseId'
+      path: '/hosting/apps/$sandboxId/releases/$releaseId'
+      fullPath: '/hosting/apps/$sandboxId/releases/$releaseId'
+      preLoaderRoute: typeof HostingAppsSandboxIdReleasesReleaseIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/sandboxes/$sandboxId/deployments/variables': {
+      id: '/deployments/sandboxes/$sandboxId/deployments/variables'
+      path: '/deployments/variables'
+      fullPath: '/deployments/sandboxes/$sandboxId/deployments/variables'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/deployments/new': {
+      id: '/deployments/sandboxes/$sandboxId/deployments/new'
+      path: '/deployments/new'
+      fullPath: '/deployments/sandboxes/$sandboxId/deployments/new'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsNewRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/deployments/domain': {
+      id: '/deployments/sandboxes/$sandboxId/deployments/domain'
+      path: '/deployments/domain'
+      fullPath: '/deployments/sandboxes/$sandboxId/deployments/domain'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/sandboxes/$sandboxId/deployments/$releaseId': {
+      id: '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
+      path: '/deployments/$releaseId'
+      fullPath: '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
+      preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRouteImport
+      parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
   }
 }
 
@@ -2149,15 +2549,63 @@ const DeploymentsMemoryRouteChildren: DeploymentsMemoryRouteChildren = {
 const DeploymentsMemoryRouteWithChildren =
   DeploymentsMemoryRoute._addFileChildren(DeploymentsMemoryRouteChildren)
 
+interface DeploymentsSandboxesSandboxIdRouteChildren {
+  DeploymentsSandboxesSandboxIdActivityRoute: typeof DeploymentsSandboxesSandboxIdActivityRoute
+  DeploymentsSandboxesSandboxIdAutomationsRoute: typeof DeploymentsSandboxesSandboxIdAutomationsRoute
+  DeploymentsSandboxesSandboxIdLogsRoute: typeof DeploymentsSandboxesSandboxIdLogsRoute
+  DeploymentsSandboxesSandboxIdNetworkRoute: typeof DeploymentsSandboxesSandboxIdNetworkRoute
+  DeploymentsSandboxesSandboxIdSettingsRoute: typeof DeploymentsSandboxesSandboxIdSettingsRoute
+  DeploymentsSandboxesSandboxIdIndexRoute: typeof DeploymentsSandboxesSandboxIdIndexRoute
+  DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
+  DeploymentsSandboxesSandboxIdDeploymentsDomainRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
+  DeploymentsSandboxesSandboxIdDeploymentsNewRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
+  DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  DeploymentsSandboxesSandboxIdDeploymentsIndexRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
+}
+
+const DeploymentsSandboxesSandboxIdRouteChildren: DeploymentsSandboxesSandboxIdRouteChildren =
+  {
+    DeploymentsSandboxesSandboxIdActivityRoute:
+      DeploymentsSandboxesSandboxIdActivityRoute,
+    DeploymentsSandboxesSandboxIdAutomationsRoute:
+      DeploymentsSandboxesSandboxIdAutomationsRoute,
+    DeploymentsSandboxesSandboxIdLogsRoute:
+      DeploymentsSandboxesSandboxIdLogsRoute,
+    DeploymentsSandboxesSandboxIdNetworkRoute:
+      DeploymentsSandboxesSandboxIdNetworkRoute,
+    DeploymentsSandboxesSandboxIdSettingsRoute:
+      DeploymentsSandboxesSandboxIdSettingsRoute,
+    DeploymentsSandboxesSandboxIdIndexRoute:
+      DeploymentsSandboxesSandboxIdIndexRoute,
+    DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute:
+      DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute,
+    DeploymentsSandboxesSandboxIdDeploymentsDomainRoute:
+      DeploymentsSandboxesSandboxIdDeploymentsDomainRoute,
+    DeploymentsSandboxesSandboxIdDeploymentsNewRoute:
+      DeploymentsSandboxesSandboxIdDeploymentsNewRoute,
+    DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute:
+      DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute,
+    DeploymentsSandboxesSandboxIdDeploymentsIndexRoute:
+      DeploymentsSandboxesSandboxIdDeploymentsIndexRoute,
+  }
+
+const DeploymentsSandboxesSandboxIdRouteWithChildren =
+  DeploymentsSandboxesSandboxIdRoute._addFileChildren(
+    DeploymentsSandboxesSandboxIdRouteChildren,
+  )
+
 interface DeploymentsSandboxesRouteChildren {
-  DeploymentsSandboxesSandboxIdRoute: typeof DeploymentsSandboxesSandboxIdRoute
+  DeploymentsSandboxesSandboxIdRoute: typeof DeploymentsSandboxesSandboxIdRouteWithChildren
   DeploymentsSandboxesNewRoute: typeof DeploymentsSandboxesNewRoute
+  DeploymentsSandboxesStartRoute: typeof DeploymentsSandboxesStartRoute
   DeploymentsSandboxesIndexRoute: typeof DeploymentsSandboxesIndexRoute
 }
 
 const DeploymentsSandboxesRouteChildren: DeploymentsSandboxesRouteChildren = {
-  DeploymentsSandboxesSandboxIdRoute: DeploymentsSandboxesSandboxIdRoute,
+  DeploymentsSandboxesSandboxIdRoute:
+    DeploymentsSandboxesSandboxIdRouteWithChildren,
   DeploymentsSandboxesNewRoute: DeploymentsSandboxesNewRoute,
+  DeploymentsSandboxesStartRoute: DeploymentsSandboxesStartRoute,
   DeploymentsSandboxesIndexRoute: DeploymentsSandboxesIndexRoute,
 }
 
@@ -2193,11 +2641,15 @@ const rootRouteChildren: RootRouteChildren = {
   DeploymentsFunctionsRoute: DeploymentsFunctionsRoute,
   DeploymentsMemoryRoute: DeploymentsMemoryRouteWithChildren,
   DeploymentsModelsRoute: DeploymentsModelsRoute,
+  DeploymentsProjectsRoute: DeploymentsProjectsRoute,
   DeploymentsSandboxesRoute: DeploymentsSandboxesRouteWithChildren,
   DeploymentsStudioRoute: DeploymentsStudioRouteWithChildren,
+  DeploymentsTroopersRoute: DeploymentsTroopersRoute,
   DeploymentsVoiceRoute: DeploymentsVoiceRoute,
+  EvaluationsEvaluationIdRoute: EvaluationsEvaluationIdRoute,
   EvaluationsAnnotationQueuesRoute: EvaluationsAnnotationQueuesRoute,
   EvaluationsDatasetsRoute: EvaluationsDatasetsRoute,
+  EvaluationsNewRoute: EvaluationsNewRoute,
   EvaluationsOnlineEvalsRoute: EvaluationsOnlineEvalsRoute,
   EvaluationsPlaygroundRoute: EvaluationsPlaygroundRoute,
   EvaluationsPlaygroundsRoute: EvaluationsPlaygroundsRoute,
@@ -2233,13 +2685,14 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsTeamRoute: SettingsTeamRoute,
   SitesSlugRoute: SitesSlugRoute,
   StorageOverviewRoute: StorageOverviewRoute,
+  VaultConfigRoute: VaultConfigRoute,
   DeploymentsIndexRoute: DeploymentsIndexRoute,
   DeviceIndexRoute: DeviceIndexRoute,
   EvaluationsIndexRoute: EvaluationsIndexRoute,
   GatewayIndexRoute: GatewayIndexRoute,
+  HostingIndexRoute: HostingIndexRoute,
   ObservabilityIndexRoute: ObservabilityIndexRoute,
   SitesIndexRoute: SitesIndexRoute,
-  DeploymentsTroopersTrooperIdRoute: DeploymentsTroopersTrooperIdRoute,
   EvaluationsAnnotationQueuesQueueIdRoute:
     EvaluationsAnnotationQueuesQueueIdRoute,
   EvaluationsAnnotationQueuesNewRoute: EvaluationsAnnotationQueuesNewRoute,
@@ -2252,16 +2705,20 @@ const rootRouteChildren: RootRouteChildren = {
   EvaluationsRunsNewRoute: EvaluationsRunsNewRoute,
   EvaluationsScoreConfigsConfigIdRoute: EvaluationsScoreConfigsConfigIdRoute,
   EvaluationsScoreConfigsNewRoute: EvaluationsScoreConfigsNewRoute,
+  HostingProjectProductionRoute: HostingProjectProductionRoute,
+  HostingProjectUsageRoute: HostingProjectUsageRoute,
+  HostingDatabasesDatabaseIdRoute: HostingDatabasesDatabaseIdRoute,
   ObservabilityIssuesIssueIdRoute: ObservabilityIssuesIssueIdRoute,
   ObservabilitySessionsSessionIdRoute: ObservabilitySessionsSessionIdRoute,
   ObservabilityTracesCompareRoute: ObservabilityTracesCompareRoute,
   ObservabilityUsersUserIdRoute: ObservabilityUsersUserIdRoute,
-  DeploymentsTroopersIndexRoute: DeploymentsTroopersIndexRoute,
   VaultApiKeysIndexRoute: VaultApiKeysIndexRoute,
-  VaultConfigIndexRoute: VaultConfigIndexRoute,
   VaultLlmProvidersIndexRoute: VaultLlmProvidersIndexRoute,
   EvaluationsAnnotationQueuesQueueIdAnnotateRoute:
     EvaluationsAnnotationQueuesQueueIdAnnotateRoute,
+  HostingAppsSandboxIdIndexRoute: HostingAppsSandboxIdIndexRoute,
+  HostingAppsSandboxIdReleasesReleaseIdRoute:
+    HostingAppsSandboxIdReleasesReleaseIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

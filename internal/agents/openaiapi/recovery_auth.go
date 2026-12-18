@@ -32,7 +32,14 @@ func (a *PostgresRecoveryAuthorizer) AuthorizeRecovery(ctx context.Context, o Ow
 	if n != 1 {
 		return Ownership{}, ErrForbidden
 	}
-	if !entryaccess.Allowed(ctx, a.policyDB, o.PrincipalID, entryaccess.Target{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, "openai_recovery") {
+	// Background recovery has no request and so no context to carry the
+	// decision on: it is used here and dropped. Recovery keeps the role
+	// matrix it has today (design 3.8).
+	decision := entryaccess.Decide(ctx, a.policyDB, o.PrincipalID, entryaccess.Target{OrganizationID: o.OrganizationID, InstanceID: o.InstanceID}, "openai_recovery")
+	if !decision.Allowed {
+		if decision.Unavailable {
+			return Ownership{}, ErrUnavailable
+		}
 		return Ownership{}, ErrForbidden
 	}
 	o.Role = role

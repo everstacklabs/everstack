@@ -1413,6 +1413,10 @@ func (m *UsageTokenDetails) validate(all bool) error {
 
 	// no validation rules for AudioTokens
 
+	// no validation rules for CacheWriteTokens
+
+	// no validation rules for CacheWrite_1HTokens
+
 	if len(errors) > 0 {
 		return UsageTokenDetailsMultiError(errors)
 	}

@@ -59,12 +59,14 @@ func (h *MetricsBreakdownHandler) Handle(ctx context.Context, q query.Query) (in
 			logger.WithFields("error", err.Error()).Error("failed to query previous metrics breakdown")
 			return nil, err
 		}
-		previousByKey := make(map[string]float64, len(previous.Rows))
+		previousByKey := make(map[string]MetricsBreakdownRowResult, len(previous.Rows))
 		for _, row := range previous.Rows {
-			previousByKey[row.Key] = row.Value
+			previousByKey[row.Key] = row
 		}
 		for i := range current.Rows {
-			current.Rows[i].PreviousValue = previousByKey[current.Rows[i].Key]
+			prev := previousByKey[current.Rows[i].Key]
+			current.Rows[i].PreviousValue = prev.Value
+			current.Rows[i].PreviousCostCoverage = prev.CostCoverage
 		}
 	}
 

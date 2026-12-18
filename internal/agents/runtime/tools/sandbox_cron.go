@@ -2,12 +2,16 @@ package tools
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/jmoiron/sqlx"
 	"github.com/robfig/cron/v3"
 )
 
@@ -77,6 +81,9 @@ Use notify_message to set a custom notification message. If not set, the command
 }
 
 func (h *SandboxCronHandler) Execute(ctx context.Context, args map[string]interface{}) (string, error) {
+	if err := h.Ctx.checkTarget(ctx); err != nil {
+		return "", err
+	}
 	action, _ := args["action"].(string)
 
 	switch action {
@@ -119,6 +126,9 @@ func (h *SandboxCronHandler) createCron(ctx context.Context, args map[string]int
 		return "", err
 	}
 
+	if err := h.Ctx.Manager.CheckAgentTarget(ctx, h.Ctx.TenantID, sandbox.AgentTarget{SandboxID: sandboxID}); err != nil {
+		return "", err
+	}
 	nextRun := cronSchedule.Next(time.Now())
 
 	// Use channel context from the handler (populated for channel sessions)
@@ -140,12 +150,15 @@ func (h *SandboxCronHandler) createCron(ctx context.Context, args map[string]int
 		RETURNING id`
 
 	var id int64
-	err = db.GetContext(ctx, &id, q,
-		h.Ctx.TenantID, sandboxID, h.Ctx.SessionID,
-		name, schedule, command,
-		"/workspace", 300, true, []byte("{}"), nextRun,
-		channelConfigID, channelRef, threadRef, notifyMsg,
-	)
+	target := projects.AutomationTarget{SandboxID: sandboxID, SessionID: h.Ctx.SessionID}
+	err = h.writeCron(ctx, target, func(writer sqlx.ExtContext) error {
+		return sqlx.GetContext(ctx, writer, &id, q,
+			h.Ctx.TenantID, sandboxID, h.Ctx.SessionID,
+			name, schedule, command,
+			"/workspace", 300, true, []byte("{}"), nextRun,
+			channelConfigID, channelRef, threadRef, notifyMsg,
+		)
+	})
 	if err != nil {
 		return "", fmt.Errorf("create cron: %w", err)
 	}
@@ -169,9 +182,9 @@ func (h *SandboxCronHandler) listCrons(ctx context.Context) (string, error) {
 	err := db.SelectContext(ctx, &crons,
 		`SELECT id, name, schedule, command, enabled, last_run_at, next_run_at, run_count, error_count
 		 FROM sandbox_crons
-		 WHERE session_id = $1
-		 ORDER BY created_at DESC`,
-		h.Ctx.SessionID,
+		 WHERE session_id = $1 AND tenant_id=$2
+		 ORDER BY created_at DESC LIMIT 100`,
+		h.Ctx.SessionID, h.Ctx.TenantID,
 	)
 	if err != nil {
 		return "", fmt.Errorf("list crons: %w", err)
@@ -210,10 +223,28 @@ func (h *SandboxCronHandler) deleteCron(ctx context.Context, args map[string]int
 		return "", fmt.Errorf("database not available")
 	}
 
-	result, err := db.ExecContext(ctx,
-		`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2`,
-		int64(cronID), h.Ctx.SessionID,
-	)
+	var storedID string
+	if h.Ctx.Manager.ProductionEnabled(h.Ctx.TenantID) {
+		err := db.GetContext(ctx, &storedID, `SELECT sandbox_id FROM sandbox_crons WHERE id=$1 AND session_id=$2 AND tenant_id=$3`, int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "No cron job found with that ID in this session.", nil
+		}
+		if err != nil {
+			return "", sandbox.ErrProductionUnavailable
+		}
+		if err := h.Ctx.Manager.CheckAgentTarget(ctx, h.Ctx.TenantID, sandbox.AgentTarget{SandboxID: storedID}); err != nil {
+			return "", err
+		}
+	}
+	var result sql.Result
+	err := h.writeCron(ctx, projects.AutomationTarget{ID: int64(cronID), Remove: true}, func(writer sqlx.ExtContext) error {
+		var err error
+		result, err = writer.ExecContext(ctx,
+			`DELETE FROM sandbox_crons WHERE id = $1 AND session_id = $2 AND tenant_id=$3 AND ($4='' OR sandbox_id=$4)`,
+			int64(cronID), h.Ctx.SessionID, h.Ctx.TenantID, storedID,
+		)
+		return err
+	})
 	if err != nil {
 		return "", fmt.Errorf("delete cron: %w", err)
 	}
@@ -230,15 +261,28 @@ func (h *SandboxCronHandler) resolveSandboxID(ctx context.Context) (string, erro
 	// Try to get sandbox ID from the manager's active instances
 	instances := h.Ctx.Manager.ListInstances()
 	for _, inst := range instances {
-		if inst.Config.SessionID == h.Ctx.SessionID {
+		if inst.Config.SessionID == h.Ctx.SessionID && (sandbox.TenantInstanceScope{TenantID: h.Ctx.TenantID}).MatchesInstance(inst) {
 			return inst.ID, nil
 		}
 	}
 
 	// No sandbox running — create one so the cron has a valid sandbox_id
-	inst, err := h.Ctx.Manager.GetOrCreate(ctx, h.Ctx.SessionID, h.Ctx.TenantID, h.Ctx.Config)
+	inst, err := h.Ctx.Manager.GetOrCreate(sandbox.WithAgentSandbox(ctx), h.Ctx.SessionID, h.Ctx.TenantID, h.Ctx.Config)
 	if err != nil {
 		return "", fmt.Errorf("ensure sandbox for cron: %w", err)
 	}
 	return inst.ID, nil
+}
+
+func (h *SandboxCronHandler) writeCron(ctx context.Context, target projects.AutomationTarget, write func(sqlx.ExtContext) error) error {
+	db := h.Ctx.Manager.DB()
+	if !h.Ctx.Manager.ProductionEnabled(h.Ctx.TenantID) {
+		return write(db)
+	}
+	store := projects.Store{DB: db, Instances: projects.Instances{h.Ctx.TenantID: {}}}
+	err := store.WriteAutomation(projects.DenyProductionWrite(ctx), db, h.Ctx.TenantID, target, write)
+	if errors.Is(err, projects.ErrForbidden) {
+		return sandbox.ErrAgentProduction
+	}
+	return err
 }

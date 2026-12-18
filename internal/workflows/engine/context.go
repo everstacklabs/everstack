@@ -5,6 +5,7 @@ import (
 	"time"
 
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
+	"github.com/everstacklabs/everstack/internal/inferenceusage"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
 )
 
@@ -12,6 +13,7 @@ import (
 type ExecutionContext struct {
 	// Gateway resolves model providers against the current node request context.
 	Gateway *agentrt.Engine
+	Skills  []agentrt.SkillEntry // Versioned library from Start, explicitly selected per agent.
 
 	// Execution identity
 	ExecutionID   string // UUID of this execution record
@@ -22,6 +24,11 @@ type ExecutionContext struct {
 	// Input
 	Messages []gw.Message      // Chat messages from caller
 	Metadata map[string]string // Key-value metadata from request
+	// Test is only set by the dedicated Studio test RPC. It cannot be
+	// enabled via workflow config, trigger payloads or caller metadata.
+	Test *TestOptions
+	// RecoveredError prevents an error branch from committing staged state.
+	RecoveredError bool
 
 	// State (modified by nodes as execution progresses)
 	Variables        map[string]interface{} // Named variables written by nodes
@@ -29,8 +36,15 @@ type ExecutionContext struct {
 	ResolvedProvider string                 // Provider name (set by router node)
 	SamplingParams   gw.SamplingParams      // Temperature, top_p, etc.
 
+	// Connected tools use a shallow copy of this context and share one recorder.
+	usage *inferenceusage.Recorder
+
 	// Response (set by provider node)
 	Response *gw.ChatCompletionResponse
+	// Served values record actual calls. They must not overwrite the
+	// router's requested provider for downstream nodes.
+	ServedModel    string
+	ServedProvider string
 
 	// Auth state
 	Authenticated bool
@@ -76,6 +90,7 @@ type ExecutionContext struct {
 // NewExecutionContext creates a new execution context with defaults.
 func NewExecutionContext() *ExecutionContext {
 	return &ExecutionContext{
+		usage:              new(inferenceusage.Recorder),
 		Variables:          make(map[string]interface{}),
 		Metadata:           make(map[string]string),
 		NodeTimings:        make(map[string]int64),
@@ -142,6 +157,9 @@ func (ec *ExecutionContext) SnapshotOriginalMessages() {
 	}
 	ec.OriginalMessages = make([]gw.Message, len(ec.Messages))
 	copy(ec.OriginalMessages, ec.Messages)
+	for i := range ec.OriginalMessages {
+		ec.OriginalMessages[i].Content = append([]gw.ContentPart(nil), ec.Messages[i].Content...)
+	}
 }
 
 // OriginalUserInput returns the text content of the last user message from the

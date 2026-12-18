@@ -6,6 +6,8 @@
  * start, and the window is half-open [start, end), so the first bucket may
  * start before the window does.
  */
+import { tracePrice } from '@/utils/trace-price'
+import type { MetricCostCoverage } from '@everstack/proto/everstack/traces/v1/observability_pb'
 import type { MetricPoint } from './format'
 
 const dayFormatters = new Map<string, Intl.DateTimeFormat>()
@@ -144,7 +146,8 @@ export function timestampToMillis(ts: ProtoTimestamp | undefined): number | null
   return Number.isFinite(ms) ? ms : null
 }
 
-type ProtoBucket = { timestamp?: ProtoTimestamp; value?: number | null }
+export type CostCoverage = Pick<MetricCostCoverage, 'pricedSpanCount' | 'unpricedSpanCount'>
+export type ProtoBucket = { timestamp?: ProtoTimestamp; value?: number | null; costCoverage?: CostCoverage }
 
 /**
  * Lays a server series onto the full bucket list. Zero-filled series already
@@ -156,16 +159,19 @@ export function fillSeries(
   starts: readonly number[],
   zeroFilled: boolean,
 ): MetricPoint[] {
-  const byStart = new Map<number, number>()
+  const byStart = new Map<number, MetricPoint>()
   for (const b of buckets ?? []) {
     const ts = timestampToMillis(b.timestamp)
     const v = Number(b.value)
-    if (ts !== null && Number.isFinite(v)) byStart.set(ts, v)
+    if (ts === null || b.value == null || !Number.isFinite(v)) continue
+    if (b.costCoverage) {
+      const price = tracePrice({ totalCost: v, ...b.costCoverage })
+      byStart.set(ts, { timestamp: ts, value: price.amount ?? null, priceStatus: price.status })
+    } else {
+      byStart.set(ts, { timestamp: ts, value: v })
+    }
   }
-  return starts.map((timestamp) => ({
-    timestamp,
-    value: byStart.get(timestamp) ?? (zeroFilled ? 0 : null),
-  }))
+  return starts.map((timestamp) => byStart.get(timestamp) ?? { timestamp, value: zeroFilled ? 0 : null })
 }
 
 /**

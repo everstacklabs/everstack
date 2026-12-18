@@ -54,6 +54,9 @@ func (s *Server) HandleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "sandbox not found")
 			return
 		}
+		if productionHTTPDenied(w, s.productionProjects().CheckMachines(productionHTTPContext(r), scope.SandboxTenantID(), []string{inst.ID}, false)) {
+			return
+		}
 		body.FromSandboxID = inst.ID
 	}
 	snap, err := sandboxcp.NewSnapshotService(s.snapshotRepo).CreateSnapshot(r.Context(), sandboxcp.CreateSnapshotRequest{

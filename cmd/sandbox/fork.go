@@ -32,6 +32,7 @@ func newForkCmd() *cobra.Command {
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Fork requested: %v (operation %v, state %v)\n", resp["sandbox_id"], resp["operation_id"], resp["state"])
+		suggestSandbox(cmd, stringField(resp, "sandbox_id"), stringField(resp, "state"))
 		return nil
 	}}
 	cmd.Flags().StringVar(&key, "idempotency-key", "", "Stable request ID; reuse the same value when retrying")

@@ -521,6 +521,7 @@ func (s *Server) resolveSSHUser(ctx context.Context, identifier string) (string,
 
 // sandboxResolved holds resolved sandbox metadata.
 type sandboxResolved struct {
+	shortCode      string
 	user           string
 	sessionID      string
 	sandboxID      string
@@ -624,16 +625,10 @@ func (s *Server) resolveSandboxInfoInScope(ctx context.Context, identifier strin
 
 	resultCh := make(chan sandboxResolved, 1)
 	go func() {
-		inst, ok := s.sandboxMgr.GetBySandboxIDOrNameInScope(identifier, scope)
-		if !ok || inst == nil {
-			dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			if dbInst, dbErr := s.sandboxMgr.LookupInstanceByIDFromDBInScope(dbCtx, identifier, scope); dbErr == nil && dbInst != nil {
-				inst = dbInst
-				ok = true
-			}
-		}
-		if !ok || inst == nil {
+		dbCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		inst := s.resolveSandboxByScope(dbCtx, identifier, scope)
+		if inst == nil {
 			resultCh <- sandboxResolved{}
 			return
 		}
@@ -667,6 +662,7 @@ func sandboxResolvedFromInstance(identifier string, inst *sandboxpkg.Instance) s
 	}
 	return sandboxResolved{
 		user:           user,
+		shortCode:      inst.ShortCode,
 		sessionID:      inst.Config.SessionID,
 		sandboxID:      inst.ID,
 		name:           inst.Name,

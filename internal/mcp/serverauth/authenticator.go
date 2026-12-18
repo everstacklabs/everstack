@@ -133,6 +133,13 @@ func (a *APIKeyAuthenticator) AuthenticateKeyContext(r *http.Request) (ctx conte
 		a.logger.Warn("MCP auth: key presented on another tenant's host; refused", "key_tenant_id", tenantID, "host", r.Host)
 		return ctx, "", "", false
 	}
+	ctx = contextkeys.WithTenantID(ctx, tenantID)
+	ctx = contextkeys.WithTenantAuthenticated(ctx)
+	matchedHash := rm.Hash
+	if matchedHash == "" {
+		matchedHash = hash
+	}
+	ctx = contextkeys.WithAPIKeyHash(ctx, matchedHash)
 	ctx = contextkeys.WithAPIKeyRateLimit(contextkeys.WithAPIKeySurfaces(ctx, rm.Surfaces), rm.RateLimitRPM)
 	ctx = apikeylib.Accept(ctx, rm.ID, tenantID, rm.Surfaces, a.surface, rm.RateLimitRPM)
 	return ctx, tenantID, rm.ID, true

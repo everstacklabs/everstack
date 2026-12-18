@@ -1,0 +1,70 @@
+/getting-started/evaluations/runs  /getting-started/evaluations/running-evals/  301
+/getting-started/evaluations/runs/  /getting-started/evaluations/running-evals/  301
+
+# Old share URLs should land on the documented page, including its preview.
+/api-reference/sandbox/sandbox  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox/  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox-lifecycle-webhooks/webhooks  /api-reference/sandbox/webhooks/  301
+/api-reference/sandbox/sandbox-lifecycle-webhooks/webhooks/  /api-reference/sandbox/webhooks/  301
+/docs/getting-started/mcp  /getting-started/mcp/overview/  301
+/docs/getting-started/mcp/  /getting-started/mcp/overview/  301
+/sdks/client-libraries/typescript  /sdks/typescript/  301
+/sdks/client-libraries/typescript/  /sdks/typescript/  301
+
+# Section folders have no index page. Open their first guide.
+/getting-started/agents  /getting-started/agents/overview/  301
+/getting-started/agents/  /getting-started/agents/overview/  301
+/getting-started/evaluations  /getting-started/evaluations/overview/  301
+/getting-started/evaluations/  /getting-started/evaluations/overview/  301
+/getting-started/functions  /getting-started/functions/overview/  301
+/getting-started/functions/  /getting-started/functions/overview/  301
+/getting-started/gateway  /getting-started/gateway/overview/  301
+/getting-started/gateway/  /getting-started/gateway/overview/  301
+/getting-started/guardrails  /getting-started/guardrails/overview/  301
+/getting-started/guardrails/  /getting-started/guardrails/overview/  301
+/getting-started/integrations  /getting-started/integrations/overview/  301
+/getting-started/integrations/  /getting-started/integrations/overview/  301
+/getting-started/mcp  /getting-started/mcp/overview/  301
+/getting-started/mcp/  /getting-started/mcp/overview/  301
+/getting-started/memory  /getting-started/memory/overview/  301
+/getting-started/memory/  /getting-started/memory/overview/  301
+/getting-started/observability  /getting-started/observability/overview/  301
+/getting-started/observability/  /getting-started/observability/overview/  301
+/getting-started/sandboxes  /getting-started/sandboxes/overview/  301
+/getting-started/sandboxes/  /getting-started/sandboxes/overview/  301
+/getting-started/storage  /getting-started/storage/overview/  301
+/getting-started/storage/  /getting-started/storage/overview/  301
+/getting-started/studio  /getting-started/studio/overview/  301
+/getting-started/studio/  /getting-started/studio/overview/  301
+/getting-started/vault  /getting-started/vault/api-keys/  301
+/getting-started/vault/  /getting-started/vault/api-keys/  301
+/getting-started/voice  /getting-started/voice/overview/  301
+/getting-started/voice/  /getting-started/voice/overview/  301
+
+# Earlier docs used a /docs prefix.
+/docs  /  301
+/docs/  /  301
+/docs/getting-started  /getting-started/  301
+/docs/api-reference  /api-reference/  301
+/docs/cli  /cli/  301
+/docs/deployment  /deployment/  301
+/docs/sdks  /sdks/  301
+/docs/getting-started/*  /getting-started/:splat  301
+/docs/api-reference/*  /api-reference/:splat  301
+/docs/cli/*  /cli/:splat  301
+/docs/deployment/*  /deployment/:splat  301
+/docs/sdks/*  /sdks/:splat  301
+
+# Relative API links duplicated the service segment on trailing-slash pages.
+/api-reference/agents/agents/*  /api-reference/agents/:splat  301
+/api-reference/api-keys/api-keys/*  /api-reference/api-keys/:splat  301
+/api-reference/auth/auth/*  /api-reference/auth/:splat  301
+/api-reference/config/config/*  /api-reference/config/:splat  301
+/api-reference/functions/functions/*  /api-reference/functions/:splat  301
+/api-reference/gateway/gateway/*  /api-reference/gateway/:splat  301
+/api-reference/mcp/mcp/*  /api-reference/mcp/:splat  301
+/api-reference/memory/memory/*  /api-reference/memory/:splat  301
+/api-reference/openai-agents/openai-agents/*  /api-reference/openai-agents/:splat  301
+/api-reference/openai-agents-rest/openai-agents-rest/*  /api-reference/openai-agents-rest/:splat  301
+/api-reference/providers/providers/*  /api-reference/providers/:splat  301
+/api-reference/sandbox/sandbox/*  /api-reference/sandbox/:splat  301

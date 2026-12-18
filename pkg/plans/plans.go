@@ -102,6 +102,9 @@ type Plan struct {
 	Highlight     bool         `json:"highlight"`
 	SeatLimit     int          `json:"seat_limit"`
 	InstanceLimit int          `json:"instance_limit"`
+	// InstanceIdleDays is the rolling inactivity window for managed instances.
+	// Zero or absent means exempt. Never fall back to Starter for a missing tier.
+	InstanceIdleDays int `json:"instance_idle_days,omitempty"`
 	// Backups are the plan's application-backup caps. Plan fields rather
 	// than usage_limits: license activation rejects unknown hard-cap types.
 	Backups *BackupEntitlements `json:"backups,omitempty"`
@@ -110,11 +113,10 @@ type Plan struct {
 	Features    []Feature          `json:"features"`
 	UsageLimits []UsageLimit       `json:"usage_limits"`
 
-	// Usage-credit wallet grant (see CreditPricing for the rate card). The
-	// subscription fee is granted as fungible credit each period; usage debits
-	// it. CreditGrantUSD is the recurring per-period grant (0 = no recurring
-	// grant; Free's one-time signup grant is SandboxComputePricing.StarterCreditUSD,
-	// not duplicated here). InferenceCapUSD caps the share of the grant spendable
+	// CreditGrantUSD is the monthly grant for eligible self-hosted
+	// subscriptions only. Cloud uses per-resource UsageLimits. Its one-time
+	// signup credit comes from SandboxComputePricing.StarterCreditUSD.
+	// InferenceCapUSD caps the share of the grant spendable
 	// on platform-key inference. The retention window is the plan's
 	// SESSION_RETENTION_DAYS usage limit; retention beyond it bills at
 	// CreditPricing.RetentionPerGiBMonth.
@@ -248,9 +250,9 @@ type BrowserRuntimePricing struct {
 	IdlePoolBilling         bool    `json:"idle_pool_billing"`
 }
 
-// SiteDeliveryPricing defines pooled Sites allowances and on-demand rates.
-// Sites are not a billing dimension: requests, transfer, and retained storage
-// are aggregated across all of a tenant's sites.
+// SiteDeliveryPricing is the reference delivery schedule. Its decimal byte
+// amounts are independent of the HOSTING_STORAGE_BYTES publishing quota.
+// OverageEnabled describes the schedule only. It does not activate charging.
 type SiteDeliveryPricing struct {
 	Currency               string                           `json:"currency"`
 	EdgeRequestsPerMillion float64                          `json:"edge_requests_per_million"`
@@ -269,18 +271,19 @@ type SiteDeliveryAllowance struct {
 
 // SandboxComputePricing contains the canonical sandbox compute and storage rates.
 type SandboxComputePricing struct {
-	Currency               string        `json:"currency"`
-	StarterCreditUSD       float64       `json:"starter_credit_usd"`
-	CPUPerVCPUHour         float64       `json:"cpu_per_vcpu_hour"`
-	MemoryPerGiBSecond     float64       `json:"memory_per_gib_second"`
-	MemoryPerGiBHour       float64       `json:"memory_per_gib_hour"`
-	DiskPerGiBSecond       float64       `json:"disk_per_gib_second"`
-	DiskPerGiBHour         float64       `json:"disk_per_gib_hour"`
-	PlatformPerSandboxHour float64       `json:"platform_per_sandbox_hour"`
-	IncludedDiskGiB        float64       `json:"included_disk_gib"`
-	DiskTier2ThresholdGiB  float64       `json:"disk_tier2_threshold_gib"`
-	DiskTier2Multiplier    float64       `json:"disk_tier2_multiplier"`
-	Sizes                  []SandboxSize `json:"sizes"`
+	Currency               string             `json:"currency"`
+	StarterCreditUSD       float64            `json:"starter_credit_usd"`
+	CPUPerVCPUHour         float64            `json:"cpu_per_vcpu_hour"`
+	MemoryPerGiBSecond     float64            `json:"memory_per_gib_second"`
+	MemoryPerGiBHour       float64            `json:"memory_per_gib_hour"`
+	DiskPerGiBSecond       float64            `json:"disk_per_gib_second"`
+	DiskPerGiBHour         float64            `json:"disk_per_gib_hour"`
+	PlatformPerSandboxHour float64            `json:"platform_per_sandbox_hour"`
+	IncludedDiskGiB        float64            `json:"included_disk_gib"`
+	DiskTier2ThresholdGiB  float64            `json:"disk_tier2_threshold_gib"`
+	DiskTier2Multiplier    float64            `json:"disk_tier2_multiplier"`
+	TierMultipliers        map[string]float64 `json:"tier_multipliers"`
+	Sizes                  []SandboxSize      `json:"sizes"`
 }
 
 // SandboxSize is one supported CPU/memory shape. Customer-facing estimates
@@ -371,6 +374,22 @@ func (pc *PlansConfig) GetAllPlans() []Plan {
 		}
 	}
 	return result
+}
+
+// CanonicalTier maps public plan names to their catalog keys. Unrecognized
+// tiers are preserved after normalization so catalog lookups still fail closed.
+func CanonicalTier(tier string) string {
+	tier = strings.ToLower(strings.TrimSpace(tier))
+	switch tier {
+	case "starter":
+		return "free"
+	case "build":
+		return "basic"
+	case "scale":
+		return "pro"
+	default:
+		return tier
+	}
 }
 
 // GetPlanLimits returns all usage and top-level limits for tier.

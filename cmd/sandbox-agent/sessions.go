@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -77,6 +78,11 @@ var (
 
 func resolveSandboxUserCred() (*syscall.Credential, string, string) {
 	sandboxUserCredOnce.Do(func() {
+		// The console shell: the sandbox user's passwd shell (zsh on
+		// current rootfs builds, bash on older ones), else zsh, bash, sh.
+		// Resolved even when the user is missing so the legacy root
+		// fallback still gets a real shell.
+		sandboxUserShell = resolveLoginShell("", passwdShell("/etc/passwd", sessionUser), isExecutableFile)
 		u, err := user.Lookup(sessionUser)
 		if err != nil {
 			return
@@ -91,10 +97,6 @@ func resolveSandboxUserCred() (*syscall.Credential, string, string) {
 		}
 		sandboxUserCred = &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
 		sandboxUserHome = u.HomeDir
-		// /etc/passwd shell — used only as informational $SHELL in env.
-		// tmux still spawns its own pane shells per-config; we don't
-		// exec this directly.
-		sandboxUserShell = "/bin/bash"
 	})
 	return sandboxUserCred, sandboxUserHome, sandboxUserShell
 }
@@ -111,12 +113,17 @@ func tmuxAs(args ...string) ([]byte, error) {
 	full := append([]string{"-S", tmuxSocketPath}, args...)
 	cmd := exec.Command("tmux", full...)
 
-	if cred, home, _ := resolveSandboxUserCred(); cred != nil {
+	cred, home, shell := resolveSandboxUserCred()
+	// SHELL is what a tmux server started by this call uses as its
+	// default-shell (new windows and panes), and what tools that spawn
+	// "the user's shell" pick, so it matches the console shell.
+	cmd.Env = append(os.Environ(), "SHELL="+shell)
+	if cred != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
-		// Set HOME + USER explicitly so tmux + downstream bash find the
-		// right profile/state directories. Inherit PATH from the agent
+		// Set HOME + USER explicitly so tmux + the downstream shell find
+		// the right profile/state directories. Inherit PATH from the agent
 		// (root's PATH includes everything sandbox would need).
-		cmd.Env = append(os.Environ(),
+		cmd.Env = append(cmd.Env,
 			"HOME="+home,
 			"USER="+sessionUser,
 			"LOGNAME="+sessionUser,
@@ -161,9 +168,9 @@ var sessionInflight sync.Map // map[string]*sessionInflightEntry
 //
 // id must be non-empty. Callers that want a fresh server-side ID
 // should generate one via newSessionID() and pass it in.
-func sessionForID(id string, params sessionCreateParams) (string, error) {
+func sessionForID(id string, params sessionCreateParams) (string, bool, error) {
 	if id == "" {
-		return "", fmt.Errorf("sessionForID: id is required")
+		return "", false, fmt.Errorf("sessionForID: id is required")
 	}
 
 	entry := &sessionInflightEntry{ready: make(chan struct{}), id: id}
@@ -176,9 +183,9 @@ func sessionForID(id string, params sessionCreateParams) (string, error) {
 			// waiters all see the same failure. Drop the entry so
 			// the next CALLER (not waiter) can retry.
 			sessionInflight.CompareAndDelete(id, existing)
-			return "", existing.err
+			return "", false, existing.err
 		}
-		return existing.id, nil
+		return existing.id, true, nil
 	}
 
 	// First-creator path. Always close `ready` so waiters unblock.
@@ -187,13 +194,13 @@ func sessionForID(id string, params sessionCreateParams) (string, error) {
 	close(entry.ready)
 	if err != nil {
 		sessionInflight.CompareAndDelete(id, entry)
-		return "", err
+		return "", false, err
 	}
 	// Successful entries stay in the map indefinitely — sessionKill /
 	// session-gone cleanup removes them. Until then, fast-path: future
 	// `sessionForID` calls with the same id LoadOrStore the existing
 	// entry and return immediately.
-	return id, nil
+	return id, false, nil
 }
 
 // createTmuxSession is the single-shot tmux session creator. Uses
@@ -211,13 +218,12 @@ func createTmuxSession(id string, params sessionCreateParams) error {
 		return err
 	}
 
-	shellBin := params.Shell
-	if shellBin == "" {
-		shellBin = "/bin/bash"
-	}
-	if _, err := os.Stat(shellBin); err != nil {
-		shellBin = "/bin/sh"
-	}
+	// An explicit, usable params.Shell wins; otherwise the sandbox
+	// user's passwd shell, falling back to zsh, bash, then sh. Only new
+	// sessions are affected: `-A` on an existing session attaches to it
+	// and keeps whatever shell it was started with.
+	_, _, userShell := resolveSandboxUserCred()
+	shellBin := resolveLoginShell(params.Shell, userShell, isExecutableFile)
 
 	// -A = attach-or-create; idempotent for the same session name.
 	// -d = don't attach a client in this invocation.
@@ -230,8 +236,8 @@ func createTmuxSession(id string, params sessionCreateParams) error {
 	if params.Rows > 0 && params.Cols > 0 {
 		args = append(args, "-x", fmt.Sprintf("%d", params.Cols), "-y", fmt.Sprintf("%d", params.Rows))
 	}
-	// `bash -l` gives the user a real login shell with profile/bashrc
-	// applied.
+	// `-l` gives the user a real login shell: profile, rc files and, for
+	// zsh, the completion system from /etc/everstack/shell.zsh.
 	args = append(args, "--", shellBin, "-l")
 
 	if out, err := tmuxAs(args...); err != nil {
@@ -263,7 +269,7 @@ func sessionCreate(params sessionCreateParams) (sessionCreateResponse, error) {
 	if err != nil {
 		return sessionCreateResponse{}, fmt.Errorf("generate session id: %w", err)
 	}
-	resolved, err := sessionForID(id, params)
+	resolved, _, err := sessionForID(id, params)
 	if err != nil {
 		return sessionCreateResponse{}, err
 	}
@@ -420,11 +426,12 @@ func handleSessionKill(raw json.RawMessage) rpcResponse {
 //     hits a warm daemon with `new-session -A` instead of paying
 //     daemon-spawn latency on the critical path.
 //
-//  2. bash login profile + /etc/profile.d/*.sh + ~/.bashrc page-in
-//     (~200-500ms on Ubuntu 22.04). We run `bash -lc :` as the sandbox
-//     user once at boot to seed the kernel page cache with every file
-//     `bash -l` will touch. By the time the user's real shell starts,
-//     bash, glibc, and the profile scripts are all hot.
+//  2. login shell profile + /etc/profile.d/*.sh + rc file page-in
+//     (~200-500ms on Ubuntu 22.04). We run `<shell> -lic 'exit 0'` as
+//     the sandbox user once at boot to seed the kernel page cache with
+//     every file the login shell will touch (and, for zsh, to write the
+//     completion dump). By the time the user's real shell starts, the
+//     shell, glibc, and the profile scripts are all hot.
 //
 // Together this should drop first-shell-paint from "several seconds"
 // to "under half a second" on a healthy VM. Failures are logged and
@@ -453,22 +460,29 @@ func warmupShellEnvironment() {
 			err, strings.TrimSpace(string(out)))
 	}
 
-	// Step 2: warm bash login profile. Run as the sandbox user so the
+	// Step 2: warm the login shell. Run as the sandbox user so the
 	// HOME, profile chain matches what tmux's pane command will see
-	// when the user opens their shell.
-	cred, home, _ := resolveSandboxUserCred()
+	// when the user opens their shell. Interactive (-i) so the rc files
+	// load too: for zsh that runs compinit once and writes its dump
+	// to ~/.cache/zsh, which the first real prompt then reuses.
+	cred, home, shell := resolveSandboxUserCred()
 	if cred == nil {
 		return
 	}
-	cmd := exec.Command("/bin/bash", "-lc", ":")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, "-lic", "exit 0")
+	cmd.Dir = home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	cmd.Env = append(os.Environ(),
 		"HOME="+home,
 		"USER="+sessionUser,
 		"LOGNAME="+sessionUser,
+		"SHELL="+shell,
+		"TERM=xterm-256color",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "sandbox-agent warmup: bash -l failed: %v: %s\n",
-			err, strings.TrimSpace(string(out)))
+		fmt.Fprintf(os.Stderr, "sandbox-agent warmup: %s -li failed: %v: %s\n",
+			shell, err, strings.TrimSpace(string(out)))
 	}
 }

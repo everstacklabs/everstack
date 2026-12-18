@@ -25,7 +25,7 @@ func newTenantSendFixture() (*ChannelManager, *recordingConnector) {
 	m := NewChannelManager(&pausedChannelStore{}, nil, nil, "node-1", nil, nil, nil)
 	conn := &recordingConnector{}
 	m.connectors["cfg-owner"] = &activeConnector{
-		connector: conn,
+		connector: NewReconnectingConnector(conn, nil, DefaultReconnectConfig()),
 		config:    ConnectorConfig{ID: "cfg-owner", TenantID: ownerTenant},
 	}
 	return m, conn

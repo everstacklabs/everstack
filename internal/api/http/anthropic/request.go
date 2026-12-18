@@ -112,6 +112,16 @@ func translateRequest(raw []byte) ([]byte, bool, error) {
 		messages = append(messages, object{"role": "system", "content": text})
 	}
 	for _, m := range in.Messages {
+		// A system entry inside messages (sent by Claude Code for environment
+		// context) keeps its position as a text-only OpenAI system message.
+		if m.Role == "system" {
+			text, err := textBlocks(m.Content)
+			if err != nil {
+				return nil, false, err
+			}
+			messages = append(messages, object{"role": "system", "content": text})
+			continue
+		}
 		if m.Role != "user" && m.Role != "assistant" {
 			return nil, false, fmt.Errorf("unsupported message role: %s", m.Role)
 		}

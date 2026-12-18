@@ -379,6 +379,119 @@
           "SitesService"
         ]
       }
+    },
+    "/v1/sites/{slug}/rollback": {
+      "post": {
+        "operationId": "SitesService_RollbackSite",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1RollbackSiteResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/SitesServiceRollbackSiteBody"
+            }
+          }
+        ],
+        "tags": [
+          "SitesService"
+        ]
+      }
+    },
+    "/v1/sites/{slug}/versions": {
+      "get": {
+        "operationId": "SitesService_ListSiteVersions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListSiteVersionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "beforeVersion",
+            "description": "Exclusive cursor. Zero starts at the latest finalized version.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "SitesService"
+        ]
+      }
+    },
+    "/v1/sites/{slug}/versions/{version}": {
+      "delete": {
+        "operationId": "SitesService_DeleteSiteVersion",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DeleteSiteVersionResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "SitesService"
+        ]
+      }
     }
   },
   "definitions": {
@@ -420,6 +533,19 @@
         "pagePath": {
           "type": "string",
           "description": "Optional path on this site, for example \"/login\". Absolute URLs are not\naccepted."
+        }
+      }
+    },
+    "SitesServiceRollbackSiteBody": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "expectedCurrentVersion": {
+          "type": "integer",
+          "format": "int32"
         }
       }
     },
@@ -523,6 +649,9 @@
     "v1DeleteSiteResponse": {
       "type": "object"
     },
+    "v1DeleteSiteVersionResponse": {
+      "type": "object"
+    },
     "v1FileManifestEntry": {
       "type": "object",
       "properties": {
@@ -611,6 +740,10 @@
         },
         "baseDomain": {
           "type": "string"
+        },
+        "hostLabelSuffix": {
+          "type": "string",
+          "description": "Optional suffix between the site slug and the first dot on a shared zone."
         }
       }
     },
@@ -678,6 +811,26 @@
         },
         "nextPageToken": {
           "type": "string"
+        }
+      }
+    },
+    "v1ListSiteVersionsResponse": {
+      "type": "object",
+      "properties": {
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1SiteVersion"
+          }
+        },
+        "currentVersion": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "nextBeforeVersion": {
+          "type": "integer",
+          "format": "int32"
         }
       }
     },
@@ -806,6 +959,10 @@
         },
         "access": {
           "$ref": "#/definitions/v1SiteAccess"
+        },
+        "createOnly": {
+          "type": "boolean",
+          "description": "Refuse to replace an existing site when creating from the dashboard."
         }
       }
     },
@@ -870,6 +1027,14 @@
       "properties": {
         "report": {
           "$ref": "#/definitions/v1AbuseReport"
+        }
+      }
+    },
+    "v1RollbackSiteResponse": {
+      "type": "object",
+      "properties": {
+        "site": {
+          "$ref": "#/definitions/v1Site"
         }
       }
     },
@@ -944,6 +1109,30 @@
       ],
       "default": "SITE_STATUS_UNSPECIFIED",
       "description": "SiteStatus is the lifecycle state of a hosted site."
+    },
+    "v1SiteVersion": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "totalBytes": {
+          "type": "string",
+          "format": "int64"
+        },
+        "fileCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "finalizedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "deletionPending": {
+          "type": "boolean"
+        }
+      }
     },
     "v1TakedownSiteResponse": {
       "type": "object",

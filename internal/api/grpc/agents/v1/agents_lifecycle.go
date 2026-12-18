@@ -246,6 +246,9 @@ func (s *Server) ProvisionAgent(ctx context.Context, req *connect.Request[agents
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
 
+	if err := s.checkAgentWorkspace(ctx, tenantID, "", rm); err != nil {
+		return nil, err
+	}
 	// Verify lifecycle_mode == "persistent"
 	if strings.ToLower(rm.LifecycleMode) != "persistent" {
 		err = fmt.Errorf("agent %s has lifecycle_mode %q; only persistent agents can be provisioned", rm.ID, rm.LifecycleMode)
@@ -1305,6 +1308,15 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		}
 	}()
 
+	// A refused link is not a failed guest. Leave the existing lifecycle
+	// and configuration intact, including a terminal machine's link.
+	var rm *agentsquery.AgentDefinitionReadModel
+	if s.productionProjects().For(tenantID) != nil {
+		rm = s.reloadAgentReadModel(ctx, agentID, tenantID)
+		if rm == nil || s.checkAgentWorkspace(ctx, tenantID, "", rm) != nil {
+			return
+		}
+	}
 	// Set lifecycle_status to 'provisioning'
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE agent_definitions SET lifecycle_status = 'provisioning', updated_at = NOW()
@@ -1321,7 +1333,9 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		Reason:    "auto_reprovision_started",
 	})
 
-	rm := s.reloadAgentReadModel(ctx, agentID, tenantID)
+	if rm == nil {
+		rm = s.reloadAgentReadModel(ctx, agentID, tenantID)
+	}
 	if rm == nil {
 		logger.WithFields("agent_id", agentID).
 			Error("agents: failed to load agent for auto-reprovision")
@@ -1369,6 +1383,10 @@ func (s *Server) reprovisionOrphanedAgent(ctx context.Context, agentID, tenantID
 		}
 		inst, linkErr := s.sandboxMgr.GetLinked(ctx, linkedSessionID, "trp-"+rm.ID, tenantID)
 		if linkErr != nil {
+			if errors.Is(linkErr, sandbox.ErrAgentProduction) || errors.Is(linkErr, sandbox.ErrProductionUnavailable) || errors.Is(linkErr, sandbox.ErrSessionOwnedElsewhere) {
+				resetStatus(rm.LifecycleStatus)
+				return
+			}
 			// All three GetLinked layers (in-memory, Redis, Postgres+probe)
 			// missed. Before declaring recovery_pending, try the Phase 2
 			// last-resort: rehydrate the VM from an R2 snapshot. This is a
@@ -1445,6 +1463,10 @@ freshProvision:
 	}
 
 	for _, oldID := range sandboxIDs {
+		if err := s.checkAgentTarget(ctx, tenantID, sandbox.AgentTarget{SandboxID: oldID}); err != nil {
+			resetStatus(rm.LifecycleStatus)
+			return
+		}
 		logger.WithFields("agent_id", agentID, "old_sandbox_id", oldID).
 			Info("agents: destroying old sandbox before reprovision")
 		if err := s.sandboxMgr.BackendDestroy(ctx, oldID); err != nil {
@@ -1458,7 +1480,8 @@ freshProvision:
 	s.db.ExecContext(context.Background(), `
 		UPDATE sandbox_instances SET lifecycle_state = 'terminated', status = 'terminated', updated_at = NOW()
 		WHERE agent_id = $1 AND tenant_id = $2 AND lifecycle_state NOT IN ('terminated')
-	`, agentID, tenantID)
+		  AND (NOT $3 OR (id IN ($4,$5) AND COALESCE(NULLIF(instance_id,''),tenant_id)=$2))
+	`, agentID, tenantID, s.productionProjects().For(tenantID) != nil, legacySandboxID, rm.SandboxID.String)
 	// Brief wait for the backend to fully release resources
 	time.Sleep(2 * time.Second)
 
@@ -1699,6 +1722,9 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 		GitBranch:      gitBranch,
 		BrowserSidecar: browserSidecar,
 		WorkDir:        workDir,
+
+		GitInstallationID: rm.SandboxGitInstallationID.Int64,
+
 		Identity: trooper.IdentityFiles{
 			SoulMD:     rm.SoulMD,
 			IdentityMD: rm.IdentityMD,
@@ -1721,6 +1747,11 @@ func buildProvisionConfigFromReadModel(rm *agentsquery.AgentDefinitionReadModel,
 // running sandbox so the next Shell/Exec lands in the new directory
 // without any reprovision or restart.
 func (s *Server) maybeReprovisionAgent(ctx context.Context, rm *agentsquery.AgentDefinitionReadModel, cmd *agentscmd.UpdateAgentCommand) {
+	if rm != nil && s.productionProjects().For(rm.TenantID) != nil {
+		if err := s.checkAgentWorkspace(ctx, rm.TenantID, "", rm); err != nil {
+			return
+		}
+	}
 	infraChanged := s.detectInfraChanges(rm, cmd)
 	identityChanged := s.detectIdentityChanges(rm, cmd)
 	workDirChanged := s.detectWorkDirChange(rm, cmd)
@@ -1899,6 +1930,9 @@ func (s *Server) detectInfraChanges(rm *agentsquery.AgentDefinitionReadModel, cm
 		return true
 	}
 	if cmd.SandboxSSHEnabled != nil && *cmd.SandboxSSHEnabled != rm.SandboxSSHEnabled.Bool {
+		return true
+	}
+	if cmd.SandboxGitInstallationID != nil && *cmd.SandboxGitInstallationID != rm.SandboxGitInstallationID.Int64 {
 		return true
 	}
 	if cmd.SandboxGitRepoURL != nil && *cmd.SandboxGitRepoURL != rm.SandboxGitRepoURL.String {

@@ -160,6 +160,7 @@ server:
       - "HEAD"
       - "PATCH"
     allowed_headers:
+      - "x-everstack-client"
       - "Origin"
       - "Content-Type"
       - "Accept"
@@ -760,7 +761,7 @@ alerts:
     # - name: "high_cost"
     #   description: "Alert when API costs exceed threshold"
     #   enabled: true
-    #   condition: "hourly_cost > 100" # $100 per hour
+    #   condition: "hourly_cost > 100" # $100 within the configured duration
     #   duration: "10m"
     #   severity: "warning"
   # Shared notification channels

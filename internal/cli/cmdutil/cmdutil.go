@@ -49,6 +49,7 @@ func NewFactory(cmd *cobra.Command, overrides cliruntime.Overrides, timeout time
 		return nil, cliruntime.Session{}, err
 	}
 	factory := client.New(client.Options{
+		UnaryInterceptor:  requestProgress(cmd),
 		APIURL:            resolved.APIURL,
 		AccessToken:       resolved.AccessToken,
 		AccessTokenSource: resolved.AccessTokenSource,

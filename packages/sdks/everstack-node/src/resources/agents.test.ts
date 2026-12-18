@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 
 import { NotFoundError } from "../errors.js";
-import { AgentStream, Agents } from "./agents.js";
+import { AgentStream, Agents, execDeadlineMs } from "./agents.js";
 
 test("checkpoint helper refuses failed protection and runs once after durability", async () => {
   let state = "failed";
@@ -190,4 +190,11 @@ test("agent stream accepts turn.end events without an embedded turn", async () =
   assert.equal(events[0]?.type, "turn.end");
   assert.equal((events[0] as { turn?: unknown }).turn, undefined);
   await assert.rejects(stream.finalTurn(), /without an embedded final turn/);
+});
+
+test("a synchronous exec waits out the command's own timeout plus a minute", () => {
+  assert.equal(execDeadlineMs(1200), 1_260_000); // a 20 minute command
+  assert.equal(execDeadlineMs(7200), 3_660_000); // the gateway runs a command for an hour at most
+  assert.equal(execDeadlineMs(undefined), 120_000); // the gateway's 60 s default
+  assert.equal(execDeadlineMs(0), 120_000);
 });

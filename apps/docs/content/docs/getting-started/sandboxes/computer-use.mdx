@@ -1,175 +1,62 @@
 ---
 title: Computer Use
-description: Screenshot, mouse, keyboard, and screen recording for GUI automation inside sandboxes.
+description: View a running sandbox, pause automated desktop input and hand control back.
 icon: Monitor
 ---
 
-Computer Use gives vision-capable agents a full desktop environment to work with. When enabled, the sandbox boots Xvfb (virtual display) and XFCE4, exposing HTTP endpoints for screenshot capture, mouse and keyboard control, and screen recording.
+For an existing managed Linux sandbox, open **Settings → Desktop** and turn on **Allow desktop access**. Running sandboxes keep their files and processes. Sleeping or archived sandboxes stay offline until you start them. Turning access off revokes desktop control and blocks further Console and Computer Use access. Applications inside the guest keep running.
 
-## Enable Computer Use
+You can also enable **Desktop** when creating a sandbox, or set `computerUse` to `true` on `CreateSandbox`. On supported managed images, opening the desktop starts a local X display, a window manager and a terminal as the sandbox user. No preview port or public viewer is needed.
 
-Set `computerUse: true` on `CreateSandbox`:
+## Open the desktop
 
-```bash
-POST /v1/sandbox
+1. Start the sandbox and open **Console → Desktop**. On narrow screens you can also use **More sandbox actions → Open desktop**.
+2. Select **Open desktop** to view the current screen. Use **View at full size** to inspect small text and pan across the display.
+3. Select **Take control** for 60 seconds. Click the window you want to focus. **Type** sends text and **Enter** sends a separate key.
+4. Choose **Extend to 60s** to keep working or **Release control** to let automation continue.
+
+Closing the viewer or switching windows releases control on a best-effort basis. If the connection drops, the server expires the lease. A new sandbox run invalidates it. Anyone with the necessary sandbox permissions can still view the display. The handoff coordinates pointer and keyboard calls through Computer Use. It does not pause the agent, lock a separate shell or prevent a program inside the guest from changing the screen.
+
+The viewer takes periodic screenshots. Viewing alone does not keep a sandbox awake. Save files under `/workspace` before sleep. Open windows, terminal sessions and unsaved application state can disappear on a fresh boot. Treat the screen and commands as sensitive. Shell commands can appear in Logs.
+
+## Drive the screen from a client
+
+Use the instance's authenticated Agents service with sandbox read and write permissions. For an existing managed sandbox, call `UpdateSandboxAccess` with `sandboxId` and `op` set to `desktop/enable` or `desktop/disable`. Call `ComputerUseInfo` to see available operations for the running sandbox. Send `ComputerUse` a `sandboxId`, an `op` and the fields for that operation. Check the response before sending the next action.
+
+| Operation | Use |
+| --- | --- |
+| `desktop/status` | Check for `ready`, `stopped` or `unavailable`. This describes the display, separate from the sandbox lifecycle. |
+| `desktop/start` | Start the display in an opted-in running sandbox. Calls on an existing display reuse it. |
+| `displays` | Read the primary screen dimensions before mapping pointer coordinates. |
+| `screenshot` | Request `jpeg` or `png` in `format`. The response includes `format` and base64-encoded `image` in JSON. JPEG quality defaults to 85. |
+| `mouse/move`, `mouse/click` | Supply `x` and `y` in screen pixels. A click accepts `button` of `left`, `middle` or `right` and optional `doubleClick`. |
+| `mouse/scroll` | Supply `x`, `y`, `direction` of `up` or `down` and `amount` of 1 to 20. |
+| `mouse/drag` | Supply `x`, `y`, `toX` and `toY`. |
+| `keyboard/type`, `keyboard/key` | Send up to 2,048 UTF-8 bytes of `text` or a single `key` such as `Return` or `ctrl+c`. |
+
+Automated input can run without a token while the desktop is unclaimed. If a person has taken control, pause input and recheck the screen when control becomes available. Never blindly retry a click or keystroke after a connection loss.
+
+For an interactive client, acquire control before sending input.
+
+```json
+{ "sandboxId": "YOUR_SANDBOX_ID", "op": "control/acquire" }
+```
+
+The response includes `controlToken` and `controlExpiresAt`. Keep the token in memory, use the same authenticated identity and send it with input. The example uses a placeholder.
+
+```json
 {
-  "computerUse": true,
-  "image": "ghcr.io/everstacklabs/sandbox:base"
+  "sandboxId": "YOUR_SANDBOX_ID",
+  "op": "mouse/click",
+  "x": 320,
+  "y": 240,
+  "button": "left",
+  "controlToken": "TOKEN_FROM_ACQUIRE"
 }
 ```
 
-The sandbox installs and starts `Xvfb :99` + `startxfce4` at boot. Your image needs `xdotool`, `scrot` or ImageMagick, and `ffmpeg` for the full feature set.
+Send `control/renew` or `control/release` with the same `sandboxId` and `controlToken`. If a lease expires, request a new one after checking the screen. Never put this token in a URL or log.
 
-## The GUI agent loop
+## Image support
 
-The canonical loop for a vision-capable agent:
-
-1. **Screenshot** -- capture current screen state
-2. **Send to Claude vision** -- describe what to do next
-3. **Mouse/keyboard action** -- execute the decision
-4. **Screenshot** -- verify the result
-5. Repeat
-
-All three steps are single API calls.
-
-## Screenshot
-
-```bash
-POST /v1/sandbox/{sandboxId}/computer/screenshot
-{
-  "format": "jpeg",
-  "quality": 85
-}
-```
-
-Response: `Content-Type: image/jpeg` binary body. JPEG is typically 50-100KB -- small enough to include in every agent turn without significant token cost.
-
-Also available:
-```bash
-GET /v1/sandbox/{sandboxId}/computer/displays   # list available displays
-GET /v1/sandbox/{sandboxId}/computer/windows    # list open windows with position and size
-```
-
-## Mouse control
-
-```bash
-# Click at position
-POST /v1/sandbox/{sandboxId}/computer/mouse/click
-{ "x": 640, "y": 400, "button": "left" }
-
-# Double click
-{ "x": 640, "y": 400, "button": "left", "double": true }
-
-# Right-click (context menu)
-{ "x": 640, "y": 400, "button": "right" }
-
-# Move without clicking
-POST /v1/sandbox/{sandboxId}/computer/mouse/move
-{ "x": 640, "y": 400 }
-
-# Scroll
-POST /v1/sandbox/{sandboxId}/computer/mouse/scroll
-{ "x": 640, "y": 400, "direction": "down", "amount": 3 }
-
-# Drag
-POST /v1/sandbox/{sandboxId}/computer/mouse/drag
-{ "from": { "x": 100, "y": 100 }, "to": { "x": 500, "y": 300 } }
-```
-
-## Keyboard control
-
-```bash
-# Type text (handles uppercase, symbols, non-ASCII)
-POST /v1/sandbox/{sandboxId}/computer/keyboard/type
-{ "text": "Hello, world!" }
-
-# Key combination
-POST /v1/sandbox/{sandboxId}/computer/keyboard/key
-{ "key": "ctrl+c" }
-
-# Other key examples
-{ "key": "Return" }          # Enter
-{ "key": "ctrl+shift+t" }    # New tab in browser
-{ "key": "F5" }              # Refresh
-{ "key": "alt+F4" }          # Close window
-```
-
-Key syntax follows xdotool conventions.
-
-## Screen recording
-
-Record a session for audit trails, debugging, or visual regression testing:
-
-```bash
-# Start recording
-POST /v1/sandbox/{sandboxId}/computer/recording/start
-{ "label": "agent-run-42", "fps": 15 }
-# → { "recording_id": "rec_..." }
-
-# Stop recording
-POST /v1/sandbox/{sandboxId}/computer/recording/stop
-{ "recording_id": "rec_..." }
-
-# List recordings
-GET /v1/sandbox/{sandboxId}/computer/recordings
-
-# Download as MP4
-GET /v1/sandbox/{sandboxId}/computer/recordings/{id}/download
-
-# Delete
-DELETE /v1/sandbox/{sandboxId}/computer/recordings/{id}
-```
-
-## VNC browser access
-
-For human-in-the-loop observation -- watching what an agent does in real time or intervening manually:
-
-Deploy `x11vnc` and NoVNC in your sandbox image:
-```bash
-apt-get install x11vnc novnc
-```
-
-NoVNC is then served on port 6080. Access via signed preview URL:
-```bash
-POST /v1/sandbox/instances/{sandboxId}/preview-url
-{ "port": 6080, "expires_in_seconds": 3600 }
-```
-
-This lets you watch the agent's screen in a browser without installing any VNC client.
-
-## Capability info
-
-```bash
-GET /v1/sandbox/{sandboxId}/computer
-```
-
-Returns the available operations for this sandbox and whether Computer Use is enabled.
-
-## Image requirements
-
-Your sandbox image needs these tools:
-
-| Tool | Purpose | Install |
-|------|---------|---------|
-| `Xvfb` | Virtual display | `apt-get install xvfb` |
-| `xfce4` | Desktop environment | `apt-get install xfce4` |
-| `xdotool` | Mouse and keyboard | `apt-get install xdotool` |
-| `scrot` or `imagemagick` | Screenshot | `apt-get install scrot` |
-| `ffmpeg` | Screen recording | `apt-get install ffmpeg` |
-| `x11vnc` + `novnc` | VNC access (optional) | `apt-get install x11vnc novnc` |
-| `wmctrl` | Window listing (optional) | `apt-get install wmctrl` |
-
-## Use cases
-
-- **Browser testing** -- open Chromium, navigate, click, verify
-- **Form automation** -- fill forms in apps that don't have APIs
-- **GUI debugging** -- see exactly what the agent saw when something went wrong (recording)
-- **Visual regression** -- compare screenshots before and after a change
-- **Desktop app testing** -- anything that runs in a window
-
-## Recommendations
-
-- Use JPEG format for screenshots (smaller, adequate for vision models)
-- Take a screenshot after every action to verify the result
-- Use recordings for debugging -- store and review when something unexpected happens
-- Set `autoDeleteAfterDays: 1` on Computer Use sandboxes to prevent recording storage buildup
+A sandbox created on an older image may lack the desktop helper. Save your workspace and restart with a supported image before enabling Desktop. Self-hosted images with an existing X display on `:99` can provide direct automation using `xdotool` and ImageMagick or `scrot`. Screen recording requires a compatible custom image with `ffmpeg`. Separate applications such as browsers must be present in the guest to use them.

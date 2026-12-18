@@ -1,5 +1,5 @@
-import { Icon } from '@iconify/react'
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
+import { Plus, X } from 'lucide-react'
+import { Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@everstack/ui/components'
 import type { AuthConfig } from '../../types'
 
 interface Props { config: AuthConfig; onChange: (config: AuthConfig) => void }
@@ -88,16 +88,16 @@ export function AuthConfigForm({ config, onChange }: Props) {
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
                             <Label className="text-sm text-brand-main-200">Custom Headers</Label>
-                            <button onClick={addWebhookHeader} className="flex items-center gap-1 text-xs text-brand-secondary-400 hover:text-brand-secondary-300">
-                                <Icon icon="lucide:plus" className="h-3 w-3" /> Add
-                            </button>
+                            <Button variant="ghost" size="sm" onClick={addWebhookHeader} className="h-7 gap-1 text-xs">
+                                <Plus aria-hidden className="h-3 w-3" /> Add
+                            </Button>
                         </div>
                         {Object.entries(config.webhookHeaders ?? {}).map(([key, value]) => (
                             <div key={key} className="flex gap-2 items-center">
                                 <Input value={key} onChange={(e) => updateWebhookHeader(key, e.target.value, value)} placeholder="Header" className="flex-1 bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
                                 <Input value={value} onChange={(e) => updateWebhookHeader(key, key, e.target.value)} placeholder="Value" className="flex-1 bg-brand-main-700/50 border-brand-main-500 text-white light:text-brand-main-50 text-xs h-8" />
                                 <button onClick={() => removeWebhookHeader(key)} className="p-1 text-brand-main-400 hover:text-danger">
-                                    <Icon icon="lucide:x" className="h-3.5 w-3.5" />
+                                    <X aria-hidden className="h-3.5 w-3.5" />
                                 </button>
                             </div>
                         ))}

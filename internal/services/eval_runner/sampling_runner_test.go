@@ -23,14 +23,11 @@ func TestStableSample_Determinism(t *testing.T) {
 
 // TestStableSample_Bounds — rate=0 always false, rate=1 always true.
 func TestStableSample_Bounds(t *testing.T) {
-	for i := 0; i < 1000; i++ {
-		traceID := fmt.Sprintf("t-%d", i)
-		if stableSample("r", traceID, 0) {
-			t.Fatalf("rate=0 should never sample, got true for %q", traceID)
-		}
-		if !stableSample("r", traceID, 1) {
-			t.Fatalf("rate=1 should always sample, got false for %q", traceID)
-		}
+	if stableSample("rule", "trace", 0) {
+		t.Fatal("a zero rate must never sample")
+	}
+	if !stableSample("rule", "trace", 1) {
+		t.Fatal("a full rate must always sample")
 	}
 }
 

@@ -5,6 +5,7 @@
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv1";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
 import type { StructJson, Timestamp, TimestampJson } from "@bufbuild/protobuf/wkt";
+import type { InferenceReceipt, InferenceReceiptJson } from "../../usage/v1/inference_pb.js";
 
 /**
  * Describes the file everstack/workflows/v1/workflows.proto.
@@ -63,7 +64,7 @@ export declare type WorkflowNode = Message<"everstack.workflows.v1.WorkflowNode"
   id: string;
 
   /**
-   * start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response, agent
+   * Studio node registry key
    *
    * @generated from field: string type = 2;
    */
@@ -99,7 +100,7 @@ export declare type WorkflowNodeJson = {
   id?: string;
 
   /**
-   * start, auth, rateLimiter, cache, router, loadBalancer, inputGuardrails, outputGuardrails, provider, function, httpRequest, webhook, ifElse, response, agent
+   * Studio node registry key
    *
    * @generated from field: string type = 2;
    */
@@ -219,6 +220,14 @@ export declare type WorkflowViewport = Message<"everstack.workflows.v1.WorkflowV
    * @generated from field: double zoom = 3;
    */
   zoom: number;
+
+  /**
+   * Rendering and port orientation for these saved positions. Empty uses the
+   * original vertical orientation. Does not change execution or bindings.
+   *
+   * @generated from field: string node_design = 4;
+   */
+  nodeDesign: string;
 };
 
 /**
@@ -241,6 +250,14 @@ export declare type WorkflowViewportJson = {
    * @generated from field: double zoom = 3;
    */
   zoom?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * Rendering and port orientation for these saved positions. Empty uses the
+   * original vertical orientation. Does not change execution or bindings.
+   *
+   * @generated from field: string node_design = 4;
+   */
+  nodeDesign?: string;
 };
 
 /**
@@ -934,6 +951,326 @@ export declare type ExecuteWorkflowRequestJson = {
 export declare const ExecuteWorkflowRequestSchema: GenMessage<ExecuteWorkflowRequest, ExecuteWorkflowRequestJson>;
 
 /**
+ * Interactive tests have their own RPC. An older gateway must reject a test
+ * instead of silently ignoring simulation options and running live actions.
+ *
+ * @generated from message everstack.workflows.v1.TestWorkflowRequest
+ */
+export declare type TestWorkflowRequest = Message<"everstack.workflows.v1.TestWorkflowRequest"> & {
+  /**
+   * @generated from field: string workflow_id = 1;
+   */
+  workflowId: string;
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.ChatMessage messages = 2;
+   */
+  messages: ChatMessage[];
+
+  /**
+   * @generated from field: map<string, string> metadata = 3;
+   */
+  metadata: { [key: string]: string };
+
+  /**
+   * Run-only overrides for Start defaults.
+   *
+   * @generated from field: google.protobuf.Struct variables = 4;
+   */
+  variables?: JsonObject;
+
+  /**
+   * By node ID.
+   *
+   * @generated from field: map<string, google.protobuf.Struct> pinned_outputs = 5;
+   */
+  pinnedOutputs: { [key: string]: JsonObject };
+
+  /**
+   * Empty executes the entire path.
+   *
+   * @generated from field: string stop_after_node_id = 6;
+   */
+  stopAfterNodeId: string;
+
+  /**
+   * False blocks unpinned integrations.
+   *
+   * @generated from field: bool allow_external_calls = 7;
+   */
+  allowExternalCalls: boolean;
+
+  /**
+   * Optional snapshot of the open editor. Otherwise use the saved draft.
+   *
+   * @generated from field: repeated everstack.workflows.v1.WorkflowNode nodes = 8;
+   */
+  nodes: WorkflowNode[];
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowEdge edges = 9;
+   */
+  edges: WorkflowEdge[];
+
+  /**
+   * For a stop target of type agentTool only. Run its upstream path and
+   * validate these model inputs without invoking the owning agent or model.
+   *
+   * @generated from field: google.protobuf.Struct tool_inputs = 10;
+   */
+  toolInputs?: JsonObject;
+};
+
+/**
+ * Interactive tests have their own RPC. An older gateway must reject a test
+ * instead of silently ignoring simulation options and running live actions.
+ *
+ * @generated from message everstack.workflows.v1.TestWorkflowRequest
+ */
+export declare type TestWorkflowRequestJson = {
+  /**
+   * @generated from field: string workflow_id = 1;
+   */
+  workflowId?: string;
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.ChatMessage messages = 2;
+   */
+  messages?: ChatMessageJson[];
+
+  /**
+   * @generated from field: map<string, string> metadata = 3;
+   */
+  metadata?: { [key: string]: string };
+
+  /**
+   * Run-only overrides for Start defaults.
+   *
+   * @generated from field: google.protobuf.Struct variables = 4;
+   */
+  variables?: StructJson;
+
+  /**
+   * By node ID.
+   *
+   * @generated from field: map<string, google.protobuf.Struct> pinned_outputs = 5;
+   */
+  pinnedOutputs?: { [key: string]: StructJson };
+
+  /**
+   * Empty executes the entire path.
+   *
+   * @generated from field: string stop_after_node_id = 6;
+   */
+  stopAfterNodeId?: string;
+
+  /**
+   * False blocks unpinned integrations.
+   *
+   * @generated from field: bool allow_external_calls = 7;
+   */
+  allowExternalCalls?: boolean;
+
+  /**
+   * Optional snapshot of the open editor. Otherwise use the saved draft.
+   *
+   * @generated from field: repeated everstack.workflows.v1.WorkflowNode nodes = 8;
+   */
+  nodes?: WorkflowNodeJson[];
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowEdge edges = 9;
+   */
+  edges?: WorkflowEdgeJson[];
+
+  /**
+   * For a stop target of type agentTool only. Run its upstream path and
+   * validate these model inputs without invoking the owning agent or model.
+   *
+   * @generated from field: google.protobuf.Struct tool_inputs = 10;
+   */
+  toolInputs?: StructJson;
+};
+
+/**
+ * Describes the message everstack.workflows.v1.TestWorkflowRequest.
+ * Use `create(TestWorkflowRequestSchema)` to create a new message.
+ */
+export declare const TestWorkflowRequestSchema: GenMessage<TestWorkflowRequest, TestWorkflowRequestJson>;
+
+/**
+ * Only installed, explicitly supported actions are listed. Calling an
+ * action still requires the target service's permissions at execution time.
+ *
+ * @generated from message everstack.workflows.v1.ListWorkflowActionsRequest
+ */
+export declare type ListWorkflowActionsRequest = Message<"everstack.workflows.v1.ListWorkflowActionsRequest"> & {
+};
+
+/**
+ * Only installed, explicitly supported actions are listed. Calling an
+ * action still requires the target service's permissions at execution time.
+ *
+ * @generated from message everstack.workflows.v1.ListWorkflowActionsRequest
+ */
+export declare type ListWorkflowActionsRequestJson = {
+};
+
+/**
+ * Describes the message everstack.workflows.v1.ListWorkflowActionsRequest.
+ * Use `create(ListWorkflowActionsRequestSchema)` to create a new message.
+ */
+export declare const ListWorkflowActionsRequestSchema: GenMessage<ListWorkflowActionsRequest, ListWorkflowActionsRequestJson>;
+
+/**
+ * @generated from message everstack.workflows.v1.WorkflowActionField
+ */
+export declare type WorkflowActionField = Message<"everstack.workflows.v1.WorkflowActionField"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string type = 2;
+   */
+  type: string;
+
+  /**
+   * @generated from field: repeated string choices = 3;
+   */
+  choices: string[];
+};
+
+/**
+ * @generated from message everstack.workflows.v1.WorkflowActionField
+ */
+export declare type WorkflowActionFieldJson = {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string type = 2;
+   */
+  type?: string;
+
+  /**
+   * @generated from field: repeated string choices = 3;
+   */
+  choices?: string[];
+};
+
+/**
+ * Describes the message everstack.workflows.v1.WorkflowActionField.
+ * Use `create(WorkflowActionFieldSchema)` to create a new message.
+ */
+export declare const WorkflowActionFieldSchema: GenMessage<WorkflowActionField, WorkflowActionFieldJson>;
+
+/**
+ * @generated from message everstack.workflows.v1.WorkflowAction
+ */
+export declare type WorkflowAction = Message<"everstack.workflows.v1.WorkflowAction"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string category = 2;
+   */
+  category: string;
+
+  /**
+   * @generated from field: string method = 3;
+   */
+  method: string;
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowActionField inputs = 4;
+   */
+  inputs: WorkflowActionField[];
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowActionField outputs = 5;
+   */
+  outputs: WorkflowActionField[];
+
+  /**
+   * @generated from field: string permission = 6;
+   */
+  permission: string;
+};
+
+/**
+ * @generated from message everstack.workflows.v1.WorkflowAction
+ */
+export declare type WorkflowActionJson = {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * @generated from field: string category = 2;
+   */
+  category?: string;
+
+  /**
+   * @generated from field: string method = 3;
+   */
+  method?: string;
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowActionField inputs = 4;
+   */
+  inputs?: WorkflowActionFieldJson[];
+
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowActionField outputs = 5;
+   */
+  outputs?: WorkflowActionFieldJson[];
+
+  /**
+   * @generated from field: string permission = 6;
+   */
+  permission?: string;
+};
+
+/**
+ * Describes the message everstack.workflows.v1.WorkflowAction.
+ * Use `create(WorkflowActionSchema)` to create a new message.
+ */
+export declare const WorkflowActionSchema: GenMessage<WorkflowAction, WorkflowActionJson>;
+
+/**
+ * @generated from message everstack.workflows.v1.ListWorkflowActionsResponse
+ */
+export declare type ListWorkflowActionsResponse = Message<"everstack.workflows.v1.ListWorkflowActionsResponse"> & {
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowAction actions = 1;
+   */
+  actions: WorkflowAction[];
+};
+
+/**
+ * @generated from message everstack.workflows.v1.ListWorkflowActionsResponse
+ */
+export declare type ListWorkflowActionsResponseJson = {
+  /**
+   * @generated from field: repeated everstack.workflows.v1.WorkflowAction actions = 1;
+   */
+  actions?: WorkflowActionJson[];
+};
+
+/**
+ * Describes the message everstack.workflows.v1.ListWorkflowActionsResponse.
+ * Use `create(ListWorkflowActionsResponseSchema)` to create a new message.
+ */
+export declare const ListWorkflowActionsResponseSchema: GenMessage<ListWorkflowActionsResponse, ListWorkflowActionsResponseJson>;
+
+/**
  * Streaming event emitted during workflow execution
  *
  * @generated from message everstack.workflows.v1.ExecuteWorkflowEvent
@@ -1432,6 +1769,14 @@ export declare type SaveWorkflowDraftRequest = Message<"everstack.workflows.v1.S
    * @generated from field: optional everstack.workflows.v1.WorkflowViewport viewport = 7;
    */
   viewport?: WorkflowViewport;
+
+  /**
+   * When true the caller supplies the entire canvas, including empty lists.
+   * Older clients retain the partial-update behavior for omitted fields.
+   *
+   * @generated from field: bool replace_graph = 8;
+   */
+  replaceGraph: boolean;
 };
 
 /**
@@ -1475,6 +1820,14 @@ export declare type SaveWorkflowDraftRequestJson = {
    * @generated from field: optional everstack.workflows.v1.WorkflowViewport viewport = 7;
    */
   viewport?: WorkflowViewportJson;
+
+  /**
+   * When true the caller supplies the entire canvas, including empty lists.
+   * Older clients retain the partial-update behavior for omitted fields.
+   *
+   * @generated from field: bool replace_graph = 8;
+   */
+  replaceGraph?: boolean;
 };
 
 /**
@@ -1768,6 +2121,13 @@ export declare type WorkflowExecution = Message<"everstack.workflows.v1.Workflow
    * @generated from field: string ledger_json = 20;
    */
   ledgerJson: string;
+
+  /**
+   * Captured at execution. Absent on older rows without provider evidence.
+   *
+   * @generated from field: everstack.usage.v1.InferenceReceipt inference = 21;
+   */
+  inference?: InferenceReceipt;
 };
 
 /**
@@ -1887,6 +2247,13 @@ export declare type WorkflowExecutionJson = {
    * @generated from field: string ledger_json = 20;
    */
   ledgerJson?: string;
+
+  /**
+   * Captured at execution. Absent on older rows without provider evidence.
+   *
+   * @generated from field: everstack.usage.v1.InferenceReceipt inference = 21;
+   */
+  inference?: InferenceReceiptJson;
 };
 
 /**

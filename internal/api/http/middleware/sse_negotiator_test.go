@@ -136,3 +136,18 @@ func TestTransformToOpenAIChunkKeepsOpenAIErrorTypeAndCode(t *testing.T) {
 		t.Fatalf("grpc frame type: %s", out)
 	}
 }
+
+// A streamed native part with readable text stays out of delta.content.
+func TestTransformToOpenAIChunkKeepsNativeTextOutOfContent(t *testing.T) {
+	t.Parallel()
+	s := &sseWriter{format: "openai"}
+	chunk := decodeChunk(t, s.transformToOpenAIChunk(
+		`{"result":{"id":"chat_1","choices":[{"message":{"content":[{"type":"thinking","text":"secret plan","provider_json":"{\"type\":\"thinking\",\"thinking\":\"secret plan\"}"},{"type":"text","text":"pong"}]}}]}}`))
+	delta := chunk["choices"].([]interface{})[0].(map[string]interface{})["delta"].(map[string]interface{})
+	if delta["content"] != "pong" {
+		t.Fatalf("content = %v, want pong", delta["content"])
+	}
+	if native, _ := delta["provider_content"].([]interface{}); len(native) != 1 {
+		t.Fatalf("provider_content = %#v, want the thinking block", delta["provider_content"])
+	}
+}

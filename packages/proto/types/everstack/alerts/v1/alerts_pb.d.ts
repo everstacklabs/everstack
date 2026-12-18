@@ -1226,6 +1226,18 @@ export declare type CreateNotificationTargetRequest = Message<"everstack.alerts.
    * @generated from field: bool enabled = 10;
    */
   enabled: boolean;
+
+  /**
+   * Write-only incoming webhook URL or PagerDuty Events API v2 routing key.
+   *
+   * @generated from field: optional string destination_credential = 11;
+   */
+  destinationCredential?: string;
+
+  /**
+   * @generated from field: everstack.alerts.v1.SlackDestinationGrant slack_grant = 12;
+   */
+  slackGrant?: SlackDestinationGrant;
 };
 
 /**
@@ -1283,6 +1295,18 @@ export declare type CreateNotificationTargetRequestJson = {
    * @generated from field: bool enabled = 10;
    */
   enabled?: boolean;
+
+  /**
+   * Write-only incoming webhook URL or PagerDuty Events API v2 routing key.
+   *
+   * @generated from field: optional string destination_credential = 11;
+   */
+  destinationCredential?: string;
+
+  /**
+   * @generated from field: everstack.alerts.v1.SlackDestinationGrant slack_grant = 12;
+   */
+  slackGrant?: SlackDestinationGrantJson;
 };
 
 /**
@@ -1437,6 +1461,13 @@ export declare type UpdateNotificationTargetRequest = Message<"everstack.alerts.
    * @generated from field: optional bool enabled = 11;
    */
   enabled?: boolean;
+
+  /**
+   * Write-only incoming webhook URL or PagerDuty Events API v2 routing key.
+   *
+   * @generated from field: optional string destination_credential = 12;
+   */
+  destinationCredential?: string;
 };
 
 /**
@@ -1497,6 +1528,13 @@ export declare type UpdateNotificationTargetRequestJson = {
    * @generated from field: optional bool enabled = 11;
    */
   enabled?: boolean;
+
+  /**
+   * Write-only incoming webhook URL or PagerDuty Events API v2 routing key.
+   *
+   * @generated from field: optional string destination_credential = 12;
+   */
+  destinationCredential?: string;
 };
 
 /**
@@ -1682,6 +1720,8 @@ export declare const ListNotificationTargetsResponseSchema: GenMessage<ListNotif
  */
 export declare type TestNotificationTargetRequest = Message<"everstack.alerts.v1.TestNotificationTargetRequest"> & {
   /**
+   * Use an existing target ID, or supply a native provider and draft credential.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
@@ -1690,6 +1730,16 @@ export declare type TestNotificationTargetRequest = Message<"everstack.alerts.v1
    * @generated from field: string tenant_id = 2;
    */
   tenantId: string;
+
+  /**
+   * @generated from field: optional everstack.alerts.v1.NotificationTargetType draft_type = 3;
+   */
+  draftType?: NotificationTargetType;
+
+  /**
+   * @generated from field: optional string destination_credential = 4;
+   */
+  destinationCredential?: string;
 };
 
 /**
@@ -1697,6 +1747,8 @@ export declare type TestNotificationTargetRequest = Message<"everstack.alerts.v1
  */
 export declare type TestNotificationTargetRequestJson = {
   /**
+   * Use an existing target ID, or supply a native provider and draft credential.
+   *
    * @generated from field: string id = 1;
    */
   id?: string;
@@ -1705,6 +1757,16 @@ export declare type TestNotificationTargetRequestJson = {
    * @generated from field: string tenant_id = 2;
    */
   tenantId?: string;
+
+  /**
+   * @generated from field: optional everstack.alerts.v1.NotificationTargetType draft_type = 3;
+   */
+  draftType?: NotificationTargetTypeJson;
+
+  /**
+   * @generated from field: optional string destination_credential = 4;
+   */
+  destinationCredential?: string;
 };
 
 /**
@@ -1999,6 +2061,14 @@ export declare type SeedBuiltinRulesRequest = Message<"everstack.alerts.v1.SeedB
    * @generated from field: string tenant_id = 1;
    */
   tenantId: string;
+
+  /**
+   * The built-in rules to add, by key (see ListBuiltinRules). Empty adds
+   * every built-in rule, as before this field existed.
+   *
+   * @generated from field: repeated string builtin_keys = 2;
+   */
+  builtinKeys: string[];
 };
 
 /**
@@ -2011,6 +2081,14 @@ export declare type SeedBuiltinRulesRequestJson = {
    * @generated from field: string tenant_id = 1;
    */
   tenantId?: string;
+
+  /**
+   * The built-in rules to add, by key (see ListBuiltinRules). Empty adds
+   * every built-in rule, as before this field existed.
+   *
+   * @generated from field: repeated string builtin_keys = 2;
+   */
+  builtinKeys?: string[];
 };
 
 /**
@@ -2044,6 +2122,290 @@ export declare type SeedBuiltinRulesResponseJson = {
  * Use `create(SeedBuiltinRulesResponseSchema)` to create a new message.
  */
 export declare const SeedBuiltinRulesResponseSchema: GenMessage<SeedBuiltinRulesResponse, SeedBuiltinRulesResponseJson>;
+
+/**
+ * A built-in rule a tenant can add. Issue rules are left out: every tenant
+ * already has them, switched off.
+ *
+ * @generated from message everstack.alerts.v1.BuiltinRuleTemplate
+ */
+export declare type BuiltinRuleTemplate = Message<"everstack.alerts.v1.BuiltinRuleTemplate"> & {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * @generated from field: everstack.alerts.v1.AlertCategory category = 4;
+   */
+  category: AlertCategory;
+
+  /**
+   * @generated from field: everstack.alerts.v1.AlertSeverity severity = 5;
+   */
+  severity: AlertSeverity;
+
+  /**
+   * @generated from field: string metric = 6;
+   */
+  metric: string;
+
+  /**
+   * @generated from field: everstack.alerts.v1.ComparisonOperator operator = 7;
+   */
+  operator: ComparisonOperator;
+
+  /**
+   * @generated from field: double threshold = 8;
+   */
+  threshold: number;
+
+  /**
+   * @generated from field: int32 duration_seconds = 9;
+   */
+  durationSeconds: number;
+};
+
+/**
+ * A built-in rule a tenant can add. Issue rules are left out: every tenant
+ * already has them, switched off.
+ *
+ * @generated from message everstack.alerts.v1.BuiltinRuleTemplate
+ */
+export declare type BuiltinRuleTemplateJson = {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key?: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description?: string;
+
+  /**
+   * @generated from field: everstack.alerts.v1.AlertCategory category = 4;
+   */
+  category?: AlertCategoryJson;
+
+  /**
+   * @generated from field: everstack.alerts.v1.AlertSeverity severity = 5;
+   */
+  severity?: AlertSeverityJson;
+
+  /**
+   * @generated from field: string metric = 6;
+   */
+  metric?: string;
+
+  /**
+   * @generated from field: everstack.alerts.v1.ComparisonOperator operator = 7;
+   */
+  operator?: ComparisonOperatorJson;
+
+  /**
+   * @generated from field: double threshold = 8;
+   */
+  threshold?: number | "NaN" | "Infinity" | "-Infinity";
+
+  /**
+   * @generated from field: int32 duration_seconds = 9;
+   */
+  durationSeconds?: number;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.BuiltinRuleTemplate.
+ * Use `create(BuiltinRuleTemplateSchema)` to create a new message.
+ */
+export declare const BuiltinRuleTemplateSchema: GenMessage<BuiltinRuleTemplate, BuiltinRuleTemplateJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.ListBuiltinRulesRequest
+ */
+export declare type ListBuiltinRulesRequest = Message<"everstack.alerts.v1.ListBuiltinRulesRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * @generated from message everstack.alerts.v1.ListBuiltinRulesRequest
+ */
+export declare type ListBuiltinRulesRequestJson = {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId?: string;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.ListBuiltinRulesRequest.
+ * Use `create(ListBuiltinRulesRequestSchema)` to create a new message.
+ */
+export declare const ListBuiltinRulesRequestSchema: GenMessage<ListBuiltinRulesRequest, ListBuiltinRulesRequestJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.ListBuiltinRulesResponse
+ */
+export declare type ListBuiltinRulesResponse = Message<"everstack.alerts.v1.ListBuiltinRulesResponse"> & {
+  /**
+   * @generated from field: repeated everstack.alerts.v1.BuiltinRuleTemplate rules = 1;
+   */
+  rules: BuiltinRuleTemplate[];
+};
+
+/**
+ * @generated from message everstack.alerts.v1.ListBuiltinRulesResponse
+ */
+export declare type ListBuiltinRulesResponseJson = {
+  /**
+   * @generated from field: repeated everstack.alerts.v1.BuiltinRuleTemplate rules = 1;
+   */
+  rules?: BuiltinRuleTemplateJson[];
+};
+
+/**
+ * Describes the message everstack.alerts.v1.ListBuiltinRulesResponse.
+ * Use `create(ListBuiltinRulesResponseSchema)` to create a new message.
+ */
+export declare const ListBuiltinRulesResponseSchema: GenMessage<ListBuiltinRulesResponse, ListBuiltinRulesResponseJson>;
+
+/**
+ * A score name the tenant has reported recently, for score alert rules.
+ *
+ * @generated from message everstack.alerts.v1.AlertScoreName
+ */
+export declare type AlertScoreName = Message<"everstack.alerts.v1.AlertScoreName"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * "NUMERIC", "BOOLEAN" or "CATEGORICAL", as stored with the score.
+   *
+   * @generated from field: string data_type = 2;
+   */
+  dataType: string;
+
+  /**
+   * @generated from field: int64 count = 3;
+   */
+  count: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_seen_at = 4;
+   */
+  lastSeenAt?: Timestamp;
+};
+
+/**
+ * A score name the tenant has reported recently, for score alert rules.
+ *
+ * @generated from message everstack.alerts.v1.AlertScoreName
+ */
+export declare type AlertScoreNameJson = {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name?: string;
+
+  /**
+   * "NUMERIC", "BOOLEAN" or "CATEGORICAL", as stored with the score.
+   *
+   * @generated from field: string data_type = 2;
+   */
+  dataType?: string;
+
+  /**
+   * @generated from field: int64 count = 3;
+   */
+  count?: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_seen_at = 4;
+   */
+  lastSeenAt?: TimestampJson;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.AlertScoreName.
+ * Use `create(AlertScoreNameSchema)` to create a new message.
+ */
+export declare const AlertScoreNameSchema: GenMessage<AlertScoreName, AlertScoreNameJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.ListAlertScoreNamesRequest
+ */
+export declare type ListAlertScoreNamesRequest = Message<"everstack.alerts.v1.ListAlertScoreNamesRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * @generated from message everstack.alerts.v1.ListAlertScoreNamesRequest
+ */
+export declare type ListAlertScoreNamesRequestJson = {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId?: string;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.ListAlertScoreNamesRequest.
+ * Use `create(ListAlertScoreNamesRequestSchema)` to create a new message.
+ */
+export declare const ListAlertScoreNamesRequestSchema: GenMessage<ListAlertScoreNamesRequest, ListAlertScoreNamesRequestJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.ListAlertScoreNamesResponse
+ */
+export declare type ListAlertScoreNamesResponse = Message<"everstack.alerts.v1.ListAlertScoreNamesResponse"> & {
+  /**
+   * Names seen in the last 30 days from any source, most recent first.
+   *
+   * @generated from field: repeated everstack.alerts.v1.AlertScoreName names = 1;
+   */
+  names: AlertScoreName[];
+};
+
+/**
+ * @generated from message everstack.alerts.v1.ListAlertScoreNamesResponse
+ */
+export declare type ListAlertScoreNamesResponseJson = {
+  /**
+   * Names seen in the last 30 days from any source, most recent first.
+   *
+   * @generated from field: repeated everstack.alerts.v1.AlertScoreName names = 1;
+   */
+  names?: AlertScoreNameJson[];
+};
+
+/**
+ * Describes the message everstack.alerts.v1.ListAlertScoreNamesResponse.
+ * Use `create(ListAlertScoreNamesResponseSchema)` to create a new message.
+ */
+export declare const ListAlertScoreNamesResponseSchema: GenMessage<ListAlertScoreNamesResponse, ListAlertScoreNamesResponseJson>;
 
 /**
  * Summary
@@ -2100,6 +2462,108 @@ export declare type GetAlertsSummaryResponseJson = {
  * Use `create(GetAlertsSummaryResponseSchema)` to create a new message.
  */
 export declare const GetAlertsSummaryResponseSchema: GenMessage<GetAlertsSummaryResponse, GetAlertsSummaryResponseJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.SlackDestinationGrant
+ */
+export declare type SlackDestinationGrant = Message<"everstack.alerts.v1.SlackDestinationGrant"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+
+  /**
+   * @generated from field: string state = 2;
+   */
+  state: string;
+};
+
+/**
+ * @generated from message everstack.alerts.v1.SlackDestinationGrant
+ */
+export declare type SlackDestinationGrantJson = {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code?: string;
+
+  /**
+   * @generated from field: string state = 2;
+   */
+  state?: string;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.SlackDestinationGrant.
+ * Use `create(SlackDestinationGrantSchema)` to create a new message.
+ */
+export declare const SlackDestinationGrantSchema: GenMessage<SlackDestinationGrant, SlackDestinationGrantJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.GetSlackDestinationAuthorizationRequest
+ */
+export declare type GetSlackDestinationAuthorizationRequest = Message<"everstack.alerts.v1.GetSlackDestinationAuthorizationRequest"> & {
+  /**
+   * False checks whether this gateway has a registered Slack app.
+   *
+   * @generated from field: bool begin = 1;
+   */
+  begin: boolean;
+};
+
+/**
+ * @generated from message everstack.alerts.v1.GetSlackDestinationAuthorizationRequest
+ */
+export declare type GetSlackDestinationAuthorizationRequestJson = {
+  /**
+   * False checks whether this gateway has a registered Slack app.
+   *
+   * @generated from field: bool begin = 1;
+   */
+  begin?: boolean;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.GetSlackDestinationAuthorizationRequest.
+ * Use `create(GetSlackDestinationAuthorizationRequestSchema)` to create a new message.
+ */
+export declare const GetSlackDestinationAuthorizationRequestSchema: GenMessage<GetSlackDestinationAuthorizationRequest, GetSlackDestinationAuthorizationRequestJson>;
+
+/**
+ * @generated from message everstack.alerts.v1.GetSlackDestinationAuthorizationResponse
+ */
+export declare type GetSlackDestinationAuthorizationResponse = Message<"everstack.alerts.v1.GetSlackDestinationAuthorizationResponse"> & {
+  /**
+   * @generated from field: bool available = 1;
+   */
+  available: boolean;
+
+  /**
+   * @generated from field: string authorization_url = 2;
+   */
+  authorizationUrl: string;
+};
+
+/**
+ * @generated from message everstack.alerts.v1.GetSlackDestinationAuthorizationResponse
+ */
+export declare type GetSlackDestinationAuthorizationResponseJson = {
+  /**
+   * @generated from field: bool available = 1;
+   */
+  available?: boolean;
+
+  /**
+   * @generated from field: string authorization_url = 2;
+   */
+  authorizationUrl?: string;
+};
+
+/**
+ * Describes the message everstack.alerts.v1.GetSlackDestinationAuthorizationResponse.
+ * Use `create(GetSlackDestinationAuthorizationResponseSchema)` to create a new message.
+ */
+export declare const GetSlackDestinationAuthorizationResponseSchema: GenMessage<GetSlackDestinationAuthorizationResponse, GetSlackDestinationAuthorizationResponseJson>;
 
 /**
  * AlertCategory classifies what an alert monitors.
@@ -2299,6 +2763,31 @@ export enum NotificationTargetType {
    * @generated from enum value: NOTIFICATION_TARGET_TYPE_EMAIL = 3;
    */
   EMAIL = 3,
+
+  /**
+   * @generated from enum value: NOTIFICATION_TARGET_TYPE_SLACK = 4;
+   */
+  SLACK = 4,
+
+  /**
+   * @generated from enum value: NOTIFICATION_TARGET_TYPE_DISCORD = 5;
+   */
+  DISCORD = 5,
+
+  /**
+   * @generated from enum value: NOTIFICATION_TARGET_TYPE_TEAMS = 6;
+   */
+  TEAMS = 6,
+
+  /**
+   * @generated from enum value: NOTIFICATION_TARGET_TYPE_PAGERDUTY = 7;
+   */
+  PAGERDUTY = 7,
+
+  /**
+   * @generated from enum value: NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT = 8;
+   */
+  GOOGLE_CHAT = 8,
 }
 
 /**
@@ -2306,7 +2795,7 @@ export enum NotificationTargetType {
  *
  * @generated from enum everstack.alerts.v1.NotificationTargetType
  */
-export declare type NotificationTargetTypeJson = "NOTIFICATION_TARGET_TYPE_UNSPECIFIED" | "NOTIFICATION_TARGET_TYPE_CHANNEL" | "NOTIFICATION_TARGET_TYPE_WEBHOOK" | "NOTIFICATION_TARGET_TYPE_EMAIL";
+export declare type NotificationTargetTypeJson = "NOTIFICATION_TARGET_TYPE_UNSPECIFIED" | "NOTIFICATION_TARGET_TYPE_CHANNEL" | "NOTIFICATION_TARGET_TYPE_WEBHOOK" | "NOTIFICATION_TARGET_TYPE_EMAIL" | "NOTIFICATION_TARGET_TYPE_SLACK" | "NOTIFICATION_TARGET_TYPE_DISCORD" | "NOTIFICATION_TARGET_TYPE_TEAMS" | "NOTIFICATION_TARGET_TYPE_PAGERDUTY" | "NOTIFICATION_TARGET_TYPE_GOOGLE_CHAT";
 
 /**
  * Describes the enum everstack.alerts.v1.NotificationTargetType.

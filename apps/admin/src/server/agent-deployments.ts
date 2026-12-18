@@ -1,6 +1,5 @@
-import { createServerTransport } from '@/server'
+import { instanceTransport } from './instance-transport'
 import { createClientFor, create } from '@everstack/client'
-import { getApiBaseUrl } from '@/lib/api-url'
 import { AgentsService } from '@everstack/proto/everstack/agents/v1/agents_service_pb'
 import type {
     AgentDeployment,
@@ -34,20 +33,7 @@ import {
     ListDeploymentInvocationsRequestSchema,
 } from '@everstack/proto/everstack/agents/v1/agents_pb'
 
-const env = (
-    (typeof import.meta !== 'undefined'
-        ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-        : undefined) ?? {}
-) as Record<string, string | undefined>
-
-const baseUrl = getApiBaseUrl()
-const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-
-const transport = createServerTransport(undefined, {
-    baseUrl: `${baseUrl}${connectBase}`,
-    interceptors: [],
-})
-const agentsClient = createClientFor(AgentsService)(transport)
+const agentsClient = createClientFor(AgentsService)(instanceTransport())
 
 // ─── Deployments ─────────────────────────────────────────────────────
 
@@ -87,14 +73,14 @@ export type ListDeploymentsParams = {
     offset?: number
 }
 
-export async function listDeployments(params: ListDeploymentsParams): Promise<ListDeploymentsResponse> {
+export async function listDeployments(params: ListDeploymentsParams, signal?: AbortSignal): Promise<ListDeploymentsResponse> {
     const req: ListDeploymentsRequest = create(ListDeploymentsRequestSchema, {
         tenantId: params.tenantId,
         agentId: params.agentId,
         limit: params.limit,
         offset: params.offset,
     })
-    return agentsClient.listDeployments(req)
+    return createClientFor(AgentsService)(instanceTransport()).listDeployments(req, { signal })
 }
 
 export async function getDeployment(tenantId: string, id: string): Promise<GetDeploymentResponse> {

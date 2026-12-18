@@ -124,7 +124,12 @@ func (m *SandboxManager) RestoreFromR2Snapshot(ctx context.Context, sandboxID, s
 		return nil, fmt.Errorf("backend %s advertises VM restore but does not implement it", m.backend.Name())
 	}
 	policy := m.restoreNetworkPolicy(ctx, sandboxID, tenantID)
-	inst, err := restorer.RestoreVMSnapshot(ctx, sandboxID, tenantID, agentID, policy, store)
+	cfg := InstanceConfig{TenantID: tenantID, NetworkMode: policy.Mode, AllowedHosts: policy.AllowedHosts}
+	if err := m.applyCloudNetwork(ctx, &cfg); err != nil {
+		return nil, err
+	}
+	effectivePolicy := RestoreNetworkPolicy{Mode: cfg.NetworkMode, AllowedHosts: cfg.AllowedHosts}
+	inst, err := restorer.RestoreVMSnapshot(ctx, sandboxID, tenantID, agentID, effectivePolicy, store)
 	if err != nil {
 		if errors.Is(err, snapshot.ErrSnapshotMissing) {
 			return nil, nil
@@ -133,6 +138,13 @@ func (m *SandboxManager) RestoreFromR2Snapshot(ctx context.Context, sandboxID, s
 	}
 	if inst == nil {
 		return nil, nil
+	}
+
+	if m.cloudNetworkAccess != nil {
+		copy := *inst
+		copy.Config.NetworkMode = policy.Mode
+		copy.Config.AllowedHosts = policy.AllowedHosts
+		inst = &copy
 	}
 
 	// Register the restored Instance in the in-memory maps so the
@@ -204,12 +216,12 @@ func (m *SandboxManager) restoreNetworkPolicy(ctx context.Context, sandboxID, te
 	}
 	mode := NetworkMode(normalizedNetworkMode(cfg.NetworkMode))
 	switch mode {
-	case NetworkAllow, NetworkWhitelist, NetworkDeny:
+	case NetworkAllow, NetworkWhitelist, NetworkDeny, NetworkCloudRestricted, NetworkCloudInternet:
 	default:
 		return failClosed(fmt.Sprintf("unknown network mode %q", cfg.NetworkMode), nil)
 	}
 	policy := RestoreNetworkPolicy{Mode: mode}
-	if mode == NetworkWhitelist {
+	if mode == NetworkWhitelist || mode == NetworkCloudRestricted {
 		policy.AllowedHosts = append([]string(nil), cfg.AllowedHosts...)
 	}
 	return policy

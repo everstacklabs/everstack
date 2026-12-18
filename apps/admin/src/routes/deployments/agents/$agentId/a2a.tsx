@@ -13,9 +13,12 @@ function A2aRoute() {
     // deployment specifically, so a paused/retired one is not callable.
     const hasDeployment = deployments?.some((d) => d.status === 'active') ?? false
 
+    // Same frame and column as the Overview tab's cards.
     return (
-        <div className="h-full overflow-y-auto p-4 flex flex-col gap-4">
-            <AgentA2aCard agentId={agentId} hasDeployment={hasDeployment} />
+        <div className="h-full overflow-y-auto">
+            <div className="grid gap-7 p-4 pb-10 md:p-6 lg:grid-cols-2">
+                <AgentA2aCard agentId={agentId} hasDeployment={hasDeployment} />
+            </div>
         </div>
     )
 }

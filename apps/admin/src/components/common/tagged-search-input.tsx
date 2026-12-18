@@ -368,8 +368,9 @@ export function TaggedSearchInput({
     return (
         <div className={cn('relative', className)}>
             <div
+                data-search-field
                 className={cn(
-                    'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded border bg-brand-main-900/70 px-1.5 py-1 text-sm transition-colors focus-within:border-brand-secondary-500/70 light:bg-white/90',
+                    'flex min-h-8 min-w-0 flex-wrap items-center gap-1 rounded border px-1.5 py-1 text-sm transition-colors focus-within:border-brand-main-400',
                     error ? 'border-danger-border' : 'border-brand-main-600',
                 )}
                 onClick={() => inputRef.current?.focus()}
@@ -388,7 +389,7 @@ export function TaggedSearchInput({
                             pill.tone === 'meta' &&
                                 'border-brand-main-500 bg-brand-main-700/60 text-white/80 light:text-black/70',
                             pill.tone === 'default' &&
-                                'border-brand-secondary-500/30 bg-brand-secondary-500/15 text-brand-secondary-200 light:text-brand-secondary-800',
+                                'border-[var(--es-edge-strong)] bg-[var(--es-press)] text-brand-main-50',
                         )}
                     >
                         <button
@@ -529,7 +530,7 @@ export function TaggedSearchInput({
                                     <button
                                         key={example}
                                         type="button"
-                                        className="rounded border border-brand-main-600 bg-brand-main-800/60 px-2 py-1.5 text-left font-mono text-[11px] text-white/75 transition-colors hover:border-brand-secondary-500/40 hover:text-white light:bg-black/5 light:text-black/70 light:hover:text-black"
+                                        className="rounded border border-brand-main-600 bg-brand-main-800/60 px-2 py-1.5 text-left font-mono text-[11px] text-white/75 transition-colors hover:border-[var(--es-edge-strong)] hover:text-white light:bg-black/5 light:text-black/70 light:hover:text-black"
                                         onClick={() => {
                                             setGuideOpen(false)
                                             commit(example)
@@ -548,7 +549,7 @@ export function TaggedSearchInput({
                                         key={field.id}
                                         className="grid grid-cols-[92px_minmax(0,1fr)] gap-2 border-b border-brand-main-600 px-2 py-1.5 last:border-b-0"
                                     >
-                                        <span className="font-mono text-[10px] text-brand-secondary-300">
+                                        <span className="font-mono text-[10px] text-brand-main-100">
                                             {field.token}
                                         </span>
                                         <span className="truncate text-[11px] text-white/60 light:text-black/60">
@@ -557,7 +558,7 @@ export function TaggedSearchInput({
                                     </div>
                                 ))}
                                 <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2 border-t border-brand-main-600 px-2 py-1.5">
-                                    <span className="font-mono text-[10px] text-brand-secondary-300">
+                                    <span className="font-mono text-[10px] text-brand-main-100">
                                         @key:
                                     </span>
                                     <span className="truncate text-[11px] text-white/60 light:text-black/60">
@@ -580,7 +581,7 @@ export function TaggedSearchInput({
                             className={cn(
                                 'flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors',
                                 i === active
-                                    ? 'bg-brand-secondary-500/15'
+                                    ? 'bg-[var(--es-press)]'
                                     : 'hover:bg-brand-main-800',
                             )}
                             onMouseDown={(e) => e.preventDefault()}

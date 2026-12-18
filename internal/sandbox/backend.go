@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/sandbox/egress"
 	"github.com/everstacklabs/everstack/internal/sandbox/snapshot"
 )
 
@@ -15,6 +17,14 @@ import (
 // been removed and can no longer execute commands. Callers should treat this
 // as a recoverable error — the sandbox can be recreated and the operation retried.
 var ErrSandboxNotRunning = errors.New("sandbox is not running")
+
+// SandboxAbsentError is returned by a local Status lookup when the
+// underlying runtime authoritatively reports that the allocation is gone.
+// Keep backend-specific messages and error matching intact for old clients.
+type SandboxAbsentError struct{ Err error }
+
+func (e *SandboxAbsentError) Error() string { return e.Err.Error() }
+func (e *SandboxAbsentError) Unwrap() error { return e.Err }
 
 // ErrSandboxRouteMissing is returned by remote/routed backends when the
 // process lost the in-memory route for a sandbox that may still exist at the
@@ -24,6 +34,10 @@ var ErrSandboxRouteMissing = errors.New("sandbox route is missing")
 
 // ErrCreateOutcomeUnknown keeps a reconciled create on its assigned runner across retries.
 var ErrCreateOutcomeUnknown = errors.New("sandbox create awaiting runner confirmation")
+
+// ErrComputeSettlementPending keeps a completed teardown retryable while
+// the durable ledger or billing outbox is unavailable.
+var ErrComputeSettlementPending = errors.New("close sandbox compute billing window")
 
 // ErrAllowlistedNetworkUnavailable is safe to return to a function owner when
 // whitelist enforcement cannot be provided by the configured sandbox backend.
@@ -76,7 +90,10 @@ type NetworkMode string
 const (
 	NetworkDeny      NetworkMode = "deny"
 	NetworkWhitelist NetworkMode = "whitelist"
-	NetworkAllow     NetworkMode = "allow"
+	// Wire modes ensure older fcagents reject managed policies they cannot enforce.
+	NetworkCloudRestricted NetworkMode = "cloud-restricted"
+	NetworkCloudInternet   NetworkMode = "cloud-internet"
+	NetworkAllow           NetworkMode = "allow"
 )
 
 // Backend defines the stateful sandbox interface.
@@ -171,10 +188,18 @@ type InstanceConfig struct {
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled,omitempty"`
 
+	// CodingAgent is a CodingAgentCatalog ID; see SandboxConfig.CodingAgent.
+	// Host-side only: it is never sent to the backend, and the guest learns
+	// it from CodingAgentLaunchPath when a shell opens.
+	CodingAgent string `json:"coding_agent,omitempty"`
+
 	// Browser sidecar — when set, the backend provisions a browser container
 	// (K8s: sidecar in the pod, Docker: linked container) running Chromium
 	// with CDP exposed. The agent connects via localhost:<CDPPort>.
 	BrowserSidecar *BrowserSidecarConfig `json:"browser_sidecar,omitempty"`
+
+	// AgentSession identifies ephemeral agent sandboxes for onboarding only.
+	AgentSession bool `json:"agent_session,omitempty"`
 
 	// Persistent trooper fields
 	AgentID string `json:"agent_id,omitempty"`
@@ -223,6 +248,7 @@ type BrowserSidecarConfig struct {
 
 // Instance represents a running sandbox environment.
 type Instance struct {
+	Labels map[string]string `json:"labels,omitempty"`
 	// RunnerNode is the remote host identity returned with this allocation.
 	RunnerNode  string         `json:"-"`
 	ID          string         `json:"id"`
@@ -235,6 +261,8 @@ type Instance struct {
 	// be reused for metering because a sandbox can sleep and later revive with
 	// the same ID. Zero means no compute window is open.
 	BillingStartedAt time.Time `json:"billing_started_at,omitempty"`
+	// Opening terms are assigned locally, never copied from wire input.
+	openingQuote *allocationQuote
 	// BillingEndedAt pins the observed time compute disappeared while the
 	// immutable ledger close is pending. It prevents retry latency from being
 	// charged to the customer. It is cleared with BillingStartedAt after the
@@ -301,16 +329,26 @@ type Instance struct {
 
 // ExecRequest defines a command to run inside a sandbox.
 type ExecRequest struct {
-	Command []string          `json:"command"`
-	WorkDir string            `json:"work_dir,omitempty"`
-	Timeout time.Duration     `json:"timeout"`
-	Env     map[string]string `json:"env,omitempty"`
+
+	// MaxOutputBytes caps each output stream while draining it. Zero is unlimited.
+	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
+	Command        []string          `json:"command"`
+	WorkDir        string            `json:"work_dir,omitempty"`
+	Timeout        time.Duration     `json:"timeout"`
+	Env            map[string]string `json:"env,omitempty"`
 	// SilentLog suppresses teeing this exec's command and stdout/stderr
 	// into the per-sandbox log buffer. Set it on internal introspection
 	// and plumbing execs (process-session management, file browser, code
 	// search, LSP) so the Logs tab reflects only real user/agent activity
 	// rather than gateway bookkeeping. Defaults false: normal execs log.
 	SilentLog bool `json:"-"`
+	// HistorySource and HistoryLabel attribute the exec in sandbox log
+	// history (loghistory.SourceAutomation, "cron nightly"). Set only by
+	// gateway subsystems, never from a request.
+	HistorySource string `json:"-"`
+	HistoryLabel  string `json:"-"`
+	// automationTenant binds a scheduled exec to its owner if the session is remapped.
+	automationTenant string
 }
 
 // ExecResult contains the output of a sandbox command execution.
@@ -320,6 +358,9 @@ type ExecResult struct {
 	Stderr     string `json:"stderr"`
 	DurationMs int64  `json:"duration_ms"`
 	TimedOut   bool   `json:"timed_out"`
+	// Truncation flags tell log history which streams were cut by MaxOutputBytes.
+	StdoutTruncated bool `json:"-"`
+	StderrTruncated bool `json:"-"`
 }
 
 // LogsOptions controls log retrieval behavior.
@@ -332,16 +373,19 @@ type LogsOptions struct {
 
 // ContainerStats holds a point-in-time resource usage snapshot.
 type ContainerStats struct {
-	CPUPercent     float64   `json:"cpu_percent"`
-	MemoryUsage    int64     `json:"memory_usage"`
-	MemoryLimit    int64     `json:"memory_limit"`
-	MemoryPercent  float64   `json:"memory_percent"`
-	NetworkRxBytes int64     `json:"network_rx_bytes"`
-	NetworkTxBytes int64     `json:"network_tx_bytes"`
-	BlockRead      int64     `json:"block_read"`
-	BlockWrite     int64     `json:"block_write"`
-	PIDs           int       `json:"pids"`
-	Timestamp      time.Time `json:"timestamp"`
+	NetworkCountersAvailable bool                 `json:"-"`
+	DNSSource                string               `json:"-"`
+	DNSCounts                []egress.LookupCount `json:"-"`
+	CPUPercent               float64              `json:"cpu_percent"`
+	MemoryUsage              int64                `json:"memory_usage"`
+	MemoryLimit              int64                `json:"memory_limit"`
+	MemoryPercent            float64              `json:"memory_percent"`
+	NetworkRxBytes           int64                `json:"network_rx_bytes"`
+	NetworkTxBytes           int64                `json:"network_tx_bytes"`
+	BlockRead                int64                `json:"block_read"`
+	BlockWrite               int64                `json:"block_write"`
+	PIDs                     int                  `json:"pids"`
+	Timestamp                time.Time            `json:"timestamp"`
 }
 
 // ShellSession represents an interactive shell attached to a sandbox.
@@ -458,7 +502,7 @@ type PortExposer interface {
 // Snapshotter is an optional interface that backends can implement to support
 // snapshotting a sandbox's working directory to a tar.gz file on the host.
 // Used by StopSandbox to persist /workspace before destroying the container.
-// When not implemented, the manager falls back to `docker cp`.
+// When not implemented, the manager uses Exec and the file transfer API.
 type Snapshotter interface {
 	// Snapshot archives srcPath inside the sandbox to a local destPath (tar.gz).
 	Snapshot(ctx context.Context, id string, srcPath string, destPath string) error
@@ -511,20 +555,26 @@ type BackendTargeter interface {
 	BackendTarget(ctx context.Context, id string, port int) (string, error)
 }
 
+// PortDialer opens a stream to an app port inside a sandbox.
+type PortDialer interface {
+	DialPort(ctx context.Context, sandboxID string, port int) (net.Conn, error)
+}
+
 // PortMapping represents an active port exposure for a sandbox.
 type PortMapping struct {
-	ID            int64      `json:"id" db:"id"`
-	SandboxID     string     `json:"sandbox_id" db:"sandbox_id"`
-	SessionID     string     `json:"session_id" db:"session_id"`
-	TenantID      string     `json:"tenant_id" db:"tenant_id"`
-	Port          int        `json:"port" db:"port"`
-	Protocol      string     `json:"protocol" db:"protocol"`
-	Subdomain     string     `json:"subdomain" db:"subdomain"`
-	HostPort      int        `json:"host_port" db:"host_port"`
-	BackendTarget string     `json:"backend_target" db:"backend_target"`
-	Status        string     `json:"status" db:"status"`
-	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
-	ClosedAt      *time.Time `json:"closed_at,omitempty" db:"closed_at"`
+	HostingPlacementID string     `json:"-" db:"hosting_placement_id"`
+	ID                 int64      `json:"id" db:"id"`
+	SandboxID          string     `json:"sandbox_id" db:"sandbox_id"`
+	SessionID          string     `json:"session_id" db:"session_id"`
+	TenantID           string     `json:"tenant_id" db:"tenant_id"`
+	Port               int        `json:"port" db:"port"`
+	Protocol           string     `json:"protocol" db:"protocol"`
+	Subdomain          string     `json:"subdomain" db:"subdomain"`
+	HostPort           int        `json:"host_port" db:"host_port"`
+	BackendTarget      string     `json:"backend_target" db:"backend_target"`
+	Status             string     `json:"status" db:"status"`
+	CreatedAt          time.Time  `json:"created_at" db:"created_at"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty" db:"closed_at"`
 }
 
 // FilesystemForker creates an independent cold-booted child on the source host.

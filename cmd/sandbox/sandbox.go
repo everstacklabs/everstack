@@ -30,6 +30,7 @@ func New() *cobra.Command {
 
 	cmd.AddCommand(newMachinesCmd())
 	cmd.AddCommand(newCreateCmd())
+	cmd.AddCommand(newWaitCmd())
 	cmd.AddCommand(newForkCmd())
 	cmd.AddCommand(newCheckpointsCmd())
 	cmd.AddCommand(newListCmd())
@@ -45,6 +46,7 @@ func New() *cobra.Command {
 	cmd.AddCommand(newTerminateCmd())
 	cmd.AddCommand(newRecreateCmd())
 	cmd.AddCommand(newPortsCmd())
+	cmd.AddCommand(newAppCmd())
 	cmd.AddCommand(newSSHInfoCmd())
 	cmd.AddCommand(newSSHCmd())
 	cmd.AddCommand(newSSHKeysCmd())

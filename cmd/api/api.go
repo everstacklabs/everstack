@@ -79,6 +79,13 @@ func newDescribeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			skeleton := exampleJSONSkeleton(method.method.Input(), map[protoreflect.FullName]bool{}, 0)
+			if handled, err := cmdutil.PrintStructured(cmd, map[string]any{
+				"method": method.displayName(), "full_name": method.fullName(), "streaming": method.streamingKind(),
+				"request": messageShape(method.method.Input()), "response": messageShape(method.method.Output()), "example": skeleton,
+			}); handled {
+				return err
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Method: %s\n", method.displayName())
 			fmt.Fprintf(cmd.OutOrStdout(), "Full name: %s\n", method.fullName())
 			fmt.Fprintf(cmd.OutOrStdout(), "Streaming: %s\n\n", method.streamingKind())
@@ -86,7 +93,6 @@ func newDescribeCmd() *cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout())
 			printMessageShape(cmd, "Response", method.method.Output())
 			fmt.Fprintln(cmd.OutOrStdout(), "\nExample JSON request:")
-			skeleton := exampleJSONSkeleton(method.method.Input(), map[protoreflect.FullName]bool{}, 0)
 			encoded, err := json.MarshalIndent(skeleton, "", "  ")
 			if err != nil {
 				return err
@@ -95,6 +101,16 @@ func newDescribeCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func messageShape(message protoreflect.MessageDescriptor) map[string]any {
+	fields := message.Fields()
+	items := make([]map[string]string, 0, fields.Len())
+	for i := 0; i < fields.Len(); i++ {
+		field := fields.Get(i)
+		items = append(items, map[string]string{"name": string(field.Name()), "type": fieldType(field), "comment": descriptorComment(field)})
+	}
+	return map[string]any{"name": string(message.FullName()), "fields": items}
 }
 
 func printMessageShape(cmd *cobra.Command, label string, message protoreflect.MessageDescriptor) {

@@ -190,7 +190,7 @@ func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathPa
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(productionHTTPContext(r), 2*time.Minute)
 	defer cancel()
 
 	runCronNow := s.runCronNow
@@ -198,6 +198,10 @@ func (s *Server) handleRunCronNow(w http.ResponseWriter, r *http.Request, pathPa
 		runCronNow = s.sandboxMgr.RunCronNow
 	}
 	if err := runCronNow(ctx, cronID, tenantID); err != nil {
+		if errors.Is(err, sandbox.ErrProductionForbidden) || errors.Is(err, sandbox.ErrProductionUnavailable) {
+			productionHTTPDenied(w, err)
+			return
+		}
 		logger.WithFields("cron_id", cronID, "error", err.Error()).Error("handleRunCronNow: failed to run cron")
 		http.Error(w, fmt.Sprintf(`{"error":{"code":"internal","message":%q}}`, err.Error()), http.StatusInternalServerError)
 		return
@@ -431,6 +435,7 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 		AllowedHosts         []string `json:"allowed_hosts"`
 		IdleRetentionSeconds int      `json:"idle_retention_seconds"`
 		TemplateID           string   `json:"template_id"`
+		CodingAgent          string   `json:"coding_agent"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":"invalid JSON body"}`, http.StatusBadRequest)
@@ -493,6 +498,18 @@ func (s *Server) handleCreateSandbox(w http.ResponseWriter, r *http.Request, _ m
 	}
 	if body.Name != "" {
 		cfg.Name = body.Name
+	}
+	if body.CodingAgent != "" {
+		agent := sandbox.GetCodingAgent(body.CodingAgent)
+		if agent == nil && !sandbox.CodingAgentsEnabled() {
+			writeJSONError(w, http.StatusBadRequest, errCodingAgentsUnavailable.Error())
+			return
+		}
+		if agent == nil {
+			writeJSONError(w, http.StatusBadRequest, errUnknownCodingAgent(body.CodingAgent).Error())
+			return
+		}
+		cfg.CodingAgent = agent.ID
 	}
 
 	// Auto-include the port-exposure base domain so sandbox-hosted apps
@@ -562,6 +579,7 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 		AllowedHosts         []string `json:"allowedHosts"`
 		IdleRetentionSeconds int      `json:"idleRetentionSeconds"`
 		TemplateID           string   `json:"templateId"`
+		CodingAgent          string   `json:"codingAgent"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -630,6 +648,18 @@ func (s *Server) handleCreateSandboxConnect(w http.ResponseWriter, r *http.Reque
 	}
 	if body.Name != "" {
 		cfg.Name = body.Name
+	}
+	if body.CodingAgent != "" {
+		agent := sandbox.GetCodingAgent(body.CodingAgent)
+		if agent == nil && !sandbox.CodingAgentsEnabled() {
+			writeJSONError(w, http.StatusBadRequest, errCodingAgentsUnavailable.Error())
+			return
+		}
+		if agent == nil {
+			writeJSONError(w, http.StatusBadRequest, errUnknownCodingAgent(body.CodingAgent).Error())
+			return
+		}
+		cfg.CodingAgent = agent.ID
 	}
 
 	s.injectPortExposureDomain(&cfg)
@@ -814,7 +844,8 @@ func (s *Server) handleListSandboxTemplatesConnect(w http.ResponseWriter, _ *htt
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"templates": out,
+		"templates":    out,
+		"codingAgents": codingAgentsToConnectJSON(),
 	})
 }
 
@@ -854,7 +885,8 @@ func (s *Server) handleListSandboxTemplatesGateway(w http.ResponseWriter, _ *htt
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"templates": out,
+		"templates":     out,
+		"coding_agents": sandbox.ListCodingAgents(),
 	})
 }
 
@@ -873,6 +905,28 @@ func (s *Server) handleGetSandboxTemplateGateway(w http.ResponseWriter, _ *http.
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"template": templateToJSON(*t),
 	})
+}
+
+// codingAgentsToConnectJSON renders the coding-agent catalog with the
+// camelCase keys of the protobuf JSON mapping.
+func codingAgentsToConnectJSON() []map[string]interface{} {
+	agents := sandbox.ListCodingAgents()
+	out := make([]map[string]interface{}, 0, len(agents))
+	for _, a := range agents {
+		out = append(out, map[string]interface{}{
+			"id":                  a.ID,
+			"name":                a.Name,
+			"vendor":              a.Vendor,
+			"description":         a.Description,
+			"command":             a.Command,
+			"icon":                a.Icon,
+			"loginHint":           a.LoginHint,
+			"apiKeyEnv":           a.APIKeyEnv,
+			"docsUrl":             a.DocsURL,
+			"recommendedMemoryMb": a.RecommendedMemoryMB,
+		})
+	}
+	return out
 }
 
 func templateToJSON(t sandbox.Template) map[string]interface{} {
@@ -1602,6 +1656,87 @@ func (s *Server) handleListEgressEvents(w http.ResponseWriter, r *http.Request, 
 		"events":      events,
 		"total_count": total,
 	})
+}
+
+// handleListSandboxTraffic returns a sandbox's aggregated traffic: requests
+// to its exposed ports by status class, and (once recorded) host lookups.
+// Ownership is checked against the caller's tenant before any read.
+func (s *Server) handleListSandboxTraffic(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+	inst, ok := s.ownedSandboxHTTP(w, r, r.URL.Query().Get("sandbox_id"))
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if r.URL.Query().Has("hours") {
+		hours, err := strconv.Atoi(r.URL.Query().Get("hours"))
+		if err != nil || (hours != 1 && hours != 6 && hours != 24) {
+			writeJSONError(w, http.StatusBadRequest, "hours must be 1, 6, or 24")
+			return
+		}
+		width := time.Duration(hours) * time.Minute
+		now := time.Now().UTC()
+		end := now.Truncate(width).Add(width)
+		if raw := r.URL.Query().Get("end"); raw != "" {
+			requested, err := time.Parse(time.RFC3339, raw)
+			if err != nil || requested.After(end) || requested.Before(end.Add(-24*time.Hour+time.Duration(hours)*time.Hour-width)) || !requested.Equal(requested.Truncate(width)) {
+				writeJSONError(w, http.StatusBadRequest, "invalid history end")
+				return
+			}
+			end = requested
+		}
+		start := end.Add(-time.Duration(hours) * time.Hour)
+		detailStart, detailEnd := start, end
+		if raw := r.URL.Query().Get("bucket"); raw != "" {
+			t, err := time.Parse(time.RFC3339, raw)
+			if err != nil || t.Before(start) || !t.Before(end) || !t.Equal(t.Truncate(width)) {
+				writeJSONError(w, http.StatusBadRequest, "invalid traffic interval")
+				return
+			}
+			detailStart, detailEnd = t, t.Add(width)
+		}
+		db := s.sandboxMgr.DB()
+		series, err := sandbox.NetworkHistory(ctx, db, inst.Config.TenantID, inst.ID, start, end, int(width.Seconds()))
+		if err != nil {
+			logger.WithError(err).Warn("sandbox network history unavailable")
+			writeJSONError(w, 500, "could not load network history")
+			return
+		}
+		activity, err := sandbox.NetworkActivity(ctx, db, inst.Config.TenantID, inst.ID, detailStart, detailEnd)
+		if err != nil {
+			logger.WithError(err).Warn("sandbox traffic details unavailable")
+			writeJSONError(w, 500, "could not load traffic details")
+			return
+		}
+		// Keep every outcome for the top 100 targets in each direction.
+		targets := map[string]map[string]bool{}
+		top := activity[:0]
+		truncated := false
+		for _, row := range activity {
+			seen := targets[row.Direction]
+			if seen == nil {
+				seen = map[string]bool{}
+				targets[row.Direction] = seen
+			}
+			if !seen[row.Target] && len(seen) == 100 {
+				truncated = true
+				continue
+			}
+			seen[row.Target] = true
+			top = append(top, row)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"traffic": top, "series": series, "end": end, "truncated": truncated})
+		return
+	}
+	rows, err := sandbox.ListSandboxTraffic(ctx, s.sandboxMgr.DB(), inst.Config.TenantID, inst.ID)
+	if err != nil {
+		logger.WithError(err).WithField("sandbox_id", inst.ID).Warn("handleListSandboxTraffic: query failed")
+		writeJSONError(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"traffic": rows})
 }
 
 func (s *Server) handleGetEgressPolicy(w http.ResponseWriter, r *http.Request, _ map[string]string) {

@@ -818,6 +818,13 @@ export declare type ListLogsRequest = Message<"everstack.logs.v1.ListLogsRequest
    * @generated from field: int32 offset = 4;
    */
   offset: number;
+
+  /**
+   * Literal substring across request identifiers, model, provider and payloads
+   *
+   * @generated from field: string query = 5;
+   */
+  query: string;
 };
 
 /**
@@ -847,6 +854,13 @@ export declare type ListLogsRequestJson = {
    * @generated from field: int32 offset = 4;
    */
   offset?: number;
+
+  /**
+   * Literal substring across request identifiers, model, provider and payloads
+   *
+   * @generated from field: string query = 5;
+   */
+  query?: string;
 };
 
 /**

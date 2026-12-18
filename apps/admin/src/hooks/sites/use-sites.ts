@@ -5,6 +5,8 @@ import {
     type UseMutationResult,
     type UseQueryResult,
 } from '@tanstack/react-query'
+import { getActiveOrgId } from '@/lib/active-org'
+import { getApiBaseUrl } from '@/lib/api-url'
 import {
     deleteSite,
     getHostingCapabilities,
@@ -20,31 +22,35 @@ import {
 // needed; the client authenticates via the session cookie and the
 // server scopes by the authenticated tenant.
 
-const SITES_QUERY_KEY = ['sites']
+export const sitesKey = () => ['sites', getApiBaseUrl(), getActiveOrgId()] as const
 
 /**
  * Whether this deployment has hosting configured at all. Answers even when
  * hosting is off, so the UI can distinguish "switched off here" from "the
- * request failed". Deployment-level and effectively immutable for the life
- * of the session, hence no refetching.
+ * request failed". A gateway rollout can enable hosting during a session.
  */
-export function useHostingCapabilities(): UseQueryResult<
+export function useHostingCapabilities(enabled = true): UseQueryResult<
     HostingCapabilities,
     Error
 > {
     return useQuery({
-        queryKey: [...SITES_QUERY_KEY, 'capabilities'],
-        queryFn: getHostingCapabilities,
+        queryKey: [...sitesKey(), 'capabilities'],
+        enabled,
+        queryFn: ({ signal }) => getHostingCapabilities(signal),
+        networkMode: 'always',
         refetchOnWindowFocus: false,
-        staleTime: Infinity,
+        staleTime: 30_000,
         retry: false,
     })
 }
 
-export function useSites(): UseQueryResult<Site[], Error> {
+export function useSites(enabled: boolean): UseQueryResult<Site[], Error> {
     return useQuery({
-        queryKey: SITES_QUERY_KEY,
-        queryFn: listAllSites,
+        queryKey: sitesKey(),
+        enabled,
+        queryFn: ({ signal }) => listAllSites(signal),
+        networkMode: 'always',
+        retry: false,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })
@@ -52,9 +58,11 @@ export function useSites(): UseQueryResult<Site[], Error> {
 
 export function useSite(slug: string): UseQueryResult<Site, Error> {
     return useQuery({
-        queryKey: [...SITES_QUERY_KEY, 'detail', slug],
-        queryFn: () => getSite(slug),
+        queryKey: [...sitesKey(), 'detail', slug],
+        queryFn: ({ signal }) => getSite(slug, signal),
+        networkMode: 'always',
         enabled: !!slug,
+        retry: false,
         refetchOnWindowFocus: false,
         staleTime: 30_000,
     })
@@ -62,24 +70,26 @@ export function useSite(slug: string): UseQueryResult<Site, Error> {
 
 export function useUpdateSite(): UseMutationResult<Site, Error, UpdateSiteParams> {
     const queryClient = useQueryClient()
+    const key = sitesKey()
     return useMutation({
         mutationFn: (params) => updateSite(params),
         onSuccess: (site) => {
             // Seed the detail cache with the server response so the page
             // reflects the change immediately, then refresh the list.
-            queryClient.setQueryData([...SITES_QUERY_KEY, 'detail', site.slug], site)
-            queryClient.invalidateQueries({ queryKey: SITES_QUERY_KEY, exact: true })
+            queryClient.setQueryData([...key, 'detail', site.slug], site)
+            queryClient.invalidateQueries({ queryKey: key, exact: true })
         },
     })
 }
 
 export function useDeleteSite(): UseMutationResult<void, Error, string> {
     const queryClient = useQueryClient()
+    const key = sitesKey()
     return useMutation({
         mutationFn: (slug: string) => deleteSite(slug),
         onSuccess: (_data, slug) => {
-            queryClient.removeQueries({ queryKey: [...SITES_QUERY_KEY, 'detail', slug] })
-            queryClient.invalidateQueries({ queryKey: SITES_QUERY_KEY, exact: true })
+            queryClient.removeQueries({ queryKey: [...key, 'detail', slug] })
+            queryClient.invalidateQueries({ queryKey: key, exact: true })
         },
     })
 }

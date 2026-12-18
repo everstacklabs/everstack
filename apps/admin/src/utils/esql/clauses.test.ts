@@ -37,10 +37,9 @@ describe('compileToClauses', () => {
         ])
     })
 
-    it('leaves genuinely unsupported fields (output full-text) in unsupported', () => {
+    it('restricts output search to response text', () => {
         const { clauses, unsupportedFields } = clausesOf('output contains "refund"')
-        // output contains folds into flat query, so nothing here is a clause…
-        expect(clauses).toEqual([])
+        expect(clauses).toEqual([{ scope: 'any', field: 'output', op: 'contains', value: 'refund' }])
         expect(unsupportedFields).toEqual([])
     })
 })

@@ -121,7 +121,10 @@ func scoreExactMatch(in BuiltinScorerInput) (interface{}, string, error) {
 	if got == "" && want == "" {
 		return false, "both empty", nil
 	}
-	return got == want, fmt.Sprintf("len(got)=%d len(want)=%d", len(got), len(want)), nil
+	if got == want {
+		return true, "Response matches the reference answer.", nil
+	}
+	return false, "Response differs from the reference answer.", nil
 }
 
 func scoreContains(in BuiltinScorerInput) (interface{}, string, error) {
@@ -722,6 +725,31 @@ func formatToolList(values []string) string {
 	return strings.Join(values, ", ")
 }
 
+// contentText handles the gateway's text-only content blocks. Do not
+// discard media, tool use or other structured evidence to get a partial match.
+func contentText(value any) (string, bool) {
+	if text, ok := value.(string); ok {
+		return text, true
+	}
+	parts, ok := value.([]any)
+	if !ok || len(parts) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for _, raw := range parts {
+		part, _ := raw.(map[string]any)
+		text, ok := part["text"].(string)
+		if !ok {
+			return "", false
+		}
+		if kind, exists := part["type"]; exists && kind != "text" && kind != "input_text" && kind != "output_text" {
+			return "", false
+		}
+		b.WriteString(text)
+	}
+	return b.String(), true
+}
+
 func toStringForScore(v interface{}) string {
 	if v == nil {
 		return ""
@@ -731,6 +759,12 @@ func toStringForScore(v interface{}) string {
 		return t
 	case []byte:
 		return string(t)
+	case map[string]interface{}:
+		if content, ok := contentText(t["content"]); ok && (len(t) == 1 || t["role"] == "assistant") {
+			return content
+		}
+		b, _ := json.Marshal(v)
+		return string(b)
 	default:
 		b, _ := json.Marshal(v)
 		return string(b)

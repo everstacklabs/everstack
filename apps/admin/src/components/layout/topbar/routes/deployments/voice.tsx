@@ -1,28 +1,9 @@
 import { type ActionGroup } from '@/components/layout/topbar/types'
 
+// The page draws its own controls (search, New voice profile) in the tab
+// row: see components/deployments/voice/voice-profiles-list.tsx.
 export const DeploymentsVoiceActions: ActionGroup[] = [
     {
         title: 'Voice Profiles',
-        actions: [
-            {
-                type: 'search',
-                key: 'search-voice',
-                label: 'Search',
-                searchParam: 'search',
-                placeholder: 'Search by name or description...',
-                debounceMs: 300,
-            },
-        ]
     },
-    {
-        actions: [
-            {
-                type: 'button',
-                key: 'create-voice-profile',
-                label: 'Create Profile',
-                variant: 'default',
-                onClick: (setDialogOpen: (open: boolean) => void) => () => setDialogOpen(true),
-            }
-        ]
-    }
 ]

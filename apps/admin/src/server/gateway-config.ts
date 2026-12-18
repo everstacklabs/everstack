@@ -85,15 +85,15 @@ export const CONFIG_SECTIONS: ConfigSectionName[] = [
 ]
 
 export const CONFIG_SECTION_LABELS: Record<ConfigSectionName, string> = {
-  rate_limit: 'Rate Limiting',
-  load_balancer: 'Load Balancer',
+  rate_limit: 'Rate limiting',
+  load_balancer: 'Load balancer',
   features: 'Features',
   agents: 'Agents',
   functions: 'Functions',
-  mcp_gateway: 'MCP Gateway',
+  mcp_gateway: 'MCP gateway',
   sandbox: 'Sandbox',
   cache: 'Cache',
-  fastpath: 'FastPath',
+  fastpath: 'Fastpath',
   telemetry: 'Telemetry',
   cors: 'CORS',
 }

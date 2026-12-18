@@ -919,6 +919,12 @@ var DatasetService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	EvalService_SaveEvaluation_FullMethodName         = "/everstack.datasets.v1.EvalService/SaveEvaluation"
+	EvalService_GetEvaluation_FullMethodName          = "/everstack.datasets.v1.EvalService/GetEvaluation"
+	EvalService_ListEvaluations_FullMethodName        = "/everstack.datasets.v1.EvalService/ListEvaluations"
+	EvalService_DeleteEvaluation_FullMethodName       = "/everstack.datasets.v1.EvalService/DeleteEvaluation"
+	EvalService_StartEvaluationCheck_FullMethodName   = "/everstack.datasets.v1.EvalService/StartEvaluationCheck"
+	EvalService_GetEvaluationCheck_FullMethodName     = "/everstack.datasets.v1.EvalService/GetEvaluationCheck"
 	EvalService_CreateEvalRun_FullMethodName          = "/everstack.datasets.v1.EvalService/CreateEvalRun"
 	EvalService_GetEvalRun_FullMethodName             = "/everstack.datasets.v1.EvalService/GetEvalRun"
 	EvalService_ListEvalRuns_FullMethodName           = "/everstack.datasets.v1.EvalService/ListEvalRuns"
@@ -935,6 +941,13 @@ const (
 	EvalService_ListEvalSchedules_FullMethodName      = "/everstack.datasets.v1.EvalService/ListEvalSchedules"
 	EvalService_UpdateEvalSchedule_FullMethodName     = "/everstack.datasets.v1.EvalService/UpdateEvalSchedule"
 	EvalService_DeleteEvalSchedule_FullMethodName     = "/everstack.datasets.v1.EvalService/DeleteEvalSchedule"
+	EvalService_GetPlaygroundPage_FullMethodName      = "/everstack.datasets.v1.EvalService/GetPlaygroundPage"
+	EvalService_GetDatasetQuality_FullMethodName      = "/everstack.datasets.v1.EvalService/GetDatasetQuality"
+	EvalService_GetTrafficQuality_FullMethodName      = "/everstack.datasets.v1.EvalService/GetTrafficQuality"
+	EvalService_GetReviewQuality_FullMethodName       = "/everstack.datasets.v1.EvalService/GetReviewQuality"
+	EvalService_ListRunScores_FullMethodName          = "/everstack.datasets.v1.EvalService/ListRunScores"
+	EvalService_ListTrafficScores_FullMethodName      = "/everstack.datasets.v1.EvalService/ListTrafficScores"
+	EvalService_ListReviewScores_FullMethodName       = "/everstack.datasets.v1.EvalService/ListReviewScores"
 	EvalService_CreateSamplingEvalRule_FullMethodName = "/everstack.datasets.v1.EvalService/CreateSamplingEvalRule"
 	EvalService_GetSamplingEvalRule_FullMethodName    = "/everstack.datasets.v1.EvalService/GetSamplingEvalRule"
 	EvalService_ListSamplingEvalRules_FullMethodName  = "/everstack.datasets.v1.EvalService/ListSamplingEvalRules"
@@ -949,6 +962,12 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type EvalServiceClient interface {
+	SaveEvaluation(ctx context.Context, in *SaveEvaluationRequest, opts ...grpc.CallOption) (*SaveEvaluationResponse, error)
+	GetEvaluation(ctx context.Context, in *GetEvaluationRequest, opts ...grpc.CallOption) (*GetEvaluationResponse, error)
+	ListEvaluations(ctx context.Context, in *ListEvaluationsRequest, opts ...grpc.CallOption) (*ListEvaluationsResponse, error)
+	DeleteEvaluation(ctx context.Context, in *DeleteEvaluationRequest, opts ...grpc.CallOption) (*DeleteEvaluationResponse, error)
+	StartEvaluationCheck(ctx context.Context, in *StartEvaluationCheckRequest, opts ...grpc.CallOption) (*StartEvaluationCheckResponse, error)
+	GetEvaluationCheck(ctx context.Context, in *GetEvaluationCheckRequest, opts ...grpc.CallOption) (*GetEvaluationCheckResponse, error)
 	CreateEvalRun(ctx context.Context, in *CreateEvalRunRequest, opts ...grpc.CallOption) (*CreateEvalRunResponse, error)
 	GetEvalRun(ctx context.Context, in *GetEvalRunRequest, opts ...grpc.CallOption) (*GetEvalRunResponse, error)
 	ListEvalRuns(ctx context.Context, in *ListEvalRunsRequest, opts ...grpc.CallOption) (*ListEvalRunsResponse, error)
@@ -965,6 +984,13 @@ type EvalServiceClient interface {
 	ListEvalSchedules(ctx context.Context, in *ListEvalSchedulesRequest, opts ...grpc.CallOption) (*ListEvalSchedulesResponse, error)
 	UpdateEvalSchedule(ctx context.Context, in *UpdateEvalScheduleRequest, opts ...grpc.CallOption) (*UpdateEvalScheduleResponse, error)
 	DeleteEvalSchedule(ctx context.Context, in *DeleteEvalScheduleRequest, opts ...grpc.CallOption) (*DeleteEvalScheduleResponse, error)
+	GetPlaygroundPage(ctx context.Context, in *GetPlaygroundPageRequest, opts ...grpc.CallOption) (*GetPlaygroundPageResponse, error)
+	GetDatasetQuality(ctx context.Context, in *GetDatasetQualityRequest, opts ...grpc.CallOption) (*GetDatasetQualityResponse, error)
+	GetTrafficQuality(ctx context.Context, in *GetTrafficQualityRequest, opts ...grpc.CallOption) (*GetTrafficQualityResponse, error)
+	GetReviewQuality(ctx context.Context, in *GetReviewQualityRequest, opts ...grpc.CallOption) (*GetReviewQualityResponse, error)
+	ListRunScores(ctx context.Context, in *ListScoreEvidenceRequest, opts ...grpc.CallOption) (*ListScoreEvidenceResponse, error)
+	ListTrafficScores(ctx context.Context, in *ListScoreEvidenceRequest, opts ...grpc.CallOption) (*ListScoreEvidenceResponse, error)
+	ListReviewScores(ctx context.Context, in *ListScoreEvidenceRequest, opts ...grpc.CallOption) (*ListScoreEvidenceResponse, error)
 	CreateSamplingEvalRule(ctx context.Context, in *CreateSamplingEvalRuleRequest, opts ...grpc.CallOption) (*CreateSamplingEvalRuleResponse, error)
 	GetSamplingEvalRule(ctx context.Context, in *GetSamplingEvalRuleRequest, opts ...grpc.CallOption) (*GetSamplingEvalRuleResponse, error)
 	ListSamplingEvalRules(ctx context.Context, in *ListSamplingEvalRulesRequest, opts ...grpc.CallOption) (*ListSamplingEvalRulesResponse, error)
@@ -990,6 +1016,66 @@ type evalServiceClient struct {
 
 func NewEvalServiceClient(cc grpc.ClientConnInterface) EvalServiceClient {
 	return &evalServiceClient{cc}
+}
+
+func (c *evalServiceClient) SaveEvaluation(ctx context.Context, in *SaveEvaluationRequest, opts ...grpc.CallOption) (*SaveEvaluationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveEvaluationResponse)
+	err := c.cc.Invoke(ctx, EvalService_SaveEvaluation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) GetEvaluation(ctx context.Context, in *GetEvaluationRequest, opts ...grpc.CallOption) (*GetEvaluationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetEvaluationResponse)
+	err := c.cc.Invoke(ctx, EvalService_GetEvaluation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) ListEvaluations(ctx context.Context, in *ListEvaluationsRequest, opts ...grpc.CallOption) (*ListEvaluationsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEvaluationsResponse)
+	err := c.cc.Invoke(ctx, EvalService_ListEvaluations_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) DeleteEvaluation(ctx context.Context, in *DeleteEvaluationRequest, opts ...grpc.CallOption) (*DeleteEvaluationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteEvaluationResponse)
+	err := c.cc.Invoke(ctx, EvalService_DeleteEvaluation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) StartEvaluationCheck(ctx context.Context, in *StartEvaluationCheckRequest, opts ...grpc.CallOption) (*StartEvaluationCheckResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartEvaluationCheckResponse)
+	err := c.cc.Invoke(ctx, EvalService_StartEvaluationCheck_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) GetEvaluationCheck(ctx context.Context, in *GetEvaluationCheckRequest, opts ...grpc.CallOption) (*GetEvaluationCheckResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetEvaluationCheckResponse)
+	err := c.cc.Invoke(ctx, EvalService_GetEvaluationCheck_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *evalServiceClient) CreateEvalRun(ctx context.Context, in *CreateEvalRunRequest, opts ...grpc.CallOption) (*CreateEvalRunResponse, error) {
@@ -1152,6 +1238,76 @@ func (c *evalServiceClient) DeleteEvalSchedule(ctx context.Context, in *DeleteEv
 	return out, nil
 }
 
+func (c *evalServiceClient) GetPlaygroundPage(ctx context.Context, in *GetPlaygroundPageRequest, opts ...grpc.CallOption) (*GetPlaygroundPageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPlaygroundPageResponse)
+	err := c.cc.Invoke(ctx, EvalService_GetPlaygroundPage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) GetDatasetQuality(ctx context.Context, in *GetDatasetQualityRequest, opts ...grpc.CallOption) (*GetDatasetQualityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDatasetQualityResponse)
+	err := c.cc.Invoke(ctx, EvalService_GetDatasetQuality_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) GetTrafficQuality(ctx context.Context, in *GetTrafficQualityRequest, opts ...grpc.CallOption) (*GetTrafficQualityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTrafficQualityResponse)
+	err := c.cc.Invoke(ctx, EvalService_GetTrafficQuality_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) GetReviewQuality(ctx context.Context, in *GetReviewQualityRequest, opts ...grpc.CallOption) (*GetReviewQualityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetReviewQualityResponse)
+	err := c.cc.Invoke(ctx, EvalService_GetReviewQuality_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) ListRunScores(ctx context.Context, in *ListScoreEvidenceRequest, opts ...grpc.CallOption) (*ListScoreEvidenceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListScoreEvidenceResponse)
+	err := c.cc.Invoke(ctx, EvalService_ListRunScores_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) ListTrafficScores(ctx context.Context, in *ListScoreEvidenceRequest, opts ...grpc.CallOption) (*ListScoreEvidenceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListScoreEvidenceResponse)
+	err := c.cc.Invoke(ctx, EvalService_ListTrafficScores_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *evalServiceClient) ListReviewScores(ctx context.Context, in *ListScoreEvidenceRequest, opts ...grpc.CallOption) (*ListScoreEvidenceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListScoreEvidenceResponse)
+	err := c.cc.Invoke(ctx, EvalService_ListReviewScores_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *evalServiceClient) CreateSamplingEvalRule(ctx context.Context, in *CreateSamplingEvalRuleRequest, opts ...grpc.CallOption) (*CreateSamplingEvalRuleResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateSamplingEvalRuleResponse)
@@ -1236,6 +1392,12 @@ func (c *evalServiceClient) ScoreOutput(ctx context.Context, in *ScoreOutputRequ
 // All implementations must embed UnimplementedEvalServiceServer
 // for forward compatibility.
 type EvalServiceServer interface {
+	SaveEvaluation(context.Context, *SaveEvaluationRequest) (*SaveEvaluationResponse, error)
+	GetEvaluation(context.Context, *GetEvaluationRequest) (*GetEvaluationResponse, error)
+	ListEvaluations(context.Context, *ListEvaluationsRequest) (*ListEvaluationsResponse, error)
+	DeleteEvaluation(context.Context, *DeleteEvaluationRequest) (*DeleteEvaluationResponse, error)
+	StartEvaluationCheck(context.Context, *StartEvaluationCheckRequest) (*StartEvaluationCheckResponse, error)
+	GetEvaluationCheck(context.Context, *GetEvaluationCheckRequest) (*GetEvaluationCheckResponse, error)
 	CreateEvalRun(context.Context, *CreateEvalRunRequest) (*CreateEvalRunResponse, error)
 	GetEvalRun(context.Context, *GetEvalRunRequest) (*GetEvalRunResponse, error)
 	ListEvalRuns(context.Context, *ListEvalRunsRequest) (*ListEvalRunsResponse, error)
@@ -1252,6 +1414,13 @@ type EvalServiceServer interface {
 	ListEvalSchedules(context.Context, *ListEvalSchedulesRequest) (*ListEvalSchedulesResponse, error)
 	UpdateEvalSchedule(context.Context, *UpdateEvalScheduleRequest) (*UpdateEvalScheduleResponse, error)
 	DeleteEvalSchedule(context.Context, *DeleteEvalScheduleRequest) (*DeleteEvalScheduleResponse, error)
+	GetPlaygroundPage(context.Context, *GetPlaygroundPageRequest) (*GetPlaygroundPageResponse, error)
+	GetDatasetQuality(context.Context, *GetDatasetQualityRequest) (*GetDatasetQualityResponse, error)
+	GetTrafficQuality(context.Context, *GetTrafficQualityRequest) (*GetTrafficQualityResponse, error)
+	GetReviewQuality(context.Context, *GetReviewQualityRequest) (*GetReviewQualityResponse, error)
+	ListRunScores(context.Context, *ListScoreEvidenceRequest) (*ListScoreEvidenceResponse, error)
+	ListTrafficScores(context.Context, *ListScoreEvidenceRequest) (*ListScoreEvidenceResponse, error)
+	ListReviewScores(context.Context, *ListScoreEvidenceRequest) (*ListScoreEvidenceResponse, error)
 	CreateSamplingEvalRule(context.Context, *CreateSamplingEvalRuleRequest) (*CreateSamplingEvalRuleResponse, error)
 	GetSamplingEvalRule(context.Context, *GetSamplingEvalRuleRequest) (*GetSamplingEvalRuleResponse, error)
 	ListSamplingEvalRules(context.Context, *ListSamplingEvalRulesRequest) (*ListSamplingEvalRulesResponse, error)
@@ -1279,6 +1448,24 @@ type EvalServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedEvalServiceServer struct{}
 
+func (UnimplementedEvalServiceServer) SaveEvaluation(context.Context, *SaveEvaluationRequest) (*SaveEvaluationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveEvaluation not implemented")
+}
+func (UnimplementedEvalServiceServer) GetEvaluation(context.Context, *GetEvaluationRequest) (*GetEvaluationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetEvaluation not implemented")
+}
+func (UnimplementedEvalServiceServer) ListEvaluations(context.Context, *ListEvaluationsRequest) (*ListEvaluationsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEvaluations not implemented")
+}
+func (UnimplementedEvalServiceServer) DeleteEvaluation(context.Context, *DeleteEvaluationRequest) (*DeleteEvaluationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteEvaluation not implemented")
+}
+func (UnimplementedEvalServiceServer) StartEvaluationCheck(context.Context, *StartEvaluationCheckRequest) (*StartEvaluationCheckResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartEvaluationCheck not implemented")
+}
+func (UnimplementedEvalServiceServer) GetEvaluationCheck(context.Context, *GetEvaluationCheckRequest) (*GetEvaluationCheckResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetEvaluationCheck not implemented")
+}
 func (UnimplementedEvalServiceServer) CreateEvalRun(context.Context, *CreateEvalRunRequest) (*CreateEvalRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateEvalRun not implemented")
 }
@@ -1327,6 +1514,27 @@ func (UnimplementedEvalServiceServer) UpdateEvalSchedule(context.Context, *Updat
 func (UnimplementedEvalServiceServer) DeleteEvalSchedule(context.Context, *DeleteEvalScheduleRequest) (*DeleteEvalScheduleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteEvalSchedule not implemented")
 }
+func (UnimplementedEvalServiceServer) GetPlaygroundPage(context.Context, *GetPlaygroundPageRequest) (*GetPlaygroundPageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPlaygroundPage not implemented")
+}
+func (UnimplementedEvalServiceServer) GetDatasetQuality(context.Context, *GetDatasetQualityRequest) (*GetDatasetQualityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDatasetQuality not implemented")
+}
+func (UnimplementedEvalServiceServer) GetTrafficQuality(context.Context, *GetTrafficQualityRequest) (*GetTrafficQualityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTrafficQuality not implemented")
+}
+func (UnimplementedEvalServiceServer) GetReviewQuality(context.Context, *GetReviewQualityRequest) (*GetReviewQualityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReviewQuality not implemented")
+}
+func (UnimplementedEvalServiceServer) ListRunScores(context.Context, *ListScoreEvidenceRequest) (*ListScoreEvidenceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRunScores not implemented")
+}
+func (UnimplementedEvalServiceServer) ListTrafficScores(context.Context, *ListScoreEvidenceRequest) (*ListScoreEvidenceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTrafficScores not implemented")
+}
+func (UnimplementedEvalServiceServer) ListReviewScores(context.Context, *ListScoreEvidenceRequest) (*ListScoreEvidenceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListReviewScores not implemented")
+}
 func (UnimplementedEvalServiceServer) CreateSamplingEvalRule(context.Context, *CreateSamplingEvalRuleRequest) (*CreateSamplingEvalRuleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateSamplingEvalRule not implemented")
 }
@@ -1370,6 +1578,114 @@ func RegisterEvalServiceServer(s grpc.ServiceRegistrar, srv EvalServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&EvalService_ServiceDesc, srv)
+}
+
+func _EvalService_SaveEvaluation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveEvaluationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).SaveEvaluation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_SaveEvaluation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).SaveEvaluation(ctx, req.(*SaveEvaluationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_GetEvaluation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetEvaluationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).GetEvaluation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_GetEvaluation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).GetEvaluation(ctx, req.(*GetEvaluationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_ListEvaluations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEvaluationsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).ListEvaluations(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_ListEvaluations_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).ListEvaluations(ctx, req.(*ListEvaluationsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_DeleteEvaluation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteEvaluationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).DeleteEvaluation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_DeleteEvaluation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).DeleteEvaluation(ctx, req.(*DeleteEvaluationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_StartEvaluationCheck_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartEvaluationCheckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).StartEvaluationCheck(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_StartEvaluationCheck_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).StartEvaluationCheck(ctx, req.(*StartEvaluationCheckRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_GetEvaluationCheck_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetEvaluationCheckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).GetEvaluationCheck(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_GetEvaluationCheck_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).GetEvaluationCheck(ctx, req.(*GetEvaluationCheckRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _EvalService_CreateEvalRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -1660,6 +1976,132 @@ func _EvalService_DeleteEvalSchedule_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _EvalService_GetPlaygroundPage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPlaygroundPageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).GetPlaygroundPage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_GetPlaygroundPage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).GetPlaygroundPage(ctx, req.(*GetPlaygroundPageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_GetDatasetQuality_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDatasetQualityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).GetDatasetQuality(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_GetDatasetQuality_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).GetDatasetQuality(ctx, req.(*GetDatasetQualityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_GetTrafficQuality_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTrafficQualityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).GetTrafficQuality(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_GetTrafficQuality_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).GetTrafficQuality(ctx, req.(*GetTrafficQualityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_GetReviewQuality_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReviewQualityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).GetReviewQuality(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_GetReviewQuality_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).GetReviewQuality(ctx, req.(*GetReviewQualityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_ListRunScores_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListScoreEvidenceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).ListRunScores(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_ListRunScores_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).ListRunScores(ctx, req.(*ListScoreEvidenceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_ListTrafficScores_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListScoreEvidenceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).ListTrafficScores(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_ListTrafficScores_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).ListTrafficScores(ctx, req.(*ListScoreEvidenceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _EvalService_ListReviewScores_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListScoreEvidenceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvalServiceServer).ListReviewScores(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvalService_ListReviewScores_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvalServiceServer).ListReviewScores(ctx, req.(*ListScoreEvidenceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _EvalService_CreateSamplingEvalRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateSamplingEvalRuleRequest)
 	if err := dec(in); err != nil {
@@ -1812,6 +2254,30 @@ var EvalService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*EvalServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
+			MethodName: "SaveEvaluation",
+			Handler:    _EvalService_SaveEvaluation_Handler,
+		},
+		{
+			MethodName: "GetEvaluation",
+			Handler:    _EvalService_GetEvaluation_Handler,
+		},
+		{
+			MethodName: "ListEvaluations",
+			Handler:    _EvalService_ListEvaluations_Handler,
+		},
+		{
+			MethodName: "DeleteEvaluation",
+			Handler:    _EvalService_DeleteEvaluation_Handler,
+		},
+		{
+			MethodName: "StartEvaluationCheck",
+			Handler:    _EvalService_StartEvaluationCheck_Handler,
+		},
+		{
+			MethodName: "GetEvaluationCheck",
+			Handler:    _EvalService_GetEvaluationCheck_Handler,
+		},
+		{
 			MethodName: "CreateEvalRun",
 			Handler:    _EvalService_CreateEvalRun_Handler,
 		},
@@ -1874,6 +2340,34 @@ var EvalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteEvalSchedule",
 			Handler:    _EvalService_DeleteEvalSchedule_Handler,
+		},
+		{
+			MethodName: "GetPlaygroundPage",
+			Handler:    _EvalService_GetPlaygroundPage_Handler,
+		},
+		{
+			MethodName: "GetDatasetQuality",
+			Handler:    _EvalService_GetDatasetQuality_Handler,
+		},
+		{
+			MethodName: "GetTrafficQuality",
+			Handler:    _EvalService_GetTrafficQuality_Handler,
+		},
+		{
+			MethodName: "GetReviewQuality",
+			Handler:    _EvalService_GetReviewQuality_Handler,
+		},
+		{
+			MethodName: "ListRunScores",
+			Handler:    _EvalService_ListRunScores_Handler,
+		},
+		{
+			MethodName: "ListTrafficScores",
+			Handler:    _EvalService_ListTrafficScores_Handler,
+		},
+		{
+			MethodName: "ListReviewScores",
+			Handler:    _EvalService_ListReviewScores_Handler,
 		},
 		{
 			MethodName: "CreateSamplingEvalRule",

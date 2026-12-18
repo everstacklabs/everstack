@@ -1,6 +1,10 @@
+import type { LucideIcon } from 'lucide-react'
 import type { Node, Edge } from '@xyflow/react'
 
-// All 14 node types
+import type { JsonObject } from '@everstack/client'
+export type JsonValue = JsonObject[string]
+export type NodeDesign = 'flow' | 'cards' | 'compact'
+export type StudioViewport = { x: number; y: number; zoom: number; nodeDesign?: string }
 export type StudioNodeType =
   | 'start'
   | 'auth'
@@ -12,6 +16,7 @@ export type StudioNodeType =
   | 'outputGuardrails'
   | 'provider'
   | 'agent'
+  | AgentResourceType
   | 'function'
   | 'httpRequest'
   | 'webhook'
@@ -20,13 +25,32 @@ export type StudioNodeType =
   | 'notify'
   | 'memory'
   | 'response'
+  | 'setFields'
+  | 'items'
+  | 'merge'
+  | 'switch'
+  | 'stop'
+  | 'wait'
+  | 'mcpTool'
+  | 'workspace'
+  | 'subWorkflow'
   | 'tts'
   | 'stt'
   | 'voiceClone'
 
 // Per-node-type config interfaces
+export interface WorkflowSkill {
+  name: string
+  description: string
+  content: string
+  source?: string
+}
+
 export interface StartConfig {
+  inputTemplate?: string
   systemPrompt: string
+  variables?: JsonObject
+  skills?: WorkflowSkill[]
 }
 
 export interface AuthConfig {
@@ -98,6 +122,9 @@ export interface SandboxConfig {
 }
 
 export interface AgentConfig {
+  skillNames?: string[]
+  inheritSkills?: boolean
+  inputTemplate?: string
   agentId: string
   agentName: string
   agentModel?: string
@@ -130,37 +157,113 @@ export interface FunctionConfig {
   functionId: string
   functionName: string
   functionMode: string
-  parameterMappings: Record<string, string>
+  parameterMappings: JsonObject
   timeoutMs: number
 }
 
 export interface ResponseConfig {
+  template?: string
   format: string
   streaming: boolean
   includeUsage: boolean
   includeTimings: boolean
 }
 
-export interface HttpRequestConfig {
-  method: string
-  url: string
-  headers: Record<string, string>
-  body: string
-  timeoutMs: number
-  responseVariable: string
+export interface PaginationConfig {
+  mode: 'page' | 'cursor'
+  parameter: string
+  itemsPath: string
+  cursorPath: string
+  startPage: number
+  maxPages: number
 }
 
-export interface WebhookConfig {
-  url: string
+export interface RequestAuthentication {
+  type: 'bearer' | 'basic' | 'header'
+  metadataKey: string
+  header?: string
+}
+
+interface RequestConfig {
+  authentication?: RequestAuthentication
   method: string
-  headers: Record<string, string>
+  url: string
+  headers: JsonObject
+  query?: JsonObject
+  bodyMode?: 'raw' | 'json' | 'form'
+  jsonBody?: JsonObject
+  timeoutMs: number
+  retries?: number
+  failOnError?: boolean
+}
+
+export interface HttpRequestConfig extends RequestConfig {
+  body: string
+  responseVariable: string
+  pagination?: PaginationConfig
+}
+
+export interface WebhookConfig extends RequestConfig {
   bodyTemplate: string
   retries: number
-  timeoutMs: number
 }
 
-export interface IfElseConfig {
-  conditionType: 'expression' | 'jsonpath' | 'header'
+export interface Comparison {
+  source: string
+  operator: string
+  value?: JsonValue
+}
+
+export interface SwitchRule extends Comparison {
+  id: string
+  label: string
+}
+
+export type AgentResourceType = 'agentModel' | 'agentMemory' | 'agentTool' | 'agentSkill' | 'agentOutput'
+export type ToolKind = 'agent' | 'workspace' | 'mcpTool' | 'function' | 'httpRequest' | 'subWorkflow'
+export type ModelField = {
+  name: string
+  description: string
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'array' | 'object'
+  required: boolean
+}
+
+export interface AutomationConfigs {
+  agentModel: { model: string; temperature?: number; maxTokens?: number; attempts?: number }
+  agentMemory: { mode: 'history' | 'vector'; turns: number; collection: string; topK: number; minScore: number; storeResponses: boolean }
+  agentSkill: { name: string }
+  agentOutput: { schema: JsonObject }
+  agentTool: {
+    kind: ToolKind
+    maxCalls?: number
+    name: string
+    description: string
+    inputs: ModelField[]
+    settings: JsonObject
+  }
+  setFields: { fields: JsonObject }
+  items: {
+    operation: 'filter' | 'map' | 'sort' | 'unique' | 'limit' | 'count' | 'sum' | 'flatten'
+    source: string
+    field?: string
+    fields?: JsonObject
+    operator?: string
+    value?: JsonValue
+    descending?: boolean
+    offset?: number
+    limit?: number
+  }
+  merge: { operation: 'object' | 'append' | 'zip' | 'join'; left: string; right: string; field?: string }
+  switch: { cases: SwitchRule[] }
+  wait: { seconds: number }
+  stop: { message: string }
+  mcpTool: { serverId: string; toolName: string; arguments: JsonObject }
+  workspace: { action: string; arguments: JsonObject }
+  subWorkflow: { workflowId: string; forEach: boolean; source: string; input: string; concurrency: number }
+}
+
+export interface IfElseConfig extends Partial<Comparison> {
+  conditionType: 'expression' | 'jsonpath' | 'header' | 'compare'
   conditionExpression: string
 }
 
@@ -239,6 +342,7 @@ export interface VoiceCloneConfig {
 
 // Union of all config types
 export type NodeConfig =
+  | AutomationConfigs[keyof AutomationConfigs]
   | StartConfig
   | AuthConfig
   | RateLimiterConfig
@@ -284,10 +388,13 @@ export interface HandleDef {
 
 // Node category for the palette
 export type NodeCategory =
+  | 'agentResource'
   | 'input'
   | 'middleware'
   | 'ai'
   | 'processing'
+  | 'data'
+  | 'integrations'
   | 'logic'
   | 'output'
 
@@ -297,7 +404,8 @@ export interface NodeTypeMeta {
   label: string
   category: NodeCategory
   color: string
-  icon: string
+  Icon: LucideIcon
+  description?: string
   handles: HandleDef[]
   defaultConfig: NodeConfig
   maxInstances?: number

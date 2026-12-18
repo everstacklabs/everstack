@@ -83,15 +83,23 @@ type apiKeyCacheEntry struct {
 // stop trusting the request body for tenant id, which is what caused the
 // 2026-05-06 cross-tenant leak.
 type sessionAuth struct {
+	sessionID string
 	instance  bool // selected tenant_config rather than a standalone org
 	valid     bool
 	userID    string
 	tenantID  string
 	role      string
 	expiresAt time.Time
-	// unavailable marks a lookup that could not reach the session store.
-	// Such a result is a deny and is never cached.
+	// unavailable marks a lookup that could not reach the session store, or
+	// an entry decision that could not be read. Such a result is a deny and
+	// is never cached.
 	unavailable bool
+	// decision is the entry decision for the request this value was returned
+	// to. resolveSession sets it on the returned copy only, after the cache
+	// read or write, from the entry check it runs on every request. It is
+	// never stored in sessionCache: a cached session is shared by every
+	// request that presents the cookie, a decision belongs to one.
+	decision entryaccess.Decision
 }
 
 // sessionCacheTTL bounds how long a session-cookie answer is reused,
@@ -110,7 +118,7 @@ func (i *APIKeyInterceptor) WithAPIKeyValidation(next http.Handler) http.Handler
 		path := r.URL.Path
 		endpoint := correlation.DetectEndpointFromPath(path)
 		corrStart := time.Now()
-		ctx, correlationID := correlation.EnsureEndpointCorrelationID(r.Context(), endpoint)
+		ctx, correlationID := correlation.EnsureEndpointCorrelationID(contextkeys.WithConsoleClient(r.Context(), r.Header.Get("x-everstack-client")), endpoint)
 		r = r.WithContext(ctx)
 		corrDuration := time.Since(corrStart)
 
@@ -711,9 +719,15 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (a
 		} else if authResult.instance {
 			target.InstanceID = authResult.tenantID
 		}
-		if !entryaccess.AllowedLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "http_cookie") {
-			authResult = sessionAuth{}
+		decision := entryaccess.DecideLocalUser(ctx, i.entryDB, i.sessionDB, authResult.userID, target, "http_cookie")
+		if !decision.Allowed {
+			// An unreadable policy is an outage, like an unreachable
+			// session store; a refusal is "no session here".
+			authResult = sessionAuth{unavailable: decision.Unavailable}
+			return
 		}
+		// authResult is this call's copy; the cache entry is untouched.
+		authResult.decision = decision
 	}()
 	// A hostname-selected instance changes the answer, so it is part of the
 	// cache key: the same cookie on tenant B's host must not reuse tenant A.
@@ -776,8 +790,8 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (a
 			i.sessionCache.Store(cacheKey, sessionAuth{expiresAt: time.Now().Add(sessionCacheTTL)})
 			return sessionAuth{}
 		}
-		auth := sessionAuth{valid: true, userID: userID, tenantID: hostScope.InstanceID, role: role,
-			expiresAt: validUntil}
+		auth := sessionAuth{valid: true, sessionID: session.ID, userID: userID,
+			tenantID: hostScope.InstanceID, role: role, expiresAt: validUntil}
 		i.sessionCache.Store(cacheKey, auth)
 		return auth
 	}
@@ -817,6 +831,7 @@ func (i *APIKeyInterceptor) resolveSession(ctx context.Context, token string) (a
 	// The first lookup returns an instance; the fallback returns an org.
 
 	auth := sessionAuth{
+		sessionID: session.ID,
 		instance:  resolvedInstance,
 		valid:     true,
 		userID:    userID,
@@ -835,10 +850,14 @@ func applySessionAuth(r *http.Request, auth sessionAuth) *http.Request {
 	if !auth.valid {
 		return r
 	}
-	ctx := r.Context()
+	ctx := contextkeys.WithOnboardingSession(r.Context())
 	if auth.userID != "" {
 		ctx = contextkeys.WithUserID(ctx, auth.userID)
 	}
+	// This request's own entry decision, made for auth.userID on the target
+	// resolveSession resolved. It is not part of the cached session.
+	ctx = sessionlive.WithVerifiedID(ctx, auth.sessionID)
+	ctx = entryaccess.WithDecision(ctx, auth.decision)
 	if auth.tenantID != "" {
 		ctx = contextkeys.WithTenantID(ctx, auth.tenantID)
 		ctx = database.WithTenantSchema(ctx, auth.tenantID)

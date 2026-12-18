@@ -47,6 +47,8 @@
 //	FC_POOL_MIN_SIZE     Minimum warm VMs (default: 2)
 //	FC_POOL_MAX_SIZE     Maximum warm VMs (default: 10)
 //	FC_POOL_MAX_TOTAL    Hard cap on total VMs (default: 50)
+//	FC_POOL_MEMORY_BUDGET_MB  Cap on memory committed to VMs, guest RAM plus
+//	                     firecracker overhead (default: 0, no cap)
 //	NODE_NAME            K8s node name (set by downward API)
 package main
 
@@ -135,6 +137,7 @@ func main() {
 			MinSize:           envInt("FC_POOL_MIN_SIZE", 2),
 			MaxSize:           envInt("FC_POOL_MAX_SIZE", 10),
 			MaxTotal:          envInt("FC_POOL_MAX_TOTAL", 50),
+			MemoryBudgetMB:    int64(envInt("FC_POOL_MEMORY_BUDGET_MB", 0)),
 			IdleTimeout:       5 * time.Minute,
 			WarmupOnStart:     envBool("FC_POOL_WARMUP", false),
 			ReplenishInterval: 1 * time.Second,
@@ -195,7 +198,7 @@ func main() {
 	if err := firecracker.RegisterVMStoreMetrics(prometheus.DefaultRegisterer, cfg.WorkDir, cfg.MinFreeDiskMB); err != nil {
 		log.Printf("firecracker-agent: vmstore metrics not registered: %v", err)
 	}
-	metricsSrv := startMetricsServer(metricsAddr, agentServer, auth)
+	metricsSrv := startMetricsServer(metricsAddr, agentServer, auth, ready)
 
 	// Host firewall: drop guest-originated traffic to our own ports.
 	// Binding to the node IP does not stop a guest from addressing the
@@ -207,21 +210,7 @@ func main() {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		log.Println("firecracker-agent: shutting down gracefully...")
-		healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-		healthSrv.SetServingStatus(readinessName, healthpb.HealthCheckResponse_NOT_SERVING)
-		healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
-		srv.GracefulStop()
-		if metricsSrv != nil {
-			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = metricsSrv.Shutdown(shutdownCtx)
-			cancelShutdown()
-		}
-		cancel()
-	}()
-
+	defer signal.Stop(sigCh)
 	// Readiness is the conjunction of preflight and the guest deny guard;
 	// either one failing takes the agent out of rotation.
 	gate := newReadyGate(ready, healthSrv)
@@ -234,8 +223,40 @@ func main() {
 	// the agent is NOT_SERVING while it is missing.
 	go maintainGuestDeny(ctx, gate)
 
-	if err := srv.Serve(lis); err != nil {
-		log.Fatalf("gRPC server failed: %v", err)
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(lis) }()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			log.Fatalf("gRPC server failed: %v", err)
+		}
+		return
+	case <-sigCh:
+	}
+
+	log.Println("firecracker-agent: shutting down gracefully...")
+	gate.drain()
+	healthSrv.SetServingStatus(livenessName, healthpb.HealthCheckResponse_NOT_SERVING)
+
+	drained := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(drained)
+	}()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+		// Long-lived streams may be waiting on a peer. Stop the transports
+		// without making process exit depend on the remaining handlers.
+		go srv.Stop()
+	}
+	cancel()
+	if metricsSrv != nil {
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = metricsSrv.Shutdown(shutdownCtx)
+		cancelShutdown()
 	}
 
 	log.Println("firecracker-agent: stopped")
@@ -470,12 +491,15 @@ func envBool(key string, fallback bool) bool {
 // is the user-visible interface; without metrics we lose observability
 // but sandboxes keep working. Better to surface "metrics down" via
 // scrape failure alerts than to take the whole pod out of rotation.
-func startMetricsServer(addr string, agentServer *AgentServer, auth *authenticator) *http.Server {
+func startMetricsServer(addr string, agentServer *AgentServer, auth *authenticator, ready *readiness) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// Kubelet's native gRPC probe has no client certificate. Mirror the
+	// same preflight gate without disclosing the internal failure reason.
+	mux.HandleFunc("/readyz", ready.serveReady)
 	// /logs/{sandboxID} — SSE-streamed sandbox logs. Same content
 	// the gRPC Logs RPC serves, exposed over HTTP for browser-
 	// direct consumption (EventSource) without a gRPC stack. See

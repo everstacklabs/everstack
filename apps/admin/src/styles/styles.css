@@ -4,6 +4,8 @@
 @import 'tw-animate-css';
 /* The shared row parts use console-look utilities this app builds. */
 @source '../../../../packages/ui/src/components/rows';
+@source '../../../../packages/ui/src/components/ui/date-time-picker.tsx';
+@source '../../../../packages/ui/src/components/ui/calendar.tsx';
 /* Shared pages live in admin-core; Tailwind only auto-scans this app. */
 @source '../../../../packages/admin-core/src';
 @plugin '@tailwindcss/typography';
@@ -19,7 +21,95 @@ code {
   font-family: var(--font-mono);
 }
 
+/* Side-sheet dividers meet the top edge of the console's content frame. */
+[data-floating-panel] {
+  --es-sheet-inset: calc(var(--spacing) * 2);
+}
+[data-floating-panel][data-expanded='true'] {
+  --es-sheet-inset: 0px;
+}
+
+[data-slot='sheet-content']:is([data-side='left'], [data-side='right']) > [data-slot='sheet-header-row'],
+[data-slot='floating-panel-body'] > [data-slot='sheet-header-row'],
+[data-slot='sheet-toolbar'] {
+  height: calc(var(--es-shell-topbar-height) - var(--es-sheet-inset, 0px));
+  flex-shrink: 0;
+  min-height: 0;
+  border-bottom-color: var(--es-edge);
+}
+
+/* A sheet title can share the frame baseline until it has a description.
+   Let those introductions grow instead of clipping them to the top bar. */
+[data-slot='sheet-header-row']:has([data-slot='sheet-description']:not(.sr-only)) {
+  height: auto;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding-block: 0.875rem;
+}
+
+[data-slot='sheet-header']:has(> [data-slot='sheet-description']:not(.sr-only)) {
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* A long field, segmented selector or description must not widen the
+   implicit grid track or push the dialog actions beyond the viewport. */
+:is([data-slot='dialog-content'], [data-slot='alert-dialog-content']) {
+  grid-auto-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+[data-slot='dialog-content'][data-api-key-form] {
+  padding: 0;
+}
+
+/* Phone landscape and short split views also need reachable dialog actions. */
+@media (width < 40rem), (height < 40rem) {
+  :is([data-slot='dialog-content'], [data-slot='alert-dialog-content']) {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+}
+
+@media (width < 40rem) {
+  :is([data-slot='dialog-content'], [data-slot='alert-dialog-content']) {
+    min-width: 0;
+    max-width: calc(100vw - 1.5rem);
+    padding: 1rem;
+    gap: 1rem;
+  }
+
+  [data-slot='dialog-content'] > [data-slot='dialog-header']:first-child {
+    margin: -1rem -1rem 0;
+    padding: 1rem 3rem 1rem 1rem;
+  }
+
+  [data-slot='sheet-content']:is([data-side='left'], [data-side='right']) {
+    min-width: 0;
+    max-width: 100vw;
+    max-height: 100dvh;
+  }
+
+  [data-slot='sheet-content'][data-side='right'] {
+    width: 100%;
+  }
+
+  [data-slot='sheet-header-row'] > [data-slot='sheet-header'] {
+    min-width: 0;
+  }
+
+  [data-slot='sheet-body'] {
+    min-height: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
 :root {
+  --es-shell-topbar-height: calc(var(--spacing) * 13);
   --background: oklch(1 0 0);
   --foreground: oklch(0.18 0.003 286);
   --card: oklch(0.985 0.001 286);
@@ -116,7 +206,7 @@ code {
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  /* Design-engineering easing curves (Emil Kowalski lens) — stronger than the
+  /* Design-engineering easing curves (Emil Kowalski lens) , stronger than the
      built-in CSS easings. Generates `ease-out-strong` / `ease-in-out-strong` /
      `ease-drawer` utilities. Never use `ease-in` for UI. */
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
@@ -130,6 +220,381 @@ code {
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* ── Sandbox terminal ─────────────────────────────────────────────────────
+   The xterm palette, from the app's own tokens (status tones, the violet
+   ramp, the text tiers); blue and cyan are the only new hues. Resolved to
+   sRGB at runtime by components/deployments/sandbox/terminal-theme.ts.
+   --term-bg is the frame's own surface, so the terminal and the console
+   around it read as one surface in both themes.
+   --term-band is the prompt row's background (palette slot 234 in the
+   shell, see internal/sandbox/shellprompt/prompt.bash). */
+:root,
+[data-theme='dark'] {
+  --term-bg: var(--es-raised-bg);
+  --term-fg: var(--color-brand-main-100);
+  --term-cursor: var(--color-brand-main-100);
+  --term-selection: color-mix(in srgb, var(--color-brand-main-50) 24%, transparent);
+  --term-band: color-mix(in oklab, var(--term-fg) 6%, var(--term-bg));
+  --term-black: oklch(0.33 0.02 270);
+  --term-red: #f59a97;
+  --term-green: #90d7aa;
+  --term-yellow: #efbb62;
+  --term-blue: #8ec2f4;
+  --term-magenta: var(--color-brand-secondary-300);
+  --term-cyan: #89d4d7;
+  --term-white: var(--color-brand-main-100);
+  --term-bright-black: oklch(0.54 0.016 272);
+  --term-bright-white: var(--color-brand-main-50);
+}
+html[data-theme='light'] {
+  --term-green: var(--color-success);
+  --term-red: var(--color-danger);
+  --term-yellow: var(--color-warning);
+  --term-cursor: var(--color-brand-main-50);
+  --term-selection: color-mix(in srgb, var(--color-brand-main-50) 18%, transparent);
+  --term-black: var(--color-brand-main-50);
+  --term-blue: oklch(0.47 0.13 255);
+  --term-magenta: var(--color-brand-secondary-600);
+  --term-cyan: oklch(0.5 0.085 205);
+  --term-white: var(--color-brand-main-300);
+  --term-bright-black: var(--color-brand-main-450);
+}
+
+/* ── Neutral chrome ───────────────────────────────────────────────────────
+   The console's interactive chrome is neutral: focus, checked controls and
+   selection read in the ink, not violet. console-look.css (shared with
+   apps/cloud) draws focus with a violet --es-focus / --es-focus-edge, and
+   light mode's --ring is violet; the shared Input, Textarea, Button,
+   Checkbox and Switch carry violet focus and checked classes. These
+   unlayered rules win over both, for this app only. Violet stays for data
+   (chart series, the trace colour key) and the info status tone. */
+:root,
+html[data-theme='dark'],
+html[data-theme='light'] {
+  --es-focus: color-mix(in srgb, var(--color-brand-main-50) 55%, transparent);
+  /* A focused field: a crisp ink edge with a faint halo. */
+  --es-focus-edge:
+    0 0 0 1px color-mix(in srgb, var(--color-brand-main-50) 70%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--color-brand-main-50) 12%, transparent);
+  --es-selected-border: color-mix(in srgb, var(--color-brand-main-50) 28%, transparent);
+  --es-selected-shadow: inset 0 0 0 0.5px var(--es-edge-strong);
+  --es-switch-on-bg: var(--color-brand-main-200);
+  --es-date-range-fill: var(--es-press);
+  --es-date-endpoint-bg: var(--es-press);
+  --es-date-endpoint-fg: var(--color-brand-main-50);
+  --es-date-endpoint-shadow: var(--es-selected-shadow);
+  --es-date-time-focus: var(--es-focus-edge);
+  --es-row-menu-focus: var(--es-focus);
+  --es-info-tip-focus: var(--es-focus);
+
+  /* Selected choices read like the segmented tabs: a pressed fill and a
+     strong hairline, never a solid ink block. */
+  --es-vault-profile-border: var(--es-selected-border);
+  --es-vault-profile-bg: var(--es-press);
+  --es-vault-profile-mark: var(--color-brand-main-50);
+  --es-vault-choice-bg: var(--es-press);
+  --es-vault-choice-fg: var(--color-brand-main-50);
+  --es-vault-choice-ring: var(--es-edge-strong);
+
+  --es-plan-highlight-border: var(--es-selected-border);
+  --es-plan-highlight-bg: var(--es-press);
+  --es-plan-accent: var(--color-brand-main-50);
+  --es-plan-accent-fg: var(--color-brand-main-50);
+  --es-plan-badge-bg: var(--es-raised-bg);
+  --es-plan-action-bg: var(--es-press);
+  --es-plan-marker-glow: transparent;
+  --es-plan-divider: var(--es-edge-strong);
+  --es-plan-action-border: var(--color-brand-main-200);
+  --es-plan-action-hover-border: var(--color-brand-main-50);
+  --es-plan-action-muted-fg: var(--color-brand-main-200);
+
+  --es-badge-bg: var(--es-hover);
+  --es-badge-border: var(--es-edge);
+  --es-badge-fg: var(--es-text-idle);
+  --es-badge-hover-bg: var(--es-press);
+}
+html[data-theme='light'] {
+  --ring: var(--color-brand-main-400);
+  --sidebar-ring: var(--color-brand-main-400);
+  --accent: var(--color-brand-main-800);
+  --sidebar-accent: var(--color-brand-main-700);
+  --es-badge-fg: var(--color-brand-main-300);
+}
+[data-slot='date-time-day'][data-range-middle] {
+  box-shadow: inset 0 -2px var(--color-brand-main-200);
+}
+[data-slot='date-time-day'][aria-pressed='true'] > span:first-child {
+  background-color: var(--es-date-endpoint-bg);
+  color: var(--es-date-endpoint-fg);
+  box-shadow: var(--es-date-endpoint-shadow);
+}
+[data-slot='date-time-day']:focus-visible > span:first-child {
+  outline: 2px solid var(--es-focus);
+  outline-offset: -2px;
+}
+[data-slot='date-time-day'][aria-pressed='true']:focus-visible > span:first-child {
+  outline-color: var(--es-date-endpoint-fg);
+}
+[data-slot='plan-badge'] {
+  background-image: linear-gradient(var(--es-press), var(--es-press));
+  box-shadow: var(--es-selected-shadow);
+}
+[data-slot='plan-action'][data-highlighted] {
+  box-shadow: var(--es-selected-shadow);
+}
+[data-slot='plan-action']:focus-visible {
+  outline: 2px solid var(--es-focus);
+  outline-offset: 2px;
+}
+[data-slot='plan-action']:disabled:not([data-highlighted]) {
+  opacity: 1;
+  color: var(--es-plan-action-muted-fg);
+}
+[data-slot='plan-action'][data-highlighted]:hover:not(:disabled) {
+  background-image: linear-gradient(var(--es-hover), var(--es-hover));
+  filter: none;
+}
+
+/* Only replace the badge defaults that survived the caller's class overrides. */
+:is([data-variant='default'], [data-variant='active'])[data-slot='badge'] {
+  &.border-brand-secondary-500\/35:where(:not(html[data-theme='light'] *)),
+  &.light\:border-brand-secondary-300:where(html[data-theme='light'] *) {
+    border-color: var(--es-badge-border);
+  }
+  &.bg-brand-secondary-500\/15:where(:not(html[data-theme='light'] *)),
+  &.light\:bg-brand-secondary-200:where(html[data-theme='light'] *) {
+    background-color: var(--es-badge-bg);
+  }
+  &.text-brand-secondary-100,
+  &.light\:text-brand-secondary-900:where(html[data-theme='light'] *) {
+    color: var(--es-badge-fg) !important;
+  }
+  &.\[a\&\]\:hover\:bg-brand-secondary-500\/20:where(a:hover:not(html[data-theme='light'] *)),
+  &.light\:\[a\&\]\:hover\:bg-brand-secondary-300:where(html[data-theme='light'] a:hover) {
+    background-color: var(--es-badge-hover-bg);
+  }
+}
+/* Tailwind ring utilities on shared controls (Button's violet ring, Switch
+   and radio ring-ring) take the neutral focus colour. */
+:is(
+    [data-button],
+    [data-slot='input'],
+    [data-slot='textarea'],
+    [data-slot='select-trigger'],
+    [data-slot='switch'],
+    [data-slot='radio-group-item'],
+    [data-slot='checkbox']
+  ):focus-visible {
+  --tw-ring-color: var(--es-focus);
+}
+/* Shared controls use the console's pressed selection in this app. */
+[data-slot='vault-segments'] {
+  border-color: transparent;
+  background-color: var(--es-control-bg);
+  box-shadow: inset 0 0 0 0.5px var(--es-edge);
+}
+[data-slot='vault-segments'] > [role='radio']:not([aria-checked='true']):hover {
+  background-color: var(--es-hover);
+}
+[data-slot='vault-segments'] > [role='radio'][aria-checked='true'] {
+  background-color: var(--es-press);
+  box-shadow: var(--es-selected-shadow);
+  color: var(--color-brand-main-50);
+  font-weight: 500;
+}
+[data-slot='tabs-list'] {
+  background-color: var(--es-control-bg);
+}
+html:is([data-theme='dark'], [data-theme='light']) [data-slot='tabs-trigger'] {
+  color: var(--color-brand-main-200) !important;
+}
+html:is([data-theme='dark'], [data-theme='light']) [data-slot='tabs-trigger']:is(:hover, [data-state='active']) {
+  color: var(--color-brand-main-50) !important;
+}
+[data-slot='tabs-trigger']:not([data-state='active']):hover {
+  background-color: var(--es-hover);
+}
+[data-slot='tabs-trigger'][data-state='active'],
+html[data-theme] [data-slot='tabs-trigger'][data-state='active'],
+[data-slot='tabs-pill'],
+html[data-theme] [data-slot='tabs-pill'] {
+  background-color: var(--es-press);
+  box-shadow: var(--es-selected-shadow);
+}
+html[data-theme] [data-slot='tabs-list'][data-sliding]:has(> [data-slot='tabs-pill']) > [data-slot='tabs-trigger'][data-state='active'] {
+  background-color: transparent;
+  box-shadow: none;
+}
+[data-slot='tabs-trigger'][data-state='active'] {
+  font-weight: 500;
+}
+[data-slot='tabs-trigger']:focus-visible {
+  outline: 2px solid var(--es-focus);
+  outline-offset: -2px;
+}
+
+[data-slot='calendar'] .rdp-range_middle {
+  background-color: var(--es-date-range-fill);
+}
+[data-slot='calendar'] .rdp-range_start:not(.rdp-range_end) {
+  background: linear-gradient(90deg, transparent 50%, var(--es-date-range-fill) 50%);
+}
+[data-slot='calendar'] .rdp-range_end:not(.rdp-range_start) {
+  background: linear-gradient(90deg, var(--es-date-range-fill) 50%, transparent 50%);
+}
+[data-slot='calendar'] .rdp-range_start.rdp-range_end {
+  background: transparent;
+}
+[data-slot='calendar'] [data-button][data-today-only='true'] {
+  background-color: var(--es-control-bg);
+  color: var(--color-brand-main-50);
+}
+[data-slot='calendar'] [data-button]:hover:not(:disabled) {
+  background-image: linear-gradient(var(--es-hover), var(--es-hover));
+}
+[data-slot='calendar'] [data-button]:is([data-selected-single='true'], [data-range-start='true'], [data-range-end='true']) {
+  background-color: var(--es-date-endpoint-bg);
+  color: var(--es-date-endpoint-fg) !important;
+  box-shadow: var(--es-date-endpoint-shadow);
+  font-weight: 500;
+}
+[data-slot='calendar'] [data-button][data-range-middle='true'] {
+  color: var(--es-date-endpoint-fg);
+}
+[data-slot='calendar'] [data-button]:focus-visible {
+  outline: 2px solid var(--es-focus);
+  outline-offset: -2px;
+}
+
+:is(
+  [data-slot='toggle'][data-state='on'],
+  [data-slot='select-item'][data-state='checked'],
+  [data-slot='command-item'][data-selected='true'],
+  [data-slot='table-row'][data-state='selected'],
+  [data-slot='dropdown-menu-checkbox-item'][data-state='checked'],
+  [data-slot='dropdown-menu-checkbox-item'][data-state='indeterminate'],
+  [data-slot='dropdown-menu-radio-item'][data-state='checked'],
+  [data-slot='context-menu-checkbox-item'][data-state='checked'],
+  [data-slot='context-menu-checkbox-item'][data-state='indeterminate'],
+  [data-slot='context-menu-radio-item'][data-state='checked']
+) {
+  background-color: var(--es-press);
+  box-shadow: var(--es-selected-shadow);
+  color: var(--color-brand-main-50);
+  font-weight: 500;
+}
+[data-slot='select-item'][data-highlighted]:not([data-state='checked']) {
+  background-color: var(--es-hover);
+  color: var(--color-brand-main-50);
+}
+:is(
+  [data-slot='select-item'],
+  [data-slot='dropdown-menu-checkbox-item'],
+  [data-slot='dropdown-menu-radio-item'],
+  [data-slot='context-menu-checkbox-item'],
+  [data-slot='context-menu-radio-item']
+)[data-highlighted]:is([data-state='checked'], [data-state='indeterminate']) {
+  outline: 1px solid var(--es-focus);
+  outline-offset: -1px;
+}
+
+:is(
+  [data-slot='checkbox']:is([data-state='checked'], [data-state='indeterminate']),
+  [data-slot='radio-group-item'][data-state='checked']
+) {
+  border-color: var(--es-selected-border);
+  background-color: var(--es-press);
+  color: var(--color-brand-main-50);
+}
+[data-slot='radio-group-indicator'] > svg {
+  fill: currentColor;
+}
+[data-slot='switch'][data-state='checked'] {
+  background-color: var(--es-switch-on-bg);
+}
+[data-slot='switch'][data-state='checked'] > [data-slot='switch-thumb'] {
+  background-color: var(--color-brand-main-950);
+}
+
+@media (forced-colors: none) {
+  @layer base {
+    input:is([type='checkbox'], [type='radio']) {
+      appearance: none;
+      display: inline-grid;
+      place-content: center;
+      inline-size: 1rem;
+      block-size: 1rem;
+      flex-shrink: 0;
+      vertical-align: middle;
+      border: 1px solid var(--color-brand-main-400);
+      border-radius: 0.25rem;
+      color: var(--color-brand-main-50);
+    }
+  }
+  input[type='radio'] {
+    border-radius: 50%;
+  }
+  input:is([type='radio']:checked, [type='checkbox']:checked, [type='checkbox']:indeterminate) {
+    border-color: var(--es-selected-border);
+    background-color: var(--es-press);
+  }
+  input[type='radio']:checked::before {
+    content: '';
+    inline-size: 0.45rem;
+    block-size: 0.45rem;
+    border-radius: 50%;
+    background-color: currentColor;
+  }
+  input[type='checkbox']:checked::before {
+    content: '';
+    inline-size: 0.32rem;
+    block-size: 0.57rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-0.06rem) rotate(45deg);
+  }
+  input[type='checkbox']:indeterminate::before {
+    content: '';
+    inline-size: 0.5rem;
+    block-size: 1.5px;
+    border: 0;
+    background-color: currentColor;
+    transform: none;
+  }
+  input:is([type='checkbox'], [type='radio']):focus-visible {
+    outline: 2px solid var(--es-focus);
+    outline-offset: 2px;
+  }
+  input:is([type='checkbox'], [type='radio']):disabled {
+    opacity: 0.5;
+  }
+}
+
+/* File-type icons for eza and the prompt's ❯, sized to Geist Mono's cell.
+   Built by scripts/fonts/build-terminal-symbols.py from Symbols Nerd Font
+   Mono (MIT; see assets/fonts/terminal-symbols-LICENSE.txt). One file serves
+   every weight so bold text doesn't get a synthesised, smeared icon. */
+@font-face {
+  font-family: 'Everstack Terminal Symbols';
+  src: url('../assets/fonts/terminal-symbols.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+276F, U+E000-F8FF, U+F0000-FFFFD;
+}
+
+/* Every other Nerd Font glyph (starship, lazygit, ...), same cell metrics.
+   ~1 MB, so it is only fetched when the terminal prints a glyph the eza
+   subset above lacks; the terminal re-measures when it arrives. */
+@font-face {
+  font-family: 'Everstack Terminal Symbols Extra';
+  src: url('../assets/fonts/terminal-symbols-extra.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
 }
 
 @layer base {
@@ -185,13 +650,13 @@ code {
   }
 
   .json-view {
-    color: var(--color-brand-secondary-400);
-    --json-property: var(--color-brand-secondary-500);
-    --json-index: var(--color-brand-secondary-500);
-    --json-number: var(--color-brand-secondary-500);
-    --json-string: var(--color-brand-secondary-500);
-    --json-boolean: var(--color-brand-secondary-500);
-    --json-null: var(--color-brand-secondary-500);
+    color: var(--color-brand-main-300);
+    --json-property: var(--color-brand-main-50);
+    --json-index: var(--color-brand-main-300);
+    --json-number: var(--color-brand-main-200);
+    --json-string: var(--color-brand-main-200);
+    --json-boolean: var(--color-brand-main-200);
+    --json-null: var(--color-brand-main-300);
   }
   .json-view .json-view--property {
     color: var(--json-property);
@@ -479,7 +944,7 @@ code {
     animation: sd-slideIn 120ms ease-out both;
   }
 
-  /* Streaming cursor — clean thin caret on the last text node */
+  /* Streaming cursor , clean thin caret on the last text node */
   .streaming-cursor > *:last-child::after,
   .streaming-cursor > *:last-child > *:last-child::after {
     content: '';
@@ -488,11 +953,11 @@ code {
     height: 1em;
     vertical-align: text-bottom;
     margin-left: 1px;
-    background: var(--color-brand-secondary-400);
+    background: var(--color-brand-main-100);
     border-radius: 1px;
     animation: sd-cursor-pulse 0.8s ease-in-out infinite;
   }
-  /* Prevent double-cursors — only the deepest last-child shows one */
+  /* Prevent double-cursors , only the deepest last-child shows one */
   .streaming-cursor > *:last-child::after {
     content: none;
   }
@@ -573,7 +1038,7 @@ code {
     color: oklch(1 0 0 / 0.78);
   }
 
-  /* Headings — tight tracking, clear hierarchy */
+  /* Headings , tight tracking, clear hierarchy */
   .sd-prose h1 {
     font-size: 1.5em;
     font-weight: 650;
@@ -646,7 +1111,7 @@ code {
   /* Inline code */
   .sd-prose code {
     background: oklch(0.2 0.01 260 / 0.5);
-    color: var(--color-brand-secondary-300);
+    color: var(--color-brand-main-100);
     border-radius: 5px;
     padding: 1.5px 6px;
     font-size: 0.88em;
@@ -677,15 +1142,15 @@ code {
 
   /* Links */
   .sd-prose a {
-    color: var(--color-brand-secondary-400);
+    color: var(--color-brand-main-50);
     font-weight: 500;
     text-decoration: underline;
     text-underline-offset: 2px;
-    text-decoration-color: oklch(0.7 0.15 260 / 0.3);
+    text-decoration-color: color-mix(in srgb, var(--color-brand-main-50) 35%, transparent);
     transition: text-decoration-color 0.15s;
   }
   .sd-prose a:hover {
-    text-decoration-color: oklch(0.7 0.15 260 / 0.6);
+    text-decoration-color: color-mix(in srgb, var(--color-brand-main-50) 70%, transparent);
   }
 
   /* Blockquotes */
@@ -839,7 +1304,7 @@ code {
     background: oklch(0.08 0.005 260 / 0.8) !important;
   }
 
-  /* Shiki-highlighted code — transparent backgrounds */
+  /* Shiki-highlighted code , transparent backgrounds */
   .sd-code-block pre code .shiki,
   .sd-code-block pre code [style*='background-color'] {
     background-color: transparent !important;
@@ -847,7 +1312,7 @@ code {
 
   /* ── Light theme overrides ─────────────────────────────────────────────
      The prose/code styling above is authored in white-alpha literals for the
-     dark UI; token-based colours (json-view, links via brand-secondary-*)
+     dark UI; token-based colours (json-view, links via brand-main-*)
      flip automatically, these literals cannot. Same values, dark-on-light. */
   [data-theme='light'] .reasoning-shimmer {
     background: linear-gradient(
@@ -959,4 +1424,166 @@ code {
   [data-theme='light'] .sd-code-block pre {
     background: oklch(0.965 0.004 270 / 0.9) !important;
   }
+}
+
+/* ── Onboarding map ───────────────────────────────────────────────────────
+   The three looping marks on the map: a dot that breathes while something
+   is awaited, the ring around the suggested track, and the ring around the
+   node the open step will light. All stop under reduced motion. */
+@keyframes ob-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes ob-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.97);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+@keyframes ob-coach {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.ob-breathe {
+  animation: ob-breathe 1.6s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+.ob-ring {
+  animation: ob-ring 1.8s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+.ob-coach {
+  animation: ob-coach 2.2s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+/* The first visit's intro: nodes rise in, wires draw themselves, the pills
+   pop, then "Start here" bobs over the first one. Each piece gets its delay
+   inline; the classes come off when the intro ends. */
+@keyframes ob-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+@keyframes ob-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+@keyframes ob-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ob-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ob-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+.ob-in {
+  animation: ob-in 520ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.ob-pop {
+  animation: ob-pop 380ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.ob-fade {
+  animation: ob-fade 480ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.ob-draw {
+  stroke-dasharray: 1;
+  animation: ob-draw 560ms cubic-bezier(0.77, 0, 0.175, 1) both;
+}
+.ob-start {
+  animation:
+    ob-pop 380ms cubic-bezier(0.23, 1, 0.32, 1) both,
+    ob-bob 1.8s cubic-bezier(0.77, 0, 0.175, 1) 600ms infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-breathe,
+  .ob-ring,
+  .ob-coach {
+    animation: none;
+  }
+  .ob-in,
+  .ob-pop,
+  .ob-fade,
+  .ob-draw,
+  .ob-start {
+    animation: none;
+  }
+  .ob-ring {
+    opacity: 0.7;
+  }
+}
+
+/* Card edges stay inside their measured box, aligned with list insets. */
+@utility es-card {
+  background-color: var(--es-raised-bg);
+  box-shadow: var(--es-lip), inset 0 0 0 1px var(--es-edge);
+}
+
+/* Product tabs retain their space before page controls keep their labels. */
+.es-frame-tabs[data-controls-folded] [data-tab-primary='full'] { display: none; }
+.es-frame-tabs[data-controls-folded] [data-tab-primary='icon'] { display: inline-flex; }
+.es-frame-tabs[data-controls-folded] [data-tab-label] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search] {
+  position: relative;
+  width: 28px;
+  flex-shrink: 0;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search]:focus-within,
+.es-frame-tabs[data-controls-folded] [data-tab-search]:has(button) { width: 112px; }
+.es-frame-tabs[data-controls-folded] [data-tab-search] > svg {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search] input {
+  margin-left: -8px;
+  padding-left: 28px;
+  cursor: pointer;
+}
+.es-frame-tabs[data-controls-folded] [data-tab-search] input:focus { cursor: text; }
+.es-frame-tabs[data-controls-folded] button:has(> svg) > [data-button-label] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

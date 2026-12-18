@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
+	"github.com/everstacklabs/everstack/internal/auth/entryaccess/entryaccesstest"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/api_key/v1/api_keyconnect"
 	"github.com/everstacklabs/everstack/pkg/grpc/everstack/gateway/v1/gatewayconnect"
@@ -35,6 +36,7 @@ func TestGatewayStartupRegistryAuthenticatesEarlyCLIServices(t *testing.T) {
 			defer rawDB.Close()
 			reg, tokens := newGatewayServiceRegistry(nil, nil, sqlx.NewDb(rawDB, "sqlmock"))
 			reg.SetManagedMode(true)
+			reg.SetEntryAuthorizationDB(entryaccesstest.NewShadowPool(t))
 			if tokens == nil {
 				t.Fatal("startup did not configure CLI tokens")
 			}

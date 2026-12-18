@@ -48,6 +48,15 @@ const (
 	AgentsService_EstimateSandboxRecoveryCost_FullMethodName = "/everstack.agents.v1.AgentsService/EstimateSandboxRecoveryCost"
 	AgentsService_CreateSandbox_FullMethodName               = "/everstack.agents.v1.AgentsService/CreateSandbox"
 	AgentsService_GetSandboxOverview_FullMethodName          = "/everstack.agents.v1.AgentsService/GetSandboxOverview"
+	AgentsService_ListSandboxUsage_FullMethodName            = "/everstack.agents.v1.AgentsService/ListSandboxUsage"
+	AgentsService_ListSandboxProjects_FullMethodName         = "/everstack.agents.v1.AgentsService/ListSandboxProjects"
+	AgentsService_SaveSandboxProject_FullMethodName          = "/everstack.agents.v1.AgentsService/SaveSandboxProject"
+	AgentsService_GetSandboxProject_FullMethodName           = "/everstack.agents.v1.AgentsService/GetSandboxProject"
+	AgentsService_DeleteSandboxProject_FullMethodName        = "/everstack.agents.v1.AgentsService/DeleteSandboxProject"
+	AgentsService_ListSandboxCodingTasks_FullMethodName      = "/everstack.agents.v1.AgentsService/ListSandboxCodingTasks"
+	AgentsService_StartSandboxCodingTask_FullMethodName      = "/everstack.agents.v1.AgentsService/StartSandboxCodingTask"
+	AgentsService_GetSandboxCodingTask_FullMethodName        = "/everstack.agents.v1.AgentsService/GetSandboxCodingTask"
+	AgentsService_ControlSandboxCodingTask_FullMethodName    = "/everstack.agents.v1.AgentsService/ControlSandboxCodingTask"
 	AgentsService_ListSandboxInstances_FullMethodName        = "/everstack.agents.v1.AgentsService/ListSandboxInstances"
 	AgentsService_GetSandboxInstance_FullMethodName          = "/everstack.agents.v1.AgentsService/GetSandboxInstance"
 	AgentsService_DestroySandbox_FullMethodName              = "/everstack.agents.v1.AgentsService/DestroySandbox"
@@ -92,6 +101,7 @@ const (
 	AgentsService_ListSandboxSSHTokens_FullMethodName        = "/everstack.agents.v1.AgentsService/ListSandboxSSHTokens"
 	AgentsService_RevokeSandboxSSHToken_FullMethodName       = "/everstack.agents.v1.AgentsService/RevokeSandboxSSHToken"
 	AgentsService_GetSandboxPreviewUrl_FullMethodName        = "/everstack.agents.v1.AgentsService/GetSandboxPreviewUrl"
+	AgentsService_UpdateSandboxAccess_FullMethodName         = "/everstack.agents.v1.AgentsService/UpdateSandboxAccess"
 	AgentsService_ResizeSandbox_FullMethodName               = "/everstack.agents.v1.AgentsService/ResizeSandbox"
 	AgentsService_ContentSearch_FullMethodName               = "/everstack.agents.v1.AgentsService/ContentSearch"
 	AgentsService_GlobalReplace_FullMethodName               = "/everstack.agents.v1.AgentsService/GlobalReplace"
@@ -192,6 +202,16 @@ type AgentsServiceClient interface {
 	EstimateSandboxRecoveryCost(ctx context.Context, in *EstimateSandboxRecoveryCostRequest, opts ...grpc.CallOption) (*EstimateSandboxRecoveryCostResponse, error)
 	CreateSandbox(ctx context.Context, in *CreateSandboxRequest, opts ...grpc.CallOption) (*CreateSandboxResponse, error)
 	GetSandboxOverview(ctx context.Context, in *GetSandboxOverviewRequest, opts ...grpc.CallOption) (*GetSandboxOverviewResponse, error)
+	// Includes billed windows for deleted sandboxes. Never accepts a tenant override.
+	ListSandboxUsage(ctx context.Context, in *ListSandboxUsageRequest, opts ...grpc.CallOption) (*ListSandboxUsageResponse, error)
+	ListSandboxProjects(ctx context.Context, in *ListSandboxProjectsRequest, opts ...grpc.CallOption) (*ListSandboxProjectsResponse, error)
+	SaveSandboxProject(ctx context.Context, in *SaveSandboxProjectRequest, opts ...grpc.CallOption) (*SandboxProject, error)
+	GetSandboxProject(ctx context.Context, in *GetSandboxProjectRequest, opts ...grpc.CallOption) (*SandboxProject, error)
+	DeleteSandboxProject(ctx context.Context, in *DeleteSandboxProjectRequest, opts ...grpc.CallOption) (*DeleteSandboxProjectResponse, error)
+	ListSandboxCodingTasks(ctx context.Context, in *ListSandboxCodingTasksRequest, opts ...grpc.CallOption) (*ListSandboxCodingTasksResponse, error)
+	StartSandboxCodingTask(ctx context.Context, in *StartSandboxCodingTaskRequest, opts ...grpc.CallOption) (*SandboxCodingTask, error)
+	GetSandboxCodingTask(ctx context.Context, in *GetSandboxCodingTaskRequest, opts ...grpc.CallOption) (*SandboxCodingTask, error)
+	ControlSandboxCodingTask(ctx context.Context, in *ControlSandboxCodingTaskRequest, opts ...grpc.CallOption) (*SandboxCodingTask, error)
 	ListSandboxInstances(ctx context.Context, in *ListSandboxInstancesRequest, opts ...grpc.CallOption) (*ListSandboxInstancesResponse, error)
 	GetSandboxInstance(ctx context.Context, in *GetSandboxInstanceRequest, opts ...grpc.CallOption) (*GetSandboxInstanceResponse, error)
 	DestroySandbox(ctx context.Context, in *DestroySandboxRequest, opts ...grpc.CallOption) (*DestroySandboxResponse, error)
@@ -247,6 +267,7 @@ type AgentsServiceClient interface {
 	// The URL embeds an HMAC-SHA256 auth token so it can be shared directly
 	// without requiring custom HTTP headers (iframe embeds, link sharing).
 	GetSandboxPreviewUrl(ctx context.Context, in *GetSandboxPreviewUrlRequest, opts ...grpc.CallOption) (*GetSandboxPreviewUrlResponse, error)
+	UpdateSandboxAccess(ctx context.Context, in *UpdateSandboxAccessRequest, opts ...grpc.CallOption) (*UpdateSandboxAccessResponse, error)
 	ResizeSandbox(ctx context.Context, in *ResizeSandboxRequest, opts ...grpc.CallOption) (*ResizeSandboxResponse, error)
 	ContentSearch(ctx context.Context, in *ContentSearchRequest, opts ...grpc.CallOption) (*ContentSearchResponse, error)
 	GlobalReplace(ctx context.Context, in *GlobalReplaceRequest, opts ...grpc.CallOption) (*GlobalReplaceResponse, error)
@@ -625,6 +646,96 @@ func (c *agentsServiceClient) GetSandboxOverview(ctx context.Context, in *GetSan
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetSandboxOverviewResponse)
 	err := c.cc.Invoke(ctx, AgentsService_GetSandboxOverview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) ListSandboxUsage(ctx context.Context, in *ListSandboxUsageRequest, opts ...grpc.CallOption) (*ListSandboxUsageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSandboxUsageResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ListSandboxUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) ListSandboxProjects(ctx context.Context, in *ListSandboxProjectsRequest, opts ...grpc.CallOption) (*ListSandboxProjectsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSandboxProjectsResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ListSandboxProjects_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) SaveSandboxProject(ctx context.Context, in *SaveSandboxProjectRequest, opts ...grpc.CallOption) (*SandboxProject, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxProject)
+	err := c.cc.Invoke(ctx, AgentsService_SaveSandboxProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) GetSandboxProject(ctx context.Context, in *GetSandboxProjectRequest, opts ...grpc.CallOption) (*SandboxProject, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxProject)
+	err := c.cc.Invoke(ctx, AgentsService_GetSandboxProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) DeleteSandboxProject(ctx context.Context, in *DeleteSandboxProjectRequest, opts ...grpc.CallOption) (*DeleteSandboxProjectResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteSandboxProjectResponse)
+	err := c.cc.Invoke(ctx, AgentsService_DeleteSandboxProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) ListSandboxCodingTasks(ctx context.Context, in *ListSandboxCodingTasksRequest, opts ...grpc.CallOption) (*ListSandboxCodingTasksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSandboxCodingTasksResponse)
+	err := c.cc.Invoke(ctx, AgentsService_ListSandboxCodingTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) StartSandboxCodingTask(ctx context.Context, in *StartSandboxCodingTaskRequest, opts ...grpc.CallOption) (*SandboxCodingTask, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxCodingTask)
+	err := c.cc.Invoke(ctx, AgentsService_StartSandboxCodingTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) GetSandboxCodingTask(ctx context.Context, in *GetSandboxCodingTaskRequest, opts ...grpc.CallOption) (*SandboxCodingTask, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxCodingTask)
+	err := c.cc.Invoke(ctx, AgentsService_GetSandboxCodingTask_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) ControlSandboxCodingTask(ctx context.Context, in *ControlSandboxCodingTaskRequest, opts ...grpc.CallOption) (*SandboxCodingTask, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxCodingTask)
+	err := c.cc.Invoke(ctx, AgentsService_ControlSandboxCodingTask_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1065,6 +1176,16 @@ func (c *agentsServiceClient) GetSandboxPreviewUrl(ctx context.Context, in *GetS
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetSandboxPreviewUrlResponse)
 	err := c.cc.Invoke(ctx, AgentsService_GetSandboxPreviewUrl_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsServiceClient) UpdateSandboxAccess(ctx context.Context, in *UpdateSandboxAccessRequest, opts ...grpc.CallOption) (*UpdateSandboxAccessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateSandboxAccessResponse)
+	err := c.cc.Invoke(ctx, AgentsService_UpdateSandboxAccess_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1714,6 +1835,16 @@ type AgentsServiceServer interface {
 	EstimateSandboxRecoveryCost(context.Context, *EstimateSandboxRecoveryCostRequest) (*EstimateSandboxRecoveryCostResponse, error)
 	CreateSandbox(context.Context, *CreateSandboxRequest) (*CreateSandboxResponse, error)
 	GetSandboxOverview(context.Context, *GetSandboxOverviewRequest) (*GetSandboxOverviewResponse, error)
+	// Includes billed windows for deleted sandboxes. Never accepts a tenant override.
+	ListSandboxUsage(context.Context, *ListSandboxUsageRequest) (*ListSandboxUsageResponse, error)
+	ListSandboxProjects(context.Context, *ListSandboxProjectsRequest) (*ListSandboxProjectsResponse, error)
+	SaveSandboxProject(context.Context, *SaveSandboxProjectRequest) (*SandboxProject, error)
+	GetSandboxProject(context.Context, *GetSandboxProjectRequest) (*SandboxProject, error)
+	DeleteSandboxProject(context.Context, *DeleteSandboxProjectRequest) (*DeleteSandboxProjectResponse, error)
+	ListSandboxCodingTasks(context.Context, *ListSandboxCodingTasksRequest) (*ListSandboxCodingTasksResponse, error)
+	StartSandboxCodingTask(context.Context, *StartSandboxCodingTaskRequest) (*SandboxCodingTask, error)
+	GetSandboxCodingTask(context.Context, *GetSandboxCodingTaskRequest) (*SandboxCodingTask, error)
+	ControlSandboxCodingTask(context.Context, *ControlSandboxCodingTaskRequest) (*SandboxCodingTask, error)
 	ListSandboxInstances(context.Context, *ListSandboxInstancesRequest) (*ListSandboxInstancesResponse, error)
 	GetSandboxInstance(context.Context, *GetSandboxInstanceRequest) (*GetSandboxInstanceResponse, error)
 	DestroySandbox(context.Context, *DestroySandboxRequest) (*DestroySandboxResponse, error)
@@ -1769,6 +1900,7 @@ type AgentsServiceServer interface {
 	// The URL embeds an HMAC-SHA256 auth token so it can be shared directly
 	// without requiring custom HTTP headers (iframe embeds, link sharing).
 	GetSandboxPreviewUrl(context.Context, *GetSandboxPreviewUrlRequest) (*GetSandboxPreviewUrlResponse, error)
+	UpdateSandboxAccess(context.Context, *UpdateSandboxAccessRequest) (*UpdateSandboxAccessResponse, error)
 	ResizeSandbox(context.Context, *ResizeSandboxRequest) (*ResizeSandboxResponse, error)
 	ContentSearch(context.Context, *ContentSearchRequest) (*ContentSearchResponse, error)
 	GlobalReplace(context.Context, *GlobalReplaceRequest) (*GlobalReplaceResponse, error)
@@ -1941,6 +2073,33 @@ func (UnimplementedAgentsServiceServer) CreateSandbox(context.Context, *CreateSa
 func (UnimplementedAgentsServiceServer) GetSandboxOverview(context.Context, *GetSandboxOverviewRequest) (*GetSandboxOverviewResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSandboxOverview not implemented")
 }
+func (UnimplementedAgentsServiceServer) ListSandboxUsage(context.Context, *ListSandboxUsageRequest) (*ListSandboxUsageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSandboxUsage not implemented")
+}
+func (UnimplementedAgentsServiceServer) ListSandboxProjects(context.Context, *ListSandboxProjectsRequest) (*ListSandboxProjectsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSandboxProjects not implemented")
+}
+func (UnimplementedAgentsServiceServer) SaveSandboxProject(context.Context, *SaveSandboxProjectRequest) (*SandboxProject, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveSandboxProject not implemented")
+}
+func (UnimplementedAgentsServiceServer) GetSandboxProject(context.Context, *GetSandboxProjectRequest) (*SandboxProject, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSandboxProject not implemented")
+}
+func (UnimplementedAgentsServiceServer) DeleteSandboxProject(context.Context, *DeleteSandboxProjectRequest) (*DeleteSandboxProjectResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteSandboxProject not implemented")
+}
+func (UnimplementedAgentsServiceServer) ListSandboxCodingTasks(context.Context, *ListSandboxCodingTasksRequest) (*ListSandboxCodingTasksResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSandboxCodingTasks not implemented")
+}
+func (UnimplementedAgentsServiceServer) StartSandboxCodingTask(context.Context, *StartSandboxCodingTaskRequest) (*SandboxCodingTask, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartSandboxCodingTask not implemented")
+}
+func (UnimplementedAgentsServiceServer) GetSandboxCodingTask(context.Context, *GetSandboxCodingTaskRequest) (*SandboxCodingTask, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSandboxCodingTask not implemented")
+}
+func (UnimplementedAgentsServiceServer) ControlSandboxCodingTask(context.Context, *ControlSandboxCodingTaskRequest) (*SandboxCodingTask, error) {
+	return nil, status.Error(codes.Unimplemented, "method ControlSandboxCodingTask not implemented")
+}
 func (UnimplementedAgentsServiceServer) ListSandboxInstances(context.Context, *ListSandboxInstancesRequest) (*ListSandboxInstancesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSandboxInstances not implemented")
 }
@@ -2072,6 +2231,9 @@ func (UnimplementedAgentsServiceServer) RevokeSandboxSSHToken(context.Context, *
 }
 func (UnimplementedAgentsServiceServer) GetSandboxPreviewUrl(context.Context, *GetSandboxPreviewUrlRequest) (*GetSandboxPreviewUrlResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSandboxPreviewUrl not implemented")
+}
+func (UnimplementedAgentsServiceServer) UpdateSandboxAccess(context.Context, *UpdateSandboxAccessRequest) (*UpdateSandboxAccessResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateSandboxAccess not implemented")
 }
 func (UnimplementedAgentsServiceServer) ResizeSandbox(context.Context, *ResizeSandboxRequest) (*ResizeSandboxResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResizeSandbox not implemented")
@@ -2782,6 +2944,168 @@ func _AgentsService_GetSandboxOverview_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentsServiceServer).GetSandboxOverview(ctx, req.(*GetSandboxOverviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_ListSandboxUsage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSandboxUsageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ListSandboxUsage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ListSandboxUsage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ListSandboxUsage(ctx, req.(*ListSandboxUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_ListSandboxProjects_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSandboxProjectsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ListSandboxProjects(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ListSandboxProjects_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ListSandboxProjects(ctx, req.(*ListSandboxProjectsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_SaveSandboxProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveSandboxProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).SaveSandboxProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_SaveSandboxProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).SaveSandboxProject(ctx, req.(*SaveSandboxProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_GetSandboxProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSandboxProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).GetSandboxProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_GetSandboxProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).GetSandboxProject(ctx, req.(*GetSandboxProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_DeleteSandboxProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteSandboxProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).DeleteSandboxProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_DeleteSandboxProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).DeleteSandboxProject(ctx, req.(*DeleteSandboxProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_ListSandboxCodingTasks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSandboxCodingTasksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ListSandboxCodingTasks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ListSandboxCodingTasks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ListSandboxCodingTasks(ctx, req.(*ListSandboxCodingTasksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_StartSandboxCodingTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartSandboxCodingTaskRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).StartSandboxCodingTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_StartSandboxCodingTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).StartSandboxCodingTask(ctx, req.(*StartSandboxCodingTaskRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_GetSandboxCodingTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSandboxCodingTaskRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).GetSandboxCodingTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_GetSandboxCodingTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).GetSandboxCodingTask(ctx, req.(*GetSandboxCodingTaskRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_ControlSandboxCodingTask_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ControlSandboxCodingTaskRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).ControlSandboxCodingTask(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_ControlSandboxCodingTask_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).ControlSandboxCodingTask(ctx, req.(*ControlSandboxCodingTaskRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3574,6 +3898,24 @@ func _AgentsService_GetSandboxPreviewUrl_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentsServiceServer).GetSandboxPreviewUrl(ctx, req.(*GetSandboxPreviewUrlRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentsService_UpdateSandboxAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateSandboxAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServiceServer).UpdateSandboxAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentsService_UpdateSandboxAccess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServiceServer).UpdateSandboxAccess(ctx, req.(*UpdateSandboxAccessRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4760,6 +5102,42 @@ var AgentsService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentsService_GetSandboxOverview_Handler,
 		},
 		{
+			MethodName: "ListSandboxUsage",
+			Handler:    _AgentsService_ListSandboxUsage_Handler,
+		},
+		{
+			MethodName: "ListSandboxProjects",
+			Handler:    _AgentsService_ListSandboxProjects_Handler,
+		},
+		{
+			MethodName: "SaveSandboxProject",
+			Handler:    _AgentsService_SaveSandboxProject_Handler,
+		},
+		{
+			MethodName: "GetSandboxProject",
+			Handler:    _AgentsService_GetSandboxProject_Handler,
+		},
+		{
+			MethodName: "DeleteSandboxProject",
+			Handler:    _AgentsService_DeleteSandboxProject_Handler,
+		},
+		{
+			MethodName: "ListSandboxCodingTasks",
+			Handler:    _AgentsService_ListSandboxCodingTasks_Handler,
+		},
+		{
+			MethodName: "StartSandboxCodingTask",
+			Handler:    _AgentsService_StartSandboxCodingTask_Handler,
+		},
+		{
+			MethodName: "GetSandboxCodingTask",
+			Handler:    _AgentsService_GetSandboxCodingTask_Handler,
+		},
+		{
+			MethodName: "ControlSandboxCodingTask",
+			Handler:    _AgentsService_ControlSandboxCodingTask_Handler,
+		},
+		{
 			MethodName: "ListSandboxInstances",
 			Handler:    _AgentsService_ListSandboxInstances_Handler,
 		},
@@ -4934,6 +5312,10 @@ var AgentsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSandboxPreviewUrl",
 			Handler:    _AgentsService_GetSandboxPreviewUrl_Handler,
+		},
+		{
+			MethodName: "UpdateSandboxAccess",
+			Handler:    _AgentsService_UpdateSandboxAccess_Handler,
 		},
 		{
 			MethodName: "ResizeSandbox",

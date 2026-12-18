@@ -37,10 +37,24 @@ const darkModeStyleBlock = `<style>
   color: #ffffff !important;
 }
 
+/* Keep the inline layout flat for narrow screens and clients that strip CSS. */
+@media screen and (min-width: 601px) {
+  .evs-email-body { padding: 40px 20px !important; background-color: #f4f4f5 !important; }
+  .evs-email-content {
+    padding: 40px !important;
+    background-color: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+  }
+}
+@media screen and (min-width: 601px) and (prefers-color-scheme: dark) {
+  .evs-email-content { background-color: #18181b; }
+}
+
 /* ─── Dark mode (Apple Mail, iOS Mail, Outlook web/Mac, Yahoo, etc.) ──── */
 
 @media (prefers-color-scheme: dark) {
-  body, [style*="background-color: #f4f4f5"] {
+  body, .evs-email-body, [style*="background-color: #f4f4f5"] {
     background-color: #0a0a0a !important;
     color: #fafafa !important;
   }
@@ -101,28 +115,7 @@ func registerTemplateSet(set map[types.EmailType]*EmailTemplate) bool {
 func init() {
 	// Templates kept in their own files register here, before the dark-mode
 	// block is injected into every template.
-	for typ, tmpl := range lifecycleTemplates {
-		emailTemplates[typ] = tmpl
-	}
-	for typ, tmpl := range cardTemplates {
-		emailTemplates[typ] = tmpl
-	}
-	for typ, tmpl := range creditTemplates {
-		emailTemplates[typ] = tmpl
-	}
-	for typ, tmpl := range autoTopUpTemplates {
-		emailTemplates[typ] = tmpl
-	}
 	for typ, tmpl := range alertTemplates {
-		emailTemplates[typ] = tmpl
-	}
-	for typ, tmpl := range spendLimitTemplates {
-		emailTemplates[typ] = tmpl
-	}
-	for typ, tmpl := range billingNoticeTemplates {
-		emailTemplates[typ] = tmpl
-	}
-	for typ, tmpl := range instanceLimitTemplates {
 		emailTemplates[typ] = tmpl
 	}
 	for typ, tmpl := range accountTemplates {
@@ -253,141 +246,4 @@ func GetTemplate(emailType types.EmailType) (*EmailTemplate, error) {
 	return template, nil
 }
 
-var emailTemplates = map[types.EmailType]*EmailTemplate{
-	types.EmailTypePaymentFailed: {
-		Subject: "Heads up - your Everstack payment didn't go through",
-		HTMLTemplate: `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Payment failed - Everstack</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 40px 20px; background-color: #f4f4f5; color: #18181b;">
-  <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 40px; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
-    <img src="{{.logo_url}}" alt="Everstack" style="height: 40px; margin-bottom: 28px;">
-
-    <h1 style="color: #18181b; font-size: 24px; margin: 0 0 12px; font-weight: 600;">
-      Your last payment didn't go through
-      <span style="display: inline-block; background: #fef2f2; color: #b91c1c; font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 4px; margin-left: 8px;">Action needed</span>
-    </h1>
-
-    <p style="color: #52525b; font-size: 16px; line-height: 24px; margin: 0 0 24px;">
-      We tried to charge {{if .amount}}<strong>{{.amount}}</strong> {{end}}for <strong>{{.organization_name}}</strong> and it was declined. Nothing's broken yet - your services are still running - but we need an updated payment method to keep things that way.
-    </p>
-
-    {{if .failure_reason}}
-    <div style="background: #fafafa; border: 1px solid #e4e4e7; border-radius: 8px; padding: 16px 20px; margin: 0 0 24px;">
-      <p style="margin: 0 0 6px; color: #71717a; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600;">Reason from your bank</p>
-      <p style="margin: 0; color: #18181b; font-size: 15px; line-height: 22px;">{{.failure_reason}}</p>
-    </div>
-    {{end}}
-
-    <a href="{{if .payment_url}}{{.payment_url}}{{else}}{{.billing_url}}{{end}}" style="display: inline-block; background: #6366f1; color: #ffffff; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 15px;">
-      Update payment method →
-    </a>
-
-    <p style="color: #71717a; font-size: 13px; line-height: 20px; margin: 16px 0 0;">
-      You can also manage cards and invoices any time at <a href="{{.billing_url}}" style="color: #6366f1; text-decoration: none;">{{.billing_url}}</a>.
-    </p>
-
-    {{if .next_retry_at}}
-    <p style="color: #52525b; font-size: 14px; line-height: 22px; margin: 24px 0 0;">
-      We'll automatically retry on <strong>{{.next_retry_at}}</strong>. If it succeeds, you don't have to do anything.
-    </p>
-    {{end}}
-
-    {{if .grace_period_end}}
-    <p style="color: #52525b; font-size: 14px; line-height: 22px; margin: 12px 0 0;">
-      If we still can't collect by <strong>{{.grace_period_end}}</strong>, your subscription ends and your organization moves to the Starter plan, pausing any instances beyond its limit. Until then, new instances and plan changes are on hold. Updating the card now avoids that.
-    </p>
-    {{end}}
-
-    <p style="color: #71717a; font-size: 13px; line-height: 20px; margin: 28px 0 0;">
-      Questions, dispute, or something looks wrong? Reply to this email - it goes to <a href="mailto:billing@everstack.ai" style="color: #6366f1; text-decoration: none;">billing@everstack.ai</a>.
-    </p>
-  </div>
-</body>
-</html>
-`,
-	},
-	types.EmailTypeUsageWarning: {
-		Subject: "{{.organization_name}} is at {{.usage_percent}}% of your {{.plan_tier}} plan",
-		HTMLTemplate: `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Usage update - Everstack</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 40px 20px; background-color: #f4f4f5; color: #18181b;">
-  <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 40px; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
-    <img src="{{.logo_url}}" alt="Everstack" style="height: 40px; margin-bottom: 28px;">
-
-    <h1 style="color: #18181b; font-size: 22px; margin: 0 0 8px; font-weight: 600;">
-      You're at {{.usage_percent}}% of your {{if .plan_tier}}{{.plan_tier}} plan{{else}}plan{{end}}
-      <span style="display: inline-block; background: #fffbeb; color: #b45309; font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 3px; margin-left: 8px;">Usage update</span>
-    </h1>
-    <p style="color: #71717a; font-size: 14px; margin: 0 0 24px;">{{.organization_name}}</p>
-
-    <!-- Progress bar - table-based for max email-client compatibility -->
-    <table cellpadding="0" cellspacing="0" border="0" style="width: 100%; margin: 0 0 8px;">
-      <tr>
-        <td style="background: #f4f4f5; border-radius: 999px; height: 10px; padding: 0;">
-          <table cellpadding="0" cellspacing="0" border="0" style="width: {{.usage_percent}}%; height: 10px;">
-            <tr><td style="background: #f59e0b; border-radius: 999px; height: 10px; line-height: 10px;">&nbsp;</td></tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-    <table cellpadding="0" cellspacing="0" border="0" style="width: 100%; margin: 0 0 28px;">
-      <tr>
-        <td style="color: #71717a; font-size: 12px;">{{if .current_usage}}{{.current_usage}}{{else}}Used{{end}}</td>
-        <td style="color: #71717a; font-size: 12px; text-align: right;">{{if .limit}}of {{.limit}}{{else}}Limit{{end}}</td>
-      </tr>
-    </table>
-
-    <p style="color: #18181b; font-size: 15px; line-height: 24px; margin: 0 0 16px;">
-      Heads up: you've used about <strong>{{.usage_percent}}%</strong> of what's included this period{{if .period_end}}, which ends <strong>{{.period_end}}</strong>{{end}}. You're still fully running - this is a friendly nudge so you're not surprised.
-    </p>
-
-    <p style="color: #52525b; font-size: 15px; line-height: 24px; margin: 0 0 28px;">
-      A few options from here:
-    </p>
-
-    <table cellpadding="0" cellspacing="0" border="0" style="width: 100%; margin: 0 0 28px;">
-      <tr>
-        <td style="vertical-align: top; padding: 0 12px 12px 0; width: 8px; color: #6366f1; font-size: 18px; line-height: 18px;">·</td>
-        <td style="vertical-align: top; padding: 0 0 12px 0; color: #18181b; font-size: 15px; line-height: 22px;">
-          <strong>Do nothing</strong> - most plans allow overage at a per-unit rate. Check the billing page for what that looks like for you.
-        </td>
-      </tr>
-      <tr>
-        <td style="vertical-align: top; padding: 0 12px 12px 0; color: #6366f1; font-size: 18px; line-height: 18px;">·</td>
-        <td style="vertical-align: top; padding: 0 0 12px 0; color: #18181b; font-size: 15px; line-height: 22px;">
-          <strong>Upgrade your plan</strong> - bigger included limits, lower per-unit rates above them, prorated to the rest of the period.
-        </td>
-      </tr>
-      <tr>
-        <td style="vertical-align: top; padding: 0 12px 0 0; color: #6366f1; font-size: 18px; line-height: 18px;">·</td>
-        <td style="vertical-align: top; padding: 0 0 0 0; color: #18181b; font-size: 15px; line-height: 22px;">
-          <strong>Set a hard cap</strong> - pause services automatically if you'd rather not pay overage. Configurable in billing settings.
-        </td>
-      </tr>
-    </table>
-
-    <a href="{{.billing_url}}" style="display: inline-block; background: #6366f1; color: #ffffff; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: 500; font-size: 15px;">
-      Open billing →
-    </a>
-
-    <p style="color: #71717a; font-size: 13px; line-height: 20px; margin: 28px 0 0;">
-      Questions on plans or limits? Reply to this email - it goes to <a href="mailto:billing@everstack.ai" style="color: #6366f1; text-decoration: none;">billing@everstack.ai</a>.
-    </p>
-  </div>
-</body>
-</html>
-`,
-	},
-}
+var emailTemplates = map[types.EmailType]*EmailTemplate{}

@@ -105,7 +105,9 @@ func runAgent(cmd *cobra.Command, options *connectionOptions, flags *runFlags, a
 		return errors.New("input is required: pass it as an argument or pipe it on stdin")
 	}
 
-	factory, err := requireFactory(*options)
+	connection := *options
+	connection.command = cmd
+	factory, err := requireFactory(connection)
 	if err != nil {
 		return err
 	}

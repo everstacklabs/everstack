@@ -193,7 +193,7 @@ func TestLookupInstanceByIDFromDBScopedOrdersIdentifierMatches(t *testing.T) {
 func TestLookupInstanceByNameFromDBInScopeRequiresRunningSandbox(t *testing.T) {
 	m, mock, closeDB := newScopedLookupDB(t)
 	defer closeDB()
-	query := `SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE name = \$1 AND tenant_id = \$2\s+AND \(\s*lifecycle_state = 'running'\s+OR \(COALESCE\(lifecycle_state, ''\) = '' AND status = 'running'\)\s*\)\s+AND destroyed_at IS NULL\s+ORDER BY created_at DESC, id DESC\s+LIMIT 1`
+	query := `SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE name = \$1 AND tenant_id = \$2\s+AND \(\s*lifecycle_state = 'running'\s+OR \(COALESCE\(lifecycle_state, ''\) = '' AND status = 'running'\)\s*\)\s+AND destroyed_at IS NULL\s+ORDER BY created_at DESC, id DESC\s+LIMIT 1`
 	mock.ExpectQuery(query).
 		WithArgs("shared", "tenant-a").
 		WillReturnRows(sqlmock.NewRows(scopedLookupColumns()).AddRow(
@@ -244,7 +244,7 @@ func TestGetBySandboxNameInScopeRequiresRunningSandbox(t *testing.T) {
 func TestLookupInstanceByIDOrShortCodeFromDBInScopeUsesTenantPredicate(t *testing.T) {
 	m, mock, closeDB := newScopedLookupDB(t)
 	defer closeDB()
-	query := `SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE \(id = \$1 OR short_code = \$1\) AND tenant_id = \$2`
+	query := `SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE \(id = \$1 OR short_code = \$1\) AND tenant_id = \$2`
 	mock.ExpectQuery(query).
 		WithArgs("shared", "tenant-a").
 		WillReturnError(sql.ErrNoRows)
@@ -340,5 +340,5 @@ func scopedLookupColumns() []string {
 }
 
 func scopedLookupQueryPattern() string {
-	return `SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE \(id = \$1 OR name = \$1 OR short_code = \$1\) AND tenant_id = \$2\s+ORDER BY\s+CASE WHEN id = \$1 THEN 0 WHEN short_code = \$1 THEN 1 ELSE 2 END,\s+CASE WHEN COALESCE\(lifecycle_state, ''\) NOT IN \('terminated', 'failed'\) AND destroyed_at IS NULL THEN 0 ELSE 1 END,\s+created_at DESC,\s+id DESC\s+LIMIT 1`
+	return `SELECT id, instance_id, container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, config, image, short_code, agent_target\s+FROM sandbox_instances\s+WHERE \(id = \$1 OR name = \$1 OR short_code = \$1\) AND tenant_id = \$2\s+ORDER BY\s+CASE WHEN id = \$1 THEN 0 WHEN short_code = \$1 THEN 1 ELSE 2 END,\s+CASE WHEN COALESCE\(lifecycle_state, ''\) NOT IN \('terminated', 'failed'\) AND destroyed_at IS NULL THEN 0 ELSE 1 END,\s+created_at DESC,\s+id DESC\s+LIMIT 1`
 }

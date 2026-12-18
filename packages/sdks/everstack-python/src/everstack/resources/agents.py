@@ -113,6 +113,19 @@ def _sandbox_instance_path(sandbox_id: str) -> str:
     return f"/v1/sandbox/instances/{_q(sandbox_id)}"
 
 
+
+# The gateway answers a synchronous exec only when the command ends. It runs a
+# command for timeout_seconds (60 s when unset, at most an hour), so the HTTP
+# read timeout must cover that plus a margin for the round trip.
+_EXEC_DEFAULT_SECONDS = 60
+_EXEC_MAX_SECONDS = 3600
+_EXEC_GRACE_SECONDS = 60
+
+
+def _exec_read_timeout(timeout_seconds: Optional[int]) -> float:
+    seconds = timeout_seconds if timeout_seconds and timeout_seconds > 0 else _EXEC_DEFAULT_SECONDS
+    return float(min(seconds, _EXEC_MAX_SECONDS) + _EXEC_GRACE_SECONDS)
+
 def _sandbox_session_path(sandbox_id: str, session_id: str) -> str:
     return (
         f"{_sandbox_instance_path(sandbox_id)}/process/sessions/"
@@ -286,6 +299,7 @@ class _SandboxProcess:
                 "POST",
                 f"{_sandbox_session_path(sandbox_id, session_id)}/exec",
                 json_body=body,
+                read_timeout=None if run_async else _exec_read_timeout(timeout_seconds),
             ),
         )
 
@@ -1120,6 +1134,7 @@ class _AsyncSandboxProcess:
                 "POST",
                 f"{_sandbox_session_path(sandbox_id, session_id)}/exec",
                 json_body=body,
+                read_timeout=None if run_async else _exec_read_timeout(timeout_seconds),
             ),
         )
 

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -48,11 +49,8 @@ const DefaultDevImage = DefaultImageBase + ":fullstack"
 // DefaultBrowserImage is the default browser sidecar image.
 const DefaultBrowserImage = DefaultImageBase + ":browser"
 
-// Per-template images. The template catalog references these so the
-// FE and lifecycle layer carry distinct image identities even on
-// backends that currently flatten everything to a single rootfs
-// (firecracker-agent). When the per-template rootfs pipeline lands
-// these become real and the existing wiring just works.
+// The catalog keeps distinct image identities. Managed Firecracker nodes
+// share a verified multi-runtime guest unless a dedicated tag is installed.
 const (
 	NodeImage      = DefaultImageBase + ":node"
 	DenoImage      = DefaultImageBase + ":deno"
@@ -98,6 +96,10 @@ type SandboxConfig struct {
 
 	// SSH toggle
 	SSHEnabled bool `json:"ssh_enabled"`
+
+	// CodingAgent is a CodingAgentCatalog ID. When set, the sandbox's
+	// first interactive shell starts that preinstalled agent CLI.
+	CodingAgent string `json:"coding_agent,omitempty"`
 
 	// KeepWarm keeps the sandbox alive between webhook/cron invocations.
 	// When true, the sandbox uses a longer idle timeout (DefaultKeepWarmIdleSecs)
@@ -161,8 +163,8 @@ type SandboxConfig struct {
 	// NetworkAllowCIDRs lists CIDR blocks to permit when NetworkBlockAll is true.
 	// Max 10 entries. Injected as SANDBOX_NETWORK_ALLOW_CIDRS env var.
 	NetworkAllowCIDRs []string `json:"network_allow_cidrs,omitempty"`
-	// ComputerUse enables Xvfb + XFCE4 desktop at sandbox boot.
-	// Injected as SANDBOX_COMPUTER_USE=1 env var for sandbox-agent.
+	// ComputerUse enables desktop operations via SANDBOX_COMPUTER_USE=1.
+	// Managed guests launch their local X session on demand.
 	ComputerUse bool `json:"computer_use,omitempty"`
 }
 
@@ -444,8 +446,15 @@ func ParseSandboxConfig(config map[string]interface{}) (SandboxConfig, error) {
 	if gitBranch, ok := sandboxMap["git_branch"].(string); ok {
 		cfg.GitBranch = gitBranch
 	}
-	if installationID, ok := sandboxMap["git_installation_id"].(float64); ok {
+	switch installationID := sandboxMap["git_installation_id"].(type) {
+	case float64:
 		cfg.GitInstallationID = int64(installationID)
+	case string:
+		id, err := strconv.ParseInt(installationID, 10, 64)
+		if err != nil {
+			return SandboxConfig{}, ErrGitSource
+		}
+		cfg.GitInstallationID = id
 	}
 	if sshEnabled, ok := sandboxMap["ssh_enabled"].(bool); ok {
 		cfg.SSHEnabled = sshEnabled

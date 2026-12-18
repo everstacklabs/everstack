@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { MessagesSquare } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Iconify } from '@everstack/ui/icons'
@@ -6,7 +8,6 @@ import { useAgents } from '@/hooks/deployments/use-agents'
 import { shortAge } from '@/lib/short-age'
 import {
   HOME_ROW,
-  HomeEmpty,
   HomeRowsLoading,
   HomeSection,
 } from './home-layout'
@@ -41,7 +42,9 @@ export function RecentSessions({
       {isLoading || resolving ? (
         <HomeRowsLoading rows={SHOWN} />
       ) : sessions.length === 0 ? (
-        <HomeEmpty>No conversations yet.</HomeEmpty>
+        <ListEmpty compact icon={MessagesSquare} title="No conversations">
+          Start a conversation to see it here.
+        </ListEmpty>
       ) : (
         sessions.map((session) => {
           const isAssistant =

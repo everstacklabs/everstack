@@ -11,12 +11,8 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
 
-  // Gateway URL - the gateway proxies to the license service with M2M authentication
-  // In development, we use the local gateway which handles M2M auth
   const gatewayUrl = env.VITE_API_BASE_URL || 'http://localhost:8089'
 
-  // License service URL for InstanceService (activation/refresh) - can go direct since these are public
-  const licenseServiceUrl = env.VITE_LICENSE_SERVICE_URL || 'https://license.everstack.ai'
   // Auth service URL for instance connect flow (cloud auth service)
   const authServiceUrl = env.VITE_AUTH_SERVICE_URL || 'http://localhost:8093'
   const allowedHosts = env.VITE_ALLOWED_HOSTS
@@ -52,18 +48,8 @@ export default defineConfig(({ mode }) => {
         clientPort: hmrPort,
         protocol: 'ws',
       },
-      // Proxy configuration:
-      // - LicenseService (spend limits, etc.) -> Gateway (which adds M2M auth and proxies to license service)
-      // - InstanceService (activate/refresh) -> License service direct (these are public endpoints)
       proxy: {
-        '/everstack.license.v1.LicenseService': {
-          target: gatewayUrl,
-          changeOrigin: true,
-        },
-        '/everstack.license.v1.InstanceService': {
-          target: licenseServiceUrl,
-          changeOrigin: true,
-        },
+        '/api/access/me': { target: gatewayUrl, changeOrigin: false },
         // Auth service (ConnectRPC) - instance connect flow
         '/everstack.auth.v1.AuthService': {
           target: authServiceUrl,

@@ -1,8 +1,9 @@
 /**
  * Chat-shaped payloads (system / user / assistant / tool messages, tool calls,
  * images, audio, JSON parts and reasoning) rendered as a list of messages.
- * It sits inside an Input or Output section; each message has a neutral left
- * accent, a role icon and label, collapse to a one-line summary, and copy.
+ * It sits inside an Input or Output section; each message has a left accent,
+ * role icon and label in the role's colour from the trace colour key
+ * (`trace-viz.ts`), collapse to a one-line summary, and copy.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { replayBlock, replayMask } from '@/lib/replay-privacy'
@@ -18,6 +19,7 @@ import { getAttr } from '@/utils/traces-common'
 import { isSpanError } from '@/utils/span-status'
 import { safeBigIntToNumber } from '@/utils/trace-formatters'
 import { TONE_CLASS, kindStyle } from '@/utils/trace-kind-style'
+import { finishMeaning, meaningTint, roleMeaning } from './trace-viz'
 import { MARKDOWN_COMPONENTS } from './markdown-code'
 import { CopyButton, PROSE } from './trace-detail-parts'
 import { Chip, QuietLink, ShowAll, type FoldSignal } from './trace-detail-sections'
@@ -27,7 +29,7 @@ import { QUIET_ICON_BUTTON } from './saved-views'
 // CommonMark only. Module-level so the array reference stays stable across renders.
 const REMARK_PLUGINS = [remarkGfm]
 
-/** Roles are told apart by icon and label; the accent is one neutral line. */
+/** Roles are told apart by icon and label; their colour comes from the key. */
 const ROLE_META: Record<ChatRole, { label: string; icon: typeof User }> = {
     system: { label: 'System', icon: Settings },
     developer: { label: 'Developer', icon: Settings },
@@ -37,6 +39,7 @@ const ROLE_META: Record<ChatRole, { label: string; icon: typeof User }> = {
 }
 
 const TOOL_TILE = TONE_CLASS[kindStyle('tool').tone]
+const TOOL_LABEL = meaningTint.tool.text
 
 /** Hidden finish reasons when the metrics card already names them. */
 const ROUTINE_FINISH = new Set(['stop', 'end_turn'])
@@ -185,6 +188,7 @@ function MessageRow({
 }) {
     const meta = ROLE_META[msg.role] ?? ROLE_META.user
     const Icon = meta.icon
+    const tint = meaningTint[roleMeaning(msg.role)]
     // The system prompt is long and rarely the question: it starts folded.
     const [open, setOpen] = useState(msg.role !== 'system')
     useEffect(() => {
@@ -207,12 +211,15 @@ function MessageRow({
         <div
             data-slot='message'
             data-role={msg.role}
-            className='relative py-2 pr-2 pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-0 before:w-0.5 before:rounded-full before:bg-[var(--es-edge-strong)]'
+            className={cn(
+                'relative py-2 pr-2 pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-0 before:w-0.5 before:rounded-full',
+                tint.rule,
+            )}
         >
             {open ? (
                 <div className='mb-1 flex h-5 min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-brand-main-300'>
-                    <Icon className='size-3 shrink-0' aria-hidden />
-                    <span className='truncate' {...replayMask}>
+                    <Icon className={cn('size-3 shrink-0', tint.text)} aria-hidden />
+                    <span className={cn('truncate', tint.text)} {...replayMask}>
                         {label}
                     </span>
                     <span className='ml-auto flex shrink-0 items-center gap-1 font-normal'>
@@ -227,7 +234,11 @@ function MessageRow({
                                 {msg.toolCalls.length} tool call{msg.toolCalls.length === 1 ? '' : 's'}
                             </span>
                         )}
-                        {finish && <Chip className='h-[18px]'>{finish}</Chip>}
+                        {finish && (
+                            <Chip className='h-[18px]' tone={finishMeaning(finish)}>
+                                {finish}
+                            </Chip>
+                        )}
                         {text && <CopyButton text={text} className='size-5' />}
                         <button
                             type='button'
@@ -249,8 +260,8 @@ function MessageRow({
                     className='flex h-5 w-full min-w-0 items-center gap-1.5 text-left text-[12.5px] text-brand-main-400 outline-none hover:text-brand-main-50'
                 >
                     <ChevronRight className='size-3 shrink-0' aria-hidden />
-                    <Icon className='size-3 shrink-0' aria-hidden />
-                    <b className='shrink-0 text-[11.5px] font-medium text-brand-main-300' {...replayMask}>
+                    <Icon className={cn('size-3 shrink-0', tint.text)} aria-hidden />
+                    <b className={cn('shrink-0 text-[11.5px] font-medium', tint.text)} {...replayMask}>
                         {label}
                     </b>
                     {summary.text && (
@@ -288,6 +299,7 @@ function MessageRow({
                                         appearance='console'
                                         defaultOpen
                                         tileClassName={TOOL_TILE}
+                                        labelClassName={TOOL_LABEL}
                                         toolCallId={tc.id}
                                         toolName={tc.name}
                                         toolArgs={argsStr}

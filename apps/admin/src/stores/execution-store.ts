@@ -1,6 +1,10 @@
+import { recordResult, testDefinitionChanged, traceState, unaffectedSamples } from '@/components/deployments/studio/testing/trace-history'
 import { create } from 'zustand'
-import { devtools } from 'zustand/middleware'
-import { executeWorkflow } from '@/server/workflow-execution'
+import { starters } from '@/components/deployments/studio/starters'
+import { owner } from '@/components/deployments/studio/utils/agent-bindings'
+import { workflowGraph } from '@/components/deployments/studio/utils/draft'
+import { evaluate, MAX_CASES, newCase, newCheck, toolCase, toolInputObject, validateCase, type Pins, type RunResult, type TestCase } from '@/components/deployments/studio/testing/cases'
+import { streamWorkflowTest } from '@/server/workflow-execution'
 import { useStudioStore } from '@/stores/studio-store'
 import { listWorkflowExecutions } from '@/server/workflow-executions'
 import type { WorkflowExecution } from '@/server/workflow-executions'
@@ -39,7 +43,7 @@ export interface ChatMessage {
   audioContentType?: string // e.g. 'audio/wav'
 }
 
-export type StudioTab = 'chat' | 'browser' | 'trace' | 'nodes' | 'runs' | 'triggers'
+export type StudioTab = 'tests' | 'chat' | 'browser' | 'trace' | 'nodes' | 'runs' | 'triggers'
 type PanelPosition = 'right' | 'bottom'
 
 interface ExecutionState {
@@ -58,6 +62,17 @@ interface ExecutionState {
   panelPosition: PanelPosition
   activeTab: StudioTab
 
+  suite: TestCase[]
+  selectedCase: number
+  pinnedOutputs: Pins
+  live: boolean
+  runningCase: string | null
+  results: Record<string, RunResult>
+  chatSample: string | null
+  mappingSamples: ExecutionEvent[]
+  replaceSuite: (cases: TestCase[], index: number, pins?: Pins) => void
+  setPin: (id: string, value?: Pins[string]) => void
+  setLive: (live: boolean) => void
   // Execution history
   executions: WorkflowExecution[]
   executionsTotal: number
@@ -66,7 +81,13 @@ interface ExecutionState {
   currentExecutionId: string | null // ID of the live execution (from stream)
 
   // Actions
-  sendMessage: (content: string) => void
+  sendMessage: (content: string) => Promise<void>
+  run: (cases: TestCase[], chat?: boolean) => Promise<void>
+  editCase: (patch: Partial<TestCase>) => void
+  selectCase: (index: number) => void
+  testThrough: (nodeId: string) => void
+  addCase: (input?: string) => void
+  caseFromRun: (input: string) => void
   setMetadata: (metadata: Record<string, string>) => void
   addEvent: (event: ExecutionEvent) => void
   openTestPanel: () => void
@@ -88,6 +109,8 @@ interface ExecutionState {
 const sessionDefaults = {
   messages: [] as ChatMessage[],
   metadata: {} as Record<string, string>,
+  chatSample: null as string | null,
+  mappingSamples: [] as ExecutionEvent[],
   isExecuting: false,
   events: [] as ExecutionEvent[],
   activeNodeId: null as string | null,
@@ -107,238 +130,253 @@ const getInitialPanelPosition = (): PanelPosition => {
   return 'right'
 }
 
-export const useExecutionStore = create<ExecutionState>()(
-  devtools(
-    (set, get) => ({
+function freshSuite() {
+  return {
+    suite: [newCase(1)], selectedCase: 0, pinnedOutputs: {}, results: {}, live: false,
+    runningCase: null,
+  }
+}
+
+const stepDefaults = {
+  chatSample: null as string | null, mappingSamples: [] as ExecutionEvent[],
+  events: [] as ExecutionEvent[], activeNodeId: null, completedNodeIds: [] as string[],
+  currentExecutionId: null, executionError: null, errorNodeId: null, streamingContent: '',
+}
+
+// Headers, case inputs and pins are intentionally memory-only. Do not send
+// this state to Redux DevTools or carry it across workflows.
+export const useExecutionStore = create<ExecutionState>()((set, get) => ({
       sessionWorkflowId: null,
       ...sessionDefaults,
+      ...freshSuite(),
       isTestPanelOpen: false,
       panelPosition: getInitialPanelPosition(),
-      activeTab: 'chat',
+      activeTab: 'tests',
       executions: [],
       executionsTotal: 0,
       selectedExecutionId: null,
       loadingExecutions: false,
 
-      sendMessage: (content: string) => {
+      replaceSuite: (suite, selectedCase, pinnedOutputs = get().pinnedOutputs) => {
+        if (get().isExecuting || !suite[selectedCase]) return
+        set({ ...stepDefaults, suite, selectedCase, pinnedOutputs, results: {}, live: false })
+      },
+      setLive: (live) => {
+        if (get().isExecuting || get().live === live) return
+        set({ ...stepDefaults, results: {}, live })
+      },
+      setPin: (id, value) => {
         const state = get()
-
-        // If a previous execution is still running (e.g. stale replay),
-        // force-cancel it so the user isn't permanently blocked.
-        if (state.isExecuting) {
-          if (state.abortController) {
-            state.abortController.abort()
+        if (state.isExecuting) return
+        const pins = { ...state.pinnedOutputs }
+        if (value) pins[id] = value
+        else delete pins[id]
+        // Removing a substitute can make a previously blocked live call.
+        set({ ...stepDefaults, pinnedOutputs: pins, results: {}, live: !!value && state.live })
+      },
+      addCase: (input = '') => {
+        const { suite, isExecuting } = get()
+        if (isExecuting || suite.length >= 100) return
+        set({ ...stepDefaults, suite: [...suite, newCase(suite.length + 1, input)], selectedCase: suite.length, activeTab: 'tests' })
+      },
+      caseFromRun: (input) => {
+        const { suite, isExecuting } = get()
+        if (isExecuting || suite.length >= MAX_CASES) return
+        // Copy just the input. A historic run must never arm live calls,
+        // replay headers or submit work before the user reviews the case.
+        const first = suite[0]
+        const blank = suite.length === 1 && first.name === 'Case 1' && !first.input && !first.through &&
+          first.variables === '{}' && !first.assertions.length && first.toolInputs === undefined
+        const kept = blank ? [] : suite
+        set({
+          ...stepDefaults, live: false, metadata: {}, results: {}, selectedExecutionId: null,
+          suite: [...kept, newCase(kept.length + 1, input)], selectedCase: kept.length, activeTab: 'tests',
+        })
+      },
+      selectCase: (index) => {
+        const { suite, results, isExecuting } = get()
+        const test = suite[index]
+        if (!test || isExecuting) return
+        const report = results[test.id]
+        set({
+          ...stepDefaults, ...traceState(report?.trace?.events ?? []),
+          selectedCase: index, executionError: report?.error ?? null,
+        })
+      },
+      editCase: (patch) => {
+        const { suite, selectedCase, isExecuting, results } = get()
+        if (isExecuting) return
+        const next = { ...results }
+        delete next[suite[selectedCase].id]
+        set({ ...(patch.input !== undefined || patch.variables !== undefined || patch.through !== undefined || patch.toolInputs !== undefined
+          ? stepDefaults : {}),
+          results: next, suite: suite.map((test, i) => i === selectedCase ? { ...test, ...patch } : test) })
+      },
+      testThrough: (through) => {
+        if (get().isExecuting) return
+        get().openTestPanel()
+        const { suite, selectedCase } = get()
+        const node = useStudioStore.getState().nodes.find((n) => n.id === through)
+        const current = suite[selectedCase]
+        if (node?.data.nodeType === 'agentTool') {
+          const previous = suite.findIndex((test) => test.through === through && test.toolInputs !== undefined)
+          if (previous >= 0) get().selectCase(previous)
+          else {
+            if (current.input || current.assertions.length || current.through || current.variables !== '{}') {
+              if (suite.length >= 100) {
+                set({ executionError: 'Remove a case before adding a tool test.', activeTab: 'tests' })
+                return
+              }
+              get().addCase(current.input)
+            }
+            get().editCase({
+              through, name: 'Test ' + node.data.label, variables: current.variables, toolInputs: toolCase(node),
+              assertions: [{ ...newCheck('tool'), nodeId: through }],
+            })
+          }
+          get().setLive(false)
+        } else {
+          if (current.toolInputs !== undefined) {
+            if (suite.length >= 100) {
+              set({ executionError: 'Remove a case before adding a step test.', activeTab: 'tests' })
+              return
+            }
+            get().addCase(current.input)
+            get().editCase({ variables: current.variables })
+          }
+          get().editCase({ through, toolInputs: undefined })
+        }
+        set({ activeTab: 'tests' })
+      },
+      sendMessage: async (input) => get().run([newCase(1, input)], true),
+      run: async (cases, chat = false) => {
+        const session = get()
+        const snapshot = useStudioStore.getState()
+        const { workflowId, nodes, edges, sessionVariables, tenantId } = snapshot
+        if (!workflowId || !cases.length || session.isExecuting) return
+        if (workflowId !== session.sessionWorkflowId || !nodes.length) {
+          set({ executionError: 'Open a saved workflow with a Start step to test it.' })
+          return
+        }
+        // Freeze the graph and options for the entire suite, even if the
+        // editor changes while a slow provider responds.
+        const graph = workflowGraph(nodes, edges)
+        const controller = new AbortController()
+        const current = () => get().abortController === controller && !controller.signal.aborted &&
+          useStudioStore.getState().workflowId === workflowId && useStudioStore.getState().tenantId === tenantId
+        const results = { ...session.results }
+        for (const test of cases) delete results[test.id]
+        set({ isExecuting: true, abortController: controller, results, ...stepDefaults })
+        try {
+          for (const test of cases) {
+            if (!current()) return
+            const user = { role: 'user' as const, content: test.input }
+            const messages = chat ? [...session.messages, user] : [user]
+            set({
+              ...stepDefaults, chatSample: chat ? test.input : null, runningCase: chat ? null : test.id,
+              ...(chat ? { messages } : {}),
+            })
+            let failure: string | undefined
+            let valid = false
+            try {
+              const variables = validateCase(test, nodes, edges)
+              valid = true
+              for await (const event of streamWorkflowTest({
+                ...graph, workflowId,
+                messages: messages.map(({ role, content }) => ({ role, content })),
+                variables: { ...sessionVariables, ...variables },
+                ...(test.toolInputs !== undefined && { toolInputs: toolInputObject(test.toolInputs) }),
+                metadata: session.metadata,
+                pinnedOutputs: session.pinnedOutputs,
+                stopAfterNodeId: test.through,
+                allowExternalCalls: session.live,
+              }, controller.signal)) {
+                if (!current()) return
+                get().addEvent(event)
+              }
+            } catch (err) {
+              failure = err instanceof Error ? err.message : String(err)
+            }
+            if (!current()) return
+            const { events } = get()
+            const result = evaluate(valid ? test : { ...test, assertions: [] }, events, session.live, failure)
+            const end = events.find((e) => e.type === 'done')
+            const content = end?.data?.response_content ?? get().streamingContent
+            const audio = events.find((e) => e.type === 'node.completed' && e.data?.type === 'audio' && e.data.audio)?.data
+            if (testDefinitionChanged(snapshot, useStudioStore.getState())) {
+              set({ ...stepDefaults, results: {}, executionError: 'Workflow changed during the run. Run again to test the current version.' })
+              return
+            }
+            if (!chat) {
+              set((s) => ({ results: recordResult(s.results, test.id, result, events) }))
+            } else if (!result.error && (content || audio)) {
+              set({ messages: [...messages, {
+                role: 'assistant', content, audio: audio?.audio, audioFormat: audio?.format, audioContentType: audio?.content_type,
+              }] })
+            }
+            set({ executionError: result.error ?? null, streamingContent: '', activeNodeId: null })
+          }
+        } finally {
+          if (get().abortController === controller) {
+            set({ isExecuting: false, activeNodeId: null, abortController: null, runningCase: null })
+            if (!chat && cases.length > 1 && Object.keys(get().results).length) {
+              const firstFailure = get().suite.findIndex((c) => get().results[c.id]?.success === false)
+              get().selectCase(firstFailure >= 0 ? firstFailure : get().selectedCase)
+            }
           }
         }
-
-        const workflowId = useStudioStore.getState().workflowId
-        if (!workflowId) return
-
-        const userMessage: ChatMessage = { role: 'user', content }
-
-        // Build full message history for the API
-        const allMessages = [...state.messages, userMessage]
-
-        set({
-          messages: allMessages,
-          isExecuting: true,
-          events: [],
-          activeNodeId: null,
-          completedNodeIds: [],
-          errorNodeId: null,
-          streamingContent: '',
-          executionError: null,
-          currentExecutionId: null,
-        })
-
-        const tenantId = useStudioStore.getState().tenantId
-        const metadata = state.metadata
-        const abortController = executeWorkflow(
-          workflowId,
-          tenantId,
-          allMessages.map((m) => ({ role: m.role, content: m.content })),
-          (event) => {
-            // Capture execution_id from first event's data
-            if (event.data?.execution_id && !get().currentExecutionId) {
-              set({ currentExecutionId: event.data.execution_id })
-            }
-            get().addEvent(event)
-          },
-          (error) => {
-            // Skip if already handled by a 'done' or 'node.error' event
-            if (!get().isExecuting) return
-            const errorMsg =
-              error instanceof Error ? error.message : String(error)
-            console.error('Workflow execution error:', error)
-            set({
-              isExecuting: false,
-              executionError: errorMsg,
-              abortController: null,
-            })
-          },
-          (accumulatedContent: string) => {
-            // Skip if already handled by the 'done' event
-            if (!get().isExecuting) return
-            // Fallback: use the client-accumulated content
-            if (accumulatedContent) {
-              set((state) => ({
-                messages: [
-                  ...state.messages,
-                  { role: 'assistant', content: accumulatedContent },
-                ],
-                isExecuting: false,
-                activeNodeId: null,
-                streamingContent: '',
-                abortController: null,
-              }))
-            } else {
-              set({
-                isExecuting: false,
-                activeNodeId: null,
-                abortController: null,
-              })
-            }
-          },
-          metadata,
-        )
-
-        set({ abortController })
       },
 
       setMetadata: (metadata: Record<string, string>) => {
-        set({ metadata })
+        if (!get().isExecuting) set({ ...stepDefaults, metadata, results: {}, live: false })
       },
 
       addEvent: (event: ExecutionEvent) => {
-        switch (event.type) {
-          case 'node.started':
-            set((state) => ({
-              events: [...state.events, event],
-              activeNodeId: event.nodeId,
-            }))
-            break
-
-          case 'node.completed':
-            set((state) => ({
-              events: [...state.events, event],
-              activeNodeId: null,
-              completedNodeIds: [...state.completedNodeIds, event.nodeId],
-            }))
-            break
-
-          case 'node.error': {
-            // Abort the stream so the for-await loop exits
-            // immediately and its stale onDone/onError never fires.
-            const ctrl1 = get().abortController
-            if (ctrl1) ctrl1.abort()
-            set((state) => ({
-              events: [...state.events, event],
-              activeNodeId: null,
-              errorNodeId: event.nodeId,
-              isExecuting: false,
-              executionError: event.error || 'A node encountered an error',
-              abortController: null,
-            }))
-            break
+        set((state) => {
+          const update: Partial<ExecutionState> = {
+            events: [...state.events, event],
+            currentExecutionId: state.currentExecutionId ?? event.data?.execution_id ?? null,
           }
-
-          case 'chunk':
-            set((state) => ({
-              events: [...state.events, event],
-              streamingContent:
-                state.streamingContent + (event.chunkContent || ''),
-            }))
-            break
-
-          case 'agent.browser.started':
-            set((state) => ({
-              events: [...state.events, event],
-              // Surface computer-use activity immediately. Users
-              // can switch back to Chat while the run continues.
-              activeTab:
-                state.activeTab === 'chat' ? 'browser' : state.activeTab,
-            }))
-            break
-
-          case 'done': {
-            // Abort the stream so the for-await loop exits
-            // immediately — prevents stale onDone from firing
-            // during a later execution and resetting its state.
-            const ctrl2 = get().abortController
-            if (ctrl2) ctrl2.abort()
-            set((state) => {
-              const assistantContent = state.streamingContent
-              let newMessages = state.messages
-
-              if (assistantContent) {
-                newMessages = [
-                  ...newMessages,
-                  { role: 'assistant' as const, content: assistantContent },
-                ]
-              } else {
-                // Check for audio response from response node
-                const responseEvent = state.events.find(
-                  (e) =>
-                    e.type === 'node.completed' &&
-                    e.data?.type === 'audio' &&
-                    e.data?.audio,
-                )
-                if (responseEvent?.data) {
-                  newMessages = [
-                    ...newMessages,
-                    {
-                      role: 'assistant' as const,
-                      content: '',
-                      audio: responseEvent.data.audio,
-                      audioFormat: responseEvent.data.format,
-                      audioContentType: responseEvent.data.content_type,
-                    },
-                  ]
-                }
-              }
-
-              return {
-                events: [...state.events, event],
-                messages: newMessages,
-                isExecuting: false,
-                activeNodeId: null,
-                streamingContent: '',
-                abortController: null,
-              }
-            })
-            break
+          switch (event.type) {
+            case 'node.started':
+              update.activeNodeId = event.nodeId
+              break
+            case 'node.completed':
+              update.activeNodeId = null
+              update.completedNodeIds = [...state.completedNodeIds, event.nodeId]
+              break
+            case 'node.error':
+              update.activeNodeId = null
+              if (event.data?.recovered !== 'true') update.errorNodeId = event.nodeId
+              break
+            case 'chunk':
+              update.streamingContent = state.streamingContent + (event.chunkContent || '')
+              break
+            case 'agent.browser.started':
+              if (state.activeTab === 'chat') update.activeTab = 'browser'
+              break
           }
-
-          case 'error': {
-            const ctrl3 = get().abortController
-            if (ctrl3) ctrl3.abort()
-            set((state) => ({
-              events: [...state.events, event],
-              isExecuting: false,
-              executionError: event.error || 'Unknown error',
-              abortController: null,
-            }))
-            break
-          }
-
-          default:
-            set((state) => ({ events: [...state.events, event] }))
-        }
+          return update
+        })
       },
 
       openTestPanel: () => {
         const state = get()
-        const currentWorkflowId = useStudioStore.getState().workflowId
+        const { workflowId: currentWorkflowId, starterId, nodes } = useStudioStore.getState()
         // Flush session if the workflow changed
         if (currentWorkflowId !== state.sessionWorkflowId) {
           if (state.abortController) {
             state.abortController.abort()
           }
+          const example = starterId && starters().find((s) => s.id === starterId &&
+            s.nodes.every((original) => nodes.some((n) => n.id === original.id && n.data.nodeType === original.data.nodeType)))
           set({
             ...sessionDefaults,
+            ...freshSuite(),
+            ...(example ? { suite: example.cases, pinnedOutputs: example.pins } : {}),
             sessionWorkflowId: currentWorkflowId,
             isTestPanelOpen: true,
-            activeTab: 'chat',
+            activeTab: 'tests',
             executions: [],
             executionsTotal: 0,
             selectedExecutionId: null,
@@ -355,6 +393,9 @@ export const useExecutionStore = create<ExecutionState>()(
         }
         set({
           isTestPanelOpen: false,
+          live: false,
+          runningCase: null,
+          activeNodeId: null,
           isExecuting: false,
           abortController: null,
         })
@@ -380,6 +421,8 @@ export const useExecutionStore = create<ExecutionState>()(
           isExecuting: false,
           activeNodeId: null,
           abortController: null,
+          runningCase: null,
+          streamingContent: '',
           executionError: 'Execution cancelled',
         })
       },
@@ -389,25 +432,29 @@ export const useExecutionStore = create<ExecutionState>()(
         if (state.abortController) {
           state.abortController.abort()
         }
-        set({ ...sessionDefaults, sessionWorkflowId: state.sessionWorkflowId })
+        set({ ...sessionDefaults, runningCase: null, results: {}, live: false })
       },
 
-      reset: () =>
+      reset: () => {
+        get().abortController?.abort()
         set({
           ...sessionDefaults,
+          ...freshSuite(),
           sessionWorkflowId: null,
           isTestPanelOpen: false,
-          activeTab: 'chat',
+          activeTab: 'tests',
           executions: [],
           executionsTotal: 0,
           selectedExecutionId: null,
           loadingExecutions: false,
-        }),
+        })
+      },
 
       fetchExecutions: async (workflowId, tenantId, opts) => {
         set({ loadingExecutions: true })
         try {
           const res = await listWorkflowExecutions(workflowId, tenantId, opts)
+          if (get().sessionWorkflowId !== workflowId) return
           // Convert BigInt fields (int64 in proto) to Number so the store
           // is JSON-serializable — zustand devtools uses JSON.stringify
           // which throws on BigInt values.
@@ -443,9 +490,34 @@ export const useExecutionStore = create<ExecutionState>()(
       clearSelectedExecution: () => {
         set({ selectedExecutionId: null })
       },
-    }),
-    { name: 'execution-store' },
-  ),
-)
+}))
 
 export type { WorkflowExecution }
+
+// Subscribe only while the editor is mounted. A graph edit invalidates
+// reports, and removing a pinned node must not prevent future tests.
+export function watchTestDefinition() {
+  return useStudioStore.subscribe((current, previous) => {
+    const session = useExecutionStore.getState()
+    if (previous.workflowId !== current.workflowId || previous.tenantId !== current.tenantId) {
+      session.reset()
+      return
+    }
+    if (!testDefinitionChanged(previous, current)) return
+    const pinnedOutputs = Object.fromEntries(Object.entries(session.pinnedOutputs).filter(([id]) => {
+      const node = current.nodes.find((n) => n.id === id)
+      if (!node || !previous.nodes.some((n) => n.id === id && n.data.nodeType === node.data.nodeType)) return false
+      if (node.data.nodeType !== 'agentTool') return true
+      const link = owner(id, current.edges)
+      return link && link.source === owner(id, previous.edges)?.source
+    }))
+    // Stop the old stream before it starts another case. Never reuse consent
+    // to make live calls after adding a tool or changing its destination.
+    if (session.isExecuting) session.cancelExecution()
+    useExecutionStore.setState({
+      ...stepDefaults, pinnedOutputs, results: {}, live: false, chatSample: session.chatSample,
+      mappingSamples: unaffectedSamples(previous, current, session.events.length ? session.events : session.mappingSamples),
+      executionError: session.isExecuting ? 'Workflow changed during the run. Run again to test the current version.' : null,
+    })
+  })
+}

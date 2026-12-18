@@ -7,16 +7,16 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 )
 
 // AgentWaker can wake a sleeping agent's sandbox.
 type AgentWaker interface {
-	Wake(ctx context.Context, agentID string) error
+	WakeForAgent(ctx context.Context, agentID, tenantID string) error
 }
 
 // AgentMessageBus handles cross-agent message delivery.
@@ -110,7 +110,7 @@ func (bus *AgentMessageBus) SendMessage(ctx context.Context, msg PeerMessage, re
 		if lifecycleStatus == "sleeping" {
 			logger.WithFields("recipient_agent_id", recipientAgentID).
 				Info("agent_message_bus: auto-waking sleeping agent for message delivery")
-			if err := bus.waker.Wake(ctx, recipientAgentID); err != nil {
+			if err := bus.waker.WakeForAgent(ctx, recipientAgentID, tenantID); err != nil {
 				logger.WithFields("recipient_agent_id", recipientAgentID, "error", err.Error()).
 					Warn("agent_message_bus: failed to auto-wake agent")
 			} else {

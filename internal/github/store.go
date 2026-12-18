@@ -68,7 +68,9 @@ type Store struct {
 	// comes from the shared app's webhook with no tenant, and nothing binds it
 	// to the tenant that installed it, so on a gateway serving several tenants
 	// any of them could claim it by its (sequential) installation id.
-	sharedGateway bool
+	sharedGateway   bool
+	repositoryCache repositorySearchCache
+	pushPublic      pushPublicCache
 }
 
 var (

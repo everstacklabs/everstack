@@ -1830,18 +1830,7 @@ func (p *Provider) Embed(ctx context.Context, req gw.EmbeddingsRequest) (gw.Embe
 		b, _ := io.ReadAll(resp.Body)
 		return gw.EmbeddingsResponse{}, errors.New("openai embeddings error: " + string(b))
 	}
-	var parsed struct {
-		Data []struct {
-			Embedding []float64 `json:"embedding"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return gw.EmbeddingsResponse{}, err
-	}
-	if len(parsed.Data) == 0 {
-		return gw.EmbeddingsResponse{}, errors.New("no embedding returned")
-	}
-	return gw.EmbeddingsResponse{Embedding: parsed.Data[0].Embedding}, nil
+	return providerutil.DecodeEmbedding(resp.Body, p.Name(), req.Model)
 }
 
 func (p *Provider) setHeaders(h http.Header) {

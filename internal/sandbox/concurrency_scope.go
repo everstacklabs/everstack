@@ -7,6 +7,17 @@ import (
 	"github.com/lib/pq"
 )
 
+// ConcurrentReservationSQL is shared by direct creates, the reconciler,
+// wake, fork and restore. A legacy direct destroy sometimes left a running
+// lifecycle behind. Require all three pieces of terminal evidence before
+// ignoring that stale value. An unconfirmed release still occupies capacity.
+const ConcurrentReservationSQL = `(
+    lifecycle_state IN ('pending','creating','provisioning','stopping','reviving','terminating')
+    OR (lifecycle_state = 'running' AND NOT
+        (destroyed_at IS NOT NULL AND status='stopped' AND billing_started_at IS NULL))
+    OR (billing_started_at IS NOT NULL AND billing_ended_at IS NULL)
+)`
+
 // TenantScope is the set of tenant ids one concurrency cap counts over.
 //
 // On a managed gateway a plan cap belongs to the organization, and its

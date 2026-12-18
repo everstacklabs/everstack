@@ -431,6 +431,19 @@ export declare type Trace = Message<"everstack.traces.v1.Trace"> & {
    * @generated from field: bool is_operational = 24;
    */
   isOperational: boolean;
+
+  /**
+   * A zero price is a measurement. If any calls are unpriced, total_cost
+   * contains only the known subtotal. Counts exclude repeated wrappers.
+   *
+   * @generated from field: uint32 priced_span_count = 25;
+   */
+  pricedSpanCount: number;
+
+  /**
+   * @generated from field: uint32 unpriced_span_count = 26;
+   */
+  unpricedSpanCount: number;
 };
 
 /**
@@ -589,6 +602,19 @@ export declare type TraceJson = {
    * @generated from field: bool is_operational = 24;
    */
   isOperational?: boolean;
+
+  /**
+   * A zero price is a measurement. If any calls are unpriced, total_cost
+   * contains only the known subtotal. Counts exclude repeated wrappers.
+   *
+   * @generated from field: uint32 priced_span_count = 25;
+   */
+  pricedSpanCount?: number;
+
+  /**
+   * @generated from field: uint32 unpriced_span_count = 26;
+   */
+  unpricedSpanCount?: number;
 };
 
 /**

@@ -28,7 +28,7 @@ var file_everstack_billing_v1_billing_service_proto_rawDesc = []byte{
 	0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2e, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2e,
 	0x76, 0x31, 0x1a, 0x22, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2f, 0x62, 0x69,
 	0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2f, 0x76, 0x31, 0x2f, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67,
-	0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x32, 0xbc, 0x28, 0x0a, 0x0e, 0x42, 0x69, 0x6c, 0x6c, 0x69,
+	0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x32, 0xaf, 0x29, 0x0a, 0x0e, 0x42, 0x69, 0x6c, 0x6c, 0x69,
 	0x6e, 0x67, 0x53, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x12, 0x6e, 0x0a, 0x0f, 0x47, 0x65, 0x74,
 	0x53, 0x75, 0x62, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x69, 0x6f, 0x6e, 0x12, 0x2c, 0x2e, 0x65,
 	0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2e, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67,
@@ -352,12 +352,19 @@ var file_everstack_billing_v1_billing_service_proto_rawDesc = []byte{
 	0x6c, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x2b, 0x2e, 0x65, 0x76, 0x65, 0x72, 0x73,
 	0x74, 0x61, 0x63, 0x6b, 0x2e, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2e, 0x76, 0x31, 0x2e,
 	0x47, 0x65, 0x74, 0x4d, 0x6f, 0x64, 0x65, 0x6c, 0x54, 0x72, 0x69, 0x61, 0x6c, 0x52, 0x65, 0x73,
-	0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42, 0x4a, 0x5a, 0x48, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e,
-	0x63, 0x6f, 0x6d, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x6c, 0x61, 0x62,
-	0x73, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2f, 0x70, 0x6b, 0x67, 0x2f,
-	0x67, 0x72, 0x70, 0x63, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2f, 0x62,
-	0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2f, 0x76, 0x31, 0x3b, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e,
-	0x67, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x71, 0x0a, 0x10, 0x52, 0x65, 0x64, 0x65, 0x65, 0x6d, 0x43,
+	0x72, 0x65, 0x64, 0x69, 0x74, 0x43, 0x6f, 0x64, 0x65, 0x12, 0x2d, 0x2e, 0x65, 0x76, 0x65, 0x72,
+	0x73, 0x74, 0x61, 0x63, 0x6b, 0x2e, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2e, 0x76, 0x31,
+	0x2e, 0x52, 0x65, 0x64, 0x65, 0x65, 0x6d, 0x43, 0x72, 0x65, 0x64, 0x69, 0x74, 0x43, 0x6f, 0x64,
+	0x65, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x2e, 0x2e, 0x65, 0x76, 0x65, 0x72, 0x73,
+	0x74, 0x61, 0x63, 0x6b, 0x2e, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2e, 0x76, 0x31, 0x2e,
+	0x52, 0x65, 0x64, 0x65, 0x65, 0x6d, 0x43, 0x72, 0x65, 0x64, 0x69, 0x74, 0x43, 0x6f, 0x64, 0x65,
+	0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42, 0x4a, 0x5a, 0x48, 0x67, 0x69, 0x74, 0x68,
+	0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b,
+	0x6c, 0x61, 0x62, 0x73, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63, 0x6b, 0x2f, 0x70,
+	0x6b, 0x67, 0x2f, 0x67, 0x72, 0x70, 0x63, 0x2f, 0x65, 0x76, 0x65, 0x72, 0x73, 0x74, 0x61, 0x63,
+	0x6b, 0x2f, 0x62, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x2f, 0x76, 0x31, 0x3b, 0x62, 0x69, 0x6c,
+	0x6c, 0x69, 0x6e, 0x67, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var file_everstack_billing_v1_billing_service_proto_goTypes = []any{
@@ -405,50 +412,52 @@ var file_everstack_billing_v1_billing_service_proto_goTypes = []any{
 	(*RegisterApiKeyRequest)(nil),              // 41: everstack.billing.v1.RegisterApiKeyRequest
 	(*UnregisterApiKeyRequest)(nil),            // 42: everstack.billing.v1.UnregisterApiKeyRequest
 	(*GetModelTrialRequest)(nil),               // 43: everstack.billing.v1.GetModelTrialRequest
-	(*GetSubscriptionResponse)(nil),            // 44: everstack.billing.v1.GetSubscriptionResponse
-	(*CreateCheckoutSessionResponse)(nil),      // 45: everstack.billing.v1.CreateCheckoutSessionResponse
-	(*CreateBillingPortalSessionResponse)(nil), // 46: everstack.billing.v1.CreateBillingPortalSessionResponse
-	(*CancelSubscriptionResponse)(nil),         // 47: everstack.billing.v1.CancelSubscriptionResponse
-	(*ResumeSubscriptionResponse)(nil),         // 48: everstack.billing.v1.ResumeSubscriptionResponse
-	(*ListInvoicesResponse)(nil),               // 49: everstack.billing.v1.ListInvoicesResponse
-	(*GetUsageResponse)(nil),                   // 50: everstack.billing.v1.GetUsageResponse
-	(*GetUsageHistoryResponse)(nil),            // 51: everstack.billing.v1.GetUsageHistoryResponse
-	(*ReportUsageResponse)(nil),                // 52: everstack.billing.v1.ReportUsageResponse
-	(*ReportOverageUsageResponse)(nil),         // 53: everstack.billing.v1.ReportOverageUsageResponse
-	(*ReportInstanceSnapshotResponse)(nil),     // 54: everstack.billing.v1.ReportInstanceSnapshotResponse
-	(*SyncPlansResponse)(nil),                  // 55: everstack.billing.v1.SyncPlansResponse
-	(*GetPlansResponse)(nil),                   // 56: everstack.billing.v1.GetPlansResponse
-	(*GetPendingActivationResponse)(nil),       // 57: everstack.billing.v1.GetPendingActivationResponse
-	(*RetryActivationResponse)(nil),            // 58: everstack.billing.v1.RetryActivationResponse
-	(*RegenerateActivationResponse)(nil),       // 59: everstack.billing.v1.RegenerateActivationResponse
-	(*GetActivationStatusResponse)(nil),        // 60: everstack.billing.v1.GetActivationStatusResponse
-	(*GetInstanceOrganizationResponse)(nil),    // 61: everstack.billing.v1.GetInstanceOrganizationResponse
-	(*CreateInstanceMappingResponse)(nil),      // 62: everstack.billing.v1.CreateInstanceMappingResponse
-	(*GetSpendLimitsResponse)(nil),             // 63: everstack.billing.v1.GetSpendLimitsResponse
-	(*SetSpendLimitResponse)(nil),              // 64: everstack.billing.v1.SetSpendLimitResponse
-	(*DeleteSpendLimitResponse)(nil),           // 65: everstack.billing.v1.DeleteSpendLimitResponse
-	(*MigrateSubscriptionResponse)(nil),        // 66: everstack.billing.v1.MigrateSubscriptionResponse
-	(*AdjustSeatsResponse)(nil),                // 67: everstack.billing.v1.AdjustSeatsResponse
-	(*GetCreditBalanceResponse)(nil),           // 68: everstack.billing.v1.GetCreditBalanceResponse
-	(*ListCreditLedgerResponse)(nil),           // 69: everstack.billing.v1.ListCreditLedgerResponse
-	(*ListInferenceAttemptsResponse)(nil),      // 70: everstack.billing.v1.ListInferenceAttemptsResponse
-	(*GetSpendStatusResponse)(nil),             // 71: everstack.billing.v1.GetSpendStatusResponse
-	(*PurchaseCreditsResponse)(nil),            // 72: everstack.billing.v1.PurchaseCreditsResponse
-	(*GetCreditPurchaseResponse)(nil),          // 73: everstack.billing.v1.GetCreditPurchaseResponse
-	(*ListCreditPurchasesResponse)(nil),        // 74: everstack.billing.v1.ListCreditPurchasesResponse
-	(*GetCreditPurchaseOptionsResponse)(nil),   // 75: everstack.billing.v1.GetCreditPurchaseOptionsResponse
-	(*GetAutoTopUpPolicyResponse)(nil),         // 76: everstack.billing.v1.GetAutoTopUpPolicyResponse
-	(*SetAutoTopUpPolicyResponse)(nil),         // 77: everstack.billing.v1.SetAutoTopUpPolicyResponse
-	(*CreateSetupIntentResponse)(nil),          // 78: everstack.billing.v1.CreateSetupIntentResponse
-	(*ListPaymentMethodsResponse)(nil),         // 79: everstack.billing.v1.ListPaymentMethodsResponse
-	(*SetDefaultPaymentMethodResponse)(nil),    // 80: everstack.billing.v1.SetDefaultPaymentMethodResponse
-	(*RemovePaymentMethodResponse)(nil),        // 81: everstack.billing.v1.RemovePaymentMethodResponse
-	(*UpdatePaymentMethodResponse)(nil),        // 82: everstack.billing.v1.UpdatePaymentMethodResponse
-	(*PreviewPlanChangeResponse)(nil),          // 83: everstack.billing.v1.PreviewPlanChangeResponse
-	(*ChangePlanResponse)(nil),                 // 84: everstack.billing.v1.ChangePlanResponse
-	(*RegisterApiKeyResponse)(nil),             // 85: everstack.billing.v1.RegisterApiKeyResponse
-	(*UnregisterApiKeyResponse)(nil),           // 86: everstack.billing.v1.UnregisterApiKeyResponse
-	(*GetModelTrialResponse)(nil),              // 87: everstack.billing.v1.GetModelTrialResponse
+	(*RedeemCreditCodeRequest)(nil),            // 44: everstack.billing.v1.RedeemCreditCodeRequest
+	(*GetSubscriptionResponse)(nil),            // 45: everstack.billing.v1.GetSubscriptionResponse
+	(*CreateCheckoutSessionResponse)(nil),      // 46: everstack.billing.v1.CreateCheckoutSessionResponse
+	(*CreateBillingPortalSessionResponse)(nil), // 47: everstack.billing.v1.CreateBillingPortalSessionResponse
+	(*CancelSubscriptionResponse)(nil),         // 48: everstack.billing.v1.CancelSubscriptionResponse
+	(*ResumeSubscriptionResponse)(nil),         // 49: everstack.billing.v1.ResumeSubscriptionResponse
+	(*ListInvoicesResponse)(nil),               // 50: everstack.billing.v1.ListInvoicesResponse
+	(*GetUsageResponse)(nil),                   // 51: everstack.billing.v1.GetUsageResponse
+	(*GetUsageHistoryResponse)(nil),            // 52: everstack.billing.v1.GetUsageHistoryResponse
+	(*ReportUsageResponse)(nil),                // 53: everstack.billing.v1.ReportUsageResponse
+	(*ReportOverageUsageResponse)(nil),         // 54: everstack.billing.v1.ReportOverageUsageResponse
+	(*ReportInstanceSnapshotResponse)(nil),     // 55: everstack.billing.v1.ReportInstanceSnapshotResponse
+	(*SyncPlansResponse)(nil),                  // 56: everstack.billing.v1.SyncPlansResponse
+	(*GetPlansResponse)(nil),                   // 57: everstack.billing.v1.GetPlansResponse
+	(*GetPendingActivationResponse)(nil),       // 58: everstack.billing.v1.GetPendingActivationResponse
+	(*RetryActivationResponse)(nil),            // 59: everstack.billing.v1.RetryActivationResponse
+	(*RegenerateActivationResponse)(nil),       // 60: everstack.billing.v1.RegenerateActivationResponse
+	(*GetActivationStatusResponse)(nil),        // 61: everstack.billing.v1.GetActivationStatusResponse
+	(*GetInstanceOrganizationResponse)(nil),    // 62: everstack.billing.v1.GetInstanceOrganizationResponse
+	(*CreateInstanceMappingResponse)(nil),      // 63: everstack.billing.v1.CreateInstanceMappingResponse
+	(*GetSpendLimitsResponse)(nil),             // 64: everstack.billing.v1.GetSpendLimitsResponse
+	(*SetSpendLimitResponse)(nil),              // 65: everstack.billing.v1.SetSpendLimitResponse
+	(*DeleteSpendLimitResponse)(nil),           // 66: everstack.billing.v1.DeleteSpendLimitResponse
+	(*MigrateSubscriptionResponse)(nil),        // 67: everstack.billing.v1.MigrateSubscriptionResponse
+	(*AdjustSeatsResponse)(nil),                // 68: everstack.billing.v1.AdjustSeatsResponse
+	(*GetCreditBalanceResponse)(nil),           // 69: everstack.billing.v1.GetCreditBalanceResponse
+	(*ListCreditLedgerResponse)(nil),           // 70: everstack.billing.v1.ListCreditLedgerResponse
+	(*ListInferenceAttemptsResponse)(nil),      // 71: everstack.billing.v1.ListInferenceAttemptsResponse
+	(*GetSpendStatusResponse)(nil),             // 72: everstack.billing.v1.GetSpendStatusResponse
+	(*PurchaseCreditsResponse)(nil),            // 73: everstack.billing.v1.PurchaseCreditsResponse
+	(*GetCreditPurchaseResponse)(nil),          // 74: everstack.billing.v1.GetCreditPurchaseResponse
+	(*ListCreditPurchasesResponse)(nil),        // 75: everstack.billing.v1.ListCreditPurchasesResponse
+	(*GetCreditPurchaseOptionsResponse)(nil),   // 76: everstack.billing.v1.GetCreditPurchaseOptionsResponse
+	(*GetAutoTopUpPolicyResponse)(nil),         // 77: everstack.billing.v1.GetAutoTopUpPolicyResponse
+	(*SetAutoTopUpPolicyResponse)(nil),         // 78: everstack.billing.v1.SetAutoTopUpPolicyResponse
+	(*CreateSetupIntentResponse)(nil),          // 79: everstack.billing.v1.CreateSetupIntentResponse
+	(*ListPaymentMethodsResponse)(nil),         // 80: everstack.billing.v1.ListPaymentMethodsResponse
+	(*SetDefaultPaymentMethodResponse)(nil),    // 81: everstack.billing.v1.SetDefaultPaymentMethodResponse
+	(*RemovePaymentMethodResponse)(nil),        // 82: everstack.billing.v1.RemovePaymentMethodResponse
+	(*UpdatePaymentMethodResponse)(nil),        // 83: everstack.billing.v1.UpdatePaymentMethodResponse
+	(*PreviewPlanChangeResponse)(nil),          // 84: everstack.billing.v1.PreviewPlanChangeResponse
+	(*ChangePlanResponse)(nil),                 // 85: everstack.billing.v1.ChangePlanResponse
+	(*RegisterApiKeyResponse)(nil),             // 86: everstack.billing.v1.RegisterApiKeyResponse
+	(*UnregisterApiKeyResponse)(nil),           // 87: everstack.billing.v1.UnregisterApiKeyResponse
+	(*GetModelTrialResponse)(nil),              // 88: everstack.billing.v1.GetModelTrialResponse
+	(*RedeemCreditCodeResponse)(nil),           // 89: everstack.billing.v1.RedeemCreditCodeResponse
 }
 var file_everstack_billing_v1_billing_service_proto_depIdxs = []int32{
 	0,  // 0: everstack.billing.v1.BillingService.GetSubscription:input_type -> everstack.billing.v1.GetSubscriptionRequest
@@ -495,52 +504,54 @@ var file_everstack_billing_v1_billing_service_proto_depIdxs = []int32{
 	41, // 41: everstack.billing.v1.BillingService.RegisterApiKey:input_type -> everstack.billing.v1.RegisterApiKeyRequest
 	42, // 42: everstack.billing.v1.BillingService.UnregisterApiKey:input_type -> everstack.billing.v1.UnregisterApiKeyRequest
 	43, // 43: everstack.billing.v1.BillingService.GetModelTrial:input_type -> everstack.billing.v1.GetModelTrialRequest
-	44, // 44: everstack.billing.v1.BillingService.GetSubscription:output_type -> everstack.billing.v1.GetSubscriptionResponse
-	45, // 45: everstack.billing.v1.BillingService.CreateCheckoutSession:output_type -> everstack.billing.v1.CreateCheckoutSessionResponse
-	46, // 46: everstack.billing.v1.BillingService.CreateBillingPortalSession:output_type -> everstack.billing.v1.CreateBillingPortalSessionResponse
-	47, // 47: everstack.billing.v1.BillingService.CancelSubscription:output_type -> everstack.billing.v1.CancelSubscriptionResponse
-	48, // 48: everstack.billing.v1.BillingService.ResumeSubscription:output_type -> everstack.billing.v1.ResumeSubscriptionResponse
-	49, // 49: everstack.billing.v1.BillingService.ListInvoices:output_type -> everstack.billing.v1.ListInvoicesResponse
-	50, // 50: everstack.billing.v1.BillingService.GetUsage:output_type -> everstack.billing.v1.GetUsageResponse
-	51, // 51: everstack.billing.v1.BillingService.GetUsageHistory:output_type -> everstack.billing.v1.GetUsageHistoryResponse
-	52, // 52: everstack.billing.v1.BillingService.ReportUsage:output_type -> everstack.billing.v1.ReportUsageResponse
-	53, // 53: everstack.billing.v1.BillingService.ReportOverageUsage:output_type -> everstack.billing.v1.ReportOverageUsageResponse
-	54, // 54: everstack.billing.v1.BillingService.ReportInstanceSnapshot:output_type -> everstack.billing.v1.ReportInstanceSnapshotResponse
-	55, // 55: everstack.billing.v1.BillingService.SyncPlans:output_type -> everstack.billing.v1.SyncPlansResponse
-	56, // 56: everstack.billing.v1.BillingService.GetPlans:output_type -> everstack.billing.v1.GetPlansResponse
-	57, // 57: everstack.billing.v1.BillingService.GetPendingActivation:output_type -> everstack.billing.v1.GetPendingActivationResponse
-	58, // 58: everstack.billing.v1.BillingService.RetryActivation:output_type -> everstack.billing.v1.RetryActivationResponse
-	59, // 59: everstack.billing.v1.BillingService.RegenerateActivation:output_type -> everstack.billing.v1.RegenerateActivationResponse
-	60, // 60: everstack.billing.v1.BillingService.GetActivationStatus:output_type -> everstack.billing.v1.GetActivationStatusResponse
-	61, // 61: everstack.billing.v1.BillingService.GetInstanceOrganization:output_type -> everstack.billing.v1.GetInstanceOrganizationResponse
-	62, // 62: everstack.billing.v1.BillingService.CreateInstanceMapping:output_type -> everstack.billing.v1.CreateInstanceMappingResponse
-	63, // 63: everstack.billing.v1.BillingService.GetSpendLimits:output_type -> everstack.billing.v1.GetSpendLimitsResponse
-	64, // 64: everstack.billing.v1.BillingService.SetSpendLimit:output_type -> everstack.billing.v1.SetSpendLimitResponse
-	65, // 65: everstack.billing.v1.BillingService.DeleteSpendLimit:output_type -> everstack.billing.v1.DeleteSpendLimitResponse
-	66, // 66: everstack.billing.v1.BillingService.MigrateSubscription:output_type -> everstack.billing.v1.MigrateSubscriptionResponse
-	67, // 67: everstack.billing.v1.BillingService.AdjustSeats:output_type -> everstack.billing.v1.AdjustSeatsResponse
-	68, // 68: everstack.billing.v1.BillingService.GetCreditBalance:output_type -> everstack.billing.v1.GetCreditBalanceResponse
-	69, // 69: everstack.billing.v1.BillingService.ListCreditLedger:output_type -> everstack.billing.v1.ListCreditLedgerResponse
-	70, // 70: everstack.billing.v1.BillingService.ListInferenceAttempts:output_type -> everstack.billing.v1.ListInferenceAttemptsResponse
-	71, // 71: everstack.billing.v1.BillingService.GetSpendStatus:output_type -> everstack.billing.v1.GetSpendStatusResponse
-	72, // 72: everstack.billing.v1.BillingService.PurchaseCredits:output_type -> everstack.billing.v1.PurchaseCreditsResponse
-	73, // 73: everstack.billing.v1.BillingService.GetCreditPurchase:output_type -> everstack.billing.v1.GetCreditPurchaseResponse
-	74, // 74: everstack.billing.v1.BillingService.ListCreditPurchases:output_type -> everstack.billing.v1.ListCreditPurchasesResponse
-	75, // 75: everstack.billing.v1.BillingService.GetCreditPurchaseOptions:output_type -> everstack.billing.v1.GetCreditPurchaseOptionsResponse
-	76, // 76: everstack.billing.v1.BillingService.GetAutoTopUpPolicy:output_type -> everstack.billing.v1.GetAutoTopUpPolicyResponse
-	77, // 77: everstack.billing.v1.BillingService.SetAutoTopUpPolicy:output_type -> everstack.billing.v1.SetAutoTopUpPolicyResponse
-	78, // 78: everstack.billing.v1.BillingService.CreateSetupIntent:output_type -> everstack.billing.v1.CreateSetupIntentResponse
-	79, // 79: everstack.billing.v1.BillingService.ListPaymentMethods:output_type -> everstack.billing.v1.ListPaymentMethodsResponse
-	80, // 80: everstack.billing.v1.BillingService.SetDefaultPaymentMethod:output_type -> everstack.billing.v1.SetDefaultPaymentMethodResponse
-	81, // 81: everstack.billing.v1.BillingService.RemovePaymentMethod:output_type -> everstack.billing.v1.RemovePaymentMethodResponse
-	82, // 82: everstack.billing.v1.BillingService.UpdatePaymentMethod:output_type -> everstack.billing.v1.UpdatePaymentMethodResponse
-	83, // 83: everstack.billing.v1.BillingService.PreviewPlanChange:output_type -> everstack.billing.v1.PreviewPlanChangeResponse
-	84, // 84: everstack.billing.v1.BillingService.ChangePlan:output_type -> everstack.billing.v1.ChangePlanResponse
-	85, // 85: everstack.billing.v1.BillingService.RegisterApiKey:output_type -> everstack.billing.v1.RegisterApiKeyResponse
-	86, // 86: everstack.billing.v1.BillingService.UnregisterApiKey:output_type -> everstack.billing.v1.UnregisterApiKeyResponse
-	87, // 87: everstack.billing.v1.BillingService.GetModelTrial:output_type -> everstack.billing.v1.GetModelTrialResponse
-	44, // [44:88] is the sub-list for method output_type
-	0,  // [0:44] is the sub-list for method input_type
+	44, // 44: everstack.billing.v1.BillingService.RedeemCreditCode:input_type -> everstack.billing.v1.RedeemCreditCodeRequest
+	45, // 45: everstack.billing.v1.BillingService.GetSubscription:output_type -> everstack.billing.v1.GetSubscriptionResponse
+	46, // 46: everstack.billing.v1.BillingService.CreateCheckoutSession:output_type -> everstack.billing.v1.CreateCheckoutSessionResponse
+	47, // 47: everstack.billing.v1.BillingService.CreateBillingPortalSession:output_type -> everstack.billing.v1.CreateBillingPortalSessionResponse
+	48, // 48: everstack.billing.v1.BillingService.CancelSubscription:output_type -> everstack.billing.v1.CancelSubscriptionResponse
+	49, // 49: everstack.billing.v1.BillingService.ResumeSubscription:output_type -> everstack.billing.v1.ResumeSubscriptionResponse
+	50, // 50: everstack.billing.v1.BillingService.ListInvoices:output_type -> everstack.billing.v1.ListInvoicesResponse
+	51, // 51: everstack.billing.v1.BillingService.GetUsage:output_type -> everstack.billing.v1.GetUsageResponse
+	52, // 52: everstack.billing.v1.BillingService.GetUsageHistory:output_type -> everstack.billing.v1.GetUsageHistoryResponse
+	53, // 53: everstack.billing.v1.BillingService.ReportUsage:output_type -> everstack.billing.v1.ReportUsageResponse
+	54, // 54: everstack.billing.v1.BillingService.ReportOverageUsage:output_type -> everstack.billing.v1.ReportOverageUsageResponse
+	55, // 55: everstack.billing.v1.BillingService.ReportInstanceSnapshot:output_type -> everstack.billing.v1.ReportInstanceSnapshotResponse
+	56, // 56: everstack.billing.v1.BillingService.SyncPlans:output_type -> everstack.billing.v1.SyncPlansResponse
+	57, // 57: everstack.billing.v1.BillingService.GetPlans:output_type -> everstack.billing.v1.GetPlansResponse
+	58, // 58: everstack.billing.v1.BillingService.GetPendingActivation:output_type -> everstack.billing.v1.GetPendingActivationResponse
+	59, // 59: everstack.billing.v1.BillingService.RetryActivation:output_type -> everstack.billing.v1.RetryActivationResponse
+	60, // 60: everstack.billing.v1.BillingService.RegenerateActivation:output_type -> everstack.billing.v1.RegenerateActivationResponse
+	61, // 61: everstack.billing.v1.BillingService.GetActivationStatus:output_type -> everstack.billing.v1.GetActivationStatusResponse
+	62, // 62: everstack.billing.v1.BillingService.GetInstanceOrganization:output_type -> everstack.billing.v1.GetInstanceOrganizationResponse
+	63, // 63: everstack.billing.v1.BillingService.CreateInstanceMapping:output_type -> everstack.billing.v1.CreateInstanceMappingResponse
+	64, // 64: everstack.billing.v1.BillingService.GetSpendLimits:output_type -> everstack.billing.v1.GetSpendLimitsResponse
+	65, // 65: everstack.billing.v1.BillingService.SetSpendLimit:output_type -> everstack.billing.v1.SetSpendLimitResponse
+	66, // 66: everstack.billing.v1.BillingService.DeleteSpendLimit:output_type -> everstack.billing.v1.DeleteSpendLimitResponse
+	67, // 67: everstack.billing.v1.BillingService.MigrateSubscription:output_type -> everstack.billing.v1.MigrateSubscriptionResponse
+	68, // 68: everstack.billing.v1.BillingService.AdjustSeats:output_type -> everstack.billing.v1.AdjustSeatsResponse
+	69, // 69: everstack.billing.v1.BillingService.GetCreditBalance:output_type -> everstack.billing.v1.GetCreditBalanceResponse
+	70, // 70: everstack.billing.v1.BillingService.ListCreditLedger:output_type -> everstack.billing.v1.ListCreditLedgerResponse
+	71, // 71: everstack.billing.v1.BillingService.ListInferenceAttempts:output_type -> everstack.billing.v1.ListInferenceAttemptsResponse
+	72, // 72: everstack.billing.v1.BillingService.GetSpendStatus:output_type -> everstack.billing.v1.GetSpendStatusResponse
+	73, // 73: everstack.billing.v1.BillingService.PurchaseCredits:output_type -> everstack.billing.v1.PurchaseCreditsResponse
+	74, // 74: everstack.billing.v1.BillingService.GetCreditPurchase:output_type -> everstack.billing.v1.GetCreditPurchaseResponse
+	75, // 75: everstack.billing.v1.BillingService.ListCreditPurchases:output_type -> everstack.billing.v1.ListCreditPurchasesResponse
+	76, // 76: everstack.billing.v1.BillingService.GetCreditPurchaseOptions:output_type -> everstack.billing.v1.GetCreditPurchaseOptionsResponse
+	77, // 77: everstack.billing.v1.BillingService.GetAutoTopUpPolicy:output_type -> everstack.billing.v1.GetAutoTopUpPolicyResponse
+	78, // 78: everstack.billing.v1.BillingService.SetAutoTopUpPolicy:output_type -> everstack.billing.v1.SetAutoTopUpPolicyResponse
+	79, // 79: everstack.billing.v1.BillingService.CreateSetupIntent:output_type -> everstack.billing.v1.CreateSetupIntentResponse
+	80, // 80: everstack.billing.v1.BillingService.ListPaymentMethods:output_type -> everstack.billing.v1.ListPaymentMethodsResponse
+	81, // 81: everstack.billing.v1.BillingService.SetDefaultPaymentMethod:output_type -> everstack.billing.v1.SetDefaultPaymentMethodResponse
+	82, // 82: everstack.billing.v1.BillingService.RemovePaymentMethod:output_type -> everstack.billing.v1.RemovePaymentMethodResponse
+	83, // 83: everstack.billing.v1.BillingService.UpdatePaymentMethod:output_type -> everstack.billing.v1.UpdatePaymentMethodResponse
+	84, // 84: everstack.billing.v1.BillingService.PreviewPlanChange:output_type -> everstack.billing.v1.PreviewPlanChangeResponse
+	85, // 85: everstack.billing.v1.BillingService.ChangePlan:output_type -> everstack.billing.v1.ChangePlanResponse
+	86, // 86: everstack.billing.v1.BillingService.RegisterApiKey:output_type -> everstack.billing.v1.RegisterApiKeyResponse
+	87, // 87: everstack.billing.v1.BillingService.UnregisterApiKey:output_type -> everstack.billing.v1.UnregisterApiKeyResponse
+	88, // 88: everstack.billing.v1.BillingService.GetModelTrial:output_type -> everstack.billing.v1.GetModelTrialResponse
+	89, // 89: everstack.billing.v1.BillingService.RedeemCreditCode:output_type -> everstack.billing.v1.RedeemCreditCodeResponse
+	45, // [45:90] is the sub-list for method output_type
+	0,  // [0:45] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name

@@ -69,6 +69,9 @@ const (
 	// ControlPlaneServicePushConfigProcedure is the fully-qualified name of the ControlPlaneService's
 	// PushConfig RPC.
 	ControlPlaneServicePushConfigProcedure = "/everstack.controlplane.v1.ControlPlaneService/PushConfig"
+	// ControlPlaneServiceRenameInstanceAddressProcedure is the fully-qualified name of the
+	// ControlPlaneService's RenameInstanceAddress RPC.
+	ControlPlaneServiceRenameInstanceAddressProcedure = "/everstack.controlplane.v1.ControlPlaneService/RenameInstanceAddress"
 	// ControlPlaneServiceSetCustomDomainProcedure is the fully-qualified name of the
 	// ControlPlaneService's SetCustomDomain RPC.
 	ControlPlaneServiceSetCustomDomainProcedure = "/everstack.controlplane.v1.ControlPlaneService/SetCustomDomain"
@@ -123,6 +126,8 @@ type ControlPlaneServiceClient interface {
 	GetInstanceLogs(context.Context, *connect.Request[v1.GetInstanceLogsRequest]) (*connect.Response[v1.GetInstanceLogsResponse], error)
 	// PushConfig pushes a configuration section to a running instance.
 	PushConfig(context.Context, *connect.Request[v1.PushConfigRequest]) (*connect.Response[v1.PushConfigResponse], error)
+	// RenameInstanceAddress changes the managed prefix and retains the previous host.
+	RenameInstanceAddress(context.Context, *connect.Request[v1.RenameInstanceAddressRequest]) (*connect.Response[v1.RenameInstanceAddressResponse], error)
 	// SetCustomDomain registers a tenant-owned domain on an instance and
 	// returns the DNS records the user must create to verify ownership.
 	SetCustomDomain(context.Context, *connect.Request[v1.SetCustomDomainRequest]) (*connect.Response[v1.SetCustomDomainResponse], error)
@@ -236,6 +241,12 @@ func NewControlPlaneServiceClient(httpClient connect.HTTPClient, baseURL string,
 			connect.WithSchema(controlPlaneServiceMethods.ByName("PushConfig")),
 			connect.WithClientOptions(opts...),
 		),
+		renameInstanceAddress: connect.NewClient[v1.RenameInstanceAddressRequest, v1.RenameInstanceAddressResponse](
+			httpClient,
+			baseURL+ControlPlaneServiceRenameInstanceAddressProcedure,
+			connect.WithSchema(controlPlaneServiceMethods.ByName("RenameInstanceAddress")),
+			connect.WithClientOptions(opts...),
+		),
 		setCustomDomain: connect.NewClient[v1.SetCustomDomainRequest, v1.SetCustomDomainResponse](
 			httpClient,
 			baseURL+ControlPlaneServiceSetCustomDomainProcedure,
@@ -307,6 +318,7 @@ type controlPlaneServiceClient struct {
 	deleteInstance           *connect.Client[v1.DeleteInstanceRequest, v1.DeleteInstanceResponse]
 	getInstanceLogs          *connect.Client[v1.GetInstanceLogsRequest, v1.GetInstanceLogsResponse]
 	pushConfig               *connect.Client[v1.PushConfigRequest, v1.PushConfigResponse]
+	renameInstanceAddress    *connect.Client[v1.RenameInstanceAddressRequest, v1.RenameInstanceAddressResponse]
 	setCustomDomain          *connect.Client[v1.SetCustomDomainRequest, v1.SetCustomDomainResponse]
 	verifyCustomDomain       *connect.Client[v1.VerifyCustomDomainRequest, v1.VerifyCustomDomainResponse]
 	removeCustomDomain       *connect.Client[v1.RemoveCustomDomainRequest, v1.RemoveCustomDomainResponse]
@@ -377,6 +389,11 @@ func (c *controlPlaneServiceClient) GetInstanceLogs(ctx context.Context, req *co
 // PushConfig calls everstack.controlplane.v1.ControlPlaneService.PushConfig.
 func (c *controlPlaneServiceClient) PushConfig(ctx context.Context, req *connect.Request[v1.PushConfigRequest]) (*connect.Response[v1.PushConfigResponse], error) {
 	return c.pushConfig.CallUnary(ctx, req)
+}
+
+// RenameInstanceAddress calls everstack.controlplane.v1.ControlPlaneService.RenameInstanceAddress.
+func (c *controlPlaneServiceClient) RenameInstanceAddress(ctx context.Context, req *connect.Request[v1.RenameInstanceAddressRequest]) (*connect.Response[v1.RenameInstanceAddressResponse], error) {
+	return c.renameInstanceAddress.CallUnary(ctx, req)
 }
 
 // SetCustomDomain calls everstack.controlplane.v1.ControlPlaneService.SetCustomDomain.
@@ -451,6 +468,8 @@ type ControlPlaneServiceHandler interface {
 	GetInstanceLogs(context.Context, *connect.Request[v1.GetInstanceLogsRequest]) (*connect.Response[v1.GetInstanceLogsResponse], error)
 	// PushConfig pushes a configuration section to a running instance.
 	PushConfig(context.Context, *connect.Request[v1.PushConfigRequest]) (*connect.Response[v1.PushConfigResponse], error)
+	// RenameInstanceAddress changes the managed prefix and retains the previous host.
+	RenameInstanceAddress(context.Context, *connect.Request[v1.RenameInstanceAddressRequest]) (*connect.Response[v1.RenameInstanceAddressResponse], error)
 	// SetCustomDomain registers a tenant-owned domain on an instance and
 	// returns the DNS records the user must create to verify ownership.
 	SetCustomDomain(context.Context, *connect.Request[v1.SetCustomDomainRequest]) (*connect.Response[v1.SetCustomDomainResponse], error)
@@ -559,6 +578,12 @@ func NewControlPlaneServiceHandler(svc ControlPlaneServiceHandler, opts ...conne
 		connect.WithSchema(controlPlaneServiceMethods.ByName("PushConfig")),
 		connect.WithHandlerOptions(opts...),
 	)
+	controlPlaneServiceRenameInstanceAddressHandler := connect.NewUnaryHandler(
+		ControlPlaneServiceRenameInstanceAddressProcedure,
+		svc.RenameInstanceAddress,
+		connect.WithSchema(controlPlaneServiceMethods.ByName("RenameInstanceAddress")),
+		connect.WithHandlerOptions(opts...),
+	)
 	controlPlaneServiceSetCustomDomainHandler := connect.NewUnaryHandler(
 		ControlPlaneServiceSetCustomDomainProcedure,
 		svc.SetCustomDomain,
@@ -639,6 +664,8 @@ func NewControlPlaneServiceHandler(svc ControlPlaneServiceHandler, opts ...conne
 			controlPlaneServiceGetInstanceLogsHandler.ServeHTTP(w, r)
 		case ControlPlaneServicePushConfigProcedure:
 			controlPlaneServicePushConfigHandler.ServeHTTP(w, r)
+		case ControlPlaneServiceRenameInstanceAddressProcedure:
+			controlPlaneServiceRenameInstanceAddressHandler.ServeHTTP(w, r)
 		case ControlPlaneServiceSetCustomDomainProcedure:
 			controlPlaneServiceSetCustomDomainHandler.ServeHTTP(w, r)
 		case ControlPlaneServiceVerifyCustomDomainProcedure:
@@ -712,6 +739,10 @@ func (UnimplementedControlPlaneServiceHandler) GetInstanceLogs(context.Context, 
 
 func (UnimplementedControlPlaneServiceHandler) PushConfig(context.Context, *connect.Request[v1.PushConfigRequest]) (*connect.Response[v1.PushConfigResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.controlplane.v1.ControlPlaneService.PushConfig is not implemented"))
+}
+
+func (UnimplementedControlPlaneServiceHandler) RenameInstanceAddress(context.Context, *connect.Request[v1.RenameInstanceAddressRequest]) (*connect.Response[v1.RenameInstanceAddressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("everstack.controlplane.v1.ControlPlaneService.RenameInstanceAddress is not implemented"))
 }
 
 func (UnimplementedControlPlaneServiceHandler) SetCustomDomain(context.Context, *connect.Request[v1.SetCustomDomainRequest]) (*connect.Response[v1.SetCustomDomainResponse], error) {

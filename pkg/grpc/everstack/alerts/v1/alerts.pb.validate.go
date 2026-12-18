@@ -2231,6 +2231,35 @@ func (m *CreateNotificationTargetRequest) validate(all bool) error {
 
 	// no validation rules for Enabled
 
+	if all {
+		switch v := interface{}(m.GetSlackGrant()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, CreateNotificationTargetRequestValidationError{
+					field:  "SlackGrant",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, CreateNotificationTargetRequestValidationError{
+					field:  "SlackGrant",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetSlackGrant()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return CreateNotificationTargetRequestValidationError{
+				field:  "SlackGrant",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if m.ChannelConfigId != nil {
 		// no validation rules for ChannelConfigId
 	}
@@ -2241,6 +2270,10 @@ func (m *CreateNotificationTargetRequest) validate(all bool) error {
 
 	if m.WebhookUrl != nil {
 		// no validation rules for WebhookUrl
+	}
+
+	if m.DestinationCredential != nil {
+		// no validation rules for DestinationCredential
 	}
 
 	if len(errors) > 0 {
@@ -2778,6 +2811,10 @@ func (m *UpdateNotificationTargetRequest) validate(all bool) error {
 
 	if m.Enabled != nil {
 		// no validation rules for Enabled
+	}
+
+	if m.DestinationCredential != nil {
+		// no validation rules for DestinationCredential
 	}
 
 	if len(errors) > 0 {
@@ -3484,6 +3521,14 @@ func (m *TestNotificationTargetRequest) validate(all bool) error {
 	// no validation rules for Id
 
 	// no validation rules for TenantId
+
+	if m.DraftType != nil {
+		// no validation rules for DraftType
+	}
+
+	if m.DestinationCredential != nil {
+		// no validation rules for DestinationCredential
+	}
 
 	if len(errors) > 0 {
 		return TestNotificationTargetRequestMultiError(errors)
@@ -4611,6 +4656,742 @@ var _ interface {
 	ErrorName() string
 } = SeedBuiltinRulesResponseValidationError{}
 
+// Validate checks the field values on BuiltinRuleTemplate with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *BuiltinRuleTemplate) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on BuiltinRuleTemplate with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// BuiltinRuleTemplateMultiError, or nil if none found.
+func (m *BuiltinRuleTemplate) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *BuiltinRuleTemplate) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Key
+
+	// no validation rules for Name
+
+	// no validation rules for Description
+
+	// no validation rules for Category
+
+	// no validation rules for Severity
+
+	// no validation rules for Metric
+
+	// no validation rules for Operator
+
+	// no validation rules for Threshold
+
+	// no validation rules for DurationSeconds
+
+	if len(errors) > 0 {
+		return BuiltinRuleTemplateMultiError(errors)
+	}
+
+	return nil
+}
+
+// BuiltinRuleTemplateMultiError is an error wrapping multiple validation
+// errors returned by BuiltinRuleTemplate.ValidateAll() if the designated
+// constraints aren't met.
+type BuiltinRuleTemplateMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m BuiltinRuleTemplateMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m BuiltinRuleTemplateMultiError) AllErrors() []error { return m }
+
+// BuiltinRuleTemplateValidationError is the validation error returned by
+// BuiltinRuleTemplate.Validate if the designated constraints aren't met.
+type BuiltinRuleTemplateValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e BuiltinRuleTemplateValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e BuiltinRuleTemplateValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e BuiltinRuleTemplateValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e BuiltinRuleTemplateValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e BuiltinRuleTemplateValidationError) ErrorName() string {
+	return "BuiltinRuleTemplateValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e BuiltinRuleTemplateValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sBuiltinRuleTemplate.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = BuiltinRuleTemplateValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = BuiltinRuleTemplateValidationError{}
+
+// Validate checks the field values on ListBuiltinRulesRequest with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListBuiltinRulesRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListBuiltinRulesRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListBuiltinRulesRequestMultiError, or nil if none found.
+func (m *ListBuiltinRulesRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListBuiltinRulesRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for TenantId
+
+	if len(errors) > 0 {
+		return ListBuiltinRulesRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListBuiltinRulesRequestMultiError is an error wrapping multiple validation
+// errors returned by ListBuiltinRulesRequest.ValidateAll() if the designated
+// constraints aren't met.
+type ListBuiltinRulesRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListBuiltinRulesRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListBuiltinRulesRequestMultiError) AllErrors() []error { return m }
+
+// ListBuiltinRulesRequestValidationError is the validation error returned by
+// ListBuiltinRulesRequest.Validate if the designated constraints aren't met.
+type ListBuiltinRulesRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListBuiltinRulesRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListBuiltinRulesRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListBuiltinRulesRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListBuiltinRulesRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListBuiltinRulesRequestValidationError) ErrorName() string {
+	return "ListBuiltinRulesRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListBuiltinRulesRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListBuiltinRulesRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListBuiltinRulesRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListBuiltinRulesRequestValidationError{}
+
+// Validate checks the field values on ListBuiltinRulesResponse with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListBuiltinRulesResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListBuiltinRulesResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListBuiltinRulesResponseMultiError, or nil if none found.
+func (m *ListBuiltinRulesResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListBuiltinRulesResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetRules() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListBuiltinRulesResponseValidationError{
+						field:  fmt.Sprintf("Rules[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListBuiltinRulesResponseValidationError{
+						field:  fmt.Sprintf("Rules[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListBuiltinRulesResponseValidationError{
+					field:  fmt.Sprintf("Rules[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return ListBuiltinRulesResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListBuiltinRulesResponseMultiError is an error wrapping multiple validation
+// errors returned by ListBuiltinRulesResponse.ValidateAll() if the designated
+// constraints aren't met.
+type ListBuiltinRulesResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListBuiltinRulesResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListBuiltinRulesResponseMultiError) AllErrors() []error { return m }
+
+// ListBuiltinRulesResponseValidationError is the validation error returned by
+// ListBuiltinRulesResponse.Validate if the designated constraints aren't met.
+type ListBuiltinRulesResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListBuiltinRulesResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListBuiltinRulesResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListBuiltinRulesResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListBuiltinRulesResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListBuiltinRulesResponseValidationError) ErrorName() string {
+	return "ListBuiltinRulesResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListBuiltinRulesResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListBuiltinRulesResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListBuiltinRulesResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListBuiltinRulesResponseValidationError{}
+
+// Validate checks the field values on AlertScoreName with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *AlertScoreName) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on AlertScoreName with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in AlertScoreNameMultiError,
+// or nil if none found.
+func (m *AlertScoreName) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *AlertScoreName) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Name
+
+	// no validation rules for DataType
+
+	// no validation rules for Count
+
+	if all {
+		switch v := interface{}(m.GetLastSeenAt()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, AlertScoreNameValidationError{
+					field:  "LastSeenAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, AlertScoreNameValidationError{
+					field:  "LastSeenAt",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetLastSeenAt()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return AlertScoreNameValidationError{
+				field:  "LastSeenAt",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if len(errors) > 0 {
+		return AlertScoreNameMultiError(errors)
+	}
+
+	return nil
+}
+
+// AlertScoreNameMultiError is an error wrapping multiple validation errors
+// returned by AlertScoreName.ValidateAll() if the designated constraints
+// aren't met.
+type AlertScoreNameMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m AlertScoreNameMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m AlertScoreNameMultiError) AllErrors() []error { return m }
+
+// AlertScoreNameValidationError is the validation error returned by
+// AlertScoreName.Validate if the designated constraints aren't met.
+type AlertScoreNameValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e AlertScoreNameValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e AlertScoreNameValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e AlertScoreNameValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e AlertScoreNameValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e AlertScoreNameValidationError) ErrorName() string { return "AlertScoreNameValidationError" }
+
+// Error satisfies the builtin error interface
+func (e AlertScoreNameValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sAlertScoreName.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = AlertScoreNameValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = AlertScoreNameValidationError{}
+
+// Validate checks the field values on ListAlertScoreNamesRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListAlertScoreNamesRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListAlertScoreNamesRequest with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListAlertScoreNamesRequestMultiError, or nil if none found.
+func (m *ListAlertScoreNamesRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListAlertScoreNamesRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for TenantId
+
+	if len(errors) > 0 {
+		return ListAlertScoreNamesRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListAlertScoreNamesRequestMultiError is an error wrapping multiple
+// validation errors returned by ListAlertScoreNamesRequest.ValidateAll() if
+// the designated constraints aren't met.
+type ListAlertScoreNamesRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListAlertScoreNamesRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListAlertScoreNamesRequestMultiError) AllErrors() []error { return m }
+
+// ListAlertScoreNamesRequestValidationError is the validation error returned
+// by ListAlertScoreNamesRequest.Validate if the designated constraints aren't met.
+type ListAlertScoreNamesRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListAlertScoreNamesRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListAlertScoreNamesRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListAlertScoreNamesRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListAlertScoreNamesRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListAlertScoreNamesRequestValidationError) ErrorName() string {
+	return "ListAlertScoreNamesRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListAlertScoreNamesRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListAlertScoreNamesRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListAlertScoreNamesRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListAlertScoreNamesRequestValidationError{}
+
+// Validate checks the field values on ListAlertScoreNamesResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *ListAlertScoreNamesResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on ListAlertScoreNamesResponse with the
+// rules defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// ListAlertScoreNamesResponseMultiError, or nil if none found.
+func (m *ListAlertScoreNamesResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *ListAlertScoreNamesResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetNames() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, ListAlertScoreNamesResponseValidationError{
+						field:  fmt.Sprintf("Names[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, ListAlertScoreNamesResponseValidationError{
+						field:  fmt.Sprintf("Names[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return ListAlertScoreNamesResponseValidationError{
+					field:  fmt.Sprintf("Names[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return ListAlertScoreNamesResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// ListAlertScoreNamesResponseMultiError is an error wrapping multiple
+// validation errors returned by ListAlertScoreNamesResponse.ValidateAll() if
+// the designated constraints aren't met.
+type ListAlertScoreNamesResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m ListAlertScoreNamesResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m ListAlertScoreNamesResponseMultiError) AllErrors() []error { return m }
+
+// ListAlertScoreNamesResponseValidationError is the validation error returned
+// by ListAlertScoreNamesResponse.Validate if the designated constraints
+// aren't met.
+type ListAlertScoreNamesResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e ListAlertScoreNamesResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e ListAlertScoreNamesResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e ListAlertScoreNamesResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e ListAlertScoreNamesResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e ListAlertScoreNamesResponseValidationError) ErrorName() string {
+	return "ListAlertScoreNamesResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e ListAlertScoreNamesResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sListAlertScoreNamesResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = ListAlertScoreNamesResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = ListAlertScoreNamesResponseValidationError{}
+
 // Validate checks the field values on GetAlertsSummaryRequest with the rules
 // defined in the proto definition for this message. If any rules are
 // violated, the first error encountered is returned, or nil if there are no violations.
@@ -4845,3 +5626,327 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = GetAlertsSummaryResponseValidationError{}
+
+// Validate checks the field values on SlackDestinationGrant with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *SlackDestinationGrant) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on SlackDestinationGrant with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// SlackDestinationGrantMultiError, or nil if none found.
+func (m *SlackDestinationGrant) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *SlackDestinationGrant) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Code
+
+	// no validation rules for State
+
+	if len(errors) > 0 {
+		return SlackDestinationGrantMultiError(errors)
+	}
+
+	return nil
+}
+
+// SlackDestinationGrantMultiError is an error wrapping multiple validation
+// errors returned by SlackDestinationGrant.ValidateAll() if the designated
+// constraints aren't met.
+type SlackDestinationGrantMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m SlackDestinationGrantMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m SlackDestinationGrantMultiError) AllErrors() []error { return m }
+
+// SlackDestinationGrantValidationError is the validation error returned by
+// SlackDestinationGrant.Validate if the designated constraints aren't met.
+type SlackDestinationGrantValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e SlackDestinationGrantValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e SlackDestinationGrantValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e SlackDestinationGrantValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e SlackDestinationGrantValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e SlackDestinationGrantValidationError) ErrorName() string {
+	return "SlackDestinationGrantValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e SlackDestinationGrantValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSlackDestinationGrant.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = SlackDestinationGrantValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = SlackDestinationGrantValidationError{}
+
+// Validate checks the field values on GetSlackDestinationAuthorizationRequest
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the first error encountered is returned, or nil if
+// there are no violations.
+func (m *GetSlackDestinationAuthorizationRequest) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// GetSlackDestinationAuthorizationRequest with the rules defined in the proto
+// definition for this message. If any rules are violated, the result is a
+// list of violation errors wrapped in
+// GetSlackDestinationAuthorizationRequestMultiError, or nil if none found.
+func (m *GetSlackDestinationAuthorizationRequest) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetSlackDestinationAuthorizationRequest) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Begin
+
+	if len(errors) > 0 {
+		return GetSlackDestinationAuthorizationRequestMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetSlackDestinationAuthorizationRequestMultiError is an error wrapping
+// multiple validation errors returned by
+// GetSlackDestinationAuthorizationRequest.ValidateAll() if the designated
+// constraints aren't met.
+type GetSlackDestinationAuthorizationRequestMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetSlackDestinationAuthorizationRequestMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetSlackDestinationAuthorizationRequestMultiError) AllErrors() []error { return m }
+
+// GetSlackDestinationAuthorizationRequestValidationError is the validation
+// error returned by GetSlackDestinationAuthorizationRequest.Validate if the
+// designated constraints aren't met.
+type GetSlackDestinationAuthorizationRequestValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetSlackDestinationAuthorizationRequestValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetSlackDestinationAuthorizationRequestValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetSlackDestinationAuthorizationRequestValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetSlackDestinationAuthorizationRequestValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetSlackDestinationAuthorizationRequestValidationError) ErrorName() string {
+	return "GetSlackDestinationAuthorizationRequestValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetSlackDestinationAuthorizationRequestValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetSlackDestinationAuthorizationRequest.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetSlackDestinationAuthorizationRequestValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetSlackDestinationAuthorizationRequestValidationError{}
+
+// Validate checks the field values on GetSlackDestinationAuthorizationResponse
+// with the rules defined in the proto definition for this message. If any
+// rules are violated, the first error encountered is returned, or nil if
+// there are no violations.
+func (m *GetSlackDestinationAuthorizationResponse) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on
+// GetSlackDestinationAuthorizationResponse with the rules defined in the
+// proto definition for this message. If any rules are violated, the result is
+// a list of violation errors wrapped in
+// GetSlackDestinationAuthorizationResponseMultiError, or nil if none found.
+func (m *GetSlackDestinationAuthorizationResponse) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GetSlackDestinationAuthorizationResponse) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Available
+
+	// no validation rules for AuthorizationUrl
+
+	if len(errors) > 0 {
+		return GetSlackDestinationAuthorizationResponseMultiError(errors)
+	}
+
+	return nil
+}
+
+// GetSlackDestinationAuthorizationResponseMultiError is an error wrapping
+// multiple validation errors returned by
+// GetSlackDestinationAuthorizationResponse.ValidateAll() if the designated
+// constraints aren't met.
+type GetSlackDestinationAuthorizationResponseMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GetSlackDestinationAuthorizationResponseMultiError) Error() string {
+	var msgs []string
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GetSlackDestinationAuthorizationResponseMultiError) AllErrors() []error { return m }
+
+// GetSlackDestinationAuthorizationResponseValidationError is the validation
+// error returned by GetSlackDestinationAuthorizationResponse.Validate if the
+// designated constraints aren't met.
+type GetSlackDestinationAuthorizationResponseValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GetSlackDestinationAuthorizationResponseValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GetSlackDestinationAuthorizationResponseValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GetSlackDestinationAuthorizationResponseValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GetSlackDestinationAuthorizationResponseValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GetSlackDestinationAuthorizationResponseValidationError) ErrorName() string {
+	return "GetSlackDestinationAuthorizationResponseValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e GetSlackDestinationAuthorizationResponseValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGetSlackDestinationAuthorizationResponse.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GetSlackDestinationAuthorizationResponseValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GetSlackDestinationAuthorizationResponseValidationError{}

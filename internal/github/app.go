@@ -153,16 +153,15 @@ func (a *App) GetInstallationToken(ctx context.Context, installationID int64) (s
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", fmt.Errorf("github: installation token request failed (status %d): %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("github: installation token request failed (status %d)", resp.StatusCode)
 	}
 
 	var result struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("github: failed to decode token response: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&result); err != nil {
+		return "", fmt.Errorf("github: failed to decode token response")
 	}
 
 	// Cache the token
@@ -187,18 +186,10 @@ func (a *App) InvalidateToken(installationID int64) {
 }
 
 // ListRepositories lists repositories accessible to an installation.
-// Supports pagination and search via the query parameter.
-func (a *App) ListRepositories(ctx context.Context, installationID int64, page, perPage int, query string) ([]Repository, int, error) {
+func (a *App) listRepositories(ctx context.Context, installationID int64, page, perPage int) ([]Repository, int, error) {
 	token, err := a.GetInstallationToken(ctx, installationID)
 	if err != nil {
 		return nil, 0, err
-	}
-
-	if perPage == 0 {
-		perPage = 30
-	}
-	if page == 0 {
-		page = 1
 	}
 
 	url := fmt.Sprintf("%s/installation/repositories?page=%d&per_page=%d", a.apiBase, page, perPage)
@@ -218,29 +209,20 @@ func (a *App) ListRepositories(ctx context.Context, installationID int64, page, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, 0, fmt.Errorf("github: list repos failed (status %d): %s", resp.StatusCode, string(body))
+		return nil, 0, fmt.Errorf("github: list repos failed (status %d)", resp.StatusCode)
 	}
 
 	var result struct {
 		TotalCount   int          `json:"total_count"`
 		Repositories []Repository `json:"repositories"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, 0, fmt.Errorf("github: failed to decode repos response: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&result); err != nil ||
+		len(result.Repositories) > perPage || result.TotalCount < 0 || result.TotalCount > 1<<31-1 {
+		return nil, 0, fmt.Errorf("github: invalid installation repositories response")
 	}
-
-	// Client-side filter if query is provided (GitHub installation repos API doesn't support search)
-	if query != "" {
-		filtered := make([]Repository, 0)
-		for _, repo := range result.Repositories {
-			if containsInsensitive(repo.Name, query) || containsInsensitive(repo.FullName, query) {
-				filtered = append(filtered, repo)
-			}
-		}
-		return filtered, len(filtered), nil
+	for i := range result.Repositories {
+		result.Repositories[i].boundListFields(token)
 	}
-
 	return result.Repositories, result.TotalCount, nil
 }
 
@@ -458,37 +440,4 @@ func (a *App) GetFileContent(ctx context.Context, installationID int64, owner, r
 	}
 
 	return string(body), nil
-}
-
-// containsInsensitive checks if s contains substr (case-insensitive).
-func containsInsensitive(s, substr string) bool {
-	if substr == "" {
-		return true
-	}
-	sl := len(s)
-	subl := len(substr)
-	if subl > sl {
-		return false
-	}
-	for i := 0; i <= sl-subl; i++ {
-		match := true
-		for j := 0; j < subl; j++ {
-			a := s[i+j]
-			b := substr[j]
-			if a >= 'A' && a <= 'Z' {
-				a += 'a' - 'A'
-			}
-			if b >= 'A' && b <= 'Z' {
-				b += 'a' - 'A'
-			}
-			if a != b {
-				match = false
-				break
-			}
-		}
-		if match {
-			return true
-		}
-	}
-	return false
 }

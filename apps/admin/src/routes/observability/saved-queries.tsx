@@ -1,7 +1,21 @@
+import type { LucideIcon } from 'lucide-react'
+import { replayMask } from '@/lib/replay-privacy'
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { useMemo, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
-import { BookmarkPlus, Check, Eraser, Pencil, Play, Trash2, X } from 'lucide-react'
+import {
+  BookmarkPlus,
+  Check,
+  Eraser,
+  Pencil,
+  Play,
+  Trash2,
+  X,
+  Bookmark,
+  Search,
+  History as HistoryIcon,
+} from 'lucide-react'
 import dayjs from 'dayjs'
 import { ui } from '@everstack/ui'
 import { ResponsiveTable, type ColumnConfig } from '@/ui/table'
@@ -16,6 +30,7 @@ import {
 } from '@/stores/esql-queries-store'
 import { describeEsql, esqlToSearchParams, parseEsql } from '@/utils/esql'
 import { PageToolbar } from '@/components/layout/shell/page-toolbar'
+import { PageTabsTrailing } from '@/components/layout/shell/page-tabs-trailing'
 import { PageViews } from '@/components/layout/shell/page-views'
 import { OverflowMenu, ToolbarSearch } from '@/components/layout/shell/toolbar-controls'
 import { readPageMemory, useRememberPage } from '@/lib/page-memory'
@@ -53,7 +68,7 @@ function rangeLabel(rec: QueryContext): string {
     if (rec.range === 'custom' && rec.from && rec.to) {
         return `${dayjs(rec.from).format('MMM D, HH:mm')} – ${dayjs(rec.to).format('MMM D, HH:mm')}`
     }
-    return rec.range ? (TIME_RANGE_LABELS[rec.range as TimeRangePreset] ?? rec.range) : '—'
+    return rec.range ? (TIME_RANGE_LABELS[rec.range as TimeRangePreset] ?? rec.range) : '-'
 }
 
 function SavedQueriesPage() {
@@ -132,10 +147,10 @@ function SavedQueriesPage() {
                                 renameSaved(q.id, nameDraft)
                                 setEditingId(null)
                             }}
-                            className="w-full rounded border border-brand-secondary-500/50 bg-brand-main-950 px-2 py-0.5 text-xs text-white outline-none"
+                            className="w-full rounded-md bg-[var(--es-control-bg)] px-2 py-0.5 text-xs text-brand-main-50 shadow-[0_0_0_0.5px_var(--es-edge-strong)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                         />
                     ) : (
-                        <span className="truncate text-xs font-medium text-white/90 light:text-black/85">{q.name}</span>
+                        <span className="truncate text-xs font-medium text-brand-main-100">{q.name}</span>
                     ),
             },
             {
@@ -144,7 +159,7 @@ function SavedQueriesPage() {
                 width: 360,
                 minWidth: 200,
                 render: (q) => (
-                    <code className="block truncate font-mono text-xs text-brand-secondary-100 light:text-brand-secondary-800">{q.esql}</code>
+                    <code className="block truncate font-mono text-xs text-brand-main-200">{q.esql}</code>
                 ),
             },
             {
@@ -203,7 +218,7 @@ function SavedQueriesPage() {
                 width: 380,
                 minWidth: 200,
                 render: (h) => (
-                    <code className="block truncate font-mono text-xs text-brand-secondary-100 light:text-brand-secondary-800">{h.esql}</code>
+                    <code className="block truncate font-mono text-xs text-brand-main-200">{h.esql}</code>
                 ),
             },
             {
@@ -248,7 +263,7 @@ function SavedQueriesPage() {
                                     }
                                     if (e.key === 'Escape') setSavingAt(null)
                                 }}
-                                className="w-40 rounded border border-brand-secondary-500/50 bg-brand-main-950 px-2 py-0.5 text-xs text-white outline-none"
+                                className="w-40 rounded-md bg-[var(--es-control-bg)] px-2 py-0.5 text-xs text-brand-main-50 shadow-[0_0_0_0.5px_var(--es-edge-strong)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--es-focus)]"
                             />
                             <IconBtn
                                 label="Confirm save"
@@ -300,22 +315,28 @@ function SavedQueriesPage() {
                         { key: 'history', label: 'History', count: history.length },
                     ]}
                 />
-                <span className="ml-auto" />
-                {/* Nothing to search in an empty list. */}
-                {list.length > 0 && (
-                    <ToolbarSearch
-                        label="Filter queries"
-                        placeholder={tab === 'saved' ? 'Filter saved queries' : 'Filter history'}
-                        value={search.filter ?? ''}
-                        onChange={(value) =>
-                            navigate({ search: (prev) => ({ ...prev, filter: value || undefined }), replace: true })
-                        }
-                    />
-                )}
-                {tab === 'history' && history.length > 0 && (
-                    <OverflowMenu actions={[{ key: 'clear', label: 'Clear history', icon: <Eraser />, onSelect: clearHistory }]} />
-                )}
             </PageToolbar>
+            <PageTabsTrailing>
+                <div className="flex items-center gap-1.5 empty:hidden max-sm:gap-0.5" {...replayMask}>
+                    {/* Nothing to search in an empty list. */}
+                    {list.length > 0 && (
+                        <ToolbarSearch
+                            compact
+                            label="Filter queries"
+                            placeholder={tab === 'saved' ? 'Filter saved queries' : 'Filter history'}
+                            value={search.filter ?? ''}
+                            onChange={(value) =>
+                                navigate({ search: (prev) => ({ ...prev, filter: value || undefined }), replace: true })
+                            }
+                        />
+                    )}
+                    {tab === 'history' && history.length > 0 && (
+                        <OverflowMenu
+                            actions={[{ key: 'clear', label: 'Clear history', icon: <Eraser />, onSelect: clearHistory }]}
+                        />
+                    )}
+                </div>
+            </PageTabsTrailing>
 
             <div className="min-h-0 flex-1 overflow-hidden" role="tabpanel">
                 {tab === 'saved' ? (
@@ -327,6 +348,7 @@ function SavedQueriesPage() {
                         emptyMessage={
                             saved.length === 0 ? (
                                 <EmptyState
+                                    icon={Bookmark}
                                     title="No saved queries yet"
                                     body={
                                         history.length > 0
@@ -342,7 +364,7 @@ function SavedQueriesPage() {
                                     }
                                 />
                             ) : (
-                                <EmptyState title="No matches" body="No saved queries match your filter." />
+                                <EmptyState icon={Search} title="No matches" body="No saved queries match your filter." />
                             )
                         }
                     />
@@ -354,6 +376,7 @@ function SavedQueriesPage() {
                         minTableWidth="100%"
                         emptyMessage={
                             <EmptyState
+                                icon={history.length === 0 ? HistoryIcon : Search}
                                 title={history.length === 0 ? 'No recent searches' : 'No matches'}
                                 body={history.length === 0 ? 'Filters you run in Traces show up here so you can pick them back up.' : 'No history entries match your filter.'}
                             />
@@ -365,13 +388,11 @@ function SavedQueriesPage() {
     )
 }
 
-function EmptyState({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
+function EmptyState({ icon, title, body, action }: { icon: LucideIcon; title: string; body: string; action?: React.ReactNode }) {
     return (
-        <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-            <div className="text-sm font-medium text-white/70 light:text-black/70">{title}</div>
-            <div className="mt-1 max-w-sm text-xs text-white/40 light:text-black/45">{body}</div>
-            {action && <div className="mt-4">{action}</div>}
-        </div>
+        <ListEmpty icon={icon} title={title} action={action}>
+            {body}
+        </ListEmpty>
     )
 }
 
@@ -395,7 +416,7 @@ function IconBtn({ label, onClick, danger, children }: { label: string; onClick:
             aria-label={label}
             title={label}
             onClick={onClick}
-            className={cn('text-white/50', danger && 'hover:text-danger')}
+            className={cn('text-brand-main-300', danger && 'hover:text-danger')}
         >
             {children}
         </Button>

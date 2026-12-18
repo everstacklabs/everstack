@@ -1,3 +1,4 @@
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const env = ((typeof import.meta !== 'undefined'
@@ -6,7 +7,6 @@ const env = ((typeof import.meta !== 'undefined'
 
 const baseUrl = getApiBaseUrl()
 const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
-const rpcBase = `${baseUrl}${connectBase}/everstack.agents.v1.AgentsService`
 
 // Int64 values use protobuf JSON decimal strings on the wire.
 export interface RecoveryPoint {
@@ -69,10 +69,9 @@ export interface SandboxOverview {
   // Execution metrics
   totalExecutions: number
   avgExecutionDurationMs: number
-  // Lifetime billing aggregates from the immutable sandbox_usage_records
-  // ledger (the same numbers pushed to Stripe meters). Monotonically
-  // increasing across the tenant's history — terminating a sandbox
-  // doesn't subtract from these.
+  // Gross runtime estimates before plan allowances. Ignore all four values
+  // when the gateway could not read a consistent snapshot.
+  computeUnavailable: boolean
   lifetimeCostUsd: number
   lifetimeComputeSeconds: number
   activeCostUsd: number
@@ -96,6 +95,19 @@ export interface SandboxInstance {
   /** Server-calculated current window usage at response time. */
   currentComputeSeconds?: number
   currentComputeCostUsd?: number
+  currentComputeUnavailable?: boolean
+  /** Last settled run, populated when there is no active billing window. */
+  lastComputeCostUsd?: number
+  resizeRevision?: string
+  continuity?: {
+    scope?: string
+    saveState?: string
+    lastVerifiedAt?: string
+    savedBytes?: number | string
+    limitBytes?: number | string
+    stopReason?: string
+    durableStorage?: boolean
+  }
   expiresAt: string
   lastUsedAt?: string
   idleRetentionSecs?: number
@@ -105,7 +117,9 @@ export interface SandboxInstance {
   gitRepoUrl?: string
   gitBranch?: string
   gitCommitSha?: string
-  // Lifecycle state (Phase 3)
+  // Compatibility fields collapse sleeping into stopped. Newer gateways
+  // expose a separate observed state for the list, detail and event stream.
+  runtimeState?: string
   lifecycleState?: string
   revivableUntil?: string
   stoppedAt?: string
@@ -153,7 +167,7 @@ export interface SandboxInstance {
   /**
    * Public Daytona-style lifecycle label (creating/starting/started/
    * stopping/stopped/archiving/archived/destroying/destroyed/error).
-   * Server-derived; prefer this over lifecycleState for display.
+   * Coarse compatibility label for older clients.
    */
   state?: string
   /** What the reconciler is converging toward (running/sleeping/archived/terminated). */
@@ -162,6 +176,7 @@ export interface SandboxInstance {
   errorReason?: string
   /** Auto-stop interval in minutes. 0 = disabled. */
   autoStopInterval?: number
+  autoStopConfigured?: boolean
   /** Auto-archive interval in minutes. 0 = disabled. */
   autoArchiveInterval?: number
   /** Auto-delete interval in minutes. -1 = never, 0 = ephemeral. */
@@ -184,6 +199,28 @@ export interface SandboxTemplate {
   envVars?: Record<string, string>
   workDir: string
   tags?: string[]
+}
+
+/**
+ * A coding-agent CLI preinstalled in every sandbox. Picked at create time, it
+ * starts in the sandbox's first terminal tab. Proto3 JSON leaves out empty
+ * fields, so anything past the id and name may be missing.
+ */
+export interface SandboxCodingAgent {
+  id: string
+  name: string
+  vendor?: string
+  description?: string
+  /** The binary the first terminal starts, e.g. "claude". */
+  command?: string
+  /** An Iconify id, like the templates' icons. */
+  icon?: string
+  /** How to sign in once it is running. May hold `code` in backticks. */
+  loginHint?: string
+  apiKeyEnv?: string[]
+  docsUrl?: string
+  /** Memory it needs to run comfortably, in MB. An int64, so protobuf JSON may send it as a string. */
+  recommendedMemoryMb?: number | string
 }
 
 export interface SandboxExecution {
@@ -286,19 +323,31 @@ export function snakeToCamel<T>(obj: unknown): T {
 // ConnectRPC unary calls use POST with JSON body to procedure paths.
 // Response JSON uses camelCase (protobuf JSON mapping), no conversion needed.
 
+export { connectRPC as sandboxRPC }
+
+export class SandboxRPCError extends Error {
+  constructor(readonly status: number, text: string) {
+    super(`RPC error ${status}: ${text}`)
+  }
+}
+
 async function connectRPC<TReq, TResp>(
   method: string,
   body: TReq,
+  headers?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<TResp> {
+  const rpcBase = `${getApiBaseUrl()}${connectBase}/everstack.agents.v1.AgentsService`
   const res = await fetch(`${rpcBase}/${method}`, {
+    signal,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
     credentials: 'include',
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(`RPC error ${res.status}: ${text}`)
+    throw new SandboxRPCError(res.status, text)
   }
   return res.json()
 }
@@ -327,14 +376,87 @@ function withOverviewDefaults(
     aggregatePids: o?.aggregatePids ?? 0,
     totalExecutions: o?.totalExecutions ?? 0,
     avgExecutionDurationMs: o?.avgExecutionDurationMs ?? 0,
+    computeUnavailable: !o || (o.computeUnavailable ?? false),
     lifetimeCostUsd: o?.lifetimeCostUsd ?? 0,
-    lifetimeComputeSeconds: o?.lifetimeComputeSeconds ?? 0,
+    lifetimeComputeSeconds: Number(o?.lifetimeComputeSeconds ?? 0),
     activeCostUsd: o?.activeCostUsd ?? 0,
-    activeComputeSeconds: o?.activeComputeSeconds ?? 0,
+    activeComputeSeconds: Number(o?.activeComputeSeconds ?? 0),
   }
 }
 
 // ─── API Functions ──────────────────────────────────────────────────
+
+export type UsageSort = `${'cost' | 'name' | 'seconds'}_${'asc' | 'desc'}`
+
+export interface SandboxUsageRequest {
+  month: string
+  sort: UsageSort
+  offset: number
+  limit: number
+  asOf?: string
+  revision?: string
+}
+
+interface ComputeTotals {
+  runs: string
+  computeSeconds: string
+  settledUsd: number
+  estimatedUsd: number
+  totalUsd: number
+}
+
+export interface SandboxUsageRow extends ComputeTotals {
+  sandboxId: string
+  name: string
+  shortCode: string
+  deleted: boolean
+  hasEstimate: boolean
+}
+
+export interface SandboxUsage extends ComputeTotals {
+  rows: SandboxUsageRow[]
+  total: number
+  deletedUsd: number
+  deletedCount: number
+  estimatedCount: number
+  startTime: string
+  endTime: string
+  asOf: string
+  revision: string
+}
+
+function computeTotals(row: Partial<ComputeTotals>): ComputeTotals {
+  return {
+    runs: row.runs ?? '0',
+    computeSeconds: row.computeSeconds ?? '0',
+    settledUsd: row.settledUsd ?? 0,
+    estimatedUsd: row.estimatedUsd ?? 0,
+    totalUsd: row.totalUsd ?? 0,
+  }
+}
+
+export async function listSandboxUsage(request: SandboxUsageRequest, signal?: AbortSignal): Promise<SandboxUsage> {
+  const report = await connectRPC<SandboxUsageRequest, Partial<SandboxUsage>>('ListSandboxUsage', request, undefined, signal)
+  if (!report.revision || !report.asOf || !report.startTime || !report.endTime) {
+    throw new Error('Incomplete usage report')
+  }
+  return {
+    ...computeTotals(report),
+    rows: (report.rows ?? []).map((row) => ({
+      ...computeTotals(row),
+      sandboxId: row.sandboxId,
+      name: row.name ?? '',
+      shortCode: row.shortCode ?? '',
+      deleted: row.deleted ?? false,
+      hasEstimate: row.hasEstimate ?? false,
+    })),
+    total: report.total ?? 0,
+    deletedUsd: report.deletedUsd ?? 0,
+    deletedCount: report.deletedCount ?? 0,
+    estimatedCount: report.estimatedCount ?? 0,
+    startTime: report.startTime, endTime: report.endTime, asOf: report.asOf, revision: report.revision,
+  }
+}
 
 export async function getSandboxOverview(
   tenantId: string,
@@ -360,17 +482,35 @@ function normalizeStatus(status: string | undefined): string {
   return status
 }
 
+export function withAutoStopInterval(inst: SandboxInstance): SandboxInstance {
+  // Protobuf JSON omits scalar zero. A configured zero disables auto-stop.
+  let next = inst
+  if (inst.autoStopConfigured && inst.autoStopInterval === undefined) {
+    next = { ...next, autoStopInterval: 0 }
+  }
+  // The server always fills auto-archive (0 = never) and auto-delete
+  // (-1 = never, 0 = on stop) next to the public state, so a missing one is
+  // a dropped zero. Without the state the instance did not come from that
+  // path, and a missing interval stays unknown.
+  if (inst.state) {
+    if (inst.autoArchiveInterval === undefined) next = { ...next, autoArchiveInterval: 0 }
+    if (inst.autoDeleteInterval === undefined) next = { ...next, autoDeleteInterval: 0 }
+  }
+  return next
+}
+
 export async function listSandboxInstances(
   tenantId: string,
   opts?: { status?: string; limit?: number; offset?: number },
+  signal?: AbortSignal,
 ): Promise<{ instances: SandboxInstance[]; total: number }> {
   const resp = await connectRPC<
     { tenantId?: string; status?: string; limit?: number; offset?: number },
     { instances?: SandboxInstance[]; total?: number }
-  >('ListSandboxInstances', { tenantId, ...opts })
+  >('ListSandboxInstances', { tenantId, ...opts }, activeOrgHeaders(), signal)
   // Normalize status from proto enum format
   const instances = (resp.instances ?? []).map((inst) => ({
-    ...inst,
+    ...withAutoStopInterval(inst),
     status: normalizeStatus(inst.status),
   }))
   return {
@@ -382,12 +522,13 @@ export async function listSandboxInstances(
 export async function getSandboxInstance(
   tenantId: string,
   sandboxId: string,
+  signal?: AbortSignal,
 ): Promise<SandboxInstance> {
   const resp = await connectRPC<
     { tenantId?: string; sandboxId?: string },
     { instance: SandboxInstance }
-  >('GetSandboxInstance', { tenantId, sandboxId })
-  return resp.instance
+  >('GetSandboxInstance', { tenantId, sandboxId }, activeOrgHeaders(), signal)
+  return { ...withAutoStopInterval(resp.instance), status: normalizeStatus(resp.instance.status) }
 }
 
 export async function destroySandbox(
@@ -482,6 +623,16 @@ export interface CreateSandboxParams {
   computerUse?: boolean
   /** Object-storage mounts (S3/R2/GCS/Azure) to attach at creation. */
   mounts?: SandboxStorageMount[]
+  /** A coding agent's id from ListSandboxTemplates, started in the first terminal. Left out for a plain shell. */
+  codingAgent?: string  /** Minutes of idleness before the sandbox stops. 0 leaves the plan default. */
+  autoStopInterval?: number
+  /** Machine class from the catalog, when the gateway offers fixed sizes. */
+  machineClass?: string
+  /**
+   * A UUID that makes a retried create return the first sandbox instead of a
+   * second one. Only gateways with live sandbox updates accept it.
+   */
+  requestId?: string
 }
 
 export interface CreateSandboxResponse {
@@ -499,10 +650,13 @@ export interface CreateSandboxResponse {
 
 export async function createSandbox(
   params: CreateSandboxParams,
+  signal?: AbortSignal,
 ): Promise<CreateSandboxResponse> {
   return connectRPC<CreateSandboxParams, CreateSandboxResponse>(
     'CreateSandbox',
     params,
+    signal && activeOrgHeaders(),
+    signal,
   )
 }
 
@@ -523,14 +677,81 @@ export async function recreateSandbox(
   )
 }
 
+// ─── Machine sizes (read-only catalog) ───────────────────────────────
+
+export interface SandboxMachineSizeOption {
+  id: string
+  cpu: number
+  memoryMb: number
+  diskMb: number
+}
+
+export function resizeSandbox(sandboxId: string, expectedRevision: string, size: SandboxMachineSizeOption) {
+  return connectRPC<unknown, { sandboxId: string; effectiveAt: string }>('ResizeSandbox', {
+    sandboxId, expectedRevision, cpuMillicores: Math.round(size.cpu * 1000), memoryMb: size.memoryMb,
+  }, activeOrgHeaders())
+}
+
+export interface SandboxMachineCatalog {
+  /** Fixed sizes this gateway offers, already limited to the plan. Empty when it has none. */
+  sizes: SandboxMachineSizeOption[]
+  /** The gateway takes any CPU and memory values instead of fixed sizes. */
+  customSizes: boolean
+  /** The class the sizes belong to; sent back on create when sizes are fixed. */
+  machineClass: string
+}
+
+/**
+ * The sizes a sandbox can be created with. A gateway without a catalog
+ * (Docker, self-hosted) answers with no machines: that is an empty catalog,
+ * not an error. A failed call rejects, so callers can tell the two apart.
+ */
+export function listSandboxMachines() {
+  return readSandboxMachines()
+}
+
+export async function readSandboxMachines(signal?: AbortSignal): Promise<SandboxMachineCatalog> {
+  type WireSize = { id?: string; cpuLimit?: number; memoryMb?: number | string; diskMb?: number | string }
+  type WireClass = { id?: string; sizes?: WireSize[]; customSizes?: boolean }
+  const resp = await connectRPC<Record<string, never>, { machines?: WireClass[] }>('ListSandboxMachines', {}, signal && activeOrgHeaders(), signal)
+  const machine = resp.machines?.find((item) => (item.sizes?.length ?? 0) > 0) ?? resp.machines?.[0]
+  return {
+    machineClass: machine?.id ?? '',
+    customSizes: machine?.customSizes ?? false,
+    // Int64 fields arrive as decimal strings.
+    sizes: (machine?.sizes ?? [])
+      .map((size) => ({
+        id: size.id ?? '',
+        cpu: Number(size.cpuLimit ?? 0),
+        memoryMb: Number(size.memoryMb ?? 0),
+        diskMb: Number(size.diskMb ?? 0),
+      }))
+      .filter((size) => size.id && size.cpu > 0 && size.memoryMb > 0),
+  }
+}
+
 // ─── Sandbox Templates (read-only catalog) ───────────────────────────
 
-export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+/** What a sandbox can be started from: the images, and the coding agents it can open with. */
+export interface SandboxCatalog {
+  templates: SandboxTemplate[]
+  /** Empty on a gateway too old to list them. */
+  codingAgents: SandboxCodingAgent[]
+}
+
+export async function listSandboxCatalog(signal?: AbortSignal): Promise<SandboxCatalog> {
   const resp = await connectRPC<
     Record<string, never>,
-    { templates?: SandboxTemplate[] }
-  >('ListSandboxTemplates', {})
-  return resp.templates ?? []
+    { templates?: SandboxTemplate[]; codingAgents?: SandboxCodingAgent[] }
+  >('ListSandboxTemplates', {}, signal && activeOrgHeaders(), signal)
+  return {
+    templates: resp.templates ?? [],
+    codingAgents: (resp.codingAgents ?? []).filter((agent) => agent.id && agent.name),
+  }
+}
+
+export async function listSandboxTemplates(): Promise<SandboxTemplate[]> {
+  return (await listSandboxCatalog()).templates
 }
 
 export async function getSandboxTemplate(
@@ -571,11 +792,12 @@ export async function listSandboxEvents(
       limit?: number
       offset?: number
     },
-    { events?: SandboxEvent[]; totalCount?: number }
+    { events?: SandboxEvent[]; total?: number }
   >('ListSandboxEvents', { tenantId, sandboxId, ...opts })
   return {
     events: resp.events ?? [],
-    totalCount: resp.totalCount ?? 0,
+    // The proto field is `total` (ListSandboxEventsResponse.total).
+    totalCount: resp.total ?? 0,
   }
 }
 
@@ -713,7 +935,9 @@ export async function updateCron(params: {
   enabled?: boolean
   autoRecreate?: boolean
 }): Promise<{ cron: SandboxCron }> {
-  return connectRPC<typeof params, { cron: SandboxCron }>('UpdateCron', params)
+  const { tenantId, cronId: id, name, schedule, command, timeoutSeconds, enabled } = params
+  const request = { tenantId, id, name, schedule, command, timeoutSeconds, enabled }
+  return connectRPC<typeof request, { cron: SandboxCron }>('UpdateCron', request)
 }
 
 export async function deleteCron(
@@ -721,9 +945,9 @@ export async function deleteCron(
   cronId: string,
 ): Promise<{ success: boolean }> {
   return connectRPC<
-    { tenantId?: string; cronId?: string },
+    { tenantId: string; id: string },
     { success: boolean }
-  >('DeleteCron', { tenantId, cronId })
+  >('DeleteCron', { tenantId, id: cronId })
 }
 
 export async function runCronNow(
@@ -744,12 +968,15 @@ export async function runCronNow(
 export async function listCrons(
   tenantId: string,
   sessionId: string,
+  sandboxId?: string,
 ): Promise<{ crons: SandboxCron[] }> {
   const resp = await connectRPC<
-    { tenantId?: string; sessionId?: string },
+    { tenantId: string; sandboxId?: string },
     { crons?: SandboxCron[] }
-  >('ListCrons', { tenantId, sessionId })
-  return { crons: resp.crons ?? [] }
+  >('ListCrons', { tenantId, sandboxId })
+  const crons = resp.crons ?? []
+  // The agent view has only a session ID. ListCrons supports filtering by sandbox.
+  return { crons: sandboxId ? crons : crons.filter((cron) => cron.sessionId === sessionId) }
 }
 
 // ─── Webhooks ───────────────────────────────────────────────────────
@@ -955,13 +1182,76 @@ export async function getEgressPolicy(
   })
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(data?.error ?? `Failed to get egress policy: ${res.status}`)
+    throw Object.assign(new Error(data?.error ?? `Failed to get egress policy: ${res.status}`), { status: res.status })
   }
   const data = await res.json()
   return {
-    mode: data.mode ?? 'allow',
+    // The backend stores an unset mode as "", which it treats as allow.
+    mode: data.mode || 'allow',
     allowedHosts: data.allowedHosts ?? data.allowed_hosts ?? [],
   }
+}
+
+export interface SandboxTrafficRow {
+  direction: 'in' | 'out'
+  /** Port number for inbound rows, host name for outbound rows. */
+  target: string
+  /** Status class for inbound ("2xx".."5xx"), "allowed"/"blocked" for outbound. */
+  outcome: string
+  count: number
+  firstSeen: string
+  lastSeen: string
+}
+
+export type NetworkHours = 1 | 6 | 24
+export interface NetworkBucket {
+  start: string
+  rx: number | null
+  tx: number | null
+  seconds: number
+}
+export interface SandboxNetworkHistory {
+  series: NetworkBucket[]
+  traffic: SandboxTrafficRow[]
+  end: string
+  truncated: boolean
+}
+
+async function fetchTraffic(params: URLSearchParams) {
+  const res = await fetch(`${baseUrl}/v1/sandbox/traffic?${params}`, { credentials: 'include' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw Object.assign(new Error(data?.error ?? `Failed to get sandbox traffic: ${res.status}`), { status: res.status })
+  }
+  return (await res.json()) as Partial<Omit<SandboxNetworkHistory, 'traffic'>> & { traffic?: Array<Record<string, unknown>> }
+}
+
+function trafficRows(data: Array<Record<string, unknown>> = []): SandboxTrafficRow[] {
+  return data.map((r) => ({
+    direction: r.direction === 'out' ? 'out' : 'in',
+    target: String(r.target ?? ''),
+    outcome: String(r.outcome ?? ''),
+    count: Number(r.count ?? 0),
+    firstSeen: String(r.first_seen ?? ''),
+    lastSeen: String(r.last_seen ?? ''),
+  }))
+}
+
+export async function getSandboxLifetimeTraffic(tenantId: string, sandboxId: string) {
+  const data = await fetchTraffic(new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId }))
+  return trafficRows(data.traffic)
+}
+
+export async function getSandboxTraffic(
+  tenantId: string,
+  sandboxId: string,
+  hours: NetworkHours,
+  interval?: { bucket: string; end: string },
+): Promise<SandboxNetworkHistory> {
+  const params = new URLSearchParams({ tenant_id: tenantId, sandbox_id: sandboxId, hours: String(hours), ...interval })
+  const data = await fetchTraffic(params)
+  if (!Array.isArray(data.series) || !data.end) throw new Error('Network history is unavailable on this gateway.')
+  return { series: data.series, traffic: trafficRows(data.traffic), end: data.end, truncated: !!data.truncated }
 }
 
 // ─── Sandbox Lifecycle (Phase 3) ────────────────────────────────────
@@ -994,7 +1284,7 @@ export async function terminateSandbox(
   await connectRPC<
     { tenantId: string; sandboxId: string },
     { success: boolean }
-  >('TerminateSandbox', { tenantId, sandboxId })
+  >('TerminateSandbox', { tenantId, sandboxId }, activeOrgHeaders())
 }
 
 // recoverSandbox re-enters convergence for a sandbox in the
@@ -1049,8 +1339,8 @@ export async function updateSandboxAutoIntervals(
       autoDeleteInterval?: number
     },
     { instance: SandboxInstance }
-  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals })
-  return resp.instance
+  >('UpdateSandboxAutoIntervals', { tenantId, sandboxId, ...intervals }, activeOrgHeaders())
+  return withAutoStopInterval(resp.instance)
 }
 
 // ─── File System API ─────────────────────────────────────────────────
@@ -1064,6 +1354,8 @@ export interface SandboxFsEntry {
   mode?: string
   mod_time?: string
   modTime?: string
+  /** Set by the server for system paths it will refuse to delete or move. */
+  protected?: boolean
 }
 
 async function sandboxFsFetch(
@@ -1121,6 +1413,39 @@ export async function downloadSandboxFile(
     `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
   )
   return res.blob()
+}
+
+const filePreviewLimit = 256 * 1024
+
+export async function readSandboxText(sandboxId: string, path: string, size: number | undefined, signal: AbortSignal) {
+  const largeFile = 'This file is too large to preview. Use Download to open it.'
+  if (size !== undefined && size > filePreviewLimit) throw new Error(largeFile)
+  const res = await sandboxFsFetch(
+    `/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/fs/download?path=${encodeURIComponent(path)}`,
+    { signal },
+  )
+  const reader = res.body?.getReader()
+  if (!reader) throw new Error('File contents unavailable.')
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let bytes = 0
+  let text = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.length
+      if (bytes > filePreviewLimit) throw new Error(largeFile)
+      if (value.includes(0)) throw new Error('Binary file. Use Download to open it.')
+      text += decoder.decode(value, { stream: true })
+    }
+    return text + decoder.decode()
+  } catch (error) {
+    await reader.cancel()
+    if (error instanceof TypeError) throw new Error('File is not UTF-8 text. Use Download to open it.')
+    throw error
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 export async function mkdirSandboxFs(
@@ -1386,7 +1711,7 @@ export interface Volume {
   id: string
   tenantId: string
   name: string
-  // Optional capacity quota in bytes (0/omitted = unlimited).
+  // Configured size in bytes (zero or absent when unspecified).
   sizeBytes?: number
   // Last measured bytes stored (omitted until first measurement).
   usedBytes?: number
@@ -1432,6 +1757,7 @@ export async function getSandboxPreviewUrl(
   sandboxId: string,
   port: number,
   expiresInSeconds = 3600,
+  embedded = false,
 ): Promise<{ url: string; expiresAt: string }> {
   return connectRPC<
     {
@@ -1441,5 +1767,5 @@ export async function getSandboxPreviewUrl(
       expiresInSeconds: number
     },
     { url: string; expiresAt: string }
-  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds })
+  >('GetSandboxPreviewUrl', { tenantId, sandboxId, port, expiresInSeconds }, embedded ? { 'X-Evs-Embed-Preview': '1' } : undefined)
 }

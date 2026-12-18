@@ -9,11 +9,13 @@ import {
   getSandboxOverview,
   getSandboxInstance,
   listSandboxInstances,
+  listSandboxMachines,
+  type SandboxMachineCatalog,
   destroySandbox,
   createSandbox,
   recreateSandbox,
   listSandboxExecutions,
-  listSandboxTemplates,
+  listSandboxCatalog,
   listSandboxEvents,
   exposePort,
   unexposePort,
@@ -38,11 +40,15 @@ import {
   getGatewayStatus,
   listEgressEvents,
   getEgressPolicy,
+  getSandboxTraffic,
+  getSandboxLifetimeTraffic,
   snakeToCamel,
   type SandboxOverview,
   type SandboxInstance,
   type SandboxExecution,
   type SandboxStats,
+  type SandboxCatalog,
+  type SandboxCodingAgent,
   type SandboxTemplate,
   type SandboxEvent,
   type SandboxPortMapping,
@@ -53,6 +59,8 @@ import {
   type GatewayStatus,
   type EgressEvent,
   type EgressPolicy,
+  type SandboxNetworkHistory,
+  type NetworkHours,
   type CreateSandboxParams,
   type CreateSandboxResponse,
   type RecreateSandboxParams,
@@ -68,8 +76,10 @@ import {
   deleteVolume,
   type Volume,
 } from '@/server/sandbox'
+import { isSandboxIntermediate, isSandboxRunning, sandboxPhase } from '@/components/deployments/sandbox/lifecycle'
 import { useSession } from '@/hooks/auth/use-auth'
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect, useSyncExternalStore } from 'react'
+import { activeOrgHeaders } from '@/lib/active-org'
 import { getApiBaseUrl } from '@/lib/api-url'
 
 const SANDBOX_OVERVIEW_KEY = ['sandbox-overview']
@@ -98,23 +108,11 @@ export function useSandboxOverview(): UseQueryResult<SandboxOverview, Error> {
   })
 }
 
-// Instance is "in flight" — server-side work still pending. While any row is
-// in one of these states, poll faster so the UI reflects progress quickly.
-const PENDING_LIFECYCLE_STATES = new Set([
-  'pending',
-  'provisioning',
-  'creating',
-  'restoring',
-  'stopping',
-  'archiving',
-  'deleting',
-])
-
 export function useSandboxInstances(opts?: {
   status?: string
   limit?: number
   offset?: number
-}): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
+}, { enabled = true, live = true } = {}): UseQueryResult<{ instances: SandboxInstance[]; total: number }, Error> {
   const orgId = useOrganizationId()
   const queryClient = useQueryClient()
   const status = opts?.status
@@ -127,13 +125,7 @@ export function useSandboxInstances(opts?: {
   // available, polling drops to a 30s safety-net; if it returns 503
   // we fall back to the legacy 1.5–5s interval. See
   // docs/design/sandbox-reconciler.md.
-  const sseAvailable = useSandboxLifecycleEventsStream(orgId, queryClient, [
-    ...SANDBOX_INSTANCES_KEY,
-    orgId,
-    status ?? null,
-    limit ?? null,
-    offset ?? null,
-  ])
+  const sseAvailable = useSandboxLifecycleEventsStream(enabled && live ? orgId : '', queryClient)
 
   return useQuery({
     queryKey: [
@@ -142,22 +134,17 @@ export function useSandboxInstances(opts?: {
       status ?? null,
       limit ?? null,
       offset ?? null,
+      getApiBaseUrl(),
     ],
-    queryFn: () => listSandboxInstances(orgId, opts),
-    refetchInterval: (query) => {
-      // SSE active → reduce polling to a 30s safety-net so a missed
-      // event (slow consumer drop, brief disconnect) reconverges.
-      if (sseAvailable) {
-        return 30000
-      }
-      // Legacy fallback when SSE isn't available.
-      const data = query.state.data as
-        | { instances: SandboxInstance[] }
-        | undefined
-      const hasPending = data?.instances?.some((i) =>
-        PENDING_LIFECYCLE_STATES.has((i.lifecycleState ?? '').trim()),
-      )
-      return hasPending ? 1500 : 5000
+    enabled,
+    queryFn: ({ signal }) => listSandboxInstances(orgId, opts, signal),
+    ...(!live && { retry: false, gcTime: 0, refetchOnWindowFocus: false }),
+    refetchInterval: !live ? false : (query) => {
+      const rows = query.state.data?.instances ?? []
+      if (rows.some(isSandboxIntermediate)) return 1500
+      // Agent turns can start or end without a sandbox lifecycle event.
+      if (!sseAvailable || rows.some(row => row.agentId && isSandboxRunning(row))) return 5000
+      return 30_000
     },
   })
 }
@@ -167,14 +154,46 @@ export function useSandboxInstances(opts?: {
 // form can pre-fill resource and network fields from the source.
 export function useSandboxInstance(
   sandboxId: string | undefined,
+  { fresh = false } = {},
 ): UseQueryResult<SandboxInstance, Error> {
   const orgId = useOrganizationId()
   return useQuery({
-    queryKey: ['sandbox-instance', orgId, sandboxId ?? null],
-    queryFn: () => getSandboxInstance(orgId, sandboxId!),
+    queryKey: ['sandbox-instance', orgId, sandboxId ?? null, getApiBaseUrl()],
+    queryFn: ({ signal }) => getSandboxInstance(orgId, sandboxId!, signal),
     enabled: !!sandboxId,
-    staleTime: 30_000,
+    staleTime: fresh ? 0 : 30_000,
+    ...(fresh && { retry: false }),
+    refetchInterval: ({ state }) => state.data && isSandboxIntermediate(state.data) ? 1500 : 30_000,
   })
+}
+
+// Whether any lifecycle stream on this page is connected. Kept outside React
+// so the list's footer can say "updating live" without opening a stream of
+// its own; several mounted lists share the one answer.
+const liveStreams = new Set<symbol>()
+const liveListeners = new Set<() => void>()
+
+function markStreamLive(token: symbol, live: boolean) {
+  const before = liveStreams.size > 0
+  if (live) liveStreams.add(token)
+  else liveStreams.delete(token)
+  if (liveStreams.size > 0 !== before) liveListeners.forEach((listener) => listener())
+}
+
+function subscribeStreamLive(listener: () => void) {
+  liveListeners.add(listener)
+  return () => {
+    liveListeners.delete(listener)
+  }
+}
+
+/** True while sandbox changes arrive as they happen, not on a timer. */
+export function useSandboxLifecycleLive(): boolean {
+  return useSyncExternalStore(
+    subscribeStreamLive,
+    () => liveStreams.size > 0,
+    () => false,
+  )
 }
 
 // useSandboxLifecycleEventsStream subscribes to /v1/sandboxes/events
@@ -189,11 +208,8 @@ export function useSandboxInstance(
 function useSandboxLifecycleEventsStream(
   orgId: string,
   queryClient: ReturnType<typeof useQueryClient>,
-  cacheKey: readonly unknown[],
 ): boolean {
   const [available, setAvailable] = useState(false)
-  const cacheKeyRef = useRef(cacheKey)
-  cacheKeyRef.current = cacheKey
 
   useEffect(() => {
     if (!orgId) return
@@ -201,24 +217,23 @@ function useSandboxLifecycleEventsStream(
     const baseUrl = getApiBaseUrl()
     const url = `${baseUrl}/v1/sandboxes/events`
     let closedByError = false
+    const token = Symbol('sandbox-lifecycle-stream')
+    const seen = new Map<string, number>()
     const es = new EventSource(url, { withCredentials: true })
 
     es.addEventListener('ready', () => {
       setAvailable(true)
+      markStreamLive(token, true)
     })
 
     es.addEventListener('lifecycle', (raw) => {
       const e = raw as MessageEvent<string>
       try {
-        const evt = JSON.parse(e.data) as {
-          id: string
-          tenant_id: string
-          session_id: string
-          lifecycle_state: string
-          status: string
-          updated_at: number
-        }
-        applyLifecycleEventToCache(queryClient, cacheKeyRef.current, evt)
+        const evt = JSON.parse(e.data) as SandboxLifecycleEvent
+        if (!evt.id || typeof evt.lifecycle_state !== 'string' || typeof evt.status !== 'string') return
+        if (evt.updated_at && evt.updated_at < (seen.get(evt.id) ?? 0)) return
+        if (evt.updated_at) seen.set(evt.id, evt.updated_at)
+        applyLifecycleEventToCache(queryClient, orgId, evt, baseUrl)
       } catch {
         // Malformed payload — ignore; the safety-net poll catches drift.
       }
@@ -232,54 +247,89 @@ function useSandboxLifecycleEventsStream(
         closedByError = true
         es.close()
         setAvailable(false)
+        markStreamLive(token, false)
       }
     }
 
     return () => {
       es.close()
       setAvailable(false)
+      markStreamLive(token, false)
     }
   }, [orgId, queryClient])
 
   return available
 }
 
-// applyLifecycleEventToCache patches the cached query data with a
-// single lifecycle change. If the sandbox is unknown to the cache it's
-// inserted at the top; if known, its lifecycle_state and status are
-// updated in place. Terminal-state rows stay in the list — the user
-// can dismiss them manually or filter via the FE.
-function applyLifecycleEventToCache(
+interface SandboxLifecycleEvent {
+  id: string
+  lifecycle_state: string
+  runtime_state?: string
+  status: string
+  updated_at?: number
+}
+
+// Events carry no current desired state, timestamps or agent-turn signal.
+// Do not keep stale projections when a legacy gateway omits runtime_state.
+export function applyLifecycleEventToCache(
   queryClient: ReturnType<typeof useQueryClient>,
-  cacheKey: readonly unknown[],
-  evt: {
-    id: string
-    session_id: string
-    lifecycle_state: string
-    status: string
-  },
+  orgId: string,
+  evt: SandboxLifecycleEvent,
+  baseUrl = getApiBaseUrl(),
 ) {
-  queryClient.setQueryData(
-    [...cacheKey],
-    (prev: { instances: SandboxInstance[]; total: number } | undefined) => {
+  const listKey = [...SANDBOX_INSTANCES_KEY, orgId]
+  const detailKey = ['sandbox-instance', orgId, evt.id]
+  const inInstance = ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey.length <= (queryKey[0] === 'sandbox-instance' ? 3 : 5) || queryKey.at(-1) === baseUrl
+  let refresh = false
+  const patch = (prev: SandboxInstance): SandboxInstance => {
+    const next = {
+      ...prev,
+      runtimeState: evt.runtime_state,
+      continuity: undefined, // refreshed from the next authoritative read
+      lifecycleState: evt.lifecycle_state,
+      status: evt.status,
+      state: undefined,
+      desiredState: undefined,
+      stoppedAt: undefined,
+      archivedAt: undefined,
+      errorReason: undefined,
+    }
+    // The event carries no prices. A live estimate must not turn into a
+    // settled charge, or an old charge into the cost of a new allocation.
+    if (isSandboxRunning(next)) {
+      next.lastComputeCostUsd = undefined
+    } else if (!isSandboxIntermediate(next) || sandboxPhase(next) === 'starting') {
+      next.billingStartedAt = undefined
+      next.billingEndedAt = undefined
+      next.currentComputeCostUsd = undefined
+      next.currentComputeSeconds = undefined
+      next.currentComputeUnavailable = undefined
+    }
+    if (!isSandboxIntermediate(next)) refresh = true
+    return next
+  }
+  queryClient.setQueriesData<SandboxInstance>({ queryKey: detailKey, predicate: inInstance }, prev => prev && patch(prev))
+  queryClient.setQueriesData<{ instances: SandboxInstance[]; total: number }>(
+    { queryKey: listKey, predicate: inInstance },
+    prev => {
       if (!prev) return prev
-      const idx = prev.instances.findIndex((i) => i.id === evt.id)
-      if (idx === -1) {
-        // Not in the cached list. Trigger a one-shot refetch to pull
-        // the new row (with full config / image / etc) from the server.
-        // Avoids guessing fields the SSE event doesn't carry.
-        queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+      const index = prev.instances.findIndex(inst => inst.id === evt.id)
+      if (index === -1) {
+        refresh = true
         return prev
       }
-      const next = [...prev.instances]
-      next[idx] = {
-        ...next[idx],
-        lifecycleState: evt.lifecycle_state,
-        status: evt.status,
-      }
-      return { ...prev, instances: next }
+      const instances = [...prev.instances]
+      instances[index] = patch(instances[index])
+      return { ...prev, instances }
     },
   )
+  // Read settled transitions back, including the binding and interval. Never
+  // synthesize a new row or invalidate another organization's inventory.
+  if (refresh) {
+    void queryClient.invalidateQueries({ queryKey: listKey, predicate: inInstance })
+    void queryClient.invalidateQueries({ queryKey: detailKey, predicate: inInstance })
+  }
 }
 
 export function useSandboxExecutions(
@@ -304,6 +354,21 @@ export function useSandboxExecutions(
 }
 
 // ─── Mutation Hooks ─────────────────────────────────────────────────
+
+/**
+ * Starts a brand-new sandbox from the draft page. Unlike useCreateSandbox it
+ * sends no tenant: the gateway takes that from who is signed in.
+ */
+export function useStartNewSandbox(): UseMutationResult<CreateSandboxResponse, Error, CreateSandboxParams> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (params: CreateSandboxParams) => createSandbox(params),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
+      queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
+    },
+  })
+}
 
 export function useDestroySandbox(): UseMutationResult<
   { success: boolean },
@@ -376,7 +441,8 @@ export function useStopSandbox(): UseMutationResult<void, Error, string> {
 
   return useMutation({
     mutationFn: (sandboxId: string) => stopSandbox(orgId, sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -394,7 +460,8 @@ export function useReviveSandbox(): UseMutationResult<
 
   return useMutation({
     mutationFn: (sandboxId: string) => reviveSandbox(orgId, sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -408,7 +475,8 @@ export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
 
   return useMutation({
     mutationFn: (sandboxId: string) => terminateSandbox(orgId, sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -421,11 +489,13 @@ export function useTerminateSandbox(): UseMutationResult<void, Error, string> {
 // sandbox's desired state (typically recreating a dead VM and
 // restoring its workspace snapshot).
 export function useRecoverSandbox(): UseMutationResult<void, Error, string> {
+  const orgId = useOrganizationId()
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (sandboxId: string) => recoverSandbox(sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_SSH_INFO_KEY })
@@ -436,11 +506,13 @@ export function useRecoverSandbox(): UseMutationResult<void, Error, string> {
 // useArchiveSandbox moves a stopped sandbox's workspace to object
 // storage (Daytona archive).
 export function useArchiveSandbox(): UseMutationResult<void, Error, string> {
+  const orgId = useOrganizationId()
   const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (sandboxId: string) => archiveSandbox(sandboxId),
-    onSuccess: () => {
+    onSuccess: (_, sandboxId) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
       queryClient.invalidateQueries({ queryKey: SANDBOX_OVERVIEW_KEY })
     },
@@ -460,7 +532,8 @@ export function useUpdateSandboxAutoIntervals(): UseMutationResult<
   return useMutation({
     mutationFn: ({ sandboxId, ...intervals }) =>
       updateSandboxAutoIntervals(orgId, sandboxId, intervals),
-    onSuccess: () => {
+    onSuccess: (_, { sandboxId }) => {
+      queryClient.invalidateQueries({ queryKey: ['sandbox-instance', orgId, sandboxId] })
       queryClient.invalidateQueries({ queryKey: SANDBOX_INSTANCES_KEY })
     },
   })
@@ -468,15 +541,33 @@ export function useUpdateSandboxAutoIntervals(): UseMutationResult<
 
 // ─── Template Hooks ─────────────────────────────────────────────────
 
+// One request answers both hooks below: they share the query and each reads
+// its own part. The catalog is code-defined on the server and rarely
+// changes, so it is cached aggressively.
+const sandboxCatalogQuery = {
+  queryKey: SANDBOX_TEMPLATES_KEY,
+  queryFn: () => listSandboxCatalog(),
+  staleTime: 5 * 60 * 1000,
+}
+
 export function useSandboxTemplates(): UseQueryResult<
   SandboxTemplate[],
   Error
 > {
   return useQuery({
-    queryKey: SANDBOX_TEMPLATES_KEY,
-    queryFn: () => listSandboxTemplates(),
-    // Templates are code-defined on the server — rarely change, cache aggressively
-    staleTime: 5 * 60 * 1000,
+    ...sandboxCatalogQuery,
+    select: (catalog: SandboxCatalog) => catalog.templates,
+  })
+}
+
+/** The coding agents a sandbox can open with; empty on an older gateway. */
+export function useSandboxCodingAgents(): UseQueryResult<
+  SandboxCodingAgent[],
+  Error
+> {
+  return useQuery({
+    ...sandboxCatalogQuery,
+    select: (catalog: SandboxCatalog) => catalog.codingAgents,
   })
 }
 
@@ -571,12 +662,13 @@ export function useUnexposePort(): UseMutationResult<
 
 export function useSandboxCrons(
   sessionId: string | undefined,
+  sandboxId?: string,
 ): UseQueryResult<{ crons: SandboxCron[] }, Error> {
   const orgId = useOrganizationId()
 
   return useQuery({
-    queryKey: [...SANDBOX_CRONS_KEY, orgId, sessionId],
-    queryFn: () => listCrons(orgId, sessionId!),
+    queryKey: [...SANDBOX_CRONS_KEY, orgId, sessionId, sandboxId],
+    queryFn: () => listCrons(orgId, sessionId!, sandboxId),
     enabled: !!orgId && !!sessionId,
     refetchInterval: 5000,
   })
@@ -779,6 +871,30 @@ export function useEgressEvents(
   })
 }
 
+export function useLifetimeIngress(sandboxId?: string) {
+  const orgId = useOrganizationId()
+  return useQuery({
+    queryKey: ['sandbox-lifetime-traffic', orgId, sandboxId],
+    queryFn: () => getSandboxLifetimeTraffic(orgId, sandboxId!),
+    enabled: !!orgId && !!sandboxId,
+  })
+}
+
+export function useSandboxTraffic(
+  sandboxId: string | undefined,
+  hours: NetworkHours,
+  interval?: { bucket: string; end: string },
+): UseQueryResult<SandboxNetworkHistory, Error> {
+  const orgId = useOrganizationId()
+
+  return useQuery({
+    queryKey: ['sandbox-traffic', orgId, sandboxId, hours, interval],
+    queryFn: () => getSandboxTraffic(orgId, sandboxId!, hours, interval),
+    enabled: !!orgId && !!sandboxId,
+    refetchInterval: interval ? false : 30000,
+  })
+}
+
 export function useEgressPolicy(
   sandboxId: string | undefined,
 ): UseQueryResult<EgressPolicy, Error> {
@@ -950,6 +1066,18 @@ export function useSandboxLogs(sessionId: string | undefined) {
   const [logs, setLogs] = useState<string[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const eventSourceRef = useRef<EventSource | null>(null)
+  // Lines arrive one SSE event each, often thousands at once (a tail
+  // replay or a chatty command). Collect them and commit once per frame
+  // instead of re-rendering and copying the array per line.
+  const pendingRef = useRef<string[]>([])
+  const flushFrameRef = useRef<number | null>(null)
+  const flushPending = useCallback(() => {
+    flushFrameRef.current = null
+    const batch = pendingRef.current
+    if (batch.length === 0) return
+    pendingRef.current = []
+    setLogs((prev) => prev.concat(batch))
+  }, [])
 
   // Native EventSource over fetch+ReadableStream: half the code, and
   // we get browser-native automatic reconnection on transient drops
@@ -986,7 +1114,12 @@ export function useSandboxLogs(sessionId: string | undefined) {
     const handleLogEvent = (event: MessageEvent) => {
       try {
         const parsed = JSON.parse(event.data) as { line?: string }
-        if (parsed.line) setLogs((prev) => [...prev, parsed.line!])
+        if (parsed.line) {
+          pendingRef.current.push(parsed.line)
+          if (flushFrameRef.current === null) {
+            flushFrameRef.current = requestAnimationFrame(flushPending)
+          }
+        }
       } catch {
         // malformed payload — skip rather than tearing down the stream
       }
@@ -1029,7 +1162,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
         eventSourceRef.current = null
       }
     }
-  }, [sessionId])
+  }, [sessionId, flushPending])
 
   const stopStreaming = useCallback(() => {
     if (eventSourceRef.current) {
@@ -1040,14 +1173,24 @@ export function useSandboxLogs(sessionId: string | undefined) {
   }, [])
 
   const clearLogs = useCallback(() => {
+    pendingRef.current = []
     setLogs([])
   }, [])
 
   // Auto-start streaming when a sessionId becomes available so logs
   // appear immediately without requiring the user to click "Stream".
+  // When the session goes away (the sandbox stopped) or changes, close the
+  // old stream so the browser stops reconnecting to it.
   useEffect(() => {
     if (sessionId && !eventSourceRef.current) {
       startStreaming()
+    }
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close()
+        eventSourceRef.current = null
+        setIsStreaming(false)
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
@@ -1055,6 +1198,7 @@ export function useSandboxLogs(sessionId: string | undefined) {
   useEffect(() => {
     return () => {
       eventSourceRef.current?.close()
+      if (flushFrameRef.current !== null) cancelAnimationFrame(flushFrameRef.current)
     }
   }, [])
 
@@ -1076,13 +1220,14 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
     setIsStreaming(true)
     setStats([])
     const baseUrl = getApiBaseUrl()
-    const url = `${baseUrl}/v1/sandbox/${sessionId}/stats/stream`
+    const url = `${baseUrl}/v1/sandbox/${encodeURIComponent(sessionId)}/stats/stream`
     const controller = new AbortController()
     abortRef.current = controller
     ;(async () => {
       try {
         const response = await fetch(url, {
           signal: controller.signal,
+          headers: activeOrgHeaders(),
           credentials: 'include',
         })
         if (!response.ok || !response.body) {
@@ -1133,14 +1278,17 @@ export function useSandboxStatsStream(sessionId: string | undefined) {
             }
           }
         }
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          console.error('Sandbox stats stream error:', err)
-        }
+      } catch {
+        // The consumer displays an interrupted stream. Fetch errors can
+        // contain gateway addresses and do not belong in the console.
       } finally {
-        streamingRef.current = false
-        setIsStreaming(false)
-        abortRef.current = null
+        // A stop() + start() pair can let this stream finish after the
+        // next one began; only reset state that still belongs to it.
+        if (abortRef.current === controller) {
+          streamingRef.current = false
+          setIsStreaming(false)
+          abortRef.current = null
+        }
       }
     })()
   }, [sessionId])
@@ -1195,10 +1343,25 @@ const shellSessionStorageKey = (sandboxId: string) =>
 
 const MAX_RECONNECT_DELAY_MS = 3_000
 const INITIAL_RECONNECT_DELAY_MS = 300
+/** How long a shell socket stays open before a quiet one counts as connected. */
+const SETTLED_AFTER_MS = 5_000
 const HEARTBEAT_INTERVAL_MS = 25_000
 const HEARTBEAT_TIMEOUT_MS = 5_000
 
-export function useSandboxShell(sandboxId: string | undefined) {
+export function useSandboxShell(
+  sandboxId: string | undefined,
+  // A caller that keeps several shells open at once names each one. The
+  // hook then always connects to that shell and leaves the remembered
+  // "current shell" alone, so two live terminals never trade ids. When
+  // the server says that shell has ended, the caller decides what
+  // replaces it (onShellEnded) instead of the hook minting a new id.
+  pinned?: { shellSessionId: string; onShellEnded?: () => void },
+) {
+  const pinnedShellSessionId = pinned?.shellSessionId
+  const onShellEndedRef = useRef(pinned?.onShellEnded)
+  useEffect(() => {
+    onShellEndedRef.current = pinned?.onShellEnded
+  })
   const [isConnected, setIsConnected] = useState(false)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [reattached, setReattached] = useState(false)
@@ -1242,6 +1405,17 @@ export function useSandboxShell(sandboxId: string | undefined) {
   // terminal reattaches once the new VM answers. Cleared on a successful
   // open.
   const [isRecovering, setIsRecovering] = useState(false)
+  // isSessionEnded: the shell this hook was attached to ended while it was
+  // attached (it exited, or it was ended from another window). Terminal
+  // for this shell only: the sandbox is still started, so the reconnect
+  // loop stops and the UI offers a new shell instead of quietly opening
+  // one under the same id. A stale id found on a fresh attach is
+  // different: nothing was on screen, so that still goes to onShellEnded
+  // (or, unpinned, mints a new id) as before.
+  const [isSessionEnded, setIsSessionEnded] = useState(false)
+  const endedRef = useRef(false)
+  // True once the gateway confirmed a shell since the last connect().
+  const sessionLiveRef = useRef(false)
   const wsRef = useRef<WebSocket | null>(null)
   // Active connection callbacks. Kept on a ref so the auto-reconnect
   // loop can re-invoke connect() with the same handlers without the
@@ -1263,24 +1437,24 @@ export function useSandboxShell(sandboxId: string | undefined) {
   const userDisconnectedRef = useRef(false)
 
   const clearStoredShellSession = useCallback(() => {
-    if (!sandboxId) return
+    if (!sandboxId || pinnedShellSessionId) return
     try {
       sessionStorage.removeItem(shellSessionStorageKey(sandboxId))
     } catch {
       // sessionStorage can throw in private modes — non-fatal.
     }
-  }, [sandboxId])
+  }, [sandboxId, pinnedShellSessionId])
 
   const storeShellSession = useCallback(
     (id: string) => {
-      if (!sandboxId || !id) return
+      if (!sandboxId || !id || pinnedShellSessionId) return
       try {
         sessionStorage.setItem(shellSessionStorageKey(sandboxId), id)
       } catch {
         // Same as clearStoredShellSession — best-effort.
       }
     },
-    [sandboxId],
+    [sandboxId, pinnedShellSessionId],
   )
 
   // getOrCreateShellSession returns the persisted shell-session id for
@@ -1294,6 +1468,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
   // sessionStorage created its own orphan session.
   const getOrCreateShellSession = useCallback(() => {
     if (!sandboxId) return ''
+    if (pinnedShellSessionId) return pinnedShellSessionId
     try {
       const existing = sessionStorage.getItem(shellSessionStorageKey(sandboxId))
       if (existing) return existing
@@ -1309,7 +1484,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
       // is losing reattach across reconnects in this private session.
       return ''
     }
-  }, [sandboxId])
+  }, [sandboxId, pinnedShellSessionId])
 
   const stopHeartbeat = useCallback(() => {
     if (heartbeatIntervalRef.current !== null) {
@@ -1366,9 +1541,25 @@ export function useSandboxShell(sandboxId: string | undefined) {
       const wsUrl = `${wsProtocol}://${baseUrl.replace(/^https?:\/\//, '')}/v1/sandbox/instances/${encodeURIComponent(sandboxId)}/shell${query}`
 
       const ws = new WebSocket(wsUrl)
+      // PTY reads can split a UTF-8 character across WebSocket messages.
+      const decoder = new TextDecoder()
       ws.binaryType = 'arraybuffer'
       wsRef.current = ws
       handlersRef.current = { onData, onClose }
+
+      // A socket that opens and drops straight away (the machine behind it
+      // is gone) must not reset the retry count, or the page retries several
+      // times a second and never admits it cannot get through. The count
+      // resets once the shell has said something or stayed open a while.
+      let settled = false
+      let settleTimer: number | null = null
+      const settle = () => {
+        if (settled) return
+        settled = true
+        if (connectionGenerationRef.current !== generation || wsRef.current !== ws) return
+        setReconnectAttempt(0)
+        reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
+      }
 
       ws.onopen = () => {
         if (
@@ -1379,12 +1570,11 @@ export function useSandboxShell(sandboxId: string | undefined) {
         setIsConnected(true)
         setIsReconnecting(false)
         setIsRecovering(false)
-        setReconnectAttempt(0)
         setNextRetryAtMs(null)
         setConnectedAtMs(Date.now())
         setLastCloseCode(null)
         setLastCloseReason('')
-        reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
+        settleTimer = window.setTimeout(settle, SETTLED_AFTER_MS)
         startHeartbeat(ws, generation)
       }
 
@@ -1394,8 +1584,10 @@ export function useSandboxShell(sandboxId: string | undefined) {
           wsRef.current !== ws
         )
           return
+        settle()
         if (event.data instanceof ArrayBuffer) {
-          onData(new TextDecoder().decode(event.data))
+          const output = decoder.decode(event.data, { stream: true })
+          if (output) onData(output)
           return
         }
         const text = event.data as string
@@ -1420,6 +1612,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
                 setShellSessionId(ev.session_id)
               }
               setReattached(Boolean(ev.reattached))
+              sessionLiveRef.current = true
               if (typeof ev.transport === 'string') {
                 setTransport(ev.transport)
               }
@@ -1473,7 +1666,16 @@ export function useSandboxShell(sandboxId: string | undefined) {
               // next openSocket call getOrCreateShellSession sees
               // empty storage and mints anew.
               clearStoredShellSession()
-              setShellSessionId('')
+              if (sessionLiveRef.current) {
+                // It ended under an attached terminal. Keep the id so the
+                // UI can still name the shell, stop the reconnect loop and
+                // let the person choose what happens next.
+                endedRef.current = true
+                setIsSessionEnded(true)
+              } else {
+                setShellSessionId('')
+                onShellEndedRef.current?.()
+              }
               try {
                 ws.close(1000, 'session_gone')
               } catch {
@@ -1486,13 +1688,13 @@ export function useSandboxShell(sandboxId: string | undefined) {
         } catch {
           // Not JSON — fall through.
         }
-        onData(text)
+        onData(decoder.decode() + text)
       }
 
       const scheduleReconnect = () => {
         if (connectionGenerationRef.current !== generation) return
         if (userDisconnectedRef.current) return
-        if (goneRef.current) return
+        if (goneRef.current || endedRef.current) return
         if (reconnectTimerRef.current !== null) return
         stopHeartbeat()
         const base = reconnectDelayRef.current
@@ -1518,7 +1720,10 @@ export function useSandboxShell(sandboxId: string | undefined) {
       }
 
       ws.onclose = (event) => {
+        if (settleTimer !== null) window.clearTimeout(settleTimer)
         if (connectionGenerationRef.current !== generation) return
+        const tail = decoder.decode()
+        if (tail) onData(tail)
         stopHeartbeat()
         if (wsRef.current === ws) {
           setIsConnected(false)
@@ -1538,6 +1743,16 @@ export function useSandboxShell(sandboxId: string | undefined) {
         if (event.reason === 'sandbox_gone') {
           goneRef.current = true
           setIsGone(true)
+        }
+        // The gateway closes this way when the shell itself finished and
+        // the sandbox is fine (it was ended elsewhere, or it exited; a dead
+        // machine closes as sandbox_gone/recovering instead). Reconnecting
+        // would start a different shell under the same id, so stop and say
+        // that it ended.
+        if (event.code === 1000 && event.reason === 'shell exited') {
+          endedRef.current = true
+          setIsSessionEnded(true)
+          clearStoredShellSession()
         }
         // Fire the user-supplied onClose ONCE per top-level
         // connect() call so the component can show a banner. The
@@ -1577,6 +1792,9 @@ export function useSandboxShell(sandboxId: string | undefined) {
       // real attempt (the server re-marks gone if it still is).
       goneRef.current = false
       setIsGone(false)
+      endedRef.current = false
+      sessionLiveRef.current = false
+      setIsSessionEnded(false)
       reconnectDelayRef.current = INITIAL_RECONNECT_DELAY_MS
       setReattached(false)
       // Always send a client-minted id (or persisted one). The server
@@ -1641,6 +1859,7 @@ export function useSandboxShell(sandboxId: string | undefined) {
     isReconnecting,
     isGone,
     isRecovering,
+    isSessionEnded,
     reattached,
     transport,
     reconnectAttempt,
@@ -1927,5 +2146,14 @@ export function useDeleteVolume(): UseMutationResult<void, Error, string> {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: SANDBOX_VOLUMES_KEY })
     },
+  })
+}
+
+export function useSandboxMachines(): UseQueryResult<SandboxMachineCatalog, Error> {
+  return useQuery({
+    queryKey: ['sandbox-machines'],
+    queryFn: listSandboxMachines,
+    staleTime: 5 * 60_000,
+    retry: 1,
   })
 }

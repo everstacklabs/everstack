@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   activePage,
+  activeTab,
   agentInPath,
+  sandboxInPath,
   buildProducts,
   isStudioEditor,
   productForPath,
@@ -9,7 +11,6 @@ import {
 
 const ALL_ON = {
   guardrails: true,
-  promptsLibrary: true,
   customDomain: true,
   catalog: true,
   canManageBilling: true,
@@ -35,10 +36,8 @@ const OLD_SIDEBAR_HREFS = [
   '/evaluations',
   '/evaluations/playgrounds',
   '/evaluations/datasets',
-  '/evaluations/runs',
   '/evaluations/annotation-queues',
   '/evaluations/score-configs',
-  '/evaluations/online-evals',
   '/evaluations/prompts-library',
   '/vault/api-keys',
   '/vault/llm-providers',
@@ -73,14 +72,18 @@ describe('admin products', () => {
     for (const href of OLD_SIDEBAR_HREFS) expect(hrefs, href).toContain(href)
   })
 
+  it('groups run history and live traffic under Evals and keeps Prompts visible', () => {
+    const product = productForPath(all, '/evaluations')
+    expect(product?.pages.map((page) => page.label)).toEqual(['Evals', 'Playground', 'Prompts', 'Datasets', 'Scorers', 'Review'])
+    expect(activePage(product, '/evaluations/online-evals')?.label).toBe('Live traffic')
+  })
+
   it('finds the product and tab for nested pages', () => {
     expect(productForPath(all, '/vault/api-keys')?.id).toBe('gateway')
-    expect(productForPath(all, '/vault/config')?.id).toBe('gateway')
     expect(productForPath(all, '/sites/my-site')?.id).toBe('sandboxes')
     expect(productForPath(all, '/deployments/sandboxes/abc')?.id).toBe(
       'sandboxes',
     )
-    expect(productForPath(all, '/deployments/troopers')?.id).toBe('agents')
     expect(productForPath(all, '/license/status-and-usage')?.id).toBe(
       'settings',
     )
@@ -88,8 +91,44 @@ describe('admin products', () => {
     expect(productForPath(all, '/')).toBeNull()
     const evals = productForPath(all, '/evaluations/runs/r1')
     expect(activePage(evals, '/evaluations/runs/r1')?.label).toBe('Runs')
-    expect(activePage(evals, '/evaluations')?.label).toBe('Overview')
+    expect(activePage(evals, '/evaluations')?.label).toBe('Evals')
     expect(activePage(evals, '/evaluations/datasets')?.label).toBe('Datasets')
+  })
+
+  it('recognizes unlisted top-level pages without claiming their detail routes', () => {
+    for (const path of ['/evaluations/playground']) {
+      const product = productForPath(all, path)
+      expect(activePage(product, path)).toMatchObject({ href: path, exact: true, inlineActions: true })
+      expect(activePage(product, `${path}/detail`)).toBeNull()
+    }
+  })
+
+  it.each([
+    ['/gateway/guardrails', 'Guardrails'],
+    ['/settings/catalog', 'Catalog'],
+    ['/settings/domain', 'Domain'],
+    ['/evaluations/prompt-partials', 'Prompts'],
+    ['/evaluations/prompts-library', 'Prompts'],
+    ['/evaluations/playground', 'Playground'],
+    ['/evaluations/runs', 'Evals'],
+    ['/evaluations/online-evals', 'Evals'],
+    ['/evaluations/new', 'Evals'],
+    ['/evaluations/saved-id', 'Evals'],
+  ])('selects the parent tab for %s', (path, label) => {
+    expect(activeTab(productForPath(all, path), path)?.label).toBe(label)
+    expect(activeTab(productForPath(all, path + '/detail'), path + '/detail')?.label).toBe(label)
+  })
+
+  it.each([
+    ['/gateway/guardrails', 'Config'],
+    ['/settings/catalog', 'General'],
+    ['/settings/domain', 'General'],
+  ])('selects a visible parent for gated %s without exposing the tab', (path, label) => {
+    const off = buildProducts({ ...ALL_ON, guardrails: false, catalog: false, customDomain: false })
+    const visible = [...off.products, off.settings]
+    const product = productForPath(visible, path)
+    expect(product?.pages.some((page) => page.href === path)).toBe(false)
+    expect(activeTab(product, path)?.label).toBe(label)
   })
 
   it('drops gated pages when their feature is off', () => {
@@ -112,5 +151,15 @@ describe('admin products', () => {
     expect(agentInPath('/deployments/agents/a1/chat')).toBe('a1')
     expect(agentInPath('/deployments/agents')).toBeNull()
     expect(agentInPath('/deployments/agents/sessions/s1')).toBeNull()
+  })
+})
+
+describe('sandbox detail navigation', () => {
+  it('shows the frame on detail pages, including encoded ids and child routes', () => {
+    expect(sandboxInPath('/deployments/sandboxes/a%20b/network')).toBe('a b')
+    expect(sandboxInPath('/deployments/sandboxes/abc')).toBe('abc')
+  })
+  it.each(['', '/', '/new', '/start'])('keeps the list and create frame for %s', (suffix) => {
+    expect(sandboxInPath('/deployments/sandboxes' + suffix)).toBeNull()
   })
 })

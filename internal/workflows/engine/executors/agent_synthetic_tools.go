@@ -33,12 +33,27 @@ func (e *AgentExecutor) attachSyntheticTools(
 		return nil
 	}
 	browserConfig := sandbox.ParseBrowserConfig(runtimeConfig)
-	if !sandboxConfig.Enabled && !browserConfig.Enabled {
-		return nil
-	}
-
 	interceptor := agenttools.NewToolInterceptor(e.ToolLoop)
 	var sandboxCtx *agenttools.SandboxSessionContext
+	// Attach after all runtime tools have been registered, including the
+	// browser path. Skills are also useful without a sandbox.
+	defer func() {
+		if !workflowRuntimeToolEnabled(runtimeConfig, "use_skill") {
+			return
+		}
+		addBuiltinSkills(loopInput)
+		if len(loopInput.Skills) == 0 {
+			return
+		}
+		if sandboxCtx != nil {
+			sandboxCtx.SkillEntries = loopInput.Skills
+		}
+		interceptor.RegisterHandler(&agenttools.UseSkillHandler{
+			SessionID: sessionID, SandboxCtx: sandboxCtx, Emitter: emitter, AvailableSkills: loopInput.Skills,
+		})
+		loopInput.Tools = appendWorkflowTool(loopInput.Tools, "use_skill")
+		loopInput.Interceptor = interceptor
+	}()
 
 	if sandboxConfig.Enabled && e.SandboxManager != nil {
 		sandboxConfig = e.SandboxManager.ClampToGlobalLimitsForTenant(sandboxConfig, tenantID)

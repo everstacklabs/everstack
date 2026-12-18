@@ -1,8 +1,11 @@
+import { getActiveOrgId } from '@/lib/active-org'
+import type { JsonObject } from '@everstack/client'
+import type { workflowGraph } from '@/components/deployments/studio/utils/draft'
 import { createClientFor, createConnectTransport } from '@everstack/client'
 import { getApiBaseUrl } from '@/lib/api-url'
 import { WorkflowsService } from '@everstack/proto/everstack/workflows/v1/workflows_service_pb'
 import { create } from '@everstack/client'
-import { ExecuteWorkflowRequestSchema } from '@everstack/proto/everstack/workflows/v1/workflows_pb'
+import { ExecuteWorkflowRequestSchema, TestWorkflowRequestSchema } from '@everstack/proto/everstack/workflows/v1/workflows_pb'
 import type { ExecutionEvent } from '@/stores/execution-store'
 
 const env = (
@@ -20,7 +23,12 @@ const connectBase = (env.VITE_CONNECT_BASE_PATH as string | undefined) ?? ''
 // browsers handle reliably.
 const transport = createConnectTransport({
     baseUrl: `${baseUrl}${connectBase}`,
-    fetch: (input, init) => fetch(input, { ...init, credentials: 'include' }),
+    fetch: (input, init) => {
+        const headers = new Headers(init?.headers)
+        const orgId = getActiveOrgId()
+        if (orgId) headers.set('x-org-id', orgId)
+        return fetch(input, { ...init, headers, credentials: 'include' })
+    },
 })
 
 const workflowsClient = createClientFor(WorkflowsService)(transport)
@@ -151,6 +159,36 @@ export async function* streamWorkflowExecution(
             data: event.data
                 ? Object.fromEntries(Object.entries(event.data))
                 : undefined,
+        }
+    }
+}
+
+
+// Tests have a dedicated endpoint. Never fall back to a production execution
+// if a gateway is too old to support isolated tests.
+export async function* streamWorkflowTest(params: ReturnType<typeof workflowGraph> & {
+    workflowId: string
+    messages: Array<{ role: string; content: string }>
+    metadata: Record<string, string>
+    variables: JsonObject
+    pinnedOutputs: Record<string, JsonObject>
+    stopAfterNodeId: string
+    toolInputs?: JsonObject
+    allowExternalCalls: boolean
+}, signal: AbortSignal): AsyncGenerator<ExecutionEvent> {
+    const stream = workflowsClient.testWorkflow(create(TestWorkflowRequestSchema, params), { signal })
+    for await (const event of stream) {
+        if (signal.aborted) return
+        yield {
+            type: event.type as ExecutionEvent['type'],
+            nodeId: event.nodeId,
+            nodeType: event.nodeType,
+            nodeLabel: event.nodeLabel,
+            error: event.error || undefined,
+            durationMs: Number(event.durationMs),
+            timestamp: Number(event.timestamp),
+            chunkContent: event.chunkContent || undefined,
+            data: event.data,
         }
     }
 }

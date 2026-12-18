@@ -14,6 +14,8 @@ import { cn } from '../../lib/utils.js'
 import { Button } from '../ui/button.js'
 import { Tooltip, TooltipProvider } from '../ui/tooltip.js'
 
+export * from './sub-tabs.js'
+
 /** A section's title. */
 export const SECTION_TITLE_CLASS = 'text-base font-medium tracking-tight text-white light:text-brand-main-50'
 
@@ -25,7 +27,7 @@ export const MUTED_TEXT_CLASS = 'text-white/40 light:text-brand-main-400'
 
 /** The quiet icon button rows use for their menu, as on the Team page. */
 export const ROW_MENU_TRIGGER =
-  'grid size-8 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-black/[0.04] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-brand-secondary-500/50 data-[state=open]:bg-black/[0.04] dark:hover:bg-white/5'
+  'grid size-8 place-items-center rounded-md text-brand-main-400 outline-none transition-colors hover:bg-black/[0.04] hover:text-brand-main-50 focus-visible:ring-2 focus-visible:ring-[color:var(--es-row-menu-focus,color-mix(in_oklab,var(--color-brand-secondary-500)_50%,transparent))] data-[state=open]:bg-black/[0.04] dark:hover:bg-white/5'
 
 export const ROW_DIVIDER = 'divide-y divide-brand-main-600/60'
 
@@ -36,10 +38,10 @@ export interface Seg {
 }
 
 /** The square mark that leads a rule or role row. */
-export function RuleIcon({ icon, className }: { icon: string; className?: string }) {
+export function RuleIcon({ icon, className }: { icon: ReactNode; className?: string }) {
   return (
     <span className={cn('es-control grid size-8 shrink-0 place-items-center rounded-md text-brand-main-300', className)}>
-      <Icon icon={icon} className="size-4" />
+      {typeof icon === 'string' ? <Icon icon={icon} className="size-4" /> : icon}
     </span>
   )
 }
@@ -89,7 +91,7 @@ export function InfoTip({
           type="button"
           aria-label={label}
           className={cn(
-            'inline-flex shrink-0 items-center justify-center rounded-full align-middle text-white/40 transition-colors hover:text-white/80 focus-visible:text-white/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-secondary-400 light:text-brand-main-400 light:hover:text-brand-main-100 light:focus-visible:text-brand-main-100',
+            'inline-flex shrink-0 items-center justify-center rounded-full align-middle text-white/40 transition-colors hover:text-white/80 focus-visible:text-white/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--es-info-tip-focus,var(--color-brand-secondary-400))] light:text-brand-main-400 light:hover:text-brand-main-100 light:focus-visible:text-brand-main-100',
             className,
           )}
         >
@@ -119,14 +121,14 @@ export function SectionHead({
   return (
     <div className="mb-3">
       <div className="flex min-h-8 items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5">
+        <div className="inline-flex items-center gap-1.5">
           <h2 className={SECTION_TITLE_CLASS}>{title}</h2>
           {info && (
-            <InfoTip label={`About ${title.toLowerCase()}`} className="translate-y-px">
+            <InfoTip label={`About ${title.toLowerCase()}`} className="translate-y-0.5">
               {info}
             </InfoTip>
           )}
-          {count !== undefined && <span className={cn('ml-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>}
+          {count !== undefined && <span className={cn('ml-0.5 translate-y-0.5 font-mono text-xs', MUTED_TEXT_CLASS)}>{count}</span>}
         </div>
         {action}
       </div>

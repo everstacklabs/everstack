@@ -61,9 +61,9 @@ func TestExecuteReviveClampsSavedSizeToCurrentPlan(t *testing.T) {
 			saved.TenantID = "tenant-1"
 			saved.SessionID = "sess-1"
 			configJSON, _ := json.Marshal(saved)
-			mock.ExpectQuery(`SELECT config, image FROM sandbox_instances`).
+			mock.ExpectQuery(`SELECT config, image, tenant_id, session_id FROM sandbox_instances`).
 				WithArgs("sbx-1").
-				WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow(configJSON, "img"))
+				WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow(configJSON, "img", saved.TenantID, saved.SessionID))
 			if tt.tier != "enterprise" {
 				mock.ExpectQuery(`SELECT id\s+FROM sandbox_instances`).
 					WillReturnRows(sqlmock.NewRows([]string{"id"}))

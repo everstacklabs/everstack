@@ -91,3 +91,29 @@ func TestOpenAIApprovalResolveReadsDecisionFromStdin(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestOpenAISessionsListAndCancelRoutes(t *testing.T) {
+	for _, tc := range []struct{ args, request string }{
+		{"list", "GET /v1/openai-agents/sessions"},
+		{"cancel s1", "POST /v1/openai-agents/sessions/s1/cancel"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Method + " " + r.URL.Path; got != tc.request {
+					t.Errorf("got %q, want %q", got, tc.request)
+				}
+				w.Write([]byte("{}"))
+			}))
+			defer srv.Close()
+			t.Setenv("EVS_API_URL", srv.URL)
+			t.Setenv("EVS_API_KEY", "fixture")
+			cmd := New()
+			cmd.SetArgs(strings.Fields("openai sessions " + tc.args))
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			if err := cmd.Execute(); err != nil || !json.Valid(out.Bytes()) {
+				t.Fatalf("output %q, error %v", out.String(), err)
+			}
+		})
+	}
+}

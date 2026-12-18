@@ -5,39 +5,38 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/everstacklabs/everstack/internal/api/internalauth"
-	"io"
-	"net/http"
-	"os"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/everstacklabs/everstack/internal/evaluations"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 )
 
 // ScoreConfig holds the config needed to run an LLM judge or code scorer.
 type ScoreConfig struct {
-	ID             string                 `db:"id"`
-	Name           string                 `db:"name"`
-	DataType       string                 `db:"data_type"`
-	EvalPrompt     string                 `db:"eval_prompt"`
-	EvalModel      string                 `db:"eval_model"`
-	MinValue       *float64               `db:"min_value"`
-	MaxValue       *float64               `db:"max_value"`
-	ScorerCode     string                 `db:"scorer_code"`
-	ScorerLanguage string                 `db:"scorer_language"`
-	UseSandbox     bool                   `db:"use_sandbox"`
-	Slug           string                 `db:"slug"`
-	ScorerType     string                 `db:"scorer_type"`
-	OutputType     string                 `db:"output_type"`
-	Messages       []ScoreConfigMessage   `db:"messages"`
-	ModelParams    ScoreConfigModelParams `db:"model_params"`
-	ChoiceScores   []ScoreConfigChoice    `db:"choice_scores"`
-	UseCot         bool                   `db:"use_cot"`
-	PassThreshold  *float64               `db:"pass_threshold"`
-	DagDefinition  []byte                 `db:"dag_definition"`
+	ID             string                 `db:"id" json:"id"`
+	Name           string                 `db:"name" json:"name"`
+	DataType       string                 `db:"data_type" json:"data_type"`
+	EvalPrompt     string                 `db:"eval_prompt" json:"eval_prompt"`
+	EvalModel      string                 `db:"eval_model" json:"eval_model"`
+	MinValue       *float64               `db:"min_value" json:"min_value"`
+	MaxValue       *float64               `db:"max_value" json:"max_value"`
+	ScorerCode     string                 `db:"scorer_code" json:"scorer_code"`
+	ScorerLanguage string                 `db:"scorer_language" json:"scorer_language"`
+	UseSandbox     bool                   `db:"use_sandbox" json:"use_sandbox"`
+	Slug           string                 `db:"slug" json:"slug"`
+	ScorerType     string                 `db:"scorer_type" json:"scorer_type"`
+	OutputType     string                 `db:"output_type" json:"output_type"`
+	Messages       []ScoreConfigMessage   `db:"messages" json:"messages"`
+	ModelParams    ScoreConfigModelParams `db:"model_params" json:"model_params"`
+	ChoiceScores   []ScoreConfigChoice    `db:"choice_scores" json:"choice_scores"`
+	UseCot         bool                   `db:"use_cot" json:"use_cot"`
+	PassThreshold  *float64               `db:"pass_threshold" json:"pass_threshold"`
+	DagDefinition  json.RawMessage        `db:"dag_definition" json:"dag_definition"`
 }
 
 type ScoreConfigMessage struct {
@@ -53,10 +52,7 @@ type ScoreConfigModelParams struct {
 	ToolChoice  *string  `json:"tool_choice,omitempty"`
 }
 
-type ScoreConfigChoice struct {
-	Choice string  `json:"choice"`
-	Score  float64 `json:"score"`
-}
+type ScoreConfigChoice = evaluations.ChoiceScore
 
 type scoreConfigRow struct {
 	ID             string   `db:"id"`
@@ -266,43 +262,7 @@ func defaultJudgeGatewayCall(ctx context.Context, model string, messages []map[s
 		reqPayload["sampling"] = sampling
 	}
 
-	body, _ := json.Marshal(reqPayload)
-	url := evalRunnerGatewayURL()
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("failed to build judge request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-evs-api-key", key)
-		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
-	} else {
-		internalauth.SetHeader(httpReq.Header)
-	}
-
-	client := &http.Client{Timeout: 120 * time.Second}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return "", fmt.Errorf("judge request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("judge request failed (%d): %s", resp.StatusCode, string(respBody))
-	}
-
-	var respMap map[string]interface{}
-	if err := json.Unmarshal(respBody, &respMap); err != nil {
-		return "", fmt.Errorf("failed to parse judge response: %w", err)
-	}
-
-	content := extractJudgeContent(respMap)
-	if content == "" {
-		return "", fmt.Errorf("empty response from judge")
-	}
-	return content, nil
+	return GenerateText(ctx, contextkeys.GetTenantID(ctx), reqPayload, 120*time.Second)
 }
 
 // splitJuryModels splits a comma-separated EvalModel into trimmed model names.
@@ -321,7 +281,7 @@ func splitJuryModels(s string) []string {
 // numeric, majority for boolean, mode for categorical/text.
 func aggregateJury(cfg ScoreConfig, results []*ScoreResult) *ScoreResult {
 	n := len(results)
-	switch strings.ToLower(cfg.DataType) {
+	switch effectiveOutputType(cfg) {
 	case "boolean":
 		trueVotes := 0
 		for _, res := range results {
@@ -409,17 +369,23 @@ func buildJudgePrompt(template string, input, output, expectedOutput, metadata i
 	contextStr := retrievedContext
 	if contextStr == "" {
 		contextStr = string(inputJSON)
+		if row, ok := input.(map[string]any); ok {
+			if source, present := row["context"]; present {
+				contextStr = templateText(source)
+			}
+		}
 	}
 
-	result := template
-	result = strings.ReplaceAll(result, "{{input}}", string(inputJSON))
-	result = strings.ReplaceAll(result, "{{output}}", string(outputJSON))
-	result = strings.ReplaceAll(result, "{{expected_output}}", string(expectedJSON))
-	result = strings.ReplaceAll(result, "{{expected}}", string(expectedJSON))
-	result = strings.ReplaceAll(result, "{{context}}", contextStr)
-	result = strings.ReplaceAll(result, "{{metadata}}", string(metadataJSON))
-
-	return result
+	// Only the judge template is executable. Tokens in an answer, reference
+	// or retrieved document must reach the judge as literal evidence.
+	return strings.NewReplacer(
+		"{{input}}", string(inputJSON),
+		"{{output}}", string(outputJSON),
+		"{{expected_output}}", string(expectedJSON),
+		"{{expected}}", string(expectedJSON),
+		"{{context}}", contextStr,
+		"{{metadata}}", string(metadataJSON),
+	).Replace(template)
 }
 
 // buildJudgeMessages builds the chat messages for an LLM-judge call: a
@@ -464,6 +430,12 @@ func judgeSystemPrompt(cfg ScoreConfig) string {
 			cot = " First reason step by step about the data, then decide."
 		}
 		return fmt.Sprintf(`You are an expert evaluation judge. Choose exactly one option from: [%s].%s Return ONLY valid JSON with two fields: {"choice": "<one of the options, exactly as written>", "reasoning": "<brief explanation>"}. Do not include any other text or markdown formatting.`, strings.Join(labels, ", "), cot)
+	}
+	switch effectiveOutputType(cfg) {
+	case "boolean":
+		return `Return only JSON with a boolean "score" (true or false) and a short "reason".`
+	case "categorical":
+		return `Return only JSON with a "score" containing the chosen category label and a short "reason".`
 	}
 	return `You are an expert evaluation judge. Analyze the provided data and return a JSON object with exactly two fields:
 - "score": a numeric value representing your assessment
@@ -529,13 +501,23 @@ func parseScoreResponse(content string, cfg ScoreConfig) (interface{}, string, e
 
 	reason, _ := parsed["reason"].(string)
 
-	switch strings.ToUpper(cfg.DataType) {
+	switch strings.ToUpper(effectiveOutputType(cfg)) {
 	case "BOOLEAN":
-		return coerceToBool(rawScore), reason, nil
+		switch strings.ToLower(fmt.Sprint(rawScore)) {
+		case "true", "yes", "1":
+			return true, reason, nil
+		case "false", "no", "0":
+			return false, reason, nil
+		default:
+			return nil, reason, fmt.Errorf("expected a yes/no score")
+		}
 	case "NUMERIC":
 		val, err := coerceToFloat(rawScore)
 		if err != nil {
 			return nil, reason, fmt.Errorf("could not parse numeric score: %w", err)
+		}
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			return nil, reason, fmt.Errorf("score must be finite")
 		}
 		if cfg.MinValue != nil && val < *cfg.MinValue {
 			val = *cfg.MinValue
@@ -551,6 +533,9 @@ func parseScoreResponse(content string, cfg ScoreConfig) (interface{}, string, e
 		// For llm_judge or any other type, try numeric first, fall back to raw
 		val, err := coerceToFloat(rawScore)
 		if err == nil {
+			if math.IsNaN(val) || math.IsInf(val, 0) {
+				return nil, reason, fmt.Errorf("score must be finite")
+			}
 			if cfg.MinValue != nil && val < *cfg.MinValue {
 				val = *cfg.MinValue
 			}
@@ -573,36 +558,11 @@ func (r *Runner) resolveEvalModel(ctx context.Context, tenantID, configModel str
 		return cached, nil
 	}
 
-	url := evalRunnerGatewayURL()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/v1/models", nil)
+	result, err := callGateway(ctx, tenantID, "", nil, 15*time.Second)
 	if err != nil {
-		return "", fmt.Errorf("failed to build models request: %w", err)
+		return "", err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if key := os.Getenv("MF_EVAL_RUNNER_API_KEY"); key != "" {
-		httpReq.Header.Set("x-evs-api-key", key)
-		httpReq.Header.Set("x-mf-api-key", key) // legacy alias (rolling-deploy safe)
-	} else {
-		internalauth.SetHeader(httpReq.Header)
-	}
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return "", fmt.Errorf("models request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("models request failed (%d): %s", resp.StatusCode, string(respBody))
-	}
-
-	var respMap map[string]interface{}
-	if err := json.Unmarshal(respBody, &respMap); err != nil {
-		return "", fmt.Errorf("failed to parse models response: %w", err)
-	}
-
+	respMap := result.data
 	data, ok := respMap["data"].([]interface{})
 	if !ok || len(data) == 0 {
 		return "", fmt.Errorf("no models available for tenant %s", tenantID)
@@ -621,40 +581,6 @@ func (r *Runner) resolveEvalModel(ctx context.Context, tenantID, configModel str
 	logger.WithFields("tenant_id", tenantID, "model", model).Info("eval_runner: resolved eval model")
 	evalModelCache.set(tenantID, model)
 	return model, nil
-}
-
-// extractJudgeContent extracts the text content from a chat completion response.
-func extractJudgeContent(resp map[string]interface{}) string {
-	choices, ok := resp["choices"].([]interface{})
-	if !ok || len(choices) == 0 {
-		return ""
-	}
-	choice, ok := choices[0].(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	msg, ok := choice["message"].(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	// The gateway's /v1/chat/completions returns proto-JSON, where content may
-	// be a plain string OR an array of content parts [{type,text}, ...].
-	// Accept both so the judge parse never silently sees "".
-	switch c := msg["content"].(type) {
-	case string:
-		return c
-	case []interface{}:
-		var b strings.Builder
-		for _, part := range c {
-			if pm, ok := part.(map[string]interface{}); ok {
-				if txt, ok := pm["text"].(string); ok {
-					b.WriteString(txt)
-				}
-			}
-		}
-		return b.String()
-	}
-	return ""
 }
 
 func coerceToBool(v interface{}) bool {

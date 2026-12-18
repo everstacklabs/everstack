@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/everstacklabs/everstack/internal/services/encryption"
 	"io"
 	"net/http"
 	"strings"
@@ -63,12 +64,13 @@ func (n *NotificationRouter) SetEmailSender(sender AlertEmailSender) { n.emailSe
 
 // NotificationRouter dispatches alert notifications to the appropriate target.
 type NotificationRouter struct {
-	store        AlertStore
-	emailSender  AlertEmailSender
-	emailWarning sync.Once
-	channelMgr   ChannelNotifier
-	httpClient   *http.Client
-	dashboardURL string // optional base URL for deep-linking (e.g. "https://app.everstack.ai")
+	destinationCipher *encryption.CredentialCipher
+	store             AlertStore
+	emailSender       AlertEmailSender
+	emailWarning      sync.Once
+	channelMgr        ChannelNotifier
+	httpClient        *http.Client
+	dashboardURL      string // optional base URL for deep-linking (e.g. "https://app.everstack.ai")
 }
 
 // NewNotificationRouter creates a new NotificationRouter.
@@ -92,11 +94,15 @@ func (n *NotificationRouter) alertURL(ruleID string) string {
 // NotifyFiring sends a "firing" notification for a rule to all linked targets.
 // Returns the number of targets that were successfully notified.
 func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRecord, metricValue float64) int {
+	return n.notifyFiring(ctx, rule, metricValue, rule.ID)
+}
+
+func (n *NotificationRouter) notifyFiring(ctx context.Context, rule *AlertRuleRecord, metricValue float64, incident string) int {
 	ctx = WithEntitlementPass(ctx)
 	if !n.ruleEffective(ctx, rule) {
 		return 0
 	}
-	targets, err := n.store.GetTargetsForRule(ctx, rule.ID)
+	targets, err := n.store.GetTargetsForRule(ctx, rule.ID, rule.TenantID)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to get targets for rule")
 		return 0
@@ -123,8 +129,8 @@ func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRe
 				Debug("alerts: skipping target: rule severity below target minimum")
 			continue
 		}
-		if err := n.sendFiring(ctx, target, rule, metricValue); err != nil {
-			if errors.Is(err, errEmailNotConfigured) {
+		if err := n.sendFiring(ctx, target, rule, metricValue, incident); err != nil {
+			if emailDeliverySkipped(err) || errors.Is(err, errIncidentClosed) {
 				continue
 			}
 			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
@@ -141,6 +147,8 @@ func (n *NotificationRouter) NotifyFiring(ctx context.Context, rule *AlertRuleRe
 // sentence NotifyFiring builds. Every string is shown as given: callers pass
 // text already scrubbed for an outside reader.
 type Details struct {
+	// EventID is stable across retries of an event-driven notification.
+	EventID string
 	// Headline says what happened: "New issue", "Issue regressed".
 	Headline string
 	// Subject is what it happened to (an issue title, an eval run), shown
@@ -167,7 +175,7 @@ func (n *NotificationRouter) NotifyDetails(ctx context.Context, rule *AlertRuleR
 	if !n.ruleEffective(ctx, rule) {
 		return 0
 	}
-	targets, err := n.store.GetTargetsForRule(ctx, rule.ID)
+	targets, err := n.store.GetTargetsForRule(ctx, rule.ID, rule.TenantID)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to get targets for rule")
 		return 0
@@ -202,10 +210,15 @@ func (n *NotificationRouter) NotifyDetails(ctx context.Context, rule *AlertRuleR
 			case "webhook":
 				err = n.sendWebhookPayload(ctx, target, formatDetailsPlaintext(rule, d), d.Data)
 			default:
-				err = fmt.Errorf("unknown target type: %s", target.TargetType)
+				eventID := d.EventID
+				// Issue notifications are one-shot events stored as resolved.
+				if strings.HasPrefix(rule.Metric, IssueMetricPrefix) {
+					eventID = ""
+				}
+				err = n.sendIncidentTrigger(ctx, target, formatDetailsPlaintext(rule, d), rule.Severity, eventID, rule.ID+":"+d.EventID)
 			}
 			if err != nil {
-				if errors.Is(err, errEmailNotConfigured) {
+				if emailDeliverySkipped(err) || errors.Is(err, errIncidentClosed) {
 					return
 				}
 				logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
@@ -297,7 +310,7 @@ func (n *NotificationRouter) NotifyResolved(ctx context.Context, rule *AlertRule
 	if !n.ruleEffective(ctx, rule) {
 		return
 	}
-	targets, err := n.store.GetTargetsForRule(ctx, rule.ID)
+	targets, err := n.store.GetTargetsForRule(ctx, rule.ID, rule.TenantID)
 	if err != nil {
 		logger.WithError(err).Warn("alerts: failed to get targets for resolution")
 		return
@@ -308,11 +321,16 @@ func (n *NotificationRouter) NotifyResolved(ctx context.Context, rule *AlertRule
 	}
 
 	for _, target := range targets {
+		// PagerDuty receives durable metric transitions from the database queue.
+		if target.TargetType == "pagerduty" || !severityMeetsMin(rule.Severity, target.MinSeverity) {
+			continue
+		}
+
 		if err := CheckTargetType(ctx, rule.TenantID, target.TargetType); err != nil {
 			continue
 		}
 		if err := n.sendResolved(ctx, target, rule); err != nil {
-			if errors.Is(err, errEmailNotConfigured) {
+			if emailDeliverySkipped(err) {
 				continue
 			}
 			logger.WithFields("rule", rule.Name, "target", target.Name, "target_type", target.TargetType).
@@ -340,13 +358,13 @@ func (n *NotificationRouter) SendTestNotification(ctx context.Context, target *N
 	case "email":
 		return n.sendEmail(ctx, target, &AlertRuleRecord{ID: target.ID, TenantID: target.TenantID, Name: target.Name, Severity: "info"}, "test", Details{})
 	default:
-		return fmt.Errorf("unknown target type: %s", target.TargetType)
+		return n.testNative(ctx, target)
 	}
 }
 
 // ── Firing ──────────────────────────────────────────────────────────
 
-func (n *NotificationRouter) sendFiring(ctx context.Context, target *NotificationTargetRecord, rule *AlertRuleRecord, metricValue float64) error {
+func (n *NotificationRouter) sendFiring(ctx context.Context, target *NotificationTargetRecord, rule *AlertRuleRecord, metricValue float64, incident string) error {
 	switch target.TargetType {
 	case "channel":
 		return n.sendViaChannel(ctx, target, n.buildFiringMessage(rule, metricValue))
@@ -354,11 +372,16 @@ func (n *NotificationRouter) sendFiring(ctx context.Context, target *Notificatio
 		return n.sendViaWebhook(ctx, target, formatFiringPlaintext(rule, metricValue))
 	case "email":
 		return n.sendEmail(ctx, target, rule, "firing", Details{
+			EventID: incident,
 			Subject: fmt.Sprintf("The value of %s is %.2f, which %s the threshold of %.2f over %s.", strings.ReplaceAll(rule.Metric, "_", " "), metricValue, operatorVerb(rule.Operator), rule.Threshold, formatDuration(rule.DurationSeconds)),
 			Fields:  []DetailField{{Name: "Value", Value: fmt.Sprintf("%.2f", metricValue)}, {Name: "Threshold", Value: fmt.Sprintf("%.2f", rule.Threshold)}},
 		})
 	default:
-		return fmt.Errorf("unknown target type: %s", target.TargetType)
+		eventID := incident
+		if eventID == rule.ID {
+			eventID = ""
+		}
+		return n.sendIncidentTrigger(ctx, target, formatFiringPlaintext(rule, metricValue), rule.Severity, eventID, incident)
 	}
 }
 
@@ -371,7 +394,7 @@ func (n *NotificationRouter) sendResolved(ctx context.Context, target *Notificat
 	case "email":
 		return n.sendEmail(ctx, target, rule, "resolved", Details{Subject: "The condition is no longer breaching the threshold."})
 	default:
-		return fmt.Errorf("unknown target type: %s", target.TargetType)
+		return n.sendNative(ctx, target, "Recovered: "+rule.Name, rule.Severity, "resolve", rule.ID)
 	}
 }
 

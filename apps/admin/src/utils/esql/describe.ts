@@ -15,8 +15,11 @@ function formatMs(raw: string | number): string {
     return `${ms}ms`
 }
 
-function describePredicate(node: Extract<EsqlNode, { kind: 'predicate' }>): string {
+function describePredicate(node: Extract<EsqlNode, { kind: 'predicate' }>, log: boolean): string {
     const v = String(node.value)
+    if (log && (node.op === '!=' || node.op === '>=' || node.op === '<=' || (node.op === '=' && typeof node.value === 'number'))) {
+        return `${node.field} ${node.op} ${v}${node.field === 'duration' || node.field === 'ttft' ? 'ms' : ''}`
+    }
     const gt = node.op === '>' || node.op === '>='
     switch (node.field) {
         case 'status':
@@ -67,14 +70,14 @@ function describeExists(node: Extract<EsqlNode, { kind: 'exists' }>): string {
     }
 }
 
-function describeNode(node: EsqlNode): string {
+function describeNode(node: EsqlNode, log: boolean): string {
     switch (node.kind) {
         case 'text':
             return `mentioning “${node.value}”`
         case 'preset':
             return (PRESETS[node.id]?.label ?? node.id).toLowerCase()
         case 'predicate': {
-            const base = describePredicate(node)
+            const base = describePredicate(node, log)
             return node.scope === 'root' ? `${base} (root span)` : base
         }
         case 'exists':
@@ -94,8 +97,8 @@ function joinClauses(parts: string[]): string {
     return `${clean.slice(0, -1).join(', ')}, and ${clean[clean.length - 1]}`
 }
 
-export function describeEsql(query: EsqlQuery): string {
-    const clauses = query.nodes.map(describeNode)
+export function describeEsql(query: EsqlQuery, subject: 'Traces' | 'Logs' = 'Traces'): string {
+    const clauses = query.nodes.map(node => describeNode(node, subject === 'Logs'))
     const body = joinClauses(clauses)
-    return body ? `Traces that ${body}.` : 'All traces in range.'
+    return body ? `${subject} that ${body}.` : `All ${subject.toLowerCase()} in range.`
 }

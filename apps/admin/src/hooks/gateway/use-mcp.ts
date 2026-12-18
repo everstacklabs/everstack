@@ -17,13 +17,13 @@ function useOrganizationId(): string {
 
 // ─── Server Query Hooks ─────────────────────────────────────────────
 
-export function useMcpServers(enabledOnly?: boolean): UseQueryResult<McpServer[], Error> {
+export function useMcpServers(enabledOnly?: boolean, enabled = true): UseQueryResult<McpServer[], Error> {
     const orgId = useOrganizationId()
 
     return useQuery({
         queryKey: [...MCP_SERVERS_KEY, orgId, enabledOnly],
         queryFn: () => listMcpServers(orgId, enabledOnly),
-        enabled: !!orgId,
+        enabled: enabled && !!orgId,
         refetchOnWindowFocus: true,
         staleTime: 0,
     })
@@ -88,13 +88,13 @@ export function useDeleteMcpServer(): UseMutationResult<void, Error, string> {
 
 // ─── Tool Query Hooks ───────────────────────────────────────────────
 
-export function useFederatedTools(opts?: { serverIds?: string[]; namePrefix?: string }): UseQueryResult<McpTool[], Error> {
+export function useFederatedTools(opts?: { serverIds?: string[]; namePrefix?: string }, enabled = true): UseQueryResult<McpTool[], Error> {
     const orgId = useOrganizationId()
 
     return useQuery({
         queryKey: [...MCP_TOOLS_KEY, orgId, opts],
         queryFn: () => listFederatedTools(orgId, opts),
-        enabled: !!orgId,
+        enabled: enabled && !!orgId,
         refetchOnWindowFocus: true,
         staleTime: 0,
     })

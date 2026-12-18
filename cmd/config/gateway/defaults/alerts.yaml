@@ -111,7 +111,7 @@ gateway_alerts:
     name: "High API Cost"
     description: "API costs exceeding threshold"
     enabled: true
-    condition: "hourly_cost > 100" # $100 per hour
+    condition: "hourly_cost > 100" # $100 within the configured duration
     duration: "10m"
     severity: "warning"
     category: "cost"

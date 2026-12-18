@@ -1,3 +1,5 @@
+import { SUB_TAB, SUB_TAB_ROW, tabKeyTarget } from '@everstack/ui/rows'
+import { cn } from '@everstack/utils/functions/cn'
 import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
 import { useCallback, useRef } from 'react'
 import {
@@ -43,6 +45,7 @@ export function ShellTabStrip({
     const { data: sessions = [], isLoading, error } = useSandboxShellSessions(sandboxId)
     const killMutation = useKillShellSession(sandboxId)
     const stripRef = useRef<HTMLDivElement>(null)
+    const selected = sessions.findIndex((row) => row.id === activeShellSessionId)
     const isSandboxGone = (error as Error | null)?.message === SANDBOX_GONE_ERROR
 
     const handleKill = useCallback(
@@ -90,12 +93,25 @@ export function ShellTabStrip({
     }
 
     return (
-        <div ref={stripRef} className="relative flex items-center gap-1 px-2 py-1 bg-brand-main-900/60 border-b border-brand-main-700 overflow-x-auto">
+        <div
+            ref={stripRef}
+            data-sub-tabs=""
+            role="tablist"
+            aria-label="Shell sessions"
+            className={cn(SUB_TAB_ROW, 'es-rule-b shrink-0 px-2 py-1')}
+            onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return
+                const next = tabKeyTarget(event.key, selected, sessions.length)
+                if (next === null || !sessions[next]) return
+                event.preventDefault()
+                event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+                if (next !== selected) onSelect(sessions[next].id)
+            }}
+        >
             <SlidingMark
                 rowRef={stripRef}
                 watch={activeShellSessionId}
                 variant="pill"
-                className="rounded border border-brand-secondary-500/40 bg-brand-secondary-500/15"
             />
             {sessions.length === 0 ? (
                 <span className="text-[10px] uppercase tracking-wider text-white/30 light:text-black/30 px-2">
@@ -107,7 +123,8 @@ export function ShellTabStrip({
                         key={row.id}
                         index={idx}
                         row={row}
-                        isActive={row.id === activeShellSessionId}
+                        isActive={idx === selected}
+                        tabStop={idx === Math.max(0, selected)}
                         onSelect={() => onSelect(row.id)}
                         onKill={(e) => handleKill(e, row.id)}
                         disabled={killMutation.isPending}
@@ -124,12 +141,13 @@ interface TabButtonProps {
     index: number
     row: ShellSessionRow
     isActive: boolean
+    tabStop: boolean
     onSelect: () => void
     onKill: (e: React.MouseEvent) => void
     disabled: boolean
 }
 
-function TabButton({ index, row, isActive, onSelect, onKill, disabled }: TabButtonProps) {
+function TabButton({ index, row, isActive, tabStop, onSelect, onKill, disabled }: TabButtonProps) {
     // Numbered label (Shell 1 / Shell 2 / …) keeps the strip
     // readable. Session-id is in the title for support / debug.
     const label = `Shell ${index + 1}`
@@ -138,11 +156,15 @@ function TabButton({ index, row, isActive, onSelect, onKill, disabled }: TabButt
     return (
         <div
             data-tab-on={isActive || undefined}
-            className={`relative flex items-center gap-1.5 pl-2.5 pr-1 py-1 text-xs rounded border border-transparent ${
-                isActive
-                    ? 'text-white light:text-brand-main-50'
-                    : 'text-white/60 light:text-black/60 hover:text-white/80 light:hover:text-black/80 hover:bg-brand-main-700/50'
-            } shrink-0 cursor-pointer transition-colors light:text-brand-main-50`}
+            className={cn(SUB_TAB, 'cursor-pointer pr-1')}
+            tabIndex={tabStop ? 0 : -1}
+            onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    onSelect()
+                }
+            }}
             onClick={onSelect}
             title={`${label} · ${row.id}`}
             role="tab"
@@ -176,7 +198,7 @@ function NewShellButton({ onClick, disabled = false }: { onClick: () => void; di
         <button
             onClick={onClick}
             disabled={disabled}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-brand-secondary-300 hover:text-brand-secondary-200 hover:bg-brand-secondary-500/10 rounded shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex items-center gap-1 px-2 py-1 text-xs text-brand-main-300 hover:text-brand-main-50 hover:bg-[var(--es-hover)] focus-visible:ring-2 focus-visible:ring-[var(--es-focus)] rounded shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
             title="Open a new shell session"
             aria-label="Open a new shell session"
         >

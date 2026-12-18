@@ -1,18 +1,15 @@
 package v1
 
-// Hourly volume storage metering sweep.
-//
-// Sandbox volumes are object-storage-backed and billed by measured usage (not
-// provisioned capacity), with NO free allowance — the 20 GiB included is
-// root-disk only. Each tick, for every volume, we measure the bytes stored
-// under its prefix, bill the GiB-hours elapsed since the last measurement at
-// the tenant's storage rate, and persist a usage record to the ledger
-// (billing_usage_records). Stripe forwarding is wired in a later slice; this
-// sweep only produces the ledger rows, exactly as sandbox compute does today.
+// The storage sweep records estimates only. These rows are independent of
+// sandbox root disk, Cloud credits and Stripe.
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -25,7 +22,7 @@ import (
 
 const defaultVolumeMeterInterval = time.Hour
 
-// VolumeUsageMeter periodically measures + bills sandbox volume storage.
+// VolumeUsageMeter records the occupancy of object-backed volumes.
 type VolumeUsageMeter struct {
 	db       *sqlx.DB
 	store    storage.ObjectStore
@@ -80,84 +77,144 @@ func (m *VolumeUsageMeter) sweepOnce(ctx context.Context) {
 		logger.WithFields("error", err.Error()).Warn("volume_meter: failed to list volumes")
 		return
 	}
-	now := time.Now().UTC()
 	for i := range vols {
-		m.meterVolume(ctx, repo, &vols[i], now)
+		if ctx.Err() != nil {
+			return
+		}
+		m.meterVolume(ctx, repo, &vols[i], time.Time{})
 	}
 }
 
-// meterVolume measures one volume, persists a usage record for the GiB-hours
-// accrued since its last measurement, and updates the stored measurement.
 func (m *VolumeUsageMeter) meterVolume(ctx context.Context, repo *volumeRepo, v *Volume, now time.Time) {
-	// Per-tenant bucket layout: measure the volume's prefix inside the tenant's
-	// own bucket. The meter's store uses account-level R2 creds, so it can list
-	// any tenant bucket.
-	bucket := volstore.BucketName(v.TenantID)
-	prefix := volumeObjectPrefix(v.ID)
-	objs, err := m.store.List(ctx, bucket, prefix)
+	objects, err := m.store.List(ctx, volstore.BucketName(v.TenantID), volumeObjectPrefix(v.ID))
+	if err == nil {
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		err = m.recordSample(ctx, repo, v, objects, now)
+	}
 	if err != nil {
-		logger.WithFields("volume_id", v.ID, "error", err.Error()).Warn("volume_meter: measure failed")
-		return
+		logger.WithFields("volume_id", v.ID, "error", err.Error()).Warn("volume_meter: measurement failed")
 	}
-	var usedBytes int64
-	for _, o := range objs {
-		usedBytes += o.SizeBytes
-	}
+}
 
-	// Window start: last measurement, or creation time on the first sweep.
-	start := v.CreatedAt.UTC()
-	if v.UsageMeasuredAt.Valid {
-		start = v.UsageMeasuredAt.Time.UTC()
-	}
-
-	// Persist the measurement regardless (so the UI shows current usage even
-	// when pricing is disabled or the volume is empty).
-	if err := repo.updateUsage(v.ID, usedBytes); err != nil {
-		logger.WithFields("volume_id", v.ID, "error", err.Error()).Warn("volume_meter: update failed")
-		return
-	}
-
-	if !now.After(start) || usedBytes <= 0 {
-		return
-	}
-	hours := now.Sub(start).Hours()
-	usedGiB := float64(usedBytes) / (1024.0 * 1024.0 * 1024.0)
-	gibHours := usedGiB * hours
-	if gibHours <= 0 {
-		return
-	}
-
+// The listing and rate lookup must not hold locks. Serialize only the
+// checkpoint, inventory and usage write, and discard stale observations.
+func (m *VolumeUsageMeter) recordSample(ctx context.Context, repo *volumeRepo, v *Volume, objects []storage.BucketObject, now time.Time) error {
+	now = now.UTC().Truncate(time.Microsecond)
 	rate := 0.0
 	if m.rateFn != nil {
 		rate = m.rateFn(ctx, v.TenantID)
 	}
-	costUSD := gibHours * rate
+	if rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return errors.New("invalid volume rate")
+	}
+	tx, err := repo.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current Volume
+	if err := tx.GetContext(ctx, &current, `SELECT * FROM sandbox_volumes WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, v.ID, v.TenantID); err != nil {
+		return err
+	}
+	// A slower listing can finish after a newer inventory was committed.
+	// It cannot describe the interval that began at that new checkpoint.
+	if current.UsageMeasuredAt.Valid != v.UsageMeasuredAt.Valid ||
+		(current.UsageMeasuredAt.Valid && !current.UsageMeasuredAt.Time.Equal(v.UsageMeasuredAt.Time)) {
+		return nil
+	}
+	start := current.CreatedAt.UTC()
+	if current.UsageMeasuredAt.Valid {
+		start = current.UsageMeasuredAt.Time.UTC()
+	}
+	if !start.Before(now) {
+		return nil
+	}
 
-	periodStart := start
-	periodEnd := now
-	rec := usage.BillingUsageRecord{
-		IdempotencyKey: fmt.Sprintf("volume:%s:%d", v.ID, periodEnd.Unix()),
-		TenantID:       v.TenantID,
-		ResourceType:   "volume",
-		ResourceID:     v.ID,
-		SourceType:     "volume.usage",
-		SourceRef:      v.ID,
-		MetricType:     "volume.storage_gib_hours",
-		Quantity:       gibHours,
-		Unit:           "gib_hours",
-		CostUSD:        costUSD,
-		Currency:       "USD",
-		Metadata: map[string]interface{}{
-			"used_bytes":  usedBytes,
-			"used_gib":    usedGiB,
-			"hours":       hours,
-			"rate_usd":    rate,
-			"volume_name": v.Name,
-		},
-		PeriodStart: &periodStart,
-		PeriodEnd:   &periodEnd,
+	var previous map[string]int64
+	windowRate := rate
+	if current.UsageMeasuredAt.Valid {
+		var raw []byte
+		err := tx.QueryRowContext(ctx, `SELECT object_sizes, rate_usd FROM sandbox_volume_meter_state
+			WHERE volume_id=$1 AND tenant_id=$2 AND measured_at=$3`, current.ID, current.TenantID, start).Scan(&raw, &windowRate)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// Legacy volumes have only the previous aggregate and no rate.
+		case err != nil:
+			return err
+		default:
+			if err := json.Unmarshal(raw, &previous); err != nil {
+				return err
+			}
+		}
 	}
-	if err := usage.InsertBillingUsageRecord(ctx, m.db, rec); err != nil {
-		logger.WithFields("volume_id", v.ID, "error", err.Error()).Warn("volume_meter: failed to persist usage record")
+	sample, err := sampleVolume(&current, start, now, previous, objects)
+	if err != nil {
+		return err
 	}
+	if sample.GiBHours > 0 {
+		status := "estimated"
+		if windowRate == 0 {
+			status = "unpriced"
+		}
+		cost := sample.GiBHours * windowRate
+		if math.IsInf(cost, 0) || math.IsNaN(cost) {
+			return errors.New("volume estimate out of range")
+		}
+		rec := usage.BillingUsageRecord{
+			IdempotencyKey: fmt.Sprintf("volume:v2:%s:%d", objectFingerprint(current.ID, current.TenantID), start.UnixMicro()),
+			TenantID:       current.TenantID,
+			ResourceType:   "volume",
+			ResourceID:     current.ID,
+			SourceType:     "volume.usage",
+			SourceRef:      current.ID,
+			MetricType:     "volume.storage_gib_hours",
+			Quantity:       sample.GiBHours,
+			Unit:           "gib_hours",
+			Status:         status,
+			CostUSD:        cost,
+			Currency:       "USD",
+			PeriodStart:    &start,
+			PeriodEnd:      &now,
+			Metadata: map[string]any{
+				"opening_bytes":        current.UsedBytes,
+				"used_bytes":           sample.UsedBytes,
+				"used_gib":             float64(sample.UsedBytes) / (1 << 30),
+				"hours":                now.Sub(start).Hours(),
+				"rate_usd":             windowRate,
+				"opening_rate_known":   previous != nil,
+				"sample_method":        "last_modified_or_midpoint",
+				"unobserved_changes":   sample.Unobserved,
+				"sample_min_gib_hours": sample.MinGiBHours,
+				"sample_max_gib_hours": sample.MaxGiBHours,
+				"settlement":           "unbilled",
+			},
+		}
+		if err := usage.InsertNewRecordTx(ctx, tx, rec); err != nil {
+			return err
+		}
+	}
+	sizes, err := json.Marshal(sample.Sizes)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO sandbox_volume_meter_state
+			(volume_id,tenant_id,measured_at,rate_usd,object_sizes)
+			VALUES ($1,$2,$3,$4,$5::jsonb)
+			ON CONFLICT (volume_id) DO UPDATE SET
+				measured_at=EXCLUDED.measured_at,rate_usd=EXCLUDED.rate_usd,object_sizes=EXCLUDED.object_sizes
+			WHERE sandbox_volume_meter_state.tenant_id=EXCLUDED.tenant_id`, current.ID, current.TenantID, now, rate, string(sizes))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.New("conflicting volume sample identity")
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE sandbox_volumes SET used_bytes=$3,usage_measured_at=$4,updated_at=NOW()
+		WHERE id=$1 AND tenant_id=$2`, current.ID, current.TenantID, sample.UsedBytes, now)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }

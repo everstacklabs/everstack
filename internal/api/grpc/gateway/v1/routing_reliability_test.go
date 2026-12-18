@@ -367,7 +367,7 @@ func routeServerBilled(t *testing.T, sink *attemptSink, fb validator.FallbackCon
 	}
 	s := routeServer(t, fb)
 	for _, p := range providers {
-		s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: billingmeter.ProvenancePlatform, KeyID: "k", CatalogCache: cat}))
+		s.defaultBundle.Load().reg.Register(billing.Wrap(p, billing.Config{Meter: sink, Provenance: meteredTestSource, KeyID: "k", CatalogCache: cat}))
 	}
 	return s
 }

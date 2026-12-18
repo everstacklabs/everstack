@@ -1,3 +1,5 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
+import { FloatingPanelContent, PanelExpansionButton, PanelNavigation } from '@/components/layout/shell/floating-panel'
 /**
  * Everything about one request log, opened by clicking its line. Read top
  * down: what ran and how it ended, the headline numbers, the error if there
@@ -5,13 +7,13 @@
  * and the identifiers. Responses render as markdown, with the raw text a
  * toggle away. ↑/↓ or J/K step through the list.
  */
-import { SlidingMark } from '@/components/layout/shell/sliding-tabs'
+import { Segmented } from '@everstack/ui/rows'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import dayjs from 'dayjs'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, Clock, Copy, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleCheck, CircleX, Clock, Copy, X, Terminal } from 'lucide-react'
 import { type RequestLog, type FunctionExecution } from '@everstack/proto/everstack/logs/v1/logs_pb'
 import { ui } from '@everstack/ui'
 import { cn } from '@everstack/utils/functions/cn'
@@ -22,7 +24,7 @@ import { ProviderDisplay } from '../providers/provider-icon'
 import { MARKDOWN_COMPONENTS } from '../traces/markdown-code'
 import { QUIET_ICON_BUTTON } from '../traces/saved-views'
 
-const { Sheet, SheetContent, SheetTitle, SheetDescription, Button, Collapsible, CollapsibleTrigger, CollapsibleContent, Tooltip, TooltipProvider } = ui
+const { Sheet, SheetTitle, SheetDescription, Button, Collapsible, CollapsibleTrigger, CollapsibleContent, TooltipProvider } = ui
 
 const REMARK_PLUGINS = [remarkGfm]
 
@@ -145,7 +147,7 @@ function Fold({ children, max, more }: { children: ReactNode; max: number; more:
 				<button
 					type='button'
 					onClick={() => setOpen(!open)}
-					className='px-3 pb-2.5 text-xs text-brand-secondary-300 hover:text-brand-secondary-200'
+					className='px-3 pb-2.5 text-xs text-brand-main-300 hover:text-brand-main-50'
 				>
 					{open ? 'Show less' : more}
 				</button>
@@ -168,13 +170,12 @@ function Message({
 	tone?: 'partial'
 }) {
 	const [raw, setRaw] = useState(false)
-	const formatRef = useRef<HTMLSpanElement>(null)
 	const rendered = markdown && !raw
 	return (
 		<div className={BOX}>
 			<div
 				className={cn(
-					'flex h-8 items-center gap-2 border-b border-[var(--es-edge)] bg-white/[0.02] pr-1.5 pl-3 text-xs text-brand-main-400 light:bg-black/[0.02]',
+					'flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--es-edge)] bg-white/[0.02] pr-1.5 pl-3 text-xs text-brand-main-400 light:bg-black/[0.02]',
 					tone === 'partial' && 'text-warning',
 				)}
 			>
@@ -182,27 +183,12 @@ function Message({
 				{meta && <span className='text-brand-main-450'>· {meta}</span>}
 				<span className='ml-auto flex items-center gap-1'>
 					{markdown && (
-						<span ref={formatRef} role='group' aria-label='Format' className='relative inline-flex rounded-md bg-[var(--es-control-bg)] p-0.5 text-[11.5px]'>
-							<SlidingMark rowRef={formatRef} watch={raw} variant='pill' className='rounded bg-[var(--es-press)]' />
-							{(['Rendered', 'Raw'] as const).map((m) => {
-								const on = (m === 'Raw') === raw
-								return (
-									<button
-										key={m}
-										type='button'
-										aria-pressed={on}
-										data-tab-on={on || undefined}
-										onClick={() => setRaw(m === 'Raw')}
-										className={cn(
-											'relative rounded px-1.5 py-px transition-colors',
-											on ? 'text-brand-main-50' : 'text-brand-main-400 hover:text-brand-main-50',
-										)}
-									>
-										{m}
-									</button>
-								)
-							})}
-						</span>
+						<Segmented
+							label="Format"
+							value={raw ? 'raw' : 'rendered'}
+							options={[{ value: 'rendered', label: 'Rendered' }, { value: 'raw', label: 'Raw' }]}
+							onChange={(format) => setRaw(format === 'raw')}
+						/>
 					)}
 					<CopyButton text={text} label={`Copy ${role.toLowerCase()}`} />
 				</span>
@@ -400,7 +386,9 @@ function Functions({ items }: { items: FunctionExecution[] }) {
 							)}
 							{exec.stdout && <Output label='Output' text={exec.stdout} />}
 							{exec.stderr && <Output label='Stderr' text={exec.stderr} tone='warn' />}
-							{!exec.error && !exec.stdout && !exec.stderr && <div className='text-xs text-brand-main-450'>No output.</div>}
+							{!exec.error && !exec.stdout && !exec.stderr && <ListEmpty compact icon={Terminal} title="No output">
+								This command produced no output.
+							</ListEmpty>}
 						</div>
 					</CollapsibleContent>
 				</Collapsible>
@@ -483,25 +471,17 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 
 	return (
 		<Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-			<SheetContent
+			<FloatingPanelContent
+				record='log'
 				side='right'
 				// Don't land on (and tooltip) the first button; keys still work.
 				onOpenAutoFocus={(e) => e.preventDefault()}
 				className='w-full gap-0 border-l-0 bg-[var(--es-sheet-bg)] p-0 [--es-sheet-bg:var(--color-brand-main-900)] shadow-[-0.5px_0_0_var(--es-edge-strong),-24px_0_60px_-20px_rgb(0_0_0/0.6)] sm:max-w-[760px] light:[--es-sheet-bg:var(--color-brand-main-950)]'
 			>
 				<TooltipProvider>
-					<div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] pr-3 pl-3.5'>
-						<Tooltip content='Previous log'>
-							<Button variant='outline' size='icon' className='size-7' disabled={!canGoPrevious} onClick={onPrevious} aria-label='Previous log'>
-								<ChevronUp className='size-4' />
-							</Button>
-						</Tooltip>
-						<Tooltip content='Next log'>
-							<Button variant='outline' size='icon' className='size-7' disabled={!canGoNext} onClick={onNext} aria-label='Next log'>
-								<ChevronDown className='size-4' />
-							</Button>
-						</Tooltip>
-						<span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 sm:flex'>
+					<div data-slot='sheet-toolbar' className='flex shrink-0 items-center gap-1.5 border-b border-[var(--es-edge)] pr-3 pl-3.5'>
+						<PanelNavigation item="log" previous={canGoPrevious ? onPrevious : undefined} next={canGoNext ? onNext : undefined} />
+						<span className='ml-1.5 hidden items-center gap-1 text-[11.5px] text-brand-main-450 @min-[36rem]/panel:flex'>
 							<kbd className='grid h-[17px] place-items-center rounded px-1 font-mono text-[10.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>J</kbd>
 							<kbd className='grid h-[17px] place-items-center rounded px-1 font-mono text-[10.5px] shadow-[0_0_0_0.5px_var(--es-edge-strong)]'>K</kbd>
 							to move
@@ -513,6 +493,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 								<ArrowUpRight className='size-3.5' />
 							</Button>
 						)}
+						<PanelExpansionButton item="log" />
 						<button type='button' aria-label='Close' onClick={onClose} className={QUIET_ICON_BUTTON}>
 							<X className='size-4' />
 						</button>
@@ -524,7 +505,7 @@ export function LogDetailSheet({ log, open, onClose, onPrevious, onNext, canGoPr
 						<SheetTitle className='sr-only'>Log details</SheetTitle>
 					)}
 				</TooltipProvider>
-			</SheetContent>
+			</FloatingPanelContent>
 		</Sheet>
 	)
 }
@@ -583,9 +564,8 @@ function LogBody({ log }: { log: RequestLog }) {
 		})
 
 	return (
-		<div className='flex-1 overflow-y-auto scrollbar-macos'>
-			<div className='flex flex-col gap-[22px] px-6 pt-5 pb-7'>
-				<header>
+		<div className='flex min-h-0 flex-1 flex-col'>
+			<header className='shrink-0 border-b border-[var(--es-edge)] px-5 py-3'>
 					<div className='flex min-w-0 items-center gap-2.5'>
 						<span
 							className={cn(
@@ -633,7 +613,7 @@ function LogBody({ log }: { log: RequestLog }) {
 						</div>
 					</SheetDescription>
 				</header>
-
+			<div className='flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-5 py-4 scrollbar-macos [&>*]:shrink-0'>
 				<div className={cn(BOX, 'grid')} style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
 					{stats.map((s, i) => (
 						<div key={s.label} className={cn('min-w-0 px-3.5 py-2.5', i > 0 && 'border-l border-[var(--es-edge)]')}>

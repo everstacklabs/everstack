@@ -1,3 +1,4 @@
+import { ListEmpty } from '@/components/layout/shell/list-empty'
 import { isSpanError } from '@/utils/span-status'
 import { useMemo } from 'react'
 import {
@@ -13,7 +14,7 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Network } from 'lucide-react'
 import { Iconify } from '@everstack/ui'
 import type { Span } from '@everstack/proto/everstack/traces/v1/traces_pb'
 import { getSpanDisplayConfig } from '@/utils/span-title-name-map'
@@ -52,13 +53,13 @@ function SpanGraphNode({ data }: NodeProps) {
         'rounded border px-2.5 py-1.5 w-[190px] text-left transition-shadow',
         colors.bg,
         d.isError ? 'border-danger-border' : d.looping ? 'border-warning-border' : colors.border,
-        d.selected ? 'ring-2 ring-brand-secondary-500' : '',
+        d.selected ? 'ring-2 ring-brand-main-50' : '',
       ].join(' ')}
     >
       <Handle type="target" position={Position.Top} className="!bg-white/30 !border-0 !w-1.5 !h-1.5" />
       <div className="flex items-center gap-1.5">
         <Iconify.Icon icon={iconName} className={`h-3 w-3 shrink-0 ${colors.text}`} />
-        <span className={`text-[11px] font-medium truncate ${colors.text}`}>{d.title}</span>
+        <span className='text-[11px] font-medium truncate text-brand-main-100'>{d.title}</span>
         {d.looping && <AlertTriangle className="h-3 w-3 text-warning shrink-0 ml-auto" />}
       </div>
       <div className="mt-0.5 flex items-center justify-between text-[9px] text-brand-main-50 light:text-black">
@@ -229,7 +230,9 @@ export function AgentGraph({
   )
 
   if (spans.length === 0) {
-    return <div className="flex-1 flex items-center justify-center text-brand-main-50 text-xs light:text-black">No spans to graph</div>
+    return <ListEmpty icon={Network} title="No spans to graph">
+      Recorded spans appear here as a graph.
+    </ListEmpty>
   }
 
   return (

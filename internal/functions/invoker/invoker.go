@@ -13,8 +13,10 @@ import (
 	"github.com/everstacklabs/everstack/internal/functions/executor"
 	"github.com/everstacklabs/everstack/internal/functions/isolation"
 	"github.com/everstacklabs/everstack/internal/functions/isolation/envmanager"
+	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
 	functionsquery "github.com/everstacklabs/everstack/internal/query/handlers/functions"
+	"github.com/everstacklabs/everstack/internal/retention"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -219,7 +221,7 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 		}
 		fn, err = i.lookup.GetFunctionByID(ctx, req.FunctionID, req.TenantID)
 	} else if strings.TrimSpace(req.FunctionName) != "" {
-		fn, err = i.lookup.GetFunctionByName(ctx, req.FunctionName, req.TenantID, req.Source == SourceTool)
+		fn, err = i.lookup.GetFunctionByName(ctx, req.FunctionName, req.TenantID)
 	} else {
 		return nil, ErrFunctionNotFound
 	}
@@ -235,10 +237,28 @@ func (i *Invoker) Lookup(ctx context.Context, req Request) (*functionsquery.Func
 	if req.FunctionName != "" && fn.Name != req.FunctionName {
 		return nil, ErrFunctionNotFound
 	}
+	// The row must be the request tenant's, whatever the lookup returned: a
+	// function is only ever run for the tenant that registered it.
+	if !SameTenant(fn.TenantID, req.TenantID) {
+		return nil, ErrFunctionNotFound
+	}
 	if !fn.Enabled {
 		return nil, ErrFunctionDisabled
 	}
 	return fn, nil
+}
+
+// SameTenant compares tenant ids the way the functions table does: the
+// column is a UUID, so a row comes back in canonical form whatever spelling
+// the request used. Ids that are not UUIDs compare as strings. Every check
+// that a function row is the request tenant's uses it.
+func SameTenant(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ua, errA := uuid.Parse(strings.TrimSpace(a))
+	ub, errB := uuid.Parse(strings.TrimSpace(b))
+	return errA == nil && errB == nil && ua == ub
 }
 
 func (i *Invoker) ListEnabledFunctionNames(ctx context.Context, tenantID string, source Source) ([]string, error) {
@@ -248,7 +268,7 @@ func (i *Invoker) ListEnabledFunctionNames(ctx context.Context, tenantID string,
 	if !validSource(source) {
 		return nil, ErrInvalidSource
 	}
-	return i.lookup.ListEnabledFunctionNames(ctx, tenantID, source == SourceTool)
+	return i.lookup.ListEnabledFunctionNames(ctx, tenantID)
 }
 
 func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
@@ -263,6 +283,14 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		return nil, fmt.Errorf("%w: %v", ErrFunctionLookup, err)
 	}
 
+	// Lookup already checked the owner. Use its canonical identity in
+	// text-based usage records as well as the UUID history and admission.
+	req.TenantID = fn.TenantID
+	// A refusal by the registry must not become persisted history (even
+	// malformed arguments never reaching the registry can contain content).
+	if retention.Enabled(contextkeys.WithTenantID(ctx, req.TenantID)) {
+		return nil, retention.ErrContentPersistence
+	}
 	requestID := strings.TrimSpace(req.RequestID)
 	if requestID == "" {
 		requestID = uuid.NewString()
@@ -322,9 +350,12 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 		Timeout:       timeout,
 	}, config, &executor.ToolCall{ID: toolCallID, Name: fn.Name, Arguments: args})
 
+	if errors.Is(executionErr, retention.ErrContentPersistence) {
+		return nil, retention.ErrContentPersistence
+	}
 	if envmanager.IsCapacityError(executionErr) {
 		capacityErr := &EnvironmentCapacityError{cause: executionErr}
-		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, toolResult, "capacity_exhausted", capacityErr.Error(), startedAt)
+		i.recordFunctionExecutionAndUsage(ctx, req, fn, executionID, requestID, args, nil, "capacity_exhausted", capacityErr.Error(), startedAt)
 		return nil, capacityErr
 	}
 	if toolResult == nil {
@@ -347,6 +378,10 @@ func (i *Invoker) Invoke(ctx context.Context, req Request) (*Result, error) {
 	errorMessage := ""
 	if !toolResult.Success || executionErr != nil {
 		if config.Mode == executor.ModeIsolated {
+			var unavailable *envmanager.RuntimeUnavailableError
+			if errors.As(executionErr, &unavailable) {
+				toolResult.NotStarted = true
+			}
 			errorType, errorMessage = isolatedPublicError(toolResult, executionErr)
 			if executionErr != nil {
 				logger.WithFields(

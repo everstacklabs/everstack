@@ -66,8 +66,8 @@ func TestLookupOpenAIExecutorSandboxRehydratesOwnedSessionMapping(t *testing.T) 
 	defer raw.Close()
 	db := sqlx.NewDb(raw, "sqlmock")
 	m := &SandboxManager{db: db, instances: map[string]*Instance{}, instancesBySandbox: map[string]*Instance{}}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).WithArgs("sbx_openai_a").WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"tenant-a"}`), "executor"))
-	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, instance_id, destroyed_at`).WithArgs("sbx_openai_a").WillReturnRows(sqlmock.NewRows([]string{"container_id", "backend", "status", "lifecycle_state", "created_at", "billing_started_at", "billing_ended_at", "name", "agent_id", "persistent", "instance_id", "destroyed_at"}).AddRow("vm", "firecracker-agent", "running", "running", time.Now(), nil, nil, "OpenAI agent", nil, false, "instance-a", nil))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).WithArgs("sbx_openai_a").WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"tenant-a"}`), "executor", "tenant-a", "openai_a"))
+	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at`).WithArgs("sbx_openai_a").WillReturnRows(sqlmock.NewRows([]string{"container_id", "backend", "status", "lifecycle_state", "created_at", "billing_started_at", "billing_ended_at", "name", "agent_id", "persistent", "instance_id", "destroyed_at"}).AddRow("vm", "firecracker-agent", "running", "running", time.Now(), nil, nil, "OpenAI agent", nil, false, "instance-a", nil))
 	inst, err := m.LookupOpenAIExecutorSandbox(context.Background(), "sbx_openai_a", "tenant-a", "instance-a")
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +114,12 @@ func TestPersistOpenAIExecutorUsesExplicitInstanceOwnership(t *testing.T) {
 	}
 	defer raw.Close()
 	m := &SandboxManager{db: sqlx.NewDb(raw, "sqlmock")}
-	args := make([]driver.Value, 25)
+	args := make([]driver.Value, 27)
 	for i := range args {
 		args[i] = sqlmock.AnyArg()
 	}
 	args[3] = "instance-a"
+	args[25] = nil // Preserve existing labels when this instance has no labels loaded.
 	mock.ExpectExec(`INSERT INTO sandbox_instances`).WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
 	m.persistInstance(&Instance{
 		ID:         "sbx_openai_a",
@@ -208,10 +209,10 @@ func TestGetOrCreateForInstanceRejectsForeignPersistedSandboxBeforeCreate(t *tes
 		instances:          map[string]*Instance{},
 		instancesBySandbox: map[string]*Instance{},
 	}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image FROM sandbox_instances WHERE id = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT config, image, tenant_id, session_id FROM sandbox_instances WHERE id = $1`)).
 		WithArgs("sbx_openai_a").
-		WillReturnRows(sqlmock.NewRows([]string{"config", "image"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"instance-b"}`), "executor"))
-	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, name, agent_id, persistent, instance_id, destroyed_at`).
+		WillReturnRows(sqlmock.NewRows([]string{"config", "image", "tenant_id", "session_id"}).AddRow([]byte(`{"session_id":"openai_a","tenant_id":"instance-b"}`), "executor", "instance-b", "openai_a"))
+	mock.ExpectQuery(`SELECT container_id, backend, status, lifecycle_state, created_at, billing_started_at, billing_ended_at, billing_terms, name, agent_id, persistent, instance_id, destroyed_at`).
 		WithArgs("sbx_openai_a").
 		WillReturnRows(sqlmock.NewRows([]string{"container_id", "backend", "status", "lifecycle_state", "created_at", "billing_started_at", "billing_ended_at", "name", "agent_id", "persistent", "instance_id", "destroyed_at"}).
 			AddRow("vm", "firecracker-agent", "stopped", "stopped", time.Now(), nil, nil, "OpenAI agent", nil, false, "instance-b", nil))

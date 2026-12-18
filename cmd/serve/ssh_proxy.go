@@ -17,9 +17,12 @@ import (
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/database"
 	"github.com/everstacklabs/everstack/internal/enterprise"
+	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
+	"github.com/everstacklabs/everstack/internal/onboarding"
 	"github.com/everstacklabs/everstack/internal/retention"
 	retentionsettings "github.com/everstacklabs/everstack/internal/retention/settings"
+	"github.com/everstacklabs/everstack/internal/sandbox"
 	sshpkg "github.com/everstacklabs/everstack/internal/ssh"
 )
 
@@ -41,6 +44,10 @@ func newSSHProxyCommand(embeddedDefaults *EmbeddedDefaults) *cobra.Command {
 }
 
 func startSSHProxyOnly(parent context.Context, config *validator.Config, embeddedDefaults *EmbeddedDefaults) error {
+	projectInstances, err := hostingInstancesFromEnv()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -49,6 +56,8 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		return err
 	}
 	defer closeDB()
+	onboarding.SetDefault(onboarding.NewStore(db, nil))
+	defer onboarding.SetDefault(nil)
 	sharedMode := embeddedDefaults != nil && embeddedDefaults.SharedDB != nil
 	enterprise.SetManagedGateway(isManagedGateway(sharedMode))
 	entryaccess.LogMode()
@@ -76,6 +85,16 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	if sandboxMgr == nil {
 		return fmt.Errorf("ssh-proxy: sandbox manager is not available")
 	}
+	// The gateway owns sandbox lifecycle. A restart of this proxy must not
+	// stop, persist or close anything.
+	sandboxMgr.SetAccessOnly()
+	if len(projectInstances) > 0 {
+		sandboxMgr.SetProductionPolicy(&projects.Store{Instances: projectInstances, DB: db})
+	}
+	if isManagedGateway(sharedMode) {
+		sandboxMgr.SetReleaseAccess(canManageAppVariables)
+	}
+	sandboxMgr.SetCloudAuditMetadata(isManagedGateway(sharedMode) && (sandboxMgr.BackendName() == "firecracker" || sandboxMgr.BackendName() == "firecracker-agent"))
 	sandboxMgr.SetDB(db)
 
 	sshCfg := resolveSSHRuntimeConfig(sandboxCfg)
@@ -93,6 +112,12 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 	if !isManagedGateway(sharedMode) {
 		entryDB = nil
 	}
+	// This process makes its own entry decisions, so it keeps its own list
+	// of the organizations that enforce (a nil pool is ignored).
+	entryaccess.WatchEnforcingOrganizations(ctx, entryDB)
+
+	traffic := sandbox.NewTrafficRecorder(db)
+	defer traffic.Stop()
 
 	proxy := sshpkg.NewProxy(sshpkg.ProxyConfig{
 		ListenAddr:      sshCfg.ListenAddr,
@@ -100,6 +125,7 @@ func startSSHProxyOnly(parent context.Context, config *validator.Config, embedde
 		KeyStore:        sshpkg.NewKeyStore(db),
 		AuthorizationDB: entryDB,
 		SandboxManager:  sandboxMgr,
+		Traffic:         traffic,
 	})
 	if err := proxy.Start(); err != nil {
 		return err
