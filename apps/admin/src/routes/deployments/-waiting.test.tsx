@@ -205,6 +205,23 @@ describe.each(PAGES)('$path', ({ path, shown, without }) => {
       expect(storage.get(seen())).toBe(marker)
     })
 
+    it('a held on counts without the marker', async () => {
+      storage.clear()
+      client.setQueryData(['hosting-capabilities', GATEWAY, 'first', 'member'], { redesign: true, enabled: true, feature: (name: string) => name === 'deployments_nav' })
+      await open(path, FAILED[0][1])
+      await pass(2_000)
+      expect(screen.getByText(NOTICE)).toBeTruthy()
+    })
+
+    it('a held off outranks a marker that could not be updated', async () => {
+      vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: () => { throw new Error('full') } })
+      await open(path, off)
+      read = FAILED[0][1]
+      await pass(60_000)
+      expect(screen.getByText(without)).toBeTruthy()
+      expect(storage.get(seen())).toBe('1')
+    })
+
     it('an open page stays through failed refreshes', async () => {
       await open(path, on)
       read = FAILED[0][1]
