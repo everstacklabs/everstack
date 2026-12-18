@@ -310,3 +310,20 @@ func TestHostingScopeReadsOffMatchesMaster(t *testing.T) {
 	}
 	require.Positive(t, differs, "the harness tells a registered route apart")
 }
+
+// Scoped page tokens are signed with a key derived from the API key hash
+// secret, bound to its purpose, and never from a placeholder or short value.
+func TestHostingScopeTokenKey(t *testing.T) {
+	for _, weak := range []string{"", "short", "change-me-change-me-change-me-change-me", "${EVS_API_KEY_HASH_SECRET}-padding-padding-padding"} {
+		require.Nil(t, hostingScopeTokenKey(weak), weak)
+	}
+	secret := "s3cr3t-s3cr3t-s3cr3t-s3cr3t-s3cr3t-s3cr3t-"
+	key := hostingScopeTokenKey(secret)
+	require.Len(t, key, 32)
+	require.Equal(t, key, hostingScopeTokenKey(secret), "every replica derives the same key")
+	require.NotEqual(t, key, hostingScopeTokenKey(secret+"x"))
+	preview, err := publicPreviewSigningKey(nil, secret)
+	require.NoError(t, err)
+	require.NotEqual(t, preview, key, "purpose-bound: not the preview key")
+	require.NotContains(t, string(key), secret)
+}
