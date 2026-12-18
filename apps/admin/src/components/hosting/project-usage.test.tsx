@@ -150,11 +150,11 @@ it('reads the verified project as a member and distinguishes a proposal from san
   expect(screen.getByText('requests a minute')).toBeTruthy()
   expect(screen.getByText('1.2 ms')).toBeTruthy()
   expect(document.querySelectorAll('polyline')).toHaveLength(2)
-  expect(document.body.textContent).not.toMatch(/\$34.78|\$0.00|[Ff]lags|private/)
+  expect(document.body.textContent).not.toMatch(/\$17.98|\$0.00|[Ff]lags|private/)
   const button = within(section).getByRole('button', { name: /Web/ })
   expect(button.textContent).toContain('372 copy-hours')
-  expect(button.textContent).toContain('$24.78')
-  expect(button.textContent).toContain('$10.00')
+  expect(button.textContent).toContain('$14.77')
+  expect(button.textContent).toContain('$3.21')
   expect(button.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(button)
   expect(button.getAttribute('aria-expanded')).toBe('true')
@@ -169,8 +169,8 @@ it('uses one home snapshot across grid and list, and goes to the project with no
   const { reads, router } = setup({ start: '/hosting' })
   const link = await screen.findByRole('link', { name: /Usage for Shop/ })
   expect(link.getAttribute('href')).toBe(path)
-  expect(link.textContent).toContain('$24.78')
-  expect(link.textContent).toContain('$10.00')
+  expect(link.textContent).toContain('$14.77')
+  expect(link.textContent).toContain('$3.21')
   fireEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(screen.getByRole('columnheader', { name: 'This month' })).toBeTruthy()
   expect(reads().map((call) => call.path)).toEqual(['/v1/hosting/usage'])
@@ -208,7 +208,7 @@ it('shows only confirmed shared capacity on a new account without estimating a r
 
 it('opens the scoped Overview summary and links to both project and Production amounts', async () => {
   const { reads } = setup({ start: '/hosting/shop/production' })
-  const trigger = await screen.findByRole('button', { name: /This month.*24.78/ })
+  const trigger = await screen.findByRole('button', { name: /This month.*14.77/ })
   fireEvent.click(trigger)
   const dialog = within(await screen.findByRole('dialog', { name: 'This month' }))
   expect(dialog.getByText('16 Dec 2026, 12:00 UTC')).toBeTruthy()
@@ -222,11 +222,11 @@ it('opens the scoped Overview summary and links to both project and Production a
 
 it('compares only current sandbox charges in the Overview bars without projecting an end-of-month bill', async () => {
   const metrics = [compute, charge, { ...compute, dimension: 'medium', quantity: '300' },
-    { ...charge, dimension: 'medium', quantity: '12387600' }, { ...charge, usage_month: '2026-11', quantity: '-50000' }]
+    { ...charge, dimension: 'medium', quantity: '7382600' }, { ...charge, usage_month: '2026-11', quantity: '-50000' }]
   setup({ start: '/hosting/shop/production', respond: () => Response.json({ ...overview,
-    totals: { ...overview.totals, metrics, sandbox_charge_micros: '37112800', estimate_micros: '20000000' },
+    totals: { ...overview.totals, metrics, sandbox_charge_micros: '22097800', estimate_micros: '6420000' },
   }) })
-  fireEvent.click(await screen.findByRole('button', { name: /This month.*37.11/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /This month.*22.10/ }))
   const panel = await screen.findByRole('dialog', { name: 'This month' })
   expect(within(panel).getByText('Sandbox charges by size')).toBeTruthy()
   expect(within(panel).getByText('5 copy-minutes')).toBeTruthy()
@@ -241,7 +241,7 @@ it('keeps real quantities when show_prices is false, without retaining charge ro
   fireEvent.click(within(section).getByRole('button', { name: /Web/ }))
   expect(document.body.textContent).toContain('372 copy-hours')
   expect(document.body.textContent).not.toMatch(/Tentative|\$|charges|price pending/)
-  expect(JSON.stringify(client.getQueriesData({ queryKey: ['hosting-usage'] }))).not.toMatch(/24775200|10000000/)
+  expect(JSON.stringify(client.getQueriesData({ queryKey: ['hosting-usage'] }))).not.toMatch(/14765200|3210000/)
 })
 
 it.each([false, true])('keeps missing history distinct from a covered empty month (%s)', async (covered) => {
@@ -318,7 +318,7 @@ it('uses the app selectors, resets dependent URL filters, and restores filtered 
   expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'UTC month' }))
   expect(reads().at(-1)?.path).toBe(api + '?month=2026-11')
   expect(router.state.location.search).toEqual({ month: '2026-11' })
-  expect(document.body.textContent).not.toMatch(/requests a minute|\$24.78/)
+  expect(document.body.textContent).not.toMatch(/requests a minute|\$14.77/)
 })
 
 it('shows no project data for an invalid filter and only reads an unfiltered report after explicit reset', async () => {
@@ -335,14 +335,14 @@ it('loads a split service from one revision with the original filters and keeps 
     Response.json(url.searchParams.has('after') ? { ...project, rows: [project.rows[1]] }
       : { ...project, rows: [project.rows[0]], next: 'key+/=' }) })
   const section = await screen.findByRole('region', { name: 'By service' })
-  expect(section.textContent).not.toContain('$24.78')
+  expect(section.textContent).not.toContain('$14.77')
   expect(section.textContent).toContain('Sandbox charge pending')
-  expect(screen.getByText('Sandbox charges').parentElement?.textContent).toContain('$24.78')
+  expect(screen.getByText('Sandbox charges').parentElement?.textContent).toContain('$14.77')
   fireEvent.click(screen.getByRole('button', { name: 'Load more readings' }))
-  await within(section).findByText('$24.78')
+  await within(section).findByText('$14.77')
   expect(within(section).getAllByRole('button', { name: /Web/ })).toHaveLength(1)
   expect(reads().map((item) => item.path)).toEqual([api + '?environment_id=env1', api + '?environment_id=env1&after=key%2B%2F%3D'])
-  expect(document.body.textContent).not.toContain('$49.56')
+  expect(document.body.textContent).not.toContain('$29.54')
   expect(screen.queryByText('Load more readings')).toBeNull()
 })
 
@@ -391,7 +391,7 @@ it.each(['org', 'base', 'user'] as const)('aborts in-flight reads and never expo
     setActiveOrgId(session.org)
     rerender()
   })
-  expect(document.body.textContent).not.toMatch(/\$24.78|\$10.00|372 copy-hours/)
+  expect(document.body.textContent).not.toMatch(/\$14.77|\$3.21|372 copy-hours/)
   await waitFor(() => expect(reads()).toHaveLength(3))
   expect(reads()[1].signal.aborted).toBe(true)
   const active = client.getQueryCache().findAll({ queryKey: ['hosting-usage'] }).filter((query) => query.isActive())
@@ -441,7 +441,7 @@ it('aborts a superseded filter request before a slow response can replace the ne
 
 it('expires prices immediately on a show_prices change and discards a stale home snapshot on error', async () => {
   const { refresh, controls, reads } = setup({ start: '/hosting' })
-  await screen.findByRole('link', { name: /Usage for Shop.*24.78/ })
+  await screen.findByRole('link', { name: /Usage for Shop.*14.77/ })
   controls.capabilities = () => Response.json({ ...caps, show_prices: false })
   await refresh('hosting-capabilities')
   await screen.findByRole('link', { name: /Usage for Shop.*372 copy-hours/ })
@@ -460,12 +460,12 @@ it('expires the December report at midnight UTC and requests January without a m
   const { reads, controls } = setup()
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   for (let step = 0; step < 6; step++) await advance(50)
-  expect(document.body.textContent).toContain('$24.78')
+  expect(document.body.textContent).toContain('$14.77')
   let finish!: (response: Response) => void
   controls.respond = () => new Promise((resolve) => { finish = resolve })
   await advance(1_710)
   expect(reads().map((item) => item.path)).toEqual([api, api])
-  expect(document.body.textContent).not.toMatch(/December 2026|\$24.78/)
+  expect(document.body.textContent).not.toMatch(/December 2026|\$14.77/)
   finish(Response.json({ ...uncovered, month: '2027-01' }))
   await advance(50)
   expect(document.body.textContent).toContain('January 2027')
@@ -481,7 +481,7 @@ it('never stacks a slow refresh and backs off for five minutes after a failed on
   const { reads, controls } = setup()
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   for (let step = 0; step < 6; step++) await advance(50)
-  expect(document.body.textContent).toContain('$24.78')
+  expect(document.body.textContent).toContain('$14.77')
   let finish!: (response: Response) => void
   controls.respond = () => new Promise((resolve) => { finish = resolve })
   await advance(60_000)
@@ -497,7 +497,7 @@ it('never stacks a slow refresh and backs off for five minutes after a failed on
   await advance(240_100)
   await advance(50)
   expect(reads()).toHaveLength(3)
-  expect(document.body.textContent).toContain('$24.78')
+  expect(document.body.textContent).toContain('$14.77')
 })
 
 it('rechecks a warm slug and a cached report before exposing any names, readings or amounts', async () => {
@@ -529,7 +529,7 @@ it('rechecks a warm slug and a cached report before exposing any names, readings
 
 it.each(['/hosting', '/hosting/shop/production'])('cancels %s usage and removes visible prices when usage is revoked', async (start) => {
   const { controls, client, refresh, reads } = setup({ start })
-  await screen.findByText(/24.78/)
+  await screen.findByText(/14.77/)
   controls.respond = () => new Promise(() => {})
   void client.refetchQueries({ queryKey: ['hosting-usage'] })
   await waitFor(() => expect(reads()).toHaveLength(2))

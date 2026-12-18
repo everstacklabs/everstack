@@ -5,8 +5,8 @@ import { allowanceText, cutoff, monthName, pairCharges, reading, shape, usageDol
 it('keeps signed micros exact through display, including small corrections', () => {
   expect(usageDollars('0')).toBe('$0.00')
   expect(usageDollars('-1')).toBe('−$0.000001')
-  expect(usageDollars('24775200')).toBe('$24.78')
-  expect(usageDollars('-24775000')).toBe('−$24.78')
+  expect(usageDollars('14765200')).toBe('$14.77')
+  expect(usageDollars('-14765000')).toBe('−$14.77')
   expect(usageDollars('987654321012345678955000')).toBe('$987,654,321,012,345,678.96')
 })
 
