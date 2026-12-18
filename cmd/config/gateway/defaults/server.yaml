@@ -400,4 +400,3 @@ security:
       - "/everstack.gateway.v1.GatewayService/GetGatewayInstanceStatus"
       - "/everstack.gateway.v1.GatewayService/GetTrialStatus"
       - "/everstack.gateway.v1.GatewayService/GetLicenseMonitorStatus"
-

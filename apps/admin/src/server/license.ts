@@ -66,4 +66,3 @@ export async function refreshLicenseStatus(): Promise<RefreshLicenseMonitorRespo
     const req: RefreshLicenseMonitorRequest = create(RefreshLicenseMonitorRequestSchema, {})
     return gatewayClient.refreshLicenseMonitor(req)
 }
-
