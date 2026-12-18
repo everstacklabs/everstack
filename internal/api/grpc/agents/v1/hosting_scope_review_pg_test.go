@@ -374,4 +374,28 @@ func TestHostingScopeLogsCountAtCaps(t *testing.T) {
 	got = counts(`{"project":"shop"}`)
 	require.Equal(t, uint64(5), value(got["project"]))
 	require.Equal(t, uint64(5), value(got["instance"]))
+	scopeCountWindows = total
+
+	// Near the real cap: about 3,900 windows through Postgres and one
+	// ClickHouse read, inside the handler's budget, for the owner and for a
+	// viewer (whose hidden-machine check covers every id).
+	_, err = db.Exec(`INSERT INTO sandbox_instances(id,session_id,tenant_id,instance_id,backend,image,lifecycle_state,workspace_incarnation)
+ SELECT 'many-'||i,'many-'||i,$1,$1,'firecracker','image','running','inc-1' FROM generate_series(1,$2) i`, s.a, 3000)
+	require.NoError(t, err)
+	s.lines(t, logtest.Line{Tenant: s.a, Sandbox: "many-2999", TS: time.Now().UTC().Add(-time.Minute), Text: "current machine line"})
+	for name, ctx := range map[string]context.Context{"owner": s.owner, "viewer": s.viewer(t)} {
+		started := time.Now()
+		var c countsJSON
+		require.NoError(t, json.Unmarshal([]byte(s.post(t, ctx, scopeLogsCountPath, `{"project":"shop"}`, http.StatusOK)), &c))
+		t.Logf("%s count trail near the cap: %s", name, time.Since(started))
+		levels := map[string]any{}
+		for _, row := range c.Counts {
+			levels[row.Level] = value(row.Count)
+		}
+		if name == "owner" {
+			require.Equal(t, map[string]any{"project": uint64(5), "instance": uint64(6)}, levels)
+		} else {
+			require.Equal(t, map[string]any{"project": uint64(4), "instance": uint64(5)}, levels)
+		}
+	}
 }
