@@ -5,7 +5,7 @@ import { ChartNoAxesCombined, History, ScrollText, type LucideIcon } from 'lucid
 import { useProjectCapabilities } from '@/components/hosting/use-projects'
 import { HostingSkeleton } from '@/components/hosting/hosting-skeleton'
 import { Retry } from '@/components/hosting/detail-parts'
-import { Board, BoardInProject, ThingMark } from '@/components/deployments-live/deployments-live'
+import { Board, BoardInProject, Skeleton as BoardSkeleton, ThingMark } from '@/components/deployments-live/deployments-live'
 import { grouped, n, plural, summary } from '@/components/deployments-live/copy'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsPages, useDeploymentsSettled } from '@/lib/hosting-redesign'
@@ -230,7 +230,7 @@ function ProjectPage({ r: res }: { r: Resolution }) {
         actions={<AddButton key={r.project.id} r={r} environment={environment} caps={caps} />} />
       <ProjectLine r={r} scope={scope} domains={[...new Set(addresses.values())]} />
       <FeatureRow scope={scope} where={where} />
-      {cards.isPending ? <HostingSkeleton />
+      {cards.isPending ? <BoardSkeleton />
         : cards.isError ? <Retry onRetry={() => void cards.refetch()}>Couldn’t load what runs here.</Retry>
           : mine.length === 0 ? <p className="dp-say">Nothing runs in {r.environment?.name ?? 'this environment'} yet.</p>
             : (

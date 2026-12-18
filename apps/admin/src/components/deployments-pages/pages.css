@@ -137,7 +137,7 @@ a.dp-trail-step:hover { background: var(--es-hover); color: var(--dp-ink); }
 .dp-full .dp-line { height: 28px; }
 .dp-line:hover { background: var(--es-hover); }
 .dp-line-at { font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--dp-meta); }
-.dp-line-who { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dp-text); }
+.dp-line-who { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dp-meta); }
 .dp-line-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono, ui-monospace, monospace); }
 .dp-line-bad .dp-line-text { color: var(--es-bad); }
 .dp-line-warn .dp-line-text { color: var(--es-warn); }

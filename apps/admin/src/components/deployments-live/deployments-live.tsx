@@ -412,7 +412,7 @@ function Newcomer({ caps, open }: { caps: ProjectCapabilities; open: ReturnType<
   )
 }
 
-function Skeleton() {
+export function Skeleton() {
   return (
     <div className="dl-board" aria-busy="true" aria-label="Loading">
       <div className="dl-grid dl-many">{[1, 2, 3].map((key) => <div key={key} className="dl-card dl-skeleton" />)}</div>
