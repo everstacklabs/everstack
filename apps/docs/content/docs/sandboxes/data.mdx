@@ -1,0 +1,67 @@
+---
+title: Data, retention and deletion
+description: Everstack keeps a sandbox's /workspace while it is stopped, keeps its records until you delete it, and lets logs age out by plan.
+icon: Database
+---
+
+## What Everstack stores
+
+| Data | Where | Kept until |
+| --- | --- | --- |
+| A running sandbox's disk | Its microVM's root disk on the host | The sandbox stops or is deleted |
+| `/workspace` of a stopped sandbox | Object storage, under your tenant | The sandbox is deleted |
+| Log history (shell, commands) | Log store, under your tenant | Your plan's log retention |
+| Events, command history, metrics, network activity | Everstack database, with the sandbox record | The sandbox record is destroyed |
+| Crons and webhooks | Everstack database | You delete them, or the sandbox record is destroyed |
+
+A stop saves `/workspace` only. Memory, running processes, and files outside `/workspace`, such as system packages you installed, are gone after a stop. Install project dependencies inside `/workspace` so they survive. Read [Lifecycle](/sandboxes/lifecycle).
+
+Saved workspaces are checked with a SHA-256 checksum when they are uploaded and again before they are restored. A workspace that fails the check is not restored; the sandbox goes to `error` instead of starting empty.
+
+## Retention defaults
+
+| Setting | Default | Change it with |
+| --- | --- | --- |
+| Auto-stop | After 15 minutes without activity | `auto_stop_interval` (minutes; negative disables) |
+| Auto-archive | 7 days after a stop | `auto_archive_interval` (minutes; negative disables) |
+| Auto-delete | Never | `auto_delete_interval` (minutes; `0` deletes on stop) |
+| Log history | Depends on plan | See [pricing](https://everstack.ai/pricing) |
+
+Set intervals when you create a sandbox, or change them later with `POST /v1/sandbox/instances/{sandbox_id}/auto-intervals`.
+
+## Deleting data
+
+There are two levels of deletion.
+
+1. **Delete** (`DELETE /v1/sandbox/instances/{sandbox_id}`) shuts the microVM down for good and queues the stored workspace for deletion from object storage. The sandbox record stays, in the `destroyed` state, so you can still see its history.
+2. **Destroy** (`evs sandbox destroy`) does the same, then removes the record with its events, command history, crons, webhooks, traffic and network activity.
+
+Log history is not removed by either. It stays until it reaches your plan's log retention, then is removed.
+
+<Callout type="warn">
+Deletion cannot be undone. A deleted sandbox cannot be started again, and its workspace cannot be recovered.
+</Callout>
+
+## Secrets
+
+
+<Callout type="warn">
+Redaction is best-effort. A secret in a shape it does not recognize is stored as written. Do not print secrets in a sandbox.
+</Callout>
+
+## Encryption
+
+- **In transit:** the API, the console, preview URLs and SSH use TLS or SSH encryption between you and Everstack.
+- **At rest:** saved workspaces are stored in object storage that encrypts them at rest. On Everstack Cloud, a Tailscale auth key you give a sandbox is encrypted for your tenant before it is stored.
+
+## Zero data retention
+
+If your organization or instance turns on zero data retention in **Settings → Data retention**, sandboxes are unavailable: sandbox routes and SSH return `403`, because a sandbox stores your content.
+
+## Next
+
+<Cards>
+  <Card title="Lifecycle" href="/sandboxes/lifecycle">What stop, start, archive and delete do.</Card>
+  <Card title="Logs and metrics" href="/sandboxes/logs-and-metrics">Read log history and live output.</Card>
+  <Card title="Security overview" href="/sandboxes/security">The whole model on one page.</Card>
+</Cards>

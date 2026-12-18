@@ -1,0 +1,161 @@
+---
+title: Logs, metrics and events
+description: Follow a sandbox's output, read its log history, watch CPU and memory, and see every lifecycle event and network decision.
+icon: Activity
+---
+
+```bash
+evs sandbox logs sbx_abc123
+evs sandbox stats sbx_abc123 --watch
+evs sandbox events sbx_abc123 --follow
+```
+
+Each view comes from the API, so you can read the same data from scripts.
+
+| View | CLI | API | In the SDKs |
+|---|---|---|---|
+| Live logs | `evs sandbox logs` | `GET /v1/sandbox/{session_id}/logs/stream` (SSE) | No |
+| Log history | | `GET /v1/sandbox/{sandbox_id}/logs/history` | No |
+| Resource stats | `evs sandbox stats` | `GET /v1/sandbox/{session_id}/stats`, `.../stats/stream` (SSE) | `getStats` / `get_stats` / `GetStats` (session ID) |
+| Metrics | | `GET /v1/sandbox/{sandbox_id}/metrics`, `.../metrics/watch` (SSE) | No |
+| Metrics history | | `GET /v1/sandbox/instances/{sandbox_id}/metrics/history` | No |
+| Lifecycle events | `evs sandbox events` | `GET /v1/sandbox/{sandbox_id}/events`, `.../events/stream` (SSE) | `listEvents` / `list_events` / `ListEvents` |
+| Executions | | `GET /v1/sandbox/{sandbox_id}/executions` | `listExecutions` / `list_executions` / `ListExecutions` |
+| Network decisions | | `GET /v1/sandbox/egress/events?sandbox_id=...` | No |
+| Port and SSH traffic | | `GET /v1/sandbox/traffic?sandbox_id=...` | No |
+
+<Callout type="info">
+A few routes take the sandbox's `session_id` instead of its ID: the live log stream and stats. Read `session_id` from the sandbox (`evs sandbox get` or the API). The CLI resolves it for you.
+</Callout>
+
+## Live logs
+
+`evs sandbox logs` follows by default. Press Ctrl+C to stop.
+
+```bash
+evs sandbox logs sbx_abc123
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--follow` | `true` | Keep the stream open. `--follow=false` prints what is there and exits. |
+| `--session-id` | Resolved from the sandbox | Read a specific session's stream. |
+
+The stream carries shell activity as whole lines and each command as one block. Full-screen terminal programs, such as editors and coding agents, are kept out of the log.
+
+## Log history
+
+Log history keeps a sandbox's logs after the live stream is gone, for as long as your plan's log retention allows. Page through it with a cursor:
+
+```bash
+curl "$EVERSTACK_BASE_URL/v1/sandbox/sbx_abc123/logs/history?limit=200&direction=older" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY"
+```
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | RFC 3339 timestamps that bound the range. |
+| `direction` | `older` or `newer`. |
+| `cursor` | The cursor from the previous page. |
+| `limit` | 1 to 1000 entries. |
+
+Everstack redacts secrets before it stores a log line: passwords and tokens passed as flags, `KEY=value` pairs that look like secrets, `Authorization` and cookie headers, credentials in URLs, well-known API key formats, JWTs, private keys, and the values of the sandbox's own environment variables.
+
+<Callout type="warn">
+Redaction is best effort. A secret in a format Everstack does not recognize can reach the log. Do not print secrets in a sandbox. Deleting a sandbox removes access to its log history; the stored lines expire with your plan's retention.
+</Callout>
+
+A `429` means too many history reads at once. Retry after a short wait.
+
+## Stats and metrics
+
+`evs sandbox stats` prints CPU, memory and process counts. Add `--watch` to stream them.
+
+```bash
+evs sandbox stats sbx_abc123 --watch
+```
+
+For charts, read metrics instead. `GET /v1/sandbox/{sandbox_id}/metrics` returns the current sample and `.../metrics/watch` streams a new sample every 2 seconds. `GET /v1/sandbox/instances/{sandbox_id}/metrics/history` returns the series over time.
+
+## Lifecycle events
+
+Events record what happened to a sandbox and when. Each event has an `event_type`, a `message`, and an `error` when a step failed.
+
+<Tabs items={['CLI', 'TypeScript', 'Python', 'Go', 'curl']}>
+<Tab value="CLI">
+```bash
+# Last 50 events
+evs sandbox events sbx_abc123
+
+# Stream new events as they happen
+evs sandbox events sbx_abc123 --follow
+```
+</Tab>
+<Tab value="TypeScript">
+```typescript
+const { events } = await client.agents.sandboxes.listEvents({
+  sandboxId: "sbx_abc123",
+  limit: 50,
+});
+```
+</Tab>
+<Tab value="Python">
+```python
+events = client.agents.sandboxes.list_events("sbx_abc123", limit=50)
+```
+</Tab>
+<Tab value="Go">
+```go
+events, err := client.Agents.Sandboxes.ListEvents(ctx, "sbx_abc123")
+```
+</Tab>
+<Tab value="curl">
+```bash
+curl "$EVERSTACK_BASE_URL/v1/sandbox/sbx_abc123/events?limit=50" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY"
+```
+</Tab>
+</Tabs>
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--event-type` | All | Only events of this type. |
+| `--limit` | `50` | Maximum events to list. |
+| `--offset` | `0` | Skip this many events. |
+| `--follow` | `false` | Stream new events. |
+
+To react to lifecycle changes from your own service, use [lifecycle webhooks](/sandboxes/lifecycle-webhooks) instead of polling.
+
+## Executions
+
+Executions list the commands and tool calls run in a sandbox, with their exit code, output, duration and whether they timed out.
+
+```bash
+curl "$EVERSTACK_BASE_URL/v1/sandbox/sbx_abc123/executions" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY"
+```
+
+## Network activity
+
+Each sandbox resolves names through its own DNS proxy, which records every lookup as allowed or blocked. List the decisions:
+
+```bash
+curl "$EVERSTACK_BASE_URL/v1/sandbox/egress/events?sandbox_id=sbx_abc123&action=blocked&limit=100" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY"
+```
+
+| Parameter | Meaning |
+|---|---|
+| `sandbox_id` | The sandbox to read. |
+| `action` | `allowed` or `blocked`. Leave it out for both. |
+| `limit`, `offset` | Up to 500 per page. |
+
+`GET /v1/sandbox/traffic?sandbox_id=...&hours=24` returns request counts to exposed ports and SSH connections over time. The console shows both on the sandbox's Network page. See [Network policy](/sandboxes/network-policy) for what a sandbox can reach.
+
+## Next
+
+<Cards>
+  <Card title="Lifecycle webhooks" href="/sandboxes/lifecycle-webhooks">Push lifecycle changes to your own endpoint.</Card>
+  <Card title="Troubleshooting" href="/sandboxes/troubleshooting">Common symptoms and what to do about them.</Card>
+  <Card title="Data and retention" href="/sandboxes/data">What Everstack stores about a sandbox, and for how long.</Card>
+</Cards>

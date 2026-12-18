@@ -1,0 +1,113 @@
+---
+title: Templates and sizes
+description: Choose what a sandbox starts with and how much CPU and memory it gets.
+icon: Cpu
+---
+
+```bash
+evs sandbox create --template python --cpu 2 --memory-mb 2048
+```
+
+A template names the stack a sandbox is for. A size sets vCPU, memory and disk. Both are fixed when you create the sandbox; you can [resize](#resize) a stopped sandbox later.
+
+## Templates
+
+On Everstack Cloud every template boots the same Ubuntu guest. It includes Node.js and npm, Python 3 and pip, Deno, Go, Rust and Cargo, Ruby, Git and build tools, so any template can run any of them. The template labels the sandbox and sets its defaults: working directory `/workspace` and network mode `allow`.
+
+| Template | ID | Intended for |
+| --- | --- | --- |
+| Node.js | `node` | JavaScript and TypeScript projects |
+| Deno | `deno` | Deno projects |
+| Python | `python` | Python projects |
+| Go | `go` | Go modules |
+| Rust | `rust` | Cargo projects |
+| Ubuntu | `ubuntu` | General-purpose Linux work |
+
+Pass the ID (`python`) or the full ID (`tpl_python`). With no template you get the same guest with the same defaults. List templates with `GET /v1/sandbox/templates`. Network mode `allow` still follows your plan's [network policy](/sandboxes/network-policy).
+
+**Install dependencies inside `/workspace` if they must survive a stop**, for example `npm install` in your project folder or a Python virtual environment under `/workspace`. Global installs, system packages and your home directory are not kept. Read [Stop, resume and delete](/sandboxes/lifecycle).
+
+<Callout type="info">
+Everstack Cloud does not run custom container images. Install what you need in `/workspace`, or clone it with a [repository](/sandboxes/repositories).
+</Callout>
+
+## Sizes
+
+| Size | vCPU | Memory | Disk |
+| --- | --- | --- | --- |
+| `nano` | 0.5 | 512 MiB | 20 GiB |
+| `small` | 1 | 1 GiB | 20 GiB |
+| `medium` | 2 | 2 GiB | 20 GiB |
+| `large` | 4 | 4 GiB | 20 GiB |
+| `xlarge` | 8 | 8 GiB | 20 GiB |
+
+New sandboxes are `nano` unless you ask for more. **On Everstack Cloud, the CPU and memory you request must match one of these sizes exactly**, and your plan sets the largest size you can use. See [pricing](https://everstack.ai/pricing) for plan limits and per-size rates.
+
+`evs sandbox machines` prints the sizes your plan allows:
+
+```bash
+evs sandbox machines
+# linux-cpu
+#   nano  0.5 vCPU  512 MiB RAM  20480 MiB disk
+#   small  1 vCPU  1024 MiB RAM  20480 MiB disk
+#   ...
+```
+
+Self-hosted gateways that do not enforce managed sizes print `Custom sizes` and accept any CPU and memory within the operator's limits.
+
+## Choose a size
+
+<Tabs items={['CLI', 'TypeScript', 'Python', 'curl']}>
+<Tab value="CLI">
+
+```bash
+evs sandbox create --template node --cpu 2 --memory-mb 2048
+```
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+await client.agents.sandboxes.create({ templateId: "node", cpuLimit: 2, memoryMb: 2048n });
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+client.agents.sandboxes.create(template_id="node", cpu_limit=2, memory_mb=2048)
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"template_id": "node", "cpu_limit": 2, "memory_mb": 2048}'
+```
+
+</Tab>
+</Tabs>
+
+Leave disk unset; every size has 20 GiB.
+
+## Resize
+
+You can change CPU and memory while a sandbox is **stopped or archived**. The new size applies on the next start. Disk size cannot change.
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox/instances/sbx_abc123/resize \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"cpu_millicores": 2000, "memory_mb": 2048}'
+```
+
+`cpu_millicores` is vCPU times 1,000. The result must still match a size your plan allows. Pass `expected_revision` (the instance's `resize_revision`) to reject the change if someone else resized it first. Not in the CLI or SDKs yet; use the API or the sandbox's **Settings** tab.
+
+## Next
+
+<Cards>
+  <Card title="Repositories" href="/sandboxes/repositories">Start with your code already cloned.</Card>
+  <Card title="Stop, resume and delete" href="/sandboxes/lifecycle">What survives a stop, and when to resize.</Card>
+  <Card title="Limits" href="/sandboxes/limits">Every limit in one place.</Card>
+</Cards>

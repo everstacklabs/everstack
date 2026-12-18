@@ -2,6 +2,7 @@
   "pages": [
     "index",
     "getting-started",
+    "sandboxes",
     "sdks",
     "deployment",
     "api-reference",

@@ -177,6 +177,67 @@ response = client.agents.sessions.run_turn(
 
 Agent sub-resources: `sessions`, `reviews`, `sandboxes`, `lifecycle`, `memories`, `deployments`, `triggers`, `links`, `channels`, `crons`, `webhooks`, `github`, `ssh_keys`.
 
+### Sandboxes
+
+Sandboxes live under `client.agents.sandboxes`. The client reads `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL`. The `evs` CLI reads different variables (`EVS_API_KEY`, `EVS_API_URL`), so set both pairs if you use both.
+
+```python
+import time
+from everstack import Everstack
+
+client = Everstack()  # EVERSTACK_API_KEY, EVERSTACK_BASE_URL
+sandboxes = client.agents.sandboxes
+
+# Create, then wait until it is running.
+created = sandboxes.create(template_id="python")
+sandbox_id = created["id"]  # "sbx_..."
+while True:
+    state = sandboxes.get_instance(sandbox_id)["instance"].get("state")
+    if state == "started":
+        break
+    if state == "error":
+        raise RuntimeError("sandbox failed to start")
+    time.sleep(2)
+
+# Write a file and run it.
+sandboxes.fs.upload(sandbox_id, "/workspace/hello.py", 'print("hello")\n')
+session = sandboxes.process.create_session(sandbox_id)
+result = sandboxes.process.execute_session_command(
+    sandbox_id,
+    session["session_id"],
+    "python3 hello.py",
+    cwd="/workspace",
+    timeout_seconds=60,
+)
+print(result.get("exit_code"), result.get("output"))
+
+# Stop it. /workspace is kept for the next start.
+sandboxes.stop(sandbox_id)
+```
+
+| Operation | Method |
+|---|---|
+| Create | `create(template_id=..., name=..., labels=..., auto_stop_interval=...)` |
+| List, get | `list_instances(limit=..., offset=...)`, `get_instance(sandbox_id)` |
+| Start, stop | `start(sandbox_id)`, `stop(sandbox_id)` |
+| Archive, recover | `archive(sandbox_id)`, `recover(sandbox_id)` |
+| Delete | `delete(sandbox_id)` |
+| Auto-stop, archive, delete timers | `update_auto_intervals(sandbox_id, auto_stop_interval=..., ...)` |
+| Files | `fs.list`, `fs.upload`, `fs.download`, `fs.mkdir`, `fs.delete`, `fs.move`, `fs.set_permissions` |
+| Commands | `process.create_session`, `process.execute_session_command`, `process.get_command_status`, `process.get_command_logs`, `process.list_sessions`, `process.delete_session` |
+| Ports and previews | `expose_port(session_id, port=...)`, `list_exposed_ports(session_id)`, `detect_listening_ports(session_id)`, `unexpose_port(session_id, port)` |
+| Observe | `list_events(sandbox_id)`, `list_executions(sandbox_id)`, `get_stats(session_id)` |
+| Templates | `list_templates()`, `get_template(template_id)` |
+| SSH keys and access | `client.agents.ssh_keys.add`, `list`, `delete`, `grant_sandbox_access`, `revoke_sandbox_access`, `get_sandbox_info` |
+
+`AsyncEverstack` has the same methods as coroutines. Responses are dictionaries with snake_case keys.
+
+<Callout type="warn">
+`get_stats`, `destroy` and the four port methods take the sandbox's **session ID**, not its ID. Read it from `get_instance(sandbox_id)["instance"]["session_id"]`.
+</Callout>
+
+See the [Sandboxes guide](/sandboxes) for lifecycle, limits and security.
+
 ### Datasets and evaluations
 
 ```python

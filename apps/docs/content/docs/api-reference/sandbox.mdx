@@ -1,411 +1,257 @@
 ---
-title: Sandbox
-description: Sandbox APIs for isolated runtimes, lifecycle, networking, automation, and observability.
+title: Sandbox API overview
+description: Create, run, inspect and delete sandboxes over HTTP, with one API key and JSON bodies.
+icon: Container
 ---
 
-# Sandbox API
+The sandbox API lives on your Everstack gateway:
 
-Programmatic endpoints for treating sandboxes as isolated runtimes you can create, inspect, automate, expose, and destroy.
-
-Sandboxes are not only for agents. The same API can be used to:
-
-- run isolated code execution
-- host temporary preview apps and expose them at the edge
-- create scheduled workers with crons
-- create HTTP-triggered workers with webhooks
-- inspect logs, metrics, events, and execution history
-- manage shell, files, ports, SSH access, and lifecycle
-
-## Common workflows
-
-### Create an isolated runtime
-
-Start with [`POST /v1/sandbox`](./sandbox/sandbox-management) to create a sandbox from a template or image, then use shell, files, commands, or code execution APIs inside it.
-
-### Host a temporary service
-
-Create a sandbox, start a web process, detect or expose a listening port, and use the generated URL for previews, demos, or QA.
-
-### Run recurring or event-driven jobs
-
-Use cron and webhook endpoints to turn a sandbox into a scheduled or HTTP-triggered worker.
-
-### Observe and debug
-
-Use stats, events, and execution history to understand what happened inside the runtime.
-
----
-
-## Lifecycle
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/sandbox` | Create Sandbox |
-| `GET`    | `/v1/sandbox/instances` | List Instances |
-| `GET`    | `/v1/sandbox/instances/{sandboxId}` | Get Instance |
-| `PATCH`  | `/v1/sandbox/instances/{sandboxId}` | Resize (CPU/memory) |
-| `GET`    | `/v1/sandbox/overview` | Overview |
-| `POST`   | `/v1/sandbox/recreate` | Recreate |
-| `POST`   | `/v1/sandbox/{sandboxId}/stop` | Stop |
-| `POST`   | `/v1/sandbox/{sandboxId}/revive` | Revive from sleep |
-| `POST`   | `/v1/sandbox/instances/{sandboxId}/restore` | Restore from archive |
-| `POST`   | `/v1/sandbox/{sandboxId}/terminate` | Terminate |
-| `DELETE` | `/v1/sandbox/{sessionId}` | Destroy |
-| `POST`   | `/v1/sandbox/{sandboxId}/renew-expiration` | Renew Expiration |
-
-### Lifecycle states
-
-Sandboxes progress through these `lifecycle_state` values:
-
-| State | Description |
-|-------|-------------|
-| `pending` | Creation queued |
-| `creating` | VM being provisioned |
-| `running` | Active and reachable |
-| `stopping` | Shutting down |
-| `sleeping` | VM stopped, workspace preserved |
-| `reviving` | Waking from sleep |
-| `archiving` | Compressing to archive storage |
-| `archived` | VM gone, workspace in cold storage. Restore with `/restore`. |
-| `terminating` | Being permanently deleted |
-| `terminated` | Permanently deleted |
-| `failed` | Unrecoverable error |
-
-### Create sandbox -- new fields
-
-The following fields were added to `POST /v1/sandbox` in the Sandbox Overhaul:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `labels` | `object` | Key-value metadata for filtering (`{ "agent_id": "agt_123" }`). Filterable via `label_filter` on List. |
-| `autoArchiveAfterDays` | `integer` | Days before sleeping sandbox is archived. `0` = disabled. Default: 7. |
-| `autoDeleteAfterDays` | `integer` | Days before sandbox is deleted. `-1` = never (default). `0` = on stop. |
-| `networkBlockAll` | `boolean` | Block all outbound egress. Always permits loopback, link-local, DNS. |
-| `networkAllowCidrs` | `string[]` | CIDR blocks to permit when `networkBlockAll` is true (max 10). |
-| `computerUse` | `boolean` | Start Xvfb + XFCE4 desktop at boot for GUI automation. |
-| `tailscaleAuthKey` | `string` | Join sandbox to a Tailnet at boot via this ephemeral auth key. |
-| `mounts` | `StorageMount[]` | FUSE-mount external S3/R2/GCS/Azure storage at boot. |
-| `snapshotId` | `string` | Use a named snapshot's image instead of `image`. |
-
----
-
-## Templates
-
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/sandbox/templates` | List Templates |
-| `GET`  | `/v1/sandbox/templates/{templateId}` | Get Template |
-
----
-
-## Snapshots
-
-Named, reusable environment templates. Create from a public image or an existing sandbox. Reference via `snapshotId` when creating sandboxes.
-
-> **Note:** Creating a snapshot from an existing sandbox currently captures the base image reference. Full filesystem snapshots (Firecracker-level) are planned for Phase 2 of snapshot support.
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/snapshots` | Create snapshot `{ name, image? }` or `{ name, from_sandbox_id }` |
-| `GET`    | `/v1/snapshots` | List snapshots |
-| `GET`    | `/v1/snapshots/{snapshotId}` | Get snapshot |
-| `DELETE` | `/v1/snapshots/{snapshotId}` | Delete snapshot |
-
-**Snapshot states:** `pending` → `active` | `error`. Auto-deactivated after 2 weeks of no use; reactivated on next use.
-
----
-
-## Volumes
-
-Persistent FUSE-backed storage independent of sandbox lifecycle. Multiple sandboxes can mount the same volume simultaneously.
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/volumes` | Create volume `{ name }` |
-| `GET`    | `/v1/volumes` | List volumes |
-| `DELETE` | `/v1/volumes/{volumeId}` | Delete volume |
-
-Attach volumes at sandbox creation via the `mounts` field with `type: "everstack-volume"`.
-
----
-
-## Command Execution
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `GET`    | `/v1/sandbox/{sandboxId}/ping` | Ping |
-| `POST`   | `/v1/sandbox/{sandboxId}/command` | Execute Command (SSE) |
-| `DELETE` | `/v1/sandbox/{sandboxId}/command` | Interrupt Command |
-| `GET`    | `/v1/sandbox/{sandboxId}/command/status/{cmdId}` | Command Status |
-| `GET`    | `/v1/sandbox/{sandboxId}/command/{cmdId}/logs` | Command Logs |
-
----
-
-## Code Execution
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/sandbox/{sandboxId}/code/context` | Create Code Context |
-| `GET`    | `/v1/sandbox/{sandboxId}/code/contexts` | List Code Contexts |
-| `GET`    | `/v1/sandbox/{sandboxId}/code/contexts/{contextId}` | Get Code Context |
-| `DELETE` | `/v1/sandbox/{sandboxId}/code/contexts/{contextId}` | Delete Code Context |
-| `DELETE` | `/v1/sandbox/{sandboxId}/code/contexts` | Delete by Language |
-| `POST`   | `/v1/sandbox/{sandboxId}/code` | Execute Code (SSE) |
-| `DELETE` | `/v1/sandbox/{sandboxId}/code` | Interrupt Code |
-
----
-
-## Filesystem
-
-Standard file operations:
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `GET`    | `/v1/sandbox/{sandboxId}/files/info` | File Info |
-| `DELETE` | `/v1/sandbox/{sandboxId}/files` | Delete Files |
-| `POST`   | `/v1/sandbox/{sandboxId}/files/permissions` | File Permissions |
-| `POST`   | `/v1/sandbox/{sandboxId}/files/mv` | Move Files |
-| `POST`   | `/v1/sandbox/{sandboxId}/files/replace` | Replace in File |
-| `POST`   | `/v1/sandbox/{sandboxId}/files/upload` | Upload File |
-| `GET`    | `/v1/sandbox/{sandboxId}/files/download` | Download File |
-| `POST`   | `/v1/sandbox/{sandboxId}/directories` | Create Directories |
-| `DELETE` | `/v1/sandbox/{sandboxId}/directories` | Delete Directories |
-
-Bulk and search operations (added in Sandbox Overhaul):
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/sandbox/{sandboxId}/files/bulk-upload` | Upload multiple files (multipart, 256MB limit) |
-| `GET`    | `/v1/sandbox/{sandboxId}/files/content-search` | Search file contents (`?pattern=&path=`) |
-| `POST`   | `/v1/sandbox/{sandboxId}/files/global-replace` | Find-and-replace across files (`{ path, pattern, replacement, dry_run }`) |
-
----
-
-## Metrics & Observability
-
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/sandbox/{sandboxId}/metrics` | Point-in-time stats |
-| `GET`  | `/v1/sandbox/{sandboxId}/metrics/watch` | Stream stats (SSE, every 2s) |
-| `GET`  | `/v1/sandbox/{sandboxId}/metrics/history` | Time-series history (30s resolution, 2h retention) |
-| `GET`  | `/v1/sandbox/metrics/batch` | Latest metrics for multiple sandboxes (`?ids=id1,id2`) |
-| `GET`  | `/v1/sandbox/{sandboxId}/events` | Lifecycle events |
-| `GET`  | `/v1/sandbox/{sandboxId}/executions` | Execution history |
-
-### OTLP Export
-
-Forward sandbox metrics to your own observability backend (New Relic, Grafana Cloud, Datadog, Honeycomb).
-
-> **Preview:** Metric forwarding to the OTLP endpoint is in development. The config API is live; metrics will be forwarded in a follow-up release.
-
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/settings/otlp` | Get OTLP config |
-| `PUT`  | `/v1/settings/otlp` | Set OTLP config `{ endpoint, headers, extra_labels, enabled }` |
-| `POST` | `/v1/settings/otlp/test` | Send test span to configured endpoint |
-
----
-
-## Ports & Preview URLs
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `GET`    | `/v1/sandbox/{sessionId}/ports` | List Exposed Ports |
-| `POST`   | `/v1/sandbox/{sessionId}/ports` | Expose Port |
-| `GET`    | `/v1/sandbox/{sessionId}/ports/detect` | Detect Listening Ports |
-| `DELETE` | `/v1/sandbox/{sessionId}/ports/{port}` | Unexpose Port |
-| `POST`   | `/v1/sandbox/instances/{sandboxId}/preview-url` | Generate signed preview URL |
-
-### Signed preview URLs
-
-`POST /v1/sandbox/instances/{sandboxId}/preview-url` generates an HMAC-signed URL that embeds auth in the URL itself -- no custom headers required. Useful for shareable links, iframe embeds, and link sharing.
-
-```json
-{ "port": 3000, "expires_in_seconds": 3600 }
+```text
+https://{instance}.{region}.everstack.ai
 ```
 
-Response:
-```json
-{ "url": "https://...", "expires_at": "2026-06-01T13:00:00Z" }
+Use your instance URL from the console, or your own host for a self-hosted gateway. All paths below start with `/v1`.
+
+Authenticate every request with an API key in the `x-evs-api-key` header. Create keys in **Settings → API keys**. A key reaches every sandbox in its instance; read [Who can reach a sandbox](/sandboxes/access) for permissions and restricted keys.
+
+<Callout type="info">
+The SDKs wrap these routes and read `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL`. The `evs` CLI uses your `evs login` session. Read [SDKs](/sdks) and [CLI: evs sandbox](/cli/sandbox).
+</Callout>
+
+## Quick path: create, run, delete
+
+```bash
+H="x-evs-api-key: $EVERSTACK_API_KEY"
+
+# 1. Create a sandbox. The response returns at once, before the VM is running.
+ID=$(curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox" -H "$H" \
+  -H "Content-Type: application/json" \
+  -d '{"template_id":"python","request_id":"'"$(uuidgen)"'"}' | jq -r .id)
+
+# 2. Wait until state is "started".
+until [ "$(curl -s "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID" -H "$H" | jq -r .instance.state)" = "started" ]; do
+  sleep 1
+done
+
+# 3. Run a command in a process session.
+SID=$(curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID/process/sessions" -H "$H" | jq -r .session_id)
+curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID/process/sessions/$SID/exec" -H "$H" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 --version","timeout_seconds":30}'
+# {"session_id":"...","command_id":"...","exit_code":0,"timed_out":false,"output":"Python 3..."}
+
+# 4. Delete it.
+curl -s -X DELETE "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID" -H "$H"
 ```
 
----
+Request and response bodies use `snake_case` field names.
 
-## SSH
+## IDs
 
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/sandbox/{sandboxId}/ssh/access` | Grant SSH Access |
-| `DELETE` | `/v1/sandbox/{sandboxId}/ssh/access/{userId}` | Revoke SSH Access |
-| `GET`    | `/v1/sandbox/{sandboxId}/ssh/info` | SSH Info |
-| `POST`   | `/v1/sandbox/instances/{sandboxId}/ssh-token` | Generate temporary SSH token |
-| `GET`    | `/v1/sandbox/instances/{sandboxId}/ssh-tokens` | List active SSH tokens |
-| `DELETE` | `/v1/sandbox/instances/{sandboxId}/ssh-tokens/{tokenId}` | Revoke SSH token |
+| ID | Looks like | Used by |
+| --- | --- | --- |
+| Sandbox ID | `sbx_…` | Almost every route, as `{sandbox_id}` |
+| Session ID | returned as `session_id` on the instance | Older routes for ports, stats, logs and destroy, as `{session_id}` |
+| Short code | 8 characters, returned as `short_code` | Preview URL subdomains and SSH usernames |
 
-### SSH tokens
+Many `{sandbox_id}` routes also accept the sandbox's name.
 
-SSH tokens let agents and users SSH into sandboxes without key distribution. Connect via:
+## Sandbox lifecycle
 
-```
-ssh <token>@ssh.everstack.ai
-```
+Branch on the `state` field of an instance.
 
-Tokens are temporary (default 60 minutes, max 24 hours) and can be revoked before expiry.
+| `state` | Meaning | What to do |
+| --- | --- | --- |
+| `creating`, `starting` | The VM is booting or restoring `/workspace` | Poll until `started` |
+| `started` | Running and accepting commands | Use it |
+| `stopping`, `stopped` | Saving `/workspace`, then shut down | `POST …/start` to boot it again |
+| `archiving`, `archived` | Moved to long-term storage | `POST …/start` restores it, more slowly |
+| `destroying`, `destroyed` | Deleted for good | Create a new sandbox |
+| `error` | Something failed; `error_reason` says what | `POST …/recover` |
 
-> **Note:** The SSH proxy token validation is in development. Token generation and revocation APIs are live; proxy-level enforcement ships in a follow-up.
+Read [Lifecycle](/sandboxes/lifecycle) for what each transition keeps and the auto-stop, auto-archive and auto-delete intervals.
 
----
+## Idempotent create
 
-## Language Server Protocol (LSP)
+Send a UUID as `request_id` on `POST /v1/sandbox` to make the create safe to retry.
 
-Get structured code intelligence inside sandboxes without parsing raw terminal output.
+| Situation | Result |
+| --- | --- |
+| First request with this `request_id` | Creates the sandbox |
+| Same `request_id`, same body, same caller | Returns the same sandbox; nothing new is created |
+| Same `request_id`, different body | `409`: the ID is already used for a different request |
+| `request_id` together with `session_id`, or not a UUID | `400` |
 
-Requires the relevant tools installed in the sandbox image (`pylint`/`pylsp` for Python, `tsc` for TypeScript). The `everstack-python` and `everstack-node` catalog images include these by default.
+## Errors
 
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/sandbox/{sandboxId}/lsp` | LSP capability info |
-| `GET`  | `/v1/sandbox/{sandboxId}/lsp/{lang}/diagnostics?path=` | Errors and warnings |
-| `GET`  | `/v1/sandbox/{sandboxId}/lsp/{lang}/symbols?path=` | Functions, classes, variables in a file |
-| `GET`  | `/v1/sandbox/{sandboxId}/lsp/{lang}/workspace-symbols?query=` | Cross-file symbol search |
+Rely on the HTTP status. Bodies carry a message as `{"error": "..."}`, or `{"code": ..., "message": "..."}` on routes mapped from RPCs.
 
-**Supported languages:** `python`, `typescript`
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `400` | Invalid request, such as an unknown size or bad field | Fix the request |
+| `401` | Missing or invalid API key | Check the `x-evs-api-key` header |
+| `403` | Missing permission, a protected system path, or zero data retention is on | Use a key with the right permission; read [Who can reach a sandbox](/sandboxes/access) |
+| `404` | No such sandbox in your instance. Another tenant's sandbox also returns `404` | Check the ID |
+| `409` | `request_id` reused with a different body | Use a new `request_id` |
+| `400` or `412` | Failed precondition: billing required, organization paused, or the action is not valid in the current state | Add credit, or wait for the right state |
+| `429` | Concurrent sandbox limit reached | Stop or delete a sandbox, then retry |
+| `5xx` | Gateway or host error | Retry with backoff; a create with `request_id` is safe to retry |
 
-**Returns:** Structured JSON with line numbers and severity -- not raw terminal output.
+## Limits
 
----
+Timeouts, output caps, file sizes and port counts are on [Limits](/sandboxes/limits).
 
-## Computer Use
+## Endpoint reference
 
-Full desktop automation for vision-capable agents. Requires `computer_use: true` on sandbox creation, which launches Xvfb + XFCE4 at boot.
+### Sandboxes
 
-Install `xdotool`, `scrot`/ImageMagick, and `ffmpeg` in your sandbox image for full functionality.
+| Endpoint | Reference | CLI | Node SDK |
+| --- | --- | --- | --- |
+| `POST /v1/sandbox` | [Create](/api-reference/sandbox/sandbox-management) | `evs sandbox create` | `sandboxes.create` |
+| `GET /v1/sandbox/instances` | [List](/api-reference/sandbox/list-sandbox-instances) | `evs sandbox list` | `sandboxes.listInstances` |
+| `GET /v1/sandbox/instances/{sandbox_id}` | [Get](/api-reference/sandbox/get-sandbox-instance) | `evs sandbox get` | `sandboxes.getInstance` |
+| `POST /v1/sandbox/instances/{sandbox_id}/start` | | `evs sandbox start` | `sandboxes.start` |
+| `POST /v1/sandbox/instances/{sandbox_id}/stop` | | `evs sandbox stop` | `sandboxes.stop` |
+| `POST /v1/sandbox/instances/{sandbox_id}/archive` | | | `sandboxes.archive` |
+| `POST /v1/sandbox/instances/{sandbox_id}/recover` | | | `sandboxes.recover` |
+| `DELETE /v1/sandbox/instances/{sandbox_id}` | | `evs sandbox terminate` | `sandboxes.delete` |
+| `POST /v1/sandbox/instances/{sandbox_id}/auto-intervals` | | | `sandboxes.updateAutoIntervals` |
+| `POST /v1/sandbox/instances/{sandbox_id}/resize` | | | |
+| `GET /v1/sandbox/templates` | [Templates](/api-reference/sandbox/sandbox-templates-read-only-catalog) | | `sandboxes.listTemplates` |
+| `GET /v1/sandbox/catalog/machines` | | `evs sandbox machines` | |
+| `GET /v1/sandbox/overview` | [Overview](/api-reference/sandbox/get-sandbox-overview) | `evs sandbox overview` | `sandboxes.getOverview` |
 
-### Screenshot
+### Commands and process sessions
 
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/sandbox/{sandboxId}/computer` | Capability info |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/screenshot` | Take screenshot (returns image bytes) |
-| `GET`  | `/v1/sandbox/{sandboxId}/computer/displays` | List displays |
-| `GET`  | `/v1/sandbox/{sandboxId}/computer/windows` | List open windows |
+| Endpoint | Reference | CLI | Node SDK |
+| --- | --- | --- | --- |
+| `POST /v1/sandbox/instances/{sandbox_id}/process/sessions` | | | `sandboxes.process.createSession` |
+| `GET /v1/sandbox/instances/{sandbox_id}/process/sessions` | | | `sandboxes.process.listSessions` |
+| `DELETE /v1/sandbox/instances/{sandbox_id}/process/sessions/{session}` | | | `sandboxes.process.deleteSession` |
+| `POST /v1/sandbox/instances/{sandbox_id}/process/sessions/{session}/exec` | | `evs sandbox exec` | `sandboxes.process.executeSessionCommand` |
+| `GET …/process/sessions/{session}/commands/{command_id}` | | | `sandboxes.process.getCommandStatus` |
+| `GET …/process/sessions/{session}/commands/{command_id}/logs` | | | `sandboxes.process.getCommandLogs` |
+| `POST /v1/sandbox/{sandbox_id}/command` | [Run](/api-reference/sandbox/sandbox-command) | | |
+| `GET /v1/sandbox/{sandbox_id}/command/status/{cmd_id}` | [Status](/api-reference/sandbox/sandbox-command-status) | | |
+| `GET /v1/sandbox/{sandbox_id}/command/{cmd_id}/logs` | [Logs](/api-reference/sandbox/sandbox-command-logs) | | |
+| `DELETE /v1/sandbox/{sandbox_id}/command` | [Interrupt](/api-reference/sandbox/sandbox-command-interrupt) | | |
 
-```json
-{ "format": "jpeg", "quality": 85 }
-```
+### Code execution
 
-Response: `Content-Type: image/jpeg` binary body.
+| Endpoint | Reference |
+| --- | --- |
+| `POST /v1/sandbox/{sandbox_id}/code` | [Execute](/api-reference/sandbox/sandbox-execute-code) |
+| `POST /v1/sandbox/{sandbox_id}/code/context` | [Create context](/api-reference/sandbox/sandbox-create-code-context) |
+| `GET /v1/sandbox/{sandbox_id}/code/contexts` | [List contexts](/api-reference/sandbox/sandbox-list-code-contexts) |
+| `GET /v1/sandbox/{sandbox_id}/code/contexts/{context_id}` | [Get context](/api-reference/sandbox/sandbox-get-code-context) |
+| `DELETE /v1/sandbox/{sandbox_id}/code/contexts/{context_id}` | [Delete context](/api-reference/sandbox/sandbox-delete-code-context) |
+| `DELETE /v1/sandbox/{sandbox_id}/code/contexts` | [Delete by language](/api-reference/sandbox/sandbox-delete-code-contexts-by-language) |
 
-### Mouse & keyboard
+### Files
 
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/mouse/click` | Click `{ x, y, button, double }` |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/mouse/move` | Move `{ x, y }` |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/mouse/scroll` | Scroll `{ x, y, direction, amount }` |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/mouse/drag` | Drag `{ from: {x,y}, to: {x,y} }` |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/keyboard/type` | Type text `{ text }` |
-| `POST` | `/v1/sandbox/{sandboxId}/computer/keyboard/key` | Key combo `{ key }` (e.g. `"ctrl+c"`) |
+| Endpoint | Reference | Node SDK |
+| --- | --- | --- |
+| `GET /v1/sandbox/instances/{sandbox_id}/fs/list` | | `sandboxes.fs.list` |
+| `POST /v1/sandbox/instances/{sandbox_id}/fs/upload?path=` | | `sandboxes.fs.upload` |
+| `GET /v1/sandbox/instances/{sandbox_id}/fs/download?path=` | | `sandboxes.fs.download` |
+| `POST /v1/sandbox/instances/{sandbox_id}/fs/mkdir` | | `sandboxes.fs.mkdir` |
+| `POST /v1/sandbox/instances/{sandbox_id}/fs/delete` | | `sandboxes.fs.delete` |
+| `POST /v1/sandbox/instances/{sandbox_id}/fs/move` | | `sandboxes.fs.move` |
+| `POST /v1/sandbox/instances/{sandbox_id}/fs/permissions` | | `sandboxes.fs.setPermissions` |
+| `GET /v1/sandbox/{sandbox_id}/files/info` | [File info](/api-reference/sandbox/sandbox-file-info) | |
+| `GET /v1/sandbox/{sandbox_id}/files/search` | | |
+| `POST /v1/sandbox/{sandbox_id}/files/replace` | [Replace in file](/api-reference/sandbox/sandbox-replace-file-content) | |
+| `POST /v1/sandbox/{sandbox_id}/files/bulk-upload` | [Bulk upload](/api-reference/sandbox/sandbox-bulk-upload) | |
+| `POST /v1/sandbox/instances/{sandbox_id}/files/content-search` | [Content search](/api-reference/sandbox/sandbox-content-search) | |
+| `POST /v1/sandbox/instances/{sandbox_id}/files/global-replace` | [Global replace](/api-reference/sandbox/sandbox-global-replace) | |
 
-### Screen recording
+Deleting or moving a system path returns `403`. Read [Files](/sandboxes/files).
 
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `POST`   | `/v1/sandbox/{sandboxId}/computer/recording/start` | Start recording `{ label, fps }` |
-| `POST`   | `/v1/sandbox/{sandboxId}/computer/recording/stop` | Stop recording `{ recording_id }` |
-| `GET`    | `/v1/sandbox/{sandboxId}/computer/recordings` | List recordings |
-| `GET`    | `/v1/sandbox/{sandboxId}/computer/recordings/{id}/download` | Download MP4 |
-| `DELETE` | `/v1/sandbox/{sandboxId}/computer/recordings/{id}` | Delete recording |
+### Ports and previews
 
-### VNC access
+| Endpoint | Reference | CLI | Node SDK |
+| --- | --- | --- | --- |
+| `POST /v1/sandbox/{session_id}/ports` | [Expose](/api-reference/sandbox/port-exposure) | `evs sandbox ports expose` | `sandboxes.exposePort` |
+| `GET /v1/sandbox/{session_id}/ports` | [List](/api-reference/sandbox/list-exposed-ports) | `evs sandbox ports list` | `sandboxes.listExposedPorts` |
+| `DELETE /v1/sandbox/{session_id}/ports/{port}` | [Unexpose](/api-reference/sandbox/unexpose-port) | `evs sandbox ports unexpose` | `sandboxes.unexposePort` |
+| `GET /v1/sandbox/{session_id}/ports/detect` | [Detect](/api-reference/sandbox/detect-listening-ports) | `evs sandbox ports detect` | `sandboxes.detectListeningPorts` |
+| `POST /v1/sandbox/instances/{sandbox_id}/preview-url` | [Signed URL](/api-reference/sandbox/sandbox-preview-url) | | |
 
-When `computer_use: true`, deploy `x11vnc` and `NoVNC` in your sandbox image. NoVNC is then accessible on port 6080 via the preview URL infrastructure:
+### SSH
 
-```
-https://6080-{token}.preview.everstack.ai
-```
+| Endpoint | Reference | CLI |
+| --- | --- | --- |
+| `POST /v1/settings/ssh-keys` | | `evs sandbox ssh-keys add` |
+| `GET /v1/settings/ssh-keys` | | `evs sandbox ssh-keys list` |
+| `DELETE /v1/settings/ssh-keys/{key_id}` | | `evs sandbox ssh-keys delete` |
+| `POST /v1/sandbox/{sandbox_id}/ssh/access` | [Grant](/api-reference/sandbox/grant-sandbox-sshaccess) | |
+| `DELETE /v1/sandbox/{sandbox_id}/ssh/access/{user_id}` | [Revoke](/api-reference/sandbox/revoke-sandbox-sshaccess) | |
+| `GET /v1/sandbox/{sandbox_id}/ssh/info` | [Info](/api-reference/sandbox/get-sandbox-sshinfo) | `evs sandbox ssh-info` |
+| `POST`, `GET /v1/sandbox/{sandbox_id}/ssh-tokens`; `DELETE …/ssh-tokens/{token_id}` | [Tokens](/api-reference/sandbox/sandbox-ssh-tokens) | |
 
----
+### Logs, metrics and events
 
-## Lifecycle Webhooks
+| Endpoint | Reference | CLI |
+| --- | --- | --- |
+| `GET /v1/sandbox/{session_id}/logs/stream` (SSE) | | `evs sandbox logs` |
+| `GET /v1/sandbox/{sandbox_id}/logs/history` | | |
+| `GET /v1/sandbox/{session_id}/stats` | [Stats](/api-reference/sandbox/get-sandbox-stats) | `evs sandbox stats` |
+| `GET /v1/sandbox/instances/{sandbox_id}/metrics/history` | [Metrics history](/api-reference/sandbox/sandbox-metrics-history) | |
+| `GET /v1/sandbox/{sandbox_id}/events` | [Events](/api-reference/sandbox/sandbox-events) | `evs sandbox events` |
+| `GET /v1/sandbox/{sandbox_id}/events/stream` (SSE) | | `evs sandbox events --follow` |
+| `GET /v1/sandbox/{sandbox_id}/executions` | [Executions](/api-reference/sandbox/list-sandbox-executions) | |
+| `GET /v1/sandbox/egress/events` | | |
 
-Outgoing webhooks that notify your system when sandbox state changes.
+### Automation
 
-> These are **outgoing** lifecycle events -- distinct from the incoming trigger webhooks (`/v1/sandbox/webhooks`) used to invoke sandboxes.
+| Endpoint | Reference |
+| --- | --- |
+| `POST`, `GET /v1/sandbox/crons` | [Create](/api-reference/sandbox/crons), [List](/api-reference/sandbox/list-crons) |
+| `PATCH`, `DELETE /v1/sandbox/crons/{id}` | [Update](/api-reference/sandbox/update-cron), [Delete](/api-reference/sandbox/delete-cron) |
+| `POST`, `GET /v1/sandbox/webhooks`; `DELETE …/{id}` | [Create](/api-reference/sandbox/webhooks), [List](/api-reference/sandbox/list-webhooks), [Delete](/api-reference/sandbox/delete-webhook) |
+| `GET /v1/sandbox/triggers` | [History](/api-reference/sandbox/triggers-shared-history) |
 
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `GET`    | `/v1/sandbox-webhooks` | List endpoints |
-| `POST`   | `/v1/sandbox-webhooks` | Create endpoint `{ url, events, secret }` |
-| `DELETE` | `/v1/sandbox-webhooks/{id}` | Remove endpoint |
-| `GET`    | `/v1/sandbox-webhooks/{id}/deliveries` | Delivery log (last 100) |
-| `POST`   | `/v1/sandbox-webhooks/{id}/test` | Send test payload |
+Inbound webhook triggers are served by self-hosted gateways. Read [Automation](/sandboxes/automation).
 
-**Events:** `sandbox.started`, `sandbox.stopped`, `sandbox.archived`, `sandbox.deleted`, `sandbox.error`
+### Lifecycle webhooks
 
-All payloads are HMAC-SHA256 signed (`X-Everstack-Signature: sha256=<hex>`). 3 retries with 0s/5s/30s backoff.
+| Endpoint | Reference |
+| --- | --- |
+| `POST`, `GET /v1/sandbox-webhooks`; `DELETE /v1/sandbox-webhooks/{id}` | [Lifecycle webhooks](/api-reference/sandbox/sandbox-lifecycle-webhooks) |
+| `GET /v1/sandbox-webhooks/{id}/deliveries`, `POST /v1/sandbox-webhooks/{id}/test` | |
 
----
+### Desktop and code intelligence
 
-## Declarative Image Builder
+| Endpoint | Reference |
+| --- | --- |
+| `GET /v1/sandbox/instances/{sandbox_id}/computer` | [Computer use](/api-reference/sandbox/sandbox-computer-use) |
+| `POST /v1/sandbox/instances/{sandbox_id}/computer/{op}` | [Computer use](/api-reference/sandbox/sandbox-computer-use) |
+| `GET /v1/sandbox/instances/{sandbox_id}/lsp`; `POST …/lsp/{lang}/{op}` | [LSP](/api-reference/sandbox/sandbox-lsp) |
 
-Build sandbox environments from a spec in code, without maintaining a Docker registry.
+### Volumes
 
-> **Preview:** Phase 1 maps specs to the nearest catalog image. Custom package installation via BuildKit build is in Phase 2.
+| Endpoint | Reference |
+| --- | --- |
+| `GET`, `POST /v1/volumes`; `DELETE /v1/volumes/{volume_id}` | [Volumes](/api-reference/sandbox/volumes) |
 
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `POST` | `/v1/images/build` | Build from spec (24h cache) |
+### Older routes
 
-```json
-{
-  "spec": {
-    "base": "debian:bookworm-slim",
-    "apt": ["python3", "nodejs"],
-    "pip": ["numpy", "pandas"],
-    "npm": ["typescript"],
-    "run": ["pip install -r requirements.txt"],
-    "env": { "PYTHONPATH": "/app" },
-    "workdir": "/app"
-  }
-}
-```
+These still work. New code should use the routes above.
 
-Same spec within 24h returns the cached result instantly (`"cached": true`).
+| Older route | Use instead |
+| --- | --- |
+| `POST /v1/sandbox/{sandbox_id}/stop` | `POST /v1/sandbox/instances/{sandbox_id}/stop` |
+| `POST /v1/sandbox/{sandbox_id}/revive` | `POST /v1/sandbox/instances/{sandbox_id}/start` |
+| `POST /v1/sandbox/{sandbox_id}/terminate` | `DELETE /v1/sandbox/instances/{sandbox_id}` |
+| `DELETE /v1/sandbox/{session_id}` | `DELETE /v1/sandbox/instances/{sandbox_id}`; this older route also removes the sandbox record |
+| `GET /v1/sandbox/instances/{sandbox_id}/ssh-info` | `GET /v1/sandbox/{sandbox_id}/ssh/info` |
+| `/v1/sandbox/{sandbox_id}/files`, `/files/upload`, `/files/download`, `/files/mv`, `/files/permissions`, `/directories` | `/v1/sandbox/instances/{sandbox_id}/fs/…` |
+| `POST /v1/sandbox/recreate` | Create a new sandbox |
 
----
+## Next
 
-## MCP Setup
-
-Get the MCP server config block for your AI client with one call.
-
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/mcp/config?client=claude` | Config block for Claude / Cursor / Windsurf |
-
-Supported clients: `claude`, `cursor`, `windsurf`.
-
----
-
-## Crons
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `GET`    | `/v1/sandbox/crons` | List Crons |
-| `POST`   | `/v1/sandbox/crons` | Create Cron |
-| `PATCH`  | `/v1/sandbox/crons/{id}` | Update Cron |
-| `DELETE` | `/v1/sandbox/crons/{id}` | Delete Cron |
-
-## Incoming Webhooks
-
-| Method   | Endpoint | Description |
-| -------- | -------- | ----------- |
-| `GET`    | `/v1/sandbox/webhooks` | List Webhooks |
-| `POST`   | `/v1/sandbox/webhooks` | Create Webhook |
-| `DELETE` | `/v1/sandbox/webhooks/{id}` | Delete Webhook |
-
-## Triggers
-
-| Method | Endpoint | Description |
-| ------ | -------- | ----------- |
-| `GET`  | `/v1/sandbox/triggers` | Shared History |
+<Cards>
+  <Card title="Sandboxes quickstart" href="/sandboxes/quickstart">The same flow with the CLI and SDKs.</Card>
+  <Card title="Commands" href="/sandboxes/commands">Process sessions, background commands and code execution.</Card>
+  <Card title="Limits" href="/sandboxes/limits">Timeouts, caps and sizes.</Card>
+</Cards>

@@ -1,0 +1,121 @@
+---
+title: Desktop and computer use
+description: Give a sandbox a graphical desktop that an agent or a person can screenshot, click and type into through the API.
+icon: Monitor
+---
+
+```bash title="Terminal"
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/computer/screenshot" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" -d '{}'
+```
+
+**Turn desktop access on first.** A sandbox has no display until you enable desktop access and start the desktop. The desktop is an X11 session with a window manager and a terminal. No browser is installed by default; install one inside the sandbox if you need it.
+
+## 1. Turn on desktop access
+
+Either create the sandbox with desktop access:
+
+```bash title="Terminal"
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+  -d '{"template_id": "ubuntu", "computer_use": true}'
+```
+
+Or turn it on for a sandbox that already exists:
+
+```bash title="Terminal"
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/access" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+  -d '{"op": "desktop/enable"}'
+```
+
+`desktop/disable` turns it off again and drops any control hold. If the sandbox's image has no desktop support, enabling fails with a message saying so.
+
+## 2. Start the desktop
+
+```bash title="Terminal"
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/computer/desktop/start" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" -d '{}'
+```
+
+Check `desktop/status` before you start a display. `GET /v1/sandbox/instances/{sandbox_id}/computer` lists the operations this sandbox supports.
+
+## 3. Look and act
+
+Every operation is a `POST` to `/v1/sandbox/instances/{sandbox_id}/computer/{op}` with a JSON body.
+
+| Operation | Body fields | Notes |
+| --- | --- | --- |
+| `desktop/status` | none | Whether a desktop is available and running |
+| `desktop/start` | none | Opens the display |
+| `displays` | none | Returns `displays` with their sizes |
+| `screenshot` | `format` (`jpeg` or `png`, default `jpeg`), `quality` (1 to 100, default 85) | Returns `image` (base64 in JSON) and `format` |
+| `mouse/move` | `x`, `y` | Coordinates from 0 to 8191 |
+| `mouse/click` | `x`, `y`, `button` (`left`, `right`, `middle`), `double_click` | |
+| `mouse/scroll` | `x`, `y`, `direction` (`up`, `down`), `amount` (1 to 20, default 3) | |
+| `mouse/drag` | `x`, `y`, `to_x`, `to_y` | Left button, from `x,y` to `to_x,to_y` |
+| `keyboard/type` | `text` | Up to 2048 characters |
+| `keyboard/key` | `key` | A key name or a combination of up to four, such as `Return` or `ctrl+shift+t` |
+
+Each operation has 20 seconds to finish. Action operations return `"status": "ok"`.
+
+<Tabs items={['TypeScript', 'curl']}>
+  <Tab value="TypeScript">
+    ```ts title="desktop.ts"
+    const raw = client.agents.raw;
+
+    await raw.computerUse({ sandboxId, op: "desktop/start" });
+    const shot = await raw.computerUse({ sandboxId, op: "screenshot", format: "png" });
+    // shot.image is a Uint8Array with the PNG bytes
+    await raw.computerUse({ sandboxId, op: "mouse/click", x: 400, y: 300, button: "left" });
+    await raw.computerUse({ sandboxId, op: "keyboard/type", text: "hello" });
+    await raw.computerUse({ sandboxId, op: "keyboard/key", key: "Return" });
+    ```
+  </Tab>
+  <Tab value="curl">
+    ```bash title="Terminal"
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/computer/mouse/click" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+      -d '{"x": 400, "y": 300, "button": "left"}'
+
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/computer/keyboard/type" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+      -d '{"text": "hello"}'
+    ```
+  </Tab>
+</Tabs>
+
+The Python and Go SDKs don't wrap computer use yet; call the API. In TypeScript, use the generated client at `client.agents.raw`.
+
+## Hand off control
+
+When a person and an agent share a desktop, take control so input doesn't collide.
+
+| Operation | What it does |
+| --- | --- |
+| `control/acquire` | Returns a `control_token` and `control_expires_at`. Fails if someone else holds control. |
+| `control/renew` | Extends your hold. Send your `control_token`. |
+| `control/release` | Gives control back. Send your `control_token`. |
+
+A hold lasts 60 seconds unless you renew it. While someone holds control, every mouse and keyboard operation must carry that holder's `control_token`; input from anyone else is refused. With no hold, any caller with access can send input, which is how unattended automation works.
+
+<Callout type="warn">
+  Treat `control_token` as a secret. Don't put it in a URL or a log.
+</Callout>
+
+## Good to know
+
+- Starting the desktop and sending mouse or keyboard input count as activity, so they hold off auto-stop. Screenshots alone don't.
+- The desktop runs inside the sandbox. It ends when the sandbox stops; start it again after a start.
+- Desktop calls are checked like any other sandbox call: they only reach sandboxes owned by your organization.
+
+## Next
+
+<Cards>
+  <Card title="Coding agents" href="/sandboxes/coding-agents">
+    Start an agent CLI in a sandbox.
+  </Card>
+  <Card title="Lifecycle" href="/sandboxes/lifecycle">
+    Auto-stop and what a stop keeps.
+  </Card>
+</Cards>

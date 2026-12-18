@@ -32,11 +32,22 @@ import { source } from "@/lib/source";
 const ROOT_INDEX_URLS = new Set([
   "/",
   "/getting-started",
+  "/sandboxes",
   "/sdks",
   "/deployment",
   "/api-reference",
   "/cli",
 ]);
+
+// Sandbox guides moved from /getting-started/sandboxes to /sandboxes.
+// Keep in step with public/_redirects.
+const SANDBOX_GUIDE_MOVES: Record<string, string> = {
+  overview: "",
+  "shell-and-files": "shell-and-ssh",
+  networking: "network-policy",
+  snapshots: "lifecycle",
+  "computer-use": "desktop",
+};
 
 const mdxComponents = {
   ...defaultMdxComponents,
@@ -81,9 +92,14 @@ function pageComponents(page: NonNullable<ReturnType<typeof source.getPage>>) {
       "",
     );
     const path = unprefixed.replace(/\/$/, "");
+    const moved = path.match(/^\/getting-started\/sandboxes(?:\/([\w-]+))?$/);
+    if (moved) {
+      const slug = SANDBOX_GUIDE_MOVES[moved[1] ?? "overview"] ?? moved[1];
+      return `/sandboxes${slug ? `/${slug}` : ""}${suffix}`;
+    }
     const match = /^\/getting-started\/([^/]+)$/.exec(path);
     if (match) {
-      const first = match[1] === "vault" ? "api-keys" : "overview";
+      const first = match[1] === "vault" ? "provider-keys" : "overview";
       const target = source.getPage(["getting-started", match[1], first]);
       if (target) return target.url + suffix;
     }

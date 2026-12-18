@@ -200,6 +200,77 @@ result, err := client.Agents.Sessions.RunTurn(ctx, map[string]any{
 
 Agent sub-resources: `Sessions`, `Reviews`, `Sandboxes`, `Lifecycle`, `Memories`, `Deployments`, `Triggers`, `Links`, `Channels`.
 
+### Sandboxes
+
+Sandboxes live under `client.Agents.Sandboxes`. The client reads `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL`. The `evs` CLI reads different variables (`EVS_API_KEY`, `EVS_API_URL`), so set both pairs if you use both. Requests take `map[string]any` bodies with snake_case keys and return `map[string]any`.
+
+```go
+sandboxes := client.Agents.Sandboxes
+
+// Create, then wait until it is running.
+created, err := sandboxes.Create(ctx, map[string]any{"template_id": "python"})
+if err != nil {
+	return err
+}
+sandboxID := created["id"].(string) // "sbx_..."
+for {
+	got, err := sandboxes.GetInstance(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	state, _ := got["instance"].(map[string]any)["state"].(string)
+	if state == "started" {
+		break
+	}
+	if state == "error" {
+		return fmt.Errorf("sandbox failed to start")
+	}
+	time.Sleep(2 * time.Second)
+}
+
+// Write a file and run it.
+if _, err := sandboxes.FS.Upload(ctx, sandboxID, "/workspace/hello.py", []byte("print(\"hello\")\n")); err != nil {
+	return err
+}
+session, err := sandboxes.Process.CreateSession(ctx, sandboxID, map[string]any{})
+if err != nil {
+	return err
+}
+result, err := sandboxes.Process.ExecuteSessionCommand(ctx, sandboxID, session["session_id"].(string), map[string]any{
+	"command":         "python3 hello.py",
+	"cwd":             "/workspace",
+	"timeout_seconds": 60,
+})
+if err != nil {
+	return err
+}
+fmt.Println(result["exit_code"], result["output"])
+
+// Stop it. /workspace is kept for the next start.
+_, err = sandboxes.Stop(ctx, sandboxID)
+```
+
+| Operation | Method |
+|---|---|
+| Create | `Create(ctx, body)` |
+| List, get | `ListInstances(ctx, params)`, `GetInstance(ctx, sandboxID)` |
+| Start, stop | `Start(ctx, sandboxID)`, `Stop(ctx, sandboxID)` |
+| Archive, recover | `Archive(ctx, sandboxID)`, `Recover(ctx, sandboxID)` |
+| Delete | `Delete(ctx, sandboxID)` |
+| Auto-stop, archive, delete timers | `UpdateAutoIntervals(ctx, sandboxID, body)` |
+| Files | `FS.List`, `FS.Upload`, `FS.Download`, `FS.Mkdir`, `FS.Delete`, `FS.Move`, `FS.SetPermissions` |
+| Commands | `Process.CreateSession`, `Process.ExecuteSessionCommand`, `Process.GetCommandStatus`, `Process.GetCommandLogs`, `Process.ListSessions`, `Process.DeleteSession` |
+| Ports and previews | `ExposePort(ctx, sessionID, body)`, `ListExposedPorts(ctx, sessionID)`, `DetectListeningPorts(ctx, sessionID)`, `UnexposePort(ctx, sessionID, port)` |
+| Observe | `ListEvents(ctx, sandboxID)`, `ListExecutions(ctx, sandboxID)`, `GetStats(ctx, sessionID)` |
+| Templates | `ListTemplates(ctx)`, `GetTemplate(ctx, templateID)` |
+| SSH keys and access | `client.Agents.SSHKeys.Add`, `List`, `Delete`, `GrantSandboxAccess`, `RevokeSandboxAccess`, `GetSandboxInfo` |
+
+<Callout type="warn">
+`GetStats`, `Destroy` and the four port methods take the sandbox's **session ID**, not its ID. Read it from `GetInstance` as `instance.session_id`.
+</Callout>
+
+See the [Sandboxes guide](/sandboxes) for lifecycle, limits and security.
+
 ### Datasets and evaluations
 
 ```go

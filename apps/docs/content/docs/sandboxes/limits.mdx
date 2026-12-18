@@ -1,0 +1,50 @@
+---
+title: Limits and errors
+description: The fixed caps on commands, files, ports and saved workspaces, and what each sandbox error means.
+icon: Gauge
+---
+
+Some limits are the same for everyone. Others, such as how many sandboxes can run at once, the largest size you can pick, included hours and log retention, depend on your plan. Read those on the [pricing page](https://everstack.ai/pricing).
+
+## Per-sandbox limits
+
+| Limit | Value | Notes |
+|---|---|---|
+| Command output | 1 MiB per stream | stdout and stderr are each cut at 1 MiB. Write large output to a file and download it in parts. |
+| Process session command timeout | 60 seconds by default, 1 hour maximum | Set `timeout_seconds`. Use `run_async` for longer work. |
+| `POST /v1/sandbox/{id}/command` timeout | 30 seconds by default | Set `timeout` in milliseconds. |
+| Code execution (`/code`) timeout | 30 seconds | |
+| File read and download | 1 MiB per file | Larger files fail with `file too large`. |
+| Saved `/workspace` on stop | 1 GiB compressed | Above this the stop is refused. See [What a stop keeps](/sandboxes/lifecycle#what-a-stop-keeps). |
+| Exposed ports | 5 per sandbox | Port 8080 is reserved inside the sandbox and cannot be exposed. |
+| Preview request | 120 second timeout, 50 MB request body | Server-sent events and WebSockets pass through. |
+| Signed preview URL lifetime | 1 hour by default, 24 hours maximum | |
+| SSH token lifetime | 60 minutes by default, 24 hours maximum | |
+| Log history page | 1 to 1000 entries | |
+| Network decisions page | Up to 500 entries | |
+| Disk | Fixed by the size | Resize changes CPU and memory, not disk. |
+
+## Errors
+
+Errors come back as JSON with an `error` or `message` field. Connect RPC calls return the matching Connect code.
+
+
+A `404` for another instance's sandbox is deliberate: Everstack does not confirm that a sandbox you cannot reach exists.
+
+### Errors that show on the sandbox
+
+Some failures do not fail a request. They show on the sandbox instead, in `error_reason` or as a notice.
+
+| Where | Text | Meaning |
+|---|---|---|
+| Notice, sandbox still `started` | `This sandbox was not put to sleep because its /workspace is ... over the 1 GiB limit for sleeping sandboxes.` | The stop was refused. Shrink `/workspace`. |
+| `error` state | `This sandbox could not be started because its saved /workspace from the last sleep is missing or damaged.` | Start was refused rather than boot an empty `/workspace`. Contact support before deleting it. |
+| `error` state, `error_reason: vm_not_found` | | The microVM died. Everstack retries recovery; you can also call recover. |
+
+## Next
+
+<Cards>
+  <Card title="Troubleshooting" href="/sandboxes/troubleshooting">Symptoms, causes and fixes.</Card>
+  <Card title="Stop, start and delete" href="/sandboxes/lifecycle">Auto-stop, the saved workspace and recovery.</Card>
+  <Card title="Templates and sizes" href="/sandboxes/templates-and-sizes">The sizes you can choose.</Card>
+</Cards>

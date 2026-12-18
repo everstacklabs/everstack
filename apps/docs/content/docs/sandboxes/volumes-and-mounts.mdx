@@ -1,0 +1,90 @@
+---
+title: Volumes
+description: Create persistent storage that outlives any one sandbox, and mount it into sandboxes at create time.
+icon: HardDrive
+---
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/volumes \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"name": "datasets"}'
+```
+
+A volume is named storage backed by object storage. It exists independently of sandboxes: stopping or deleting a sandbox leaves its volumes untouched. Several sandboxes can mount the same volume.
+
+Use a volume for data you share between sandboxes or keep across sandbox deletions, such as datasets, model weights or build caches. For a single sandbox's own work, `/workspace` already survives a [stop](/sandboxes/lifecycle).
+
+## 1. Create a volume
+
+| Request | Body | Does |
+| --- | --- | --- |
+| `POST /v1/volumes` | `{"name", "size_gb"?}` | Create a volume; returns its `id` |
+| `GET /v1/volumes` | | List volumes with `size_bytes` and `used_bytes` |
+| `DELETE /v1/volumes/{id}` | | Delete a volume and its data |
+
+You can also manage volumes on the **Volumes** view of the Sandboxes page. Not in the CLI or the Python and Go SDKs yet.
+
+## 2. Mount it at create time
+
+Add a mount of type `everstack-volume` with the volume ID as `bucket`:
+
+<Tabs items={['TypeScript', 'curl']}>
+<Tab value="TypeScript">
+
+```ts
+await client.agents.sandboxes.create({
+  templateId: "python",
+  mounts: [{ type: "everstack-volume", bucket: "vol_123", mountPath: "/mnt/datasets", readOnly: false }],
+});
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{
+    "template_id": "python",
+    "mounts": [{"type": "everstack-volume", "bucket": "vol_123", "mount_path": "/mnt/datasets", "read_only": false}]
+  }'
+```
+
+</Tab>
+</Tabs>
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `type` | yes | `everstack-volume` |
+| `bucket` | yes | The volume ID |
+| `mount_path` | yes | Absolute path under `/mnt` or `/workspace/mounts` |
+| `read_only` | no | Mount without write access. Default `false`. |
+
+Mounts are set when the sandbox is created. You cannot add or remove a mount on an existing sandbox.
+
+## How a volume behaves
+
+- Files appear under the mount path as soon as the sandbox starts. Writes go to object storage, so they are visible to the next sandbox that mounts the volume.
+- A volume is a network file system. Reading and writing many small files is slower than on `/workspace`. Copy hot data to local disk if a tool is slow on it.
+- Each volume is stored under your own tenant. A sandbox can only mount volumes that belong to its instance; another instance's volume ID is ignored.
+- Deleting a volume deletes its data. Sandboxes that mounted it lose access.
+
+<Callout type="warn">
+If a mount cannot be set up, for example because the volume ID is wrong, the sandbox still starts without it. Check that the mount path exists before your job depends on it.
+</Callout>
+
+## Your own buckets
+
+The mount request has no credential fields, so you cannot attach your own S3, GCS or Azure bucket with your keys on Everstack Cloud. Download the data from inside the sandbox with your own tooling instead, using a key scoped to that bucket. Read [Run untrusted code](/sandboxes/untrusted-code) before you put a credential in a sandbox.
+
+<Callout type="info">
+On a self-hosted gateway, volumes need object storage configured for the sandbox service. Without it, `everstack-volume` mounts are skipped and the sandbox starts without them.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Stop, resume and delete" href="/sandboxes/lifecycle">What `/workspace` keeps across a stop.</Card>
+  <Card title="Data, retention and deletion" href="/sandboxes/data">Where sandbox data is stored and when it is removed.</Card>
+  <Card title="Files" href="/sandboxes/files">Move files in and out of a running sandbox.</Card>
+</Cards>

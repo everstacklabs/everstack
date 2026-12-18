@@ -30,14 +30,14 @@
 /getting-started/memory/  /getting-started/memory/overview/  301
 /getting-started/observability  /getting-started/observability/overview/  301
 /getting-started/observability/  /getting-started/observability/overview/  301
-/getting-started/sandboxes  /getting-started/sandboxes/overview/  301
-/getting-started/sandboxes/  /getting-started/sandboxes/overview/  301
+/getting-started/sandboxes  /sandboxes/  301
+/getting-started/sandboxes/  /sandboxes/  301
 /getting-started/storage  /getting-started/storage/overview/  301
 /getting-started/storage/  /getting-started/storage/overview/  301
 /getting-started/studio  /getting-started/studio/overview/  301
 /getting-started/studio/  /getting-started/studio/overview/  301
-/getting-started/vault  /getting-started/vault/api-keys/  301
-/getting-started/vault/  /getting-started/vault/api-keys/  301
+/getting-started/vault  /getting-started/vault/provider-keys/  301
+/getting-started/vault/  /getting-started/vault/provider-keys/  301
 /getting-started/voice  /getting-started/voice/overview/  301
 /getting-started/voice/  /getting-started/voice/overview/  301
 
@@ -68,3 +68,26 @@
 /api-reference/openai-agents-rest/openai-agents-rest/*  /api-reference/openai-agents-rest/:splat  301
 /api-reference/providers/providers/*  /api-reference/providers/:splat  301
 /api-reference/sandbox/sandbox/*  /api-reference/sandbox/:splat  301
+
+# Sandbox guides moved to their own section (2026-12).
+/getting-started/sandboxes/overview  /sandboxes/  301
+/getting-started/sandboxes/overview/  /sandboxes/  301
+/getting-started/sandboxes/shell-and-files  /sandboxes/shell-and-ssh/  301
+/getting-started/sandboxes/shell-and-files/  /sandboxes/shell-and-ssh/  301
+/getting-started/sandboxes/networking  /sandboxes/network-policy/  301
+/getting-started/sandboxes/networking/  /sandboxes/network-policy/  301
+/getting-started/sandboxes/snapshots  /sandboxes/lifecycle/  301
+/getting-started/sandboxes/snapshots/  /sandboxes/lifecycle/  301
+/getting-started/sandboxes/computer-use  /sandboxes/desktop/  301
+/getting-started/sandboxes/computer-use/  /sandboxes/desktop/  301
+/getting-started/sandboxes/*  /sandboxes/:splat  301
+
+# Pages for endpoints that are not available were removed.
+/api-reference/sandbox/image-builder  /api-reference/sandbox/  301
+/api-reference/sandbox/image-builder/  /api-reference/sandbox/  301
+/api-reference/sandbox/snapshots  /api-reference/sandbox/  301
+/api-reference/sandbox/snapshots/  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox-interrupt-code  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox-interrupt-code/  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox-renew-expiration  /api-reference/sandbox/  301
+/api-reference/sandbox/sandbox-renew-expiration/  /api-reference/sandbox/  301

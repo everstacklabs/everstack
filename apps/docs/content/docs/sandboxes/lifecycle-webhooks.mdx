@@ -1,0 +1,137 @@
+---
+title: Lifecycle webhooks
+description: Get a signed HTTP POST at your own endpoint when a sandbox starts, stops, is archived or is deleted.
+icon: Webhook
+---
+
+```bash
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox-webhooks" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://example.com/hooks/sandboxes",
+    "events": ["sandbox.started", "sandbox.stopped", "sandbox.deleted"],
+    "secret": "a-long-random-string"
+  }'
+```
+
+A lifecycle webhook covers every sandbox in your instance. **Set a `secret`**: without one, deliveries are sent unsigned and you cannot tell them apart from forged requests.
+
+## Events
+
+| Event | Sent when the sandbox |
+|---|---|
+| `sandbox.started` | Is running |
+| `sandbox.stopped` | Has stopped and saved `/workspace` |
+| `sandbox.archived` | Has moved `/workspace` to object storage |
+| `sandbox.deleted` | Has been deleted |
+
+Leave `events` empty, or pass `["*"]`, to receive all of them.
+
+## Payload
+
+Each delivery is a `POST` with a JSON body:
+
+```json
+{
+  "event": "sandbox.stopped",
+  "timestamp": "2026-12-18T10:42:07Z",
+  "sandbox_id": "sbx_abc123",
+  "tenant_id": "4b662f36-...",
+  "state": "sleeping",
+  "status": "sleeping"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `event` | The event name. |
+| `timestamp` | When the sandbox changed, in UTC. |
+| `sandbox_id` | The sandbox. |
+| `tenant_id` | The instance that owns the sandbox. |
+| `state`, `status` | The sandbox's internal lifecycle value at that moment, for example `running`, `sleeping`, `archived` or `terminated`. Branch on `event`, not on these. |
+
+Headers:
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/json` |
+| `User-Agent` | `Everstack-Webhook/1.0` |
+| `X-Everstack-Signature` | `sha256=<hex>`, present when the endpoint has a secret |
+
+## Verify the signature
+
+The signature is an HMAC-SHA256 of the raw request body, keyed with your secret, hex-encoded. Compute it over the bytes you received, before parsing the JSON, and compare in constant time.
+
+<Tabs items={['TypeScript', 'Python']}>
+<Tab value="TypeScript">
+```typescript
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export function verifyEverstackSignature(rawBody: Buffer, header: string | undefined, secret: string): boolean {
+  if (!header?.startsWith("sha256=")) return false;
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+  const received = header.slice("sha256=".length);
+  return expected.length === received.length &&
+    timingSafeEqual(Buffer.from(expected), Buffer.from(received));
+}
+```
+</Tab>
+<Tab value="Python">
+```python
+import hashlib
+import hmac
+
+def verify_everstack_signature(raw_body: bytes, header: str | None, secret: str) -> bool:
+    if not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+```
+</Tab>
+</Tabs>
+
+The signature does not cover a timestamp. To reject replays, record the `(sandbox_id, event, timestamp)` of each delivery you process and ignore repeats.
+
+## Delivery and retries
+
+| Behavior | Value |
+|---|---|
+| Success | Any `2xx` response |
+| Attempts | 3: immediately, then after 5 seconds, then after 30 seconds |
+| Timeout per attempt | 10 seconds |
+| Redirects | Not followed. A `3xx` counts as a failure. |
+| Latency | A change is picked up within a few seconds |
+| Ordering | Not guaranteed across sandboxes |
+
+Deliveries can repeat. Make your handler idempotent and key it on `(sandbox_id, event, timestamp)`. Return `2xx` quickly and do slow work after you respond.
+
+## Endpoint rules
+
+The `url` must be `http` or `https` and have a host.
+
+| | Everstack Cloud | Self-hosted |
+|---|---|---|
+| Credentials in the URL | Refused | Allowed |
+| `localhost`, private, loopback and link-local addresses | Refused, at create time and again on each delivery | Allowed |
+| Error details shown in the deliveries list | Without addresses or host names | Full |
+
+## Manage endpoints
+
+| Action | Endpoint |
+|---|---|
+| List endpoints | `GET /v1/sandbox-webhooks` |
+| Create an endpoint | `POST /v1/sandbox-webhooks` with `url`, `events`, `secret` |
+| Delete an endpoint | `DELETE /v1/sandbox-webhooks/{webhook_id}` |
+| List recent deliveries | `GET /v1/sandbox-webhooks/{webhook_id}/deliveries` |
+| Get a signed sample payload | `POST /v1/sandbox-webhooks/{webhook_id}/test` |
+
+The test endpoint does not call your URL. It returns a sample `sandbox.started` payload for the sandbox ID `sbx_test_payload` and the `signature` your endpoint's secret produces for it, so you can check your verification code. The CLI and SDKs do not wrap these endpoints yet.
+
+## Next
+
+<Cards>
+  <Card title="Stop, start and delete" href="/sandboxes/lifecycle">The states behind each event.</Card>
+  <Card title="Logs, metrics and events" href="/sandboxes/logs-and-metrics">Read the full event history of one sandbox.</Card>
+  <Card title="Automation" href="/sandboxes/automation">Run commands in a sandbox on a schedule.</Card>
+</Cards>

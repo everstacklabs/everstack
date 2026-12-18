@@ -204,6 +204,64 @@ await client.agents.sessions.runTurn({
 });
 ```
 
+### Sandboxes
+
+Sandboxes live under `client.agents.sandboxes`. The client reads `EVERSTACK_API_KEY` and `EVERSTACK_BASE_URL`. The `evs` CLI reads different variables (`EVS_API_KEY`, `EVS_API_URL`), so set both pairs if you use both.
+
+```typescript
+import Everstack from "@everstack/node";
+
+const client = new Everstack(); // EVERSTACK_API_KEY, EVERSTACK_BASE_URL
+const sandboxes = client.agents.sandboxes;
+
+// Create, then wait until it is running.
+const created = await sandboxes.create({ templateId: "python" });
+const sandboxId = created.id; // "sbx_..."
+let state = "";
+while (state !== "started") {
+  await new Promise((r) => setTimeout(r, 2000));
+  state = (await sandboxes.getInstance({ sandboxId })).instance?.state ?? "";
+  if (state === "error") throw new Error("sandbox failed to start");
+}
+
+// Write a file and run it.
+await sandboxes.fs.upload(sandboxId, "/workspace/hello.py", 'print("hello")\n');
+const { session_id } = await sandboxes.process.createSession(sandboxId);
+const result = await sandboxes.process.executeSessionCommand(
+  sandboxId,
+  session_id,
+  "python3 hello.py",
+  { cwd: "/workspace", timeoutSeconds: 60 },
+);
+console.log(result.exit_code, result.output);
+
+// Stop it. /workspace is kept for the next start.
+await sandboxes.stop({ sandboxId });
+```
+
+| Operation | Method |
+|---|---|
+| Create | `create({ templateId, name, labels, autoStopInterval, ... })` |
+| List, get | `listInstances({ limit, offset })`, `getInstance({ sandboxId })` |
+| Start, stop | `start(sandboxId)`, `stop({ sandboxId })` |
+| Archive, recover | `archive(sandboxId)`, `recover(sandboxId)` |
+| Delete | `delete(sandboxId)` |
+| Auto-stop, archive, delete timers | `updateAutoIntervals({ sandboxId, autoStopInterval, ... })` |
+| Files | `fs.list`, `fs.upload`, `fs.download`, `fs.mkdir`, `fs.delete`, `fs.move`, `fs.setPermissions` |
+| Commands | `process.createSession`, `process.executeSessionCommand`, `process.getCommandStatus`, `process.getCommandLogs`, `process.listSessions`, `process.deleteSession` |
+| Ports and previews | `exposePort({ sessionId, port })`, `listExposedPorts({ sessionId })`, `detectListeningPorts({ sessionId })`, `unexposePort({ sessionId, port })` |
+| Observe | `listEvents({ sandboxId })`, `listExecutions({ sandboxId })`, `getStats({ sessionId })` |
+| Templates | `listTemplates({})`, `getTemplate({ templateId })` |
+| SSH keys and access | `client.agents.ssh.addKey`, `listKeys`, `deleteKey`, `grantSandboxAccess`, `revokeSandboxAccess`, `getSandboxInfo` |
+
+Methods that take an object send a Connect RPC and use camelCase fields. Methods that take positional arguments call the REST API and return snake_case fields, as `session_id` and `exit_code` show above.
+
+<Callout type="warn">
+`getStats`, `destroy` and the four port methods take the sandbox's **session ID**, not its ID. Read it from `getInstance({ sandboxId }).instance.sessionId`.
+</Callout>
+
+See the [Sandboxes guide](/sandboxes) for lifecycle, limits and security.
+
 ### Datasets and evaluations
 
 ```typescript

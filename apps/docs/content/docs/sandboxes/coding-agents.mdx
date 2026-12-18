@@ -1,0 +1,112 @@
+---
+title: Coding agents
+description: Start a sandbox with Claude Code, Codex or another coding agent CLI already running in its first terminal.
+icon: Bot
+---
+
+```bash
+evs sandbox create --template node --coding-agent claude
+```
+
+The sandbox opens a shell and starts the agent in it. Sign in to the agent the way you would on your own machine, then give it a task. It works inside the sandbox, with root on the guest and nothing on your laptop at risk.
+
+In the console, pick the agent on the **New sandbox** page.
+
+## Supported agents
+
+Every agent below is installed in every sandbox and is on `PATH`. The choice at create time only decides which one starts first. You can run any of them from any shell.
+
+| ID | Agent | Command | Sign in |
+| --- | --- | --- | --- |
+| `claude` | Claude Code | `claude` | Sign in with your Claude account when it starts, or set `ANTHROPIC_API_KEY` |
+| `codex` | Codex | `codex` | Run `codex login --device-auth` to sign in with ChatGPT, or set `OPENAI_API_KEY` |
+| `opencode` | OpenCode | `opencode` | Run `opencode auth login` to connect a provider |
+| `pi` | Pi | `pi` | Use `/login` inside pi, or set `ANTHROPIC_API_KEY` |
+| `cursor` | Cursor CLI | `cursor-agent` | Run `cursor-agent login`, or set `CURSOR_API_KEY` |
+| `kilo` | Kilo Code | `kilo` | Run `kilo auth` to sign in, or set `KILO_API_KEY` |
+| `droid` | Droid | `droid` | Sign in when it starts, or set `FACTORY_API_KEY` |
+| `gemini` | Gemini CLI | `gemini` | Set `GEMINI_API_KEY`, or sign in with Google when it starts |
+| `amp` | Amp | `amp` | Run `amp login`, or set `AMP_API_KEY` |
+
+`GET /v1/sandbox/templates` returns this list in `coding_agents`, so you do not need to hardcode it.
+
+## Start one
+
+<Tabs items={['CLI', 'TypeScript', 'Python', 'curl']}>
+<Tab value="CLI">
+
+```bash
+evs sandbox create --template python --coding-agent codex --from-github acme/api
+```
+
+In an interactive terminal the CLI waits for the sandbox and opens the shell with the agent. Pass `--no-ssh` to create it without attaching.
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+const sandbox = await client.agents.sandboxes.create({
+  templateId: "python",
+  codingAgent: "codex",
+});
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+sandbox = client.agents.sandboxes.create(template_id="python", coding_agent="codex")
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"template_id": "python", "coding_agent": "codex"}'
+```
+
+</Tab>
+</Tabs>
+
+The agent starts once per sandbox, in the first interactive shell you open: the console terminal, `evs sandbox ssh`, or SSH. Later shells open a plain prompt. After a stop and start, the next shell starts the agent again.
+
+## Keys and sign-in
+
+There is no field for environment variables at create time. Sign in from the agent's own login flow, or export the key in the shell before you start the agent:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+claude
+```
+
+<Callout type="warn">
+Anything you type or store in a sandbox can be read by anyone with access to that sandbox, including the agent and any code it runs. Use a key you can revoke, and scope it to the task. Read [Run untrusted code](/sandboxes/untrusted-code).
+</Callout>
+
+Agent sign-in files live in the home directory, outside `/workspace`. A stop keeps only `/workspace`, so expect to sign in again after a stop and start.
+
+## Leave it working
+
+Agents run inside `tmux`, so closing the browser tab or dropping SSH does not stop them. Reattach from any new shell.
+
+While an agent keeps printing output, the sandbox stays awake. It stops one auto-stop window after the agent goes quiet, for example when it finishes or waits for your input. Set the window when you create the sandbox. Read [Stop, resume and delete](/sandboxes/lifecycle).
+
+| Agent state | Sandbox |
+| --- | --- |
+| Working and printing | Stays started |
+| Finished or waiting for input | Stops after the auto-stop window |
+| Running in a sandbox with auto-stop disabled | Stays started until you stop it |
+
+<Callout type="info">
+Self-hosted operators can cap how long agent output alone keeps a sandbox up with `EVS_SANDBOX_CODING_AGENT_MAX_UNATTENDED` (a Go duration such as `8h`). Coding agents need `EVS_SANDBOX_CODING_AGENTS=true` and a sandbox image that includes the agent CLIs.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Repositories" href="/sandboxes/repositories">Clone your code into the sandbox at create time.</Card>
+  <Card title="Projects" href="/sandboxes/projects">Run a coding task against saved files and tests.</Card>
+  <Card title="Shell and SSH" href="/sandboxes/shell-and-ssh">Reattach to a running agent.</Card>
+</Cards>

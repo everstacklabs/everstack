@@ -1,0 +1,93 @@
+---
+title: Run and publish an app
+description: Keep a web process running under supervision inside a sandbox, then publish it at a public HTTPS URL.
+icon: AppWindow
+---
+
+```bash
+evs sandbox app start sbx_abc123 --port 3000 -- npm start
+evs sandbox app deploy sbx_abc123 --public --port 3000 --health-path /ready
+```
+
+The first command starts your server as a supervised process. The second checks that it answers, then gives it a public URL such as `https://app-<id>.eu-gra-1.evs.run`.
+
+To share an app privately with a short-lived link instead, use a [signed preview](/sandboxes/previews-and-ports).
+
+## 1. Start the process
+
+```bash
+evs sandbox app start sbx_abc123 --port 3000 --work-dir /workspace/app -- npm start
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--port` | required | The port your server listens on: 1024 to 65535, not 8080 |
+| `--work-dir` | `/workspace` | Absolute directory the command runs in |
+
+The process runs as the `sandbox` user with `PORT` set to the port you chose. It restarts if it crashes and keeps running after your shell or CLI disconnects. Manage it with:
+
+```bash
+evs sandbox app logs sbx_abc123 --port 3000   # last 100 log lines
+evs sandbox app stop sbx_abc123 --port 3000
+```
+
+You can also start the server any other way, for example in a [shell](/sandboxes/shell-and-ssh). Publishing only needs something listening on the port.
+
+## 2. Publish it
+
+```bash
+evs sandbox app deploy sbx_abc123 --public --port 3000 --health-path /ready
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--public` | required | Confirms that anyone with the URL can reach the app |
+| `--port` | required | The guest port to publish |
+| `--health-path` | `/` | Path that must return HTTP 2xx before the app goes live |
+| `--keep-running` | off | Keep the sandbox awake while the app is published |
+
+**Publishing needs a started sandbox with network access.** A sandbox created with `network_mode: deny` cannot publish. The command prints the URL, the port, a revision number and whether the health check passed.
+
+```bash
+evs sandbox app status sbx_abc123      # URL and state
+evs sandbox app unpublish sbx_abc123   # remove public access; the process keeps running
+```
+
+## Keep it reachable
+
+A published app is served only while its sandbox is started. Visitor traffic does not reset auto-stop, and a stopped sandbox does not start again on request.
+
+| You want | Do this |
+| --- | --- |
+| The app up as long as it is published | Deploy with `--keep-running`. Idle stop is suspended and running compute is billed. |
+| The app up during working hours only | Leave `--keep-running` off and start the sandbox when you need it. |
+
+After a stop and start, start the process again (`app start`); processes do not survive a stop. Files in `/workspace` do. Read [Stop, resume and delete](/sandboxes/lifecycle).
+
+## From the API
+
+The CLI calls these endpoints. Not in the SDKs yet.
+
+| Request | Body | Does |
+| --- | --- | --- |
+| `POST /v1/sandbox/instances/{sandbox_id}/app` | `{"port", "public": true, "health_path", "keep_running"}` | Publish after the health check |
+| `GET /v1/sandbox/instances/{sandbox_id}/app` | | `url`, `published`, `port`, `healthy`, `keep_running`, `revision` |
+| `DELETE /v1/sandbox/instances/{sandbox_id}/app` | | Unpublish |
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox/instances/sbx_abc123/app \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"port": 3000, "public": true, "health_path": "/ready", "keep_running": false}'
+```
+
+<Callout type="warn">
+A published app is public. Anyone with the URL can reach it without signing in. Put your own authentication in front of anything that is not meant for everyone.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Previews and ports" href="/sandboxes/previews-and-ports">Share a port privately with a signed link.</Card>
+  <Card title="Who can reach a sandbox" href="/sandboxes/access">How previews, apps and SSH are authorized.</Card>
+  <Card title="Stop, resume and delete" href="/sandboxes/lifecycle">Auto-stop and what survives it.</Card>
+</Cards>

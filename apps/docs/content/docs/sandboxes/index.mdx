@@ -1,0 +1,72 @@
+---
+title: Sandboxes
+description: A sandbox is a Linux microVM you create on demand to run code, agents and apps, with its own kernel, disk and network.
+icon: Container
+---
+
+Each sandbox is one Firecracker microVM. It has its own Linux kernel, its own root disk and its own network interface, so nothing inside it shares a kernel or a filesystem with another sandbox. Your project lives in `/workspace`, which survives when the sandbox stops and comes back when it starts again.
+
+## Quick path
+
+```bash title="Terminal"
+# 1. Create a sandbox (prints its ID, for example sbx_...)
+evs sandbox create --template python --no-ssh
+
+# 2. Run a command in it
+evs sandbox exec <sandbox-id> -- python --version
+
+# 3. Serve something and expose the port
+evs sandbox exec <sandbox-id> -- sh -c 'nohup python -m http.server 8000 >/tmp/http.log 2>&1 &'
+evs sandbox ports expose <sandbox-id> 8000
+```
+
+**Sign in first** with `evs login`. The [quickstart](/sandboxes/quickstart) walks through each step, including how to open the preview URL and how to do the same from code.
+
+## What you get
+
+| Property | Default |
+| --- | --- |
+| Isolation | One Firecracker microVM per sandbox |
+| Size | `nano`: 0.5 vCPU, 512 MB memory, 20 GiB disk |
+| Image | Ubuntu 22.04 with git, Python 3 and Node.js |
+| Persistence | `/workspace` is kept across stop and start |
+| Auto-stop | After 15 minutes without activity |
+| Inbound access | None until you expose a port or open a shell |
+
+## What you can do
+
+<Cards>
+  <Card title="Connect" href="/sandboxes/shell-and-ssh">
+    Open a shell, use SSH, expose ports and drive a desktop.
+  </Card>
+  <Card title="Run work" href="/sandboxes/commands">
+    Run commands, move files, keep an app running and schedule jobs.
+  </Card>
+  <Card title="Agents in sandboxes" href="/sandboxes/coding-agents">
+    Start a coding agent such as Claude Code or Codex inside a sandbox.
+  </Card>
+  <Card title="Set up" href="/sandboxes/templates-and-sizes">
+    Pick a template and size, clone a repository, mount storage.
+  </Card>
+  <Card title="Stop, resume and delete" href="/sandboxes/lifecycle">
+    Control what happens when a sandbox goes idle and what is kept.
+  </Card>
+  <Card title="Security and isolation" href="/sandboxes/security">
+    The trust boundary, who can reach a sandbox, and what happens to your data.
+  </Card>
+</Cards>
+
+## Sandboxes and agents
+
+Agents you run on Everstack get a sandbox for each session, so an agent can install packages, run tests and start servers without touching anything outside that VM. You don't need an agent to use a sandbox: everything on these pages works directly from the CLI, the SDKs and the API.
+
+## Next
+
+<Cards>
+  <Card title="Quickstart" href="/sandboxes/quickstart">
+    Create a sandbox, run a command and open a preview in a few minutes.
+  </Card>
+  <Card title="Concepts" href="/sandboxes/concepts">
+    States, IDs and the words used across these pages.
+  </Card>
+</Cards>

@@ -1,0 +1,151 @@
+---
+title: Run commands
+description: Run shell commands and code inside a sandbox from the CLI, the SDKs or the API, with or without state between calls.
+icon: SquareTerminal
+---
+
+```bash
+evs sandbox exec sbx_abc123 -- npm test
+```
+
+`evs sandbox exec` runs one command and exits with the command's exit code. It exits with `124` when the command times out.
+
+## Pick a way to run
+
+| Use | When | Keeps cwd and env between calls | Default timeout |
+| --- | --- | --- | --- |
+| [Process sessions](#process-sessions) | Most work: builds, tests, scripts, long jobs | Yes | 60 s, max 1 h |
+| [One-shot command](#one-shot-command) | A single command from code, optionally in the background | No | 30 s |
+| [Code execution](#code-execution) | A snippet of Python, Node.js or Bash | Contexts keep variables | 30 s |
+
+Every option runs as `root` inside the guest. **A command that is still running keeps the sandbox awake**, so auto-stop waits for it. Each stream (stdout, stderr) returns at most 1 MiB; write larger output to a file and [download](/sandboxes/files) it.
+
+## Process sessions
+
+A process session is a named shell state inside the sandbox. Each command starts in the working directory and environment the previous command left behind, so `cd` and `export` carry over.
+
+<Tabs items={['CLI', 'TypeScript', 'Python', 'Go', 'curl']}>
+<Tab value="CLI">
+
+```bash
+# One command in a fresh session; exits with the command's code
+evs sandbox exec sbx_abc123 --work-dir /workspace/app --env NODE_ENV=test -- npm test
+```
+
+The CLI creates a session for each call. Use an SDK or the API to reuse one session across commands.
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+import Everstack from "@everstack/node";
+
+const client = new Everstack(); // reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+const proc = client.agents.sandboxes.process;
+
+const { session_id } = await proc.createSession("sbx_abc123");
+await proc.executeSessionCommand("sbx_abc123", session_id, "cd /workspace/app && export NODE_ENV=test");
+const result = await proc.executeSessionCommand("sbx_abc123", session_id, "npm test", {
+  timeoutSeconds: 600,
+});
+console.log(result.exit_code, result.output);
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+from everstack import Everstack
+
+client = Everstack()  # reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+proc = client.agents.sandboxes.process
+
+session = proc.create_session("sbx_abc123")
+sid = session["session_id"]
+proc.execute_session_command("sbx_abc123", sid, "cd /workspace/app && export NODE_ENV=test")
+result = proc.execute_session_command("sbx_abc123", sid, "npm test", timeout_seconds=600)
+print(result["exit_code"], result["output"])
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+client := everstack.NewClient("") // reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+proc := client.Agents.Sandboxes.Process
+
+session, _ := proc.CreateSession(ctx, "sbx_abc123", map[string]any{})
+sid := session["session_id"].(string)
+result, err := proc.ExecuteSessionCommand(ctx, "sbx_abc123", sid, map[string]any{
+	"command":         "cd /workspace/app && npm test",
+	"timeout_seconds": 600,
+})
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+BASE=$EVERSTACK_BASE_URL/v1/sandbox/instances/sbx_abc123/process/sessions
+
+curl -X POST $BASE -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"session_id": "build"}'
+
+curl -X POST $BASE/build/exec -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"command": "npm test", "cwd": "/workspace/app", "timeout_seconds": 600, "env": {"NODE_ENV": "test"}}'
+```
+
+</Tab>
+</Tabs>
+
+A synchronous call returns `session_id`, `command_id`, `exit_code`, `timed_out` and `output` (stdout and stderr combined, in order).
+
+### Long jobs
+
+Set `run_async` (`runAsync` in TypeScript) to return at once with a `command_id`. Poll the command, then read its logs:
+
+| Request | Returns |
+| --- | --- |
+| `GET .../process/sessions/{session}/commands/{command_id}` | `running`, and `exit_code` once finished |
+| `GET .../process/sessions/{session}/commands/{command_id}/logs` | Combined stdout and stderr so far |
+
+Session state lives in `/tmp` inside the guest. **Stopping the sandbox ends every session**; create a new one after a restart.
+
+## One-shot command
+
+`POST /v1/sandbox/{sandbox_id}/command` runs `sh -c <command>` once. It takes the sandbox ID or name. Not in the SDKs yet; use the API.
+
+```bash
+curl -N -X POST $EVERSTACK_BASE_URL/v1/sandbox/sbx_abc123/command \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"command": "ls -la", "cwd": "/workspace", "timeout": 30000}'
+```
+
+`timeout` is in milliseconds. The response is a server-sent event stream of `stdout`, `stderr` and `exit` events. Output arrives when the command exits, not line by line.
+
+Set `"background": true` to get `{"id": "...", "status": "running"}` back immediately, then poll `GET /v1/sandbox/{sandbox_id}/command/status/{id}` and `GET /v1/sandbox/{sandbox_id}/command/{id}/logs`. Logs keep the last 1,000 lines.
+
+<Callout type="info">
+Background command status is held by the gateway, not the sandbox. For jobs that must outlive a deploy or reconnect, use a process session with `run_async`.
+</Callout>
+
+## Code execution
+
+`POST /v1/sandbox/{sandbox_id}/code` runs a snippet with `python` (default), `node` or `bash` and streams `stdout`, `stderr` and `exit` events. It times out after 30 seconds. Not in the SDKs yet; use the API.
+
+```bash
+curl -N -X POST $EVERSTACK_BASE_URL/v1/sandbox/sbx_abc123/code \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"language": "python", "code": "import sys; print(sys.version)"}'
+```
+
+To keep variables between snippets, create a context with `POST .../code/context` and `{"language": "python"}` (or `node`), then pass its `context_id` with each call. List contexts with `GET .../code/contexts` and delete them with `DELETE .../code/contexts/{context_id}`. Contexts end when the sandbox stops.
+
+## Next
+
+<Cards>
+  <Card title="Files" href="/sandboxes/files">Upload inputs and download results.</Card>
+  <Card title="Run an app" href="/sandboxes/apps">Keep a web process running and publish it.</Card>
+  <Card title="Automation" href="/sandboxes/automation">Run commands on a schedule.</Card>
+  <Card title="Logs and metrics" href="/sandboxes/logs-and-metrics">See what ran and how long it took.</Card>
+</Cards>

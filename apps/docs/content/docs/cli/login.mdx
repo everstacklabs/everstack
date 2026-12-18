@@ -32,6 +32,7 @@ evs login --api-url https://api.your-domain.com
 
 # Authenticate with an instance API key in CI
 evs login --api-url https://api.your-domain.com --api-key evs_...
+export EVS_TENANT_ID=<instance-id>  # needed by some sandbox commands, see below
 ```
 
 ## Device authorization flow
@@ -70,6 +71,11 @@ Logged in as you@example.com (your-org)
 | `EVS_API_KEY` | Equivalent to `--api-key`. Useful in CI without storing the key in shell history. |
 | `EVS_API_URL` | Select the Everstack instance API endpoint. |
 | `EVS_CLOUD_URL` | Override the Everstack Cloud URL, which defaults to `https://app.everstack.ai`. |
+| `EVS_TENANT_ID` | The instance ID. Equivalent to `--tenant-id`. Needed with an API key for sandbox commands that act inside a sandbox. |
+
+<Callout type="warn">
+A browser or device login carries the instance it was made for. An API key does not. With an API key, `evs sandbox exec`, `stop`, `start`, `terminate` and `app start|stop|logs` fail with `--tenant-id (or EVS_TENANT_ID) is required for this command` until you set `EVS_TENANT_ID` or pass `--tenant-id` with the key's instance ID.
+</Callout>
 
 ## Credential storage
 

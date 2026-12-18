@@ -1,0 +1,70 @@
+---
+title: Isolation
+description: Every sandbox runs in its own Firecracker microVM, so sandboxes never share a kernel, a disk, memory or processes with each other.
+icon: Boxes
+---
+
+```mermaid
+flowchart TB
+    subgraph HOST ["Shared host: KVM and the microVM monitor"]
+        direction LR
+        subgraph A ["Sandbox A"]
+            KA["Guest kernel"] --- DA["Root disk<br/><small>copy-on-write clone</small>"]
+        end
+        subgraph B ["Sandbox B"]
+            KB["Guest kernel"] --- DB["Root disk<br/><small>copy-on-write clone</small>"]
+        end
+        BASE[("Read-only base image")]
+        BASE -.-> DA
+        BASE -.-> DB
+    end
+    A x--x B
+```
+
+## How Everstack isolates a sandbox
+
+1. **Hardware virtualization.** Each sandbox is a Firecracker microVM on KVM. Code in the guest runs on the guest's own Linux kernel, not on the host's.
+2. **A private root disk.** Each sandbox gets a copy-on-write clone of a read-only base image. Writes land in that sandbox's clone only, and the base image cannot be changed from a guest.
+3. **No guest-to-guest network path.** Traffic between sandboxes is dropped on the host, and a guest cannot send packets with another address as the source. Read [Network policy](/sandboxes/network-policy).
+4. **An authenticated control channel.** The agent inside each guest accepts requests over the network only with a token issued to that one sandbox. The host agent that starts and stops microVMs accepts only authenticated calls from the Everstack control plane.
+
+## What is shared
+
+| Shared | Not shared |
+| --- | --- |
+| The physical host, its KVM hypervisor and the microVM monitor | Kernel: each guest boots its own |
+| The read-only base image | Root disk: each sandbox has its own clone |
+| The host's outbound internet address | Memory and processes |
+| | Network interface and DNS resolver: one per sandbox |
+
+## Inside a sandbox
+
+Isolation separates sandboxes from each other. It does not separate code inside one sandbox.
+
+- Commands and file operations sent through the API run as `root`.
+- The shell user `sandbox` has passwordless `sudo`.
+- Every process in a sandbox can read every file, environment value and credential in it.
+
+If two users or tasks must not see each other's data, give each its own sandbox. Sandboxes are cheap to create and you can make them ephemeral. Read [Run untrusted code](/sandboxes/untrusted-code).
+
+## Go deeper
+
+<Accordions>
+  <Accordion title="What happens to isolation across a stop">
+    A stop saves `/workspace` and shuts the microVM down. A start boots a fresh microVM from the base image and restores `/workspace` into it, with a new control token. Nothing from the old guest's memory or system disk carries over. Read [Lifecycle](/sandboxes/lifecycle).
+  </Accordion>
+  <Accordion title="Running a desktop or browser">
+    A sandbox started with a desktop runs it inside the same microVM. A browser in it is subject to the same network policy as any other process. Read [Desktop](/sandboxes/desktop).
+  </Accordion>
+  <Accordion title="Joining your own network">
+    On paid plans a sandbox can join your Tailscale network. Traffic over your tailnet does not pass through the Everstack gateway, so your tailnet's own access rules are what control it. Read [Network policy](/sandboxes/network-policy).
+  </Accordion>
+</Accordions>
+
+## Next
+
+<Cards>
+  <Card title="Who can reach a sandbox" href="/sandboxes/access">Every path in, and how to close it.</Card>
+  <Card title="Network policy" href="/sandboxes/network-policy">Outbound modes and always-blocked destinations.</Card>
+  <Card title="Run untrusted code" href="/sandboxes/untrusted-code">One sandbox per user, no network, no secrets.</Card>
+</Cards>
