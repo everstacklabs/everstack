@@ -9,6 +9,9 @@ internal/mcp/serverprovider/onboarding.go:Provider.onboardingHandlers rpc.Create
 internal/api/grpc/agents/v1/agents_sandbox_lifecycle.go:Server.StopSandbox lifecycle.Stop
 internal/api/grpc/agents/v1/sandbox_command.go:Server.ExecuteSandboxCommand manager.ExecBySandboxID
 
+# Project readers see the verified tenant's rates for the current month.
+internal/api/grpc/agents/v1/hosting_prices.go:Server.HandleHostingPrices manager.CurrentProfileRates
+
 # Agent setup, turns, automatic wake and recovery refuse protected workspaces.
 internal/api/grpc/agents/v1/agents.go:Server.CreateAgent rpc.ProvisionAgent
 internal/api/grpc/agents/v1/agents.go:Server.UpdateAgent rpc.ProvisionAgent,rpc.ProvisionAgent

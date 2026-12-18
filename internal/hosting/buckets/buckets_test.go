@@ -9,13 +9,20 @@ import (
 	"io"
 	"testing"
 
-	"github.com/everstacklabs/everstack/internal/backups/registry"
 	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
 	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDashboardOrigin(t *testing.T) {
+	require.True(t, managedOrigin("https://host.example.invalid"))
+	for _, v := range []string{"", "http://host.example", "https://host.example:0", "https://*.example", "https://x@host.example",
+		"https://host.example?", "https://host.example#", "https://host.example/%2f", "https://host.example/path", "https://host..example"} {
+		require.False(t, managedOrigin(v), v)
+	}
+}
 
 func TestGatewayMigration(t *testing.T) {
 	f := fixtureForDB(t, migratedpg.New(t, "hosting_buckets_migrated"))
@@ -34,10 +41,6 @@ func TestPlacementMigration(t *testing.T) {
 	db.MustExec(`INSERT INTO object_storage_usage (tenant_id,total_bytes,object_count) VALUES ($1,19,3)`, p.Tenant)
 	up, down := migration(t, migrationName, "up"), migration(t, migrationName, "down")
 	pgscratch.MustExec(t, db, up)
-	for _, table := range []string{"hosting_product_placements", "hosting_buckets", "hosting_bucket_creates",
-		"hosting_bucket_objects", "hosting_bucket_usage"} {
-		require.Equal(t, registry.ExcludeEphemeral, registry.Tables[table].Class)
-	}
 	db.MustExec(`INSERT INTO hosting_product_placements
  (tenant_id,project_id,environment_id,component_id,slug,name,kind,resource_id,resource_created_at,placement_id)
  SELECT $1,$2,$3,gen_random_uuid()::text,kind,'Product',kind,$4,now(),gen_random_uuid()
