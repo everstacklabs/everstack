@@ -6,6 +6,7 @@ import (
 	agentrt "github.com/everstacklabs/everstack/internal/agents/runtime"
 	agenttools "github.com/everstacklabs/everstack/internal/agents/runtime/tools"
 	gw "github.com/everstacklabs/everstack/internal/lib/handlers/gateway"
+	"github.com/everstacklabs/everstack/internal/memory"
 	agentsquery "github.com/everstacklabs/everstack/internal/query/handlers/agents"
 	"github.com/everstacklabs/everstack/internal/sandbox"
 	"github.com/google/uuid"
@@ -14,9 +15,12 @@ import (
 
 // offeredChannelTools builds a channel session for the agent and returns the
 // tool names the model would be sent, plus the interceptor that serves them.
-func offeredChannelTools(t *testing.T, agent *agentsquery.AgentDefinitionReadModel) (map[string]bool, *agenttools.ToolInterceptor) {
+func offeredChannelTools(t *testing.T, agent *agentsquery.AgentDefinitionReadModel, setup ...func(*Server)) (map[string]bool, *agenttools.ToolInterceptor) {
 	t.Helper()
 	s := CreateServer()
+	for _, fn := range setup {
+		fn(s)
+	}
 	s.SetSandboxManager(&sandbox.SandboxManager{})
 	s.sessionMgr = &agentrt.SessionManager{}
 	registry := gw.NewRegistry()
@@ -71,4 +75,24 @@ func TestChannelSessionWithoutSandboxOffersNoSandboxTools(t *testing.T) {
 	offered, _ := offeredChannelTools(t, agent)
 	require.True(t, offered["web_fetch"])
 	require.False(t, offered["sandbox_shell"])
+}
+
+// Memory tools are offered whenever the instance has a memory backend, as in
+// console chat. Building the session only reads their definitions, so the
+// backends here are placeholders that are never called.
+func TestChannelSessionOffersMemoryTools(t *testing.T) {
+	withMemory := func(s *Server) {
+		s.memoryStore = struct{ memory.VectorStore }{}
+		s.memoryEmbedder = struct{ memory.EmbedderInterface }{}
+	}
+	agent := &agentsquery.AgentDefinitionReadModel{ID: uuid.NewString(), TenantID: uuid.NewString(), Model: "test"}
+	offered, _ := offeredChannelTools(t, agent, withMemory)
+	require.True(t, offered["memory_store"])
+	require.True(t, offered["memory_query"])
+
+	agent.Config = []byte(`{"disabled_runtime_tools":["memory_store"]}`)
+	offered, interceptor := offeredChannelTools(t, agent, withMemory)
+	require.True(t, offered["memory_query"])
+	require.False(t, offered["memory_store"])
+	require.False(t, interceptor.IsSyntheticTool("memory_store"))
 }
