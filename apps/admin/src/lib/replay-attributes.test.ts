@@ -32,6 +32,8 @@ const ALLOWED: Allowed[] = [
   { file: 'components/deployments/sandbox/network-chart.tsx', attribute: 'aria-label', expression: 'label(p)', reason: 'bucket times and numeric transfer rates' },
   { file: 'components/deployments/sandbox/network-view.tsx', attribute: 'aria-label', expression: 'title', reason: 'traffic section heading supplied as a literal' },
   { file: 'components/deployments/sandbox/network-view.tsx', attribute: 'title', expression: '`First seen ${new Date(row.firstSeen).toLocaleString()}`', reason: 'timestamp' },
+  { file: 'components/layout/shell/deployments-counts.tsx', attribute: 'title', expression: '`${count.n} need you`', reason: NUMBERS },
+  { file: 'components/deployments-live/deployments-live.tsx', attribute: 'aria-label', expression: 'title', reason: PRODUCT_LABEL },
   { file: 'components/deployments/sandbox/console-status-line.tsx', attribute: 'title', expression: 'LOCALHOST_PREVIEW_HINT', reason: 'constant localhost preview explanation' },
   { file: 'components/deployments/sandbox/server-preview.tsx', attribute: 'title', expression: 'LOCALHOST_PREVIEW_HINT', reason: 'constant localhost preview explanation' },
   { file: 'components/deployments/sandbox/ports-tab.tsx', attribute: 'title', expression: 'LOCALHOST_PREVIEW_HINT', reason: 'constant localhost preview explanation' },

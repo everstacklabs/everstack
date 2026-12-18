@@ -119,6 +119,10 @@ func hostingFixtureOn(t *testing.T, tokens *deviceauth.TokenManager, policy *sql
 
 // hostingFixtureScoped also wires the scoped-read gate as startAPI does. A
 // nil scopes set is the default gate-off gateway.
+// fixtureDeployments is the Deployments nav set the next fixture wires. Tests
+// that set it do not run in parallel.
+var fixtureDeployments hostingDeployments
+
 func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy *sqlx.DB, usage, scoped projects.Instances, pool func(*sqlx.DB) *sqlx.DB) *hostingHTTP {
 	t.Helper()
 	db := migratedpg.New(t, "hosting_http")
@@ -171,6 +175,7 @@ func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy 
 	}
 	sets := hostingRouteInstances(store.Instances, store.Instances, usage)
 	sets["scopes"] = scoped
+	sets["deployments"] = fixtureDeployments.instances
 	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, register)
 	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
 	var stopUsage func(context.Context) error
@@ -183,7 +188,7 @@ func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy 
 	if stopUsage != nil {
 		t.Cleanup(func() { require.NoError(t, stopUsage(context.Background())) })
 	}
-	stopScopes, err := installHostingScopes(t.Context(), agents, svc, scoped)
+	stopScopes, err := installHostingScopes(t.Context(), agents, svc, scoped, fixtureDeployments)
 	require.NoError(t, err)
 	if stopScopes != nil {
 		t.Cleanup(func() { require.NoError(t, stopScopes(context.Background())) })

@@ -42,6 +42,8 @@ GET /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{buc
 GET /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files/{object_id} storage.read
 GET /v1/hosting/projects/{project_id}/usage sandboxes.read
 GET /v1/hosting/projects/{project_slug}/environments/{environment_slug} sandboxes.read
+GET /v1/hosting/scopes/nav sandboxes.read
+GET /v1/hosting/scopes/overview sandboxes.read
 GET /v1/hosting/scopes/resolve sandboxes.read
 GET /v1/hosting/unplaced sandboxes.read
 GET /v1/hosting/usage sandboxes.read
@@ -72,6 +74,7 @@ POST /v1/agents/sessions/{session_id}/turns/stop manual
 POST /v1/agents/sessions/{session_id}/turns/stream manual
 POST /v1/agents/sessions/{session_id}/user-input agents.write
 POST /v1/agents/skills/resolve manual
+POST /v1/hosting/me/visit sandboxes.read
 POST /v1/hosting/projects sandboxes.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets storage.write
 POST /v1/hosting/projects/{project_id}/environments/{environment_id}/placements sandboxes.write

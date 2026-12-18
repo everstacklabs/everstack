@@ -65,7 +65,7 @@ func TestHostingScopesInstancesFromEnv(t *testing.T) {
 // gateway with the gate on, must answer exactly as master does: the
 // router's 404 before any handler runs.
 func TestHostingScopesGateOffMatchesMaster(t *testing.T) {
-	stop, err := installHostingScopes(t.Context(), nil, nil, nil)
+	stop, err := installHostingScopes(t.Context(), nil, nil, nil, hostingDeployments{})
 	require.NoError(t, err)
 	require.Nil(t, stop)
 
@@ -89,9 +89,10 @@ func TestHostingScopesGateOffMatchesMaster(t *testing.T) {
 				for _, path := range paths {
 					// Off, the route is not registered: master's answer, headers included.
 					require.Equal(t, master, answer(off, ctx, http.MethodGet, path), path)
-					// On, an unlisted instance gets the same 404 before dispatch.
+					// On, an unlisted instance gets the same 404 before dispatch,
+					// headers included.
 					if tenant != "one" {
-						require.Equal(t, master.Body, on.call(t, ctx, http.MethodGet, path, "", http.StatusNotFound))
+						require.Equal(t, master, answer(on, ctx, http.MethodGet, path), path)
 					}
 				}
 			})
@@ -258,7 +259,7 @@ func TestHostingScopesOffStillSweeps(t *testing.T) {
 	h := hostingFixture(t)
 	require.Nil(t, h.stopScopes)
 	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "true")
-	stop, err := installHostingScopes(t.Context(), h.server, h.apps, nil)
+	stop, err := installHostingScopes(t.Context(), h.server, h.apps, nil, hostingDeployments{})
 	require.NoError(t, err)
 	require.NotNil(t, stop)
 	t.Cleanup(func() { require.NoError(t, stop(context.Background())) })
@@ -267,7 +268,7 @@ func TestHostingScopesOffStillSweeps(t *testing.T) {
 		answer(h, ctx, http.MethodGet, scopesRoot+"?project=shop-one"))
 
 	t.Setenv("EVS_SANDBOX_APP_WORKERS_ENABLED", "")
-	standby, err := installHostingScopes(t.Context(), h.server, h.apps, nil)
+	standby, err := installHostingScopes(t.Context(), h.server, h.apps, nil, hostingDeployments{})
 	require.NoError(t, err)
 	require.Nil(t, standby, "standby and recovery gateways run nothing")
 }

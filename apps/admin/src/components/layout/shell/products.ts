@@ -1,4 +1,4 @@
-import { Telescope, Route, FlaskConical, Bot, Box, Server, SquareFunction, Library, Settings, type LucideIcon } from 'lucide-react'
+import { Telescope, Route, FlaskConical, Bot, Box, Server, SquareFunction, Library, Settings, Rocket, type LucideIcon } from 'lucide-react'
 
 /**
  * The admin console's products and their pages. The sidebar lists the
@@ -14,6 +14,7 @@ export type ProductId =
   | 'evaluations'
   | 'agents'
   | 'hosting'
+  | 'deployments'
   | 'sandboxes'
   | 'functions'
   | 'memory'
@@ -42,6 +43,8 @@ export type Product = {
 
 export type ProductFlags = {
   hostingRedesign?: boolean
+  /** One Deployments product in place of Hosting, Sandboxes and Functions. */
+  deploymentsNav?: boolean
   guardrails: boolean
   customDomain: boolean
   catalog: boolean
@@ -187,14 +190,14 @@ export function buildProducts(f: ProductFlags): {
         },
       ],
     },
-    ...(f.hostingRedesign === true ? [{
+    ...(f.deploymentsNav === true ? [DEPLOYMENTS] : f.hostingRedesign === true ? [{
       id: 'hosting' as const,
       label: 'Hosting',
       Icon: Server,
       pages: [{ label: 'Overview', href: '/hosting', icon: 'lucide:layout-grid', exact: true }],
     }] : []),
-    {
-      id: 'sandboxes',
+    ...(f.deploymentsNav === true ? [] : [{
+      id: 'sandboxes' as const,
       label: 'Sandboxes',
       Icon: Box,
       pages: [
@@ -214,7 +217,7 @@ export function buildProducts(f: ProductFlags): {
       ],
     },
     {
-      id: 'functions',
+      id: 'functions' as const,
       label: 'Functions',
       Icon: SquareFunction,
       pages: [
@@ -224,7 +227,7 @@ export function buildProducts(f: ProductFlags): {
           icon: 'hugeicons:function-square',
         },
       ],
-    },
+    }]),
     {
       id: 'memory',
       label: 'Memory',
@@ -312,6 +315,33 @@ export function buildProducts(f: ProductFlags): {
   return { products, settings }
 }
 
+/**
+ * Deployments: everything acme runs, as equal items. Live is the entry
+ * page; the rest are today's pages. Pinned and Recent come later.
+ */
+const DEPLOYMENTS: Product = {
+  id: 'deployments',
+  label: 'Deployments',
+  Icon: Rocket,
+  pages: [
+    { label: 'Live', href: '/deployments', icon: 'lucide:rocket', exact: true },
+    { label: 'Projects', href: '/deployments/projects', icon: 'lucide:layout-grid' },
+    { label: 'Sandboxes', href: '/deployments/sandboxes', inlineActions: true, icon: 'lucide:box' },
+    { label: 'Functions', href: '/deployments/functions', icon: 'lucide:braces' },
+    { label: 'Sites', href: '/sites', inlineActions: true, icon: 'lucide:globe' },
+    { label: 'Storage', href: '/storage/overview', inlineActions: true, icon: 'lucide:folder-open' },
+  ],
+}
+
+/** The nav count key of a Deployments page, if it has one. */
+export const deploymentsCountKey: Record<string, 'projects' | 'sandboxes' | 'functions' | 'sites' | 'storage'> = {
+  '/deployments/projects': 'projects',
+  '/deployments/sandboxes': 'sandboxes',
+  '/deployments/functions': 'functions',
+  '/sites': 'sites',
+  '/storage/overview': 'storage',
+}
+
 function strip(href: string) {
   return href.split('?')[0].replace(/\/$/, '')
 }
@@ -324,15 +354,19 @@ export function pageIsOn(page: ProductPage, pathname: string): boolean {
   return path === base || path.startsWith(`${base}/`)
 }
 
-/** Paths that belong to a product without being one of its tabs. */
-const PREFIX_OWNERS: Array<[string, ProductId]> = [
-  ['/hosting', 'hosting'],
+/**
+ * Paths that belong to a product without being one of its tabs. The first
+ * product present wins, so without Deployments every path keeps its owner.
+ */
+const PREFIX_OWNERS: Array<[string, ProductId, ProductId?]> = [
+  ['/hosting', 'hosting', 'deployments'],
   ['/vault', 'gateway'],
   ['/evaluations', 'evaluations'],
-  ['/storage', 'sandboxes'],
-  ['/sites', 'sandboxes'],
-  ['/deployments/sandboxes', 'sandboxes'],
-  ['/deployments/functions', 'functions'],
+  ['/storage', 'sandboxes', 'deployments'],
+  ['/sites', 'sandboxes', 'deployments'],
+  ['/deployments/sandboxes', 'sandboxes', 'deployments'],
+  ['/deployments/functions', 'functions', 'deployments'],
+  ['/deployments/projects', 'deployments', 'agents'],
   ['/deployments/memory', 'memory'],
   ['/deployments', 'agents'],
   ['/observability', 'observability'],
@@ -357,9 +391,9 @@ export function productForPath(
     }
   }
   if (best) return best.product
-  for (const [prefix, id] of PREFIX_OWNERS) {
+  for (const [prefix, id, then] of PREFIX_OWNERS) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`))
-      return all.find((p) => p.id === id) ?? null
+      return all.find((p) => p.id === id) ?? (then ? all.find((p) => p.id === then) : undefined) ?? null
   }
   return null
 }

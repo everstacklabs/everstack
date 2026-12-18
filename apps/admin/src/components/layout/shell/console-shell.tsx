@@ -52,6 +52,9 @@ import { PanelFrame } from './floating-panel'
 import { SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
 import { sandboxTabs } from './products'
 import { replayMask } from '@/lib/replay-privacy'
+import { useDeploymentsNavCounts } from '@/components/deployments-live/use-deployments'
+import { deploymentsPageCount, NavCount, type PageCount } from './deployments-counts'
+import type { DeploymentsNavCounts } from '@/server/hosting-deployments'
 
 const {
   DropdownMenu,
@@ -364,13 +367,22 @@ function TopBar({
           <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0 max-w-full" />
         </div>
       ) : <WhereYouAre nav={nav} />}
-      {nav.current?.id === 'hosting' && <ProjectCrumbs />}
+      {hostingScoped(nav) && <ProjectCrumbs />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
         <UserMenu />
       </div>
     </header>
   )
+}
+
+/**
+ * Pages that run inside the Hosting scope: the Hosting product, or under
+ * Deployments its project list and project pages.
+ */
+function hostingScoped(nav: ConsoleNav) {
+  if (nav.current?.id === 'hosting') return true
+  return nav.current?.id === 'deployments' && /^\/(?:hosting|deployments\/projects)(?:\/|$)/.test(nav.pathname)
 }
 
 /* ── Frame ──────────────────────────────────────────────────────────────── */
@@ -396,7 +408,7 @@ function TabIndicator({
   )
 }
 
-type FrameTab = { href: string; label: string; badge?: string; on: boolean; externalHref?: string }
+type FrameTab = { href: string; label: string; badge?: string; count?: PageCount; on: boolean; externalHref?: string }
 
 /** The frame's header: underline tabs, with page actions at the right. */
 function FrameTabs({
@@ -404,17 +416,19 @@ function FrameTabs({
   watch,
   trailing,
   compact = false,
+  className,
 }: {
   compact?: boolean
   tabs: FrameTab[]
   watch: string
   trailing?: ReactNode
+  className?: string
 }) {
   const ref = useRef<HTMLElement>(null)
   useActiveTabVisible(ref, watch)
   useTabControlsFit(ref, watch)
   return (
-    <div className="es-frame-tabs relative z-10 flex shrink-0 items-center gap-x-4 px-4 es-rule-b max-lg:flex-wrap max-lg:gap-x-2 max-sm:px-3">
+    <div className={cn('es-frame-tabs relative z-10 flex shrink-0 items-center gap-x-4 px-4 es-rule-b max-lg:flex-wrap max-lg:gap-x-2 max-sm:px-3', className)}>
       <nav
         ref={ref}
         aria-label="Pages"
@@ -438,6 +452,8 @@ function FrameTabs({
                   {tab.badge}
                 </span>
               )}
+              {/* In a tab the number sits by its label, not in a right-aligned column. */}
+              <NavCount count={tab.count} className="min-w-0 text-left" />
             </>
           )
           // A page that lives in another app opens there, in a new tab.
@@ -470,14 +486,25 @@ function FrameTabs({
   )
 }
 
-function ProductTabs({
-  nav,
-  trailingRef,
-}: {
+type ProductTabsProps = {
   nav: ConsoleNav
   /** Mounts the PageTabsTrailing slot at the right of the tabs. */
   trailingRef?: (node: HTMLElement | null) => void
-}) {
+  className?: string
+}
+
+/** Deployments' tabs carry the same counts as its sidebar items. */
+function DeploymentsTabs(props: ProductTabsProps) {
+  const counts = useDeploymentsNavCounts()
+  return <ProductTabs {...props} counts={counts.data} />
+}
+
+function ProductTabs({
+  nav,
+  trailingRef,
+  className,
+  counts: deployments,
+}: ProductTabsProps & { counts?: DeploymentsNavCounts }) {
   const inline = nav.page?.inlineActions && nav.pathname.replace(/\/$/, '') === nav.page.href
   const { isBlocked } = useFeatureGate(FeatureKey.EVALUATIONS)
   const showReviews = !isBlocked && nav.current?.id === 'evaluations' &&
@@ -490,12 +517,14 @@ function ProductTabs({
     href: page.href,
     label: page.label,
     badge: page.href === '/evaluations/annotation-queues' && pending ? String(pending) : page.badge,
+    count: deployments && deploymentsPageCount(page.href, deployments),
     on: nav.tab?.href === page.href,
     externalHref: page.externalHref,
   }))
   return (
     <FrameTabs
       tabs={tabs}
+      className={className}
       compact={inline}
       watch={`${nav.pathname}|${nav.page?.href ?? ''}`}
       trailing={
@@ -552,7 +581,10 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const nav = useConsoleNav()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const { isDesktop } = useMediaQuery()
-  const hosting = nav.current?.id === 'hosting'
+  const hosting = hostingScoped(nav)
+  // The Deployments entry draws its own header; on a wide screen the
+  // sidebar lists its pages, so it has no tabs there.
+  const live = nav.current?.id === 'deployments' && nav.tab?.href === '/deployments'
   const isMobile = !isDesktop
   const saved = useSidebarStore((s) => s.collapsed)
   const setSavedCollapsed = useSidebarStore((s) => s.setCollapsed)
@@ -596,9 +628,9 @@ export function ConsoleShell({ children }: PropsWithChildren) {
 
   const [switcherTarget, setSwitcherTarget] = useState<HTMLElement | null>(null)
   const showTabs =
-    !!nav.current && nav.current.id !== 'hosting' && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
+    !!nav.current && !hosting && !nav.sandboxId && !nav.agentId && !nav.studioEditor && !nav.isHome
   // On an agent the actions sit at the right of its tabs instead.
-  const showActions = !hosting && !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
+  const showActions = !hosting && !live && !nav.sandboxId && !nav.studioEditor && !nav.isHome && !nav.agentId
   // The tab says which page this is; the actions row keeps its title only
   // on pages below a tab (a run, an issue) and on pages without tabs.
   const hideTitle =
@@ -667,13 +699,15 @@ export function ConsoleShell({ children }: PropsWithChildren) {
           </aside>
         )}
         <div className="flex min-w-0 flex-1 flex-col lg:pb-2 lg:pr-2">
-          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden lg:rounded-xl" data-hosting-content={hosting ? '' : undefined}>
+          <div className="es-raised relative flex min-h-0 flex-1 flex-col overflow-hidden lg:rounded-xl" data-hosting-content={hosting || live ? '' : undefined}>
             <PanelFrame.Provider value={nav.pathname.startsWith('/observability/') ? frame : null}>
               {nav.sandboxId && (
                 <FrameTabs compact watch={nav.pathname} tabs={sandboxTabs(nav.sandboxId, nav.pathname)} trailing={<div ref={tabsTrailing.setTarget} className="ml-auto max-w-full py-1.5 empty:hidden" />} />
               )}
               {showTabs && (
-                <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
+                nav.current?.id === 'deployments'
+                  ? <DeploymentsTabs nav={nav} trailingRef={live ? undefined : tabsTrailing.setTarget} className={live ? 'lg:hidden' : undefined} />
+                  : <ProductTabs nav={nav} trailingRef={tabsTrailing.setTarget} />
               )}
               {nav.agentId && !nav.studioEditor && (
                 <AgentTabs nav={nav} agentId={nav.agentId} trailingRef={tabsTrailing.setTarget} />

@@ -555,6 +555,10 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	if scopesErr != nil {
 		return nil, scopesErr
 	}
+	deploymentsNav, deploymentsErr := hostingDeploymentsFromEnv(scopesInstances)
+	if deploymentsErr != nil {
+		return nil, deploymentsErr
+	}
 	emailSender := email.NewSenderFromEnv()
 	// Refuse an auth mode that cannot authenticate before anything starts.
 	if config != nil && config.Auth != nil {
@@ -1289,6 +1293,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	hostingSets["buckets"] = bucketRollout.Instances
 	hostingSets["sites"] = siteInstances
 	hostingSets["scopes"] = scopesInstances
+	hostingSets["deployments"] = deploymentsNav.instances
 	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingSets, registerOptional)
 	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
 		registerOptional(pattern, method, permission, h, projectInstances)
@@ -2690,7 +2695,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 					return nil, usageErr
 				}
 				globalHostingUsageShutdown = stopUsage
-				stopScopes, scopesErr := installHostingScopes(ctx, agentsServer, appService, scopesInstances)
+				stopScopes, scopesErr := installHostingScopes(ctx, agentsServer, appService, scopesInstances, deploymentsNav)
 				if scopesErr != nil {
 					return nil, scopesErr
 				}

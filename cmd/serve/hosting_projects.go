@@ -46,16 +46,18 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-// "buckets", "sites" and "scopes" start empty: startup fills them from
-// their own switches, so an instance not listed there sees exactly master.
+// "buckets", "sites", "scopes" and "deployments" start empty: startup fills
+// them from their own switches, so an instance not listed there sees
+// exactly master.
 func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
-		"projects": allowed,
-		"push":     push,
-		"usage":    usage,
-		"buckets":  nil,
-		"sites":    nil,
-		"scopes":   nil,
+		"projects":    allowed,
+		"push":        push,
+		"usage":       usage,
+		"buckets":     nil,
+		"sites":       nil,
+		"scopes":      nil,
+		"deployments": nil,
 	}
 }
 
@@ -94,7 +96,10 @@ func registerHostingRoutes(
 		// registered at all, so every method and every caller, signed in or
 		// not, gets exactly the router's answer for an unknown path, as on
 		// master.
-		if route.Instances == "scopes" && len(instances) == 0 {
+		if (route.Instances == "scopes" || route.Instances == "deployments") != newHostingPath(route.Template) {
+			panic("Hosting route behind the scopes switch is not a new path: " + route.Template)
+		}
+		if (route.Instances == "scopes" || route.Instances == "deployments") && len(instances) == 0 {
 			continue
 		}
 		register(route.Template, route.Method, route.Permission, &handlers[i], instances)
@@ -104,6 +109,7 @@ func registerHostingRoutes(
 		provideHostingUsageCapability(&server.HostingCapabilities, server, sets["usage"])
 		server.RegisterHostingProductCapabilitiesFor(sets["sites"])
 		server.RegisterHostingBucketCapabilitiesFor(sets["buckets"])
+		server.RegisterHostingDeploymentsCapabilityFor(sets["deployments"])
 		server.RegisterHostingScopeCapabilitiesFor(sets["scopes"])
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {

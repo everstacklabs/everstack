@@ -131,21 +131,30 @@ func BucketCell(ctx context.Context) string { return bucketCell(ctx) }
 // bucket view (sandboxes.read, storage.read, no agent, no zero retention)
 // for buckets. A failed check reads as "not readable", never as an error.
 func (s *Service) readable(ctx context.Context, tenant string) ([]string, Can) {
+	kinds, can, _ := s.readableAccess(ctx, tenant)
+	return kinds, can
+}
+
+// readableAccess is readable plus the product grant it was decided from,
+// for reads that list products themselves.
+func (s *Service) readableAccess(ctx context.Context, tenant string) ([]string, Can, projects.ProductAccess) {
+	var grant projects.ProductAccess
 	// projects.Access alone does not refuse agents. Scoped reads never
 	// serve an agent hop, an agent sandbox or an API key.
 	if !contextkeys.IsDashboardUser(ctx) || contextkeys.AgentHop(ctx) != 0 || sandbox.IsAgentSandbox(ctx) ||
 		contextkeys.GetTenantID(ctx) != tenant {
-		return nil, Can{}
+		return nil, Can{}, grant
 	}
 	access := projects.Access(ctx, tenant)
 	can := Can{Read: access.Read, Write: access.Write, Production: access.Production, Delete: access.Delete}
 	var kinds []string
 	if !access.Read {
-		return nil, can
+		return nil, can, grant
 	}
 	kinds = append(kinds, machineKinds...)
 	if s.store != nil && s.store.Products != nil {
 		if a, err := s.store.Products.Authorize(ctx, tenant); err == nil {
+			grant = a
 			for _, k := range productKinds {
 				if a.Read(k) {
 					kinds = append(kinds, k)
@@ -156,7 +165,7 @@ func (s *Service) readable(ctx context.Context, tenant string) ([]string, Can) {
 	if cell := bucketCell(ctx); cell != "" && s.store != nil && s.store.CheckBucketView(ctx, tenant, cell) == nil {
 		kinds = append(kinds, "bucket")
 	}
-	return kinds, can
+	return kinds, can, grant
 }
 
 // Resolve turns a scope into its ids, names and members for one verified

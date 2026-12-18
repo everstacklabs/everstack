@@ -38,6 +38,15 @@ export function useTrackHostingWrite(busy: boolean) {
 }
 
 export function useHostingRollout(key: ReturnType<typeof useHostingIdentity>, writing = false) {
+  return useHostingRolloutFlags(key, writing).redesign
+}
+
+/**
+ * The redesign and the Deployments nav, each only when confirmed for this
+ * identity. `settled` is false until the first read after mount finishes,
+ * so a page can wait instead of acting on an unknown answer.
+ */
+export function useHostingRolloutFlags(key: ReturnType<typeof useHostingIdentity>, writing = false) {
   const current = !!key?.[2]
   const caps = useQuery({
     ...hostingCapabilitiesQuery(key),
@@ -48,10 +57,17 @@ export function useHostingRollout(key: ReturnType<typeof useHostingIdentity>, wr
   // TanStack keeps data after a failed refresh, including on a new mount
   // with a warm cache. Only trust a decision confirmed here for this identity.
   const scope = JSON.stringify(key)
-  const [confirmed, setConfirmed] = useState<string>()
+  const [confirmed, setConfirmed] = useState<{ scope: string; deployments: boolean }>()
   const listed = current && caps.isFetchedAfterMount && caps.data?.redesign === true
+  const deployments = listed && caps.data?.feature?.('deployments_nav') === true
   useLayoutEffect(() => {
-    if (!caps.isFetchedAfterMount || caps.isSuccess) setConfirmed(listed ? scope : undefined)
-  }, [scope, listed, caps.isFetchedAfterMount, caps.isSuccess])
-  return listed && (caps.isSuccess || confirmed === scope)
+    if (!caps.isFetchedAfterMount || caps.isSuccess) setConfirmed(listed ? { scope, deployments } : undefined)
+  }, [scope, listed, deployments, caps.isFetchedAfterMount, caps.isSuccess])
+  const kept = confirmed?.scope === scope
+  const redesign = listed && (caps.isSuccess || kept)
+  return {
+    redesign,
+    deployments: redesign && (caps.isSuccess ? deployments : kept && confirmed.deployments),
+    settled: !current || caps.isFetchedAfterMount,
+  }
 }

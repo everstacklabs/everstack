@@ -76,6 +76,16 @@ func TestHostingUnlistedStore(t *testing.T) {
 	}, ErrNotFound)
 	check("Environment", func() error { _, e := s.Environment(ctx, other, "shop", "production"); return e }, ErrNotFound)
 	check("CheckBucketView", func() error { return s.CheckBucketView(ctx, other, "cell") }, ErrNotFound)
+	check("DeploymentThings", func() error { _, e := s.DeploymentThings(ctx, other, "cell", ProductAccess{}); return e }, ErrNotFound)
+	for _, f := range []ThingFacts{FactsCards, FactsRules, FactsCount} {
+		check("DeploymentThingsFor", func() error { _, e := s.DeploymentThingsFor(ctx, other, "cell", ProductAccess{}, f); return e }, ErrNotFound)
+	}
+	check("DeploymentEvents", func() error {
+		_, e := s.DeploymentEvents(ctx, other, time.Now(), "cell", ProductAccess{})
+		return e
+	}, ErrNotFound)
+	checked["ActorNames"] = true
+	require.Nil(t, s.ActorNames(ctx, other, ids))
 	check("CheckMachines", func() error { return s.CheckMachines(ctx, other, ids, true) }, nil)
 	check("CheckMachinesTx", func() error { return s.CheckMachinesTx(ctx, nil, other, ids, true) }, nil)
 	check("CheckRecovery", func() error { return s.CheckRecovery(ctx, other, "id") }, nil)

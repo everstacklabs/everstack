@@ -10,7 +10,9 @@ describe('instance pages', () => {
     for (const match of manifest.matchAll(/^  '([^']+)': typeof /gm)) {
       const path = match[1]
       if (isPublicAuthRoute(path) || path === '/demo/tanstack-query') continue
-      expect(pageResource(path), path).not.toBe('unclassified')
+      expect(pageResource(path, true), path).not.toBe('unclassified')
+      // The Deployments project list is a page only with the nav switch on.
+      if (path !== '/deployments/projects') expect(pageResource(path), path).not.toBe('unclassified')
       checked.add(path)
     }
     expect(checked.size).toBeGreaterThan(60)
@@ -20,5 +22,17 @@ describe('instance pages', () => {
     expect(pageResource('/deployments/sandboxes/abc/network')).toBe('sandboxes')
     expect(pageResource('/settings/members')).toBe('members')
     expect(pageResource('/deployments/new-resource')).toBe('unclassified')
+  })
+  it('moves only the Deployments entry and project list with the nav switch', () => {
+    // Off: master's redirect to Studio.
+    expect(pageResource('/deployments')).toBe('workflows')
+    expect(pageResource('/deployments/projects')).toBe('unclassified')
+    expect(pageResource('/deployments', true)).toBe('hosting')
+    expect(pageResource('/deployments/projects', true)).toBe('hosting')
+    for (const on of [false, true]) {
+      expect(pageResource('/deployments/studio', on)).toBe('workflows')
+      expect(pageResource('/deployments/projects/x', on)).toBe('unclassified')
+      expect(pageResource('/deployments/sandboxes', on)).toBe('sandboxes')
+    }
   })
 })
