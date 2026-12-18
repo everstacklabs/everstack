@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"testing"
 	"time"
 
-	"github.com/everstacklabs/everstack/internal/auth/deviceauth"
 	"github.com/everstacklabs/everstack/internal/database/migrations/migratedpg"
 	"github.com/everstacklabs/everstack/internal/hosting/pricing"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
