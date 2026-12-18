@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { DeploymentsNav, DeploymentsSettled } from '@/lib/hosting-redesign'
 
@@ -30,6 +30,18 @@ it('waits for the first capability answer instead of guessing', () => {
   open(false, false)
   expect(screen.getByTestId('waiting')).toBeTruthy()
   expect(screen.queryByTestId('navigate')).toBeNull()
+})
+
+it('goes to Studio when the first answer is slow', () => {
+  vi.useFakeTimers()
+  try {
+    open(false, false)
+    expect(screen.getByTestId('waiting')).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(screen.getByTestId('navigate').textContent).toBe('/deployments/studio')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('shows the entry page only with a confirmed capability', () => {
