@@ -62,6 +62,8 @@ jobs:
         run: go test -tags=ce ./...
 
       - name: Build embedded admin UI
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           set -euo pipefail
           pnpm --filter @everstack/admin... build
