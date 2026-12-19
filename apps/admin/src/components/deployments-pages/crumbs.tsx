@@ -106,3 +106,12 @@ export function useCrumbs(r: ResolvedScope, all: DeploymentCard[] = NO_CARDS, fe
   }, [r, all, projects, feature])
   usePublishScopeCrumbs(crumbs)
 }
+
+/** A thing in no project is its own only crumb, with a grown feature after it. */
+export function useUnplacedCrumbs(card: DeploymentCard | undefined, base: string, feature?: Feature) {
+  const crumbs = useMemo((): ScopeCrumb[] | undefined => card && [
+    { label: card.thing.name, to: base, mark: <ThingMark card={card} size={16} /> },
+    ...(feature ? [{ label: featureTitle[feature], to: `${base}/${feature}` }] : []),
+  ], [card, base, feature])
+  usePublishScopeCrumbs(crumbs)
+}

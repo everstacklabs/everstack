@@ -54,7 +54,7 @@ import { useConsoleNav, type ConsoleNav } from './use-console-nav'
 import { useActiveTabVisible } from './use-active-tab-visible'
 import { PanelFrame } from './floating-panel'
 import { SandboxSwitcherTarget } from '@/components/deployments/sandbox/sandbox-switcher'
-import { sandboxTabs } from './products'
+import { sandboxTabs, hostingScoped } from './products'
 import { replayMask } from '@/lib/replay-privacy'
 import { useDeploymentsNavCounts } from '@/components/deployments-live/use-deployments'
 import { deploymentsPageCount, NavCount, type PageCount } from './deployments-counts'
@@ -389,22 +389,13 @@ function TopBar({
           <Slash className="max-md:hidden" /><div ref={switcherRef} className="flex min-w-0 max-w-full" />
         </div>
       ) : <WhereYouAre nav={nav} />}
-      {hostingScoped(nav) && <ProjectCrumbs />}
+      {hostingScoped(nav.current?.id, nav.pathname) && <ProjectCrumbs />}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <HelpMenu />
         <UserMenu />
       </div>
     </header>
   )
-}
-
-/**
- * Pages that run inside the Hosting scope: the Hosting product, or under
- * Deployments its project list and project pages.
- */
-function hostingScoped(nav: ConsoleNav) {
-  if (nav.current?.id === 'hosting') return true
-  return nav.current?.id === 'deployments' && /^\/(?:hosting|deployments\/projects)(?:\/|$)/.test(nav.pathname)
 }
 
 /* ── Frame ──────────────────────────────────────────────────────────────── */
@@ -604,7 +595,7 @@ export function ConsoleShell({ children }: PropsWithChildren) {
   const deploymentsNav = useDeploymentsNav()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const { isDesktop } = useMediaQuery()
-  const hosting = hostingScoped(nav)
+  const hosting = hostingScoped(nav.current?.id, nav.pathname)
   // The Deployments entry draws its own header; on a wide screen the
   // sidebar lists its pages, so it has no tabs there.
   const live = nav.current?.id === 'deployments' && nav.tab?.href === '/deployments'
