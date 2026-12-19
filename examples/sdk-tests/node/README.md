@@ -31,7 +31,7 @@ cp .env.example .env
 ```
 EVERSTACK_GATEWAY_URL=https://your-gateway-instance
 EVERSTACK_API_KEY=pk_...
-# EVERSTACK_TEST_MODEL=@openai/gpt-4o-mini   # optional; auto-discovered otherwise
+# EVERSTACK_TEST_MODEL=@openai/gpt-5-mini   # Optional. Omit for automatic discovery.
 ```
 
 ## Run

@@ -48,7 +48,7 @@ Chat uses `/openai/v1/chat/completions`.
 
 ```go
 response, err := client.Chat.Completions.Create(ctx, &everstack.ChatCompletionParams{
-    Model: "@openai/gpt-4o",
+    Model: "@openai/gpt-5",
     Messages: []everstack.Message{{Role: "user", Content: "Hello!"}},
 })
 if err != nil {
@@ -61,7 +61,7 @@ if len(response.Choices) > 0 && response.Choices[0].Message.Content != nil {
 
 ```go
 stream, err := client.Chat.Completions.CreateStream(ctx, &everstack.ChatCompletionParams{
-    Model: "@openai/gpt-4o",
+    Model: "@openai/gpt-5",
     Messages: []everstack.Message{{Role: "user", Content: "Hello!"}},
 })
 if err != nil {
@@ -226,7 +226,7 @@ events can surface in Issues with provider, model, and status facets.
 if err := callProvider(); err != nil {
     _, captureErr := client.Traces.CaptureException(ctx, err, &everstack.CaptureOptions{
         Provider:   "openai",
-        Model:      "gpt-4o",
+        Model:      "gpt-5",
         StatusCode: 504,
         Context:    map[string]string{"request.id": "req-123"},
     })

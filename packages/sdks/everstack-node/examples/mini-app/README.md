@@ -24,11 +24,12 @@ npm install
 | `npm run agents` | Lists agents on the gateway |
 | `npm run repl` | Interactive multi-turn chat REPL (`reset` clears history, `exit` quits) |
 
-Set `MODEL` to override the default `gpt-4o-mini`:
+Run `npm run models` and set `MODEL` to an ID from the list.
 
 ```bash
-MODEL=claude-sonnet-4-6 npm run chat -- "explain async iterators"
-MODEL=gpt-4o npm run repl
+export MODEL="your-model-id"
+npm run chat -- "explain async iterators"
+npm run repl
 ```
 
 ## Quick sanity check
