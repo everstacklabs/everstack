@@ -46,19 +46,27 @@ func hostingOnlyRoute(template string) bool {
 	return strings.HasPrefix(template, "/v1/hosting/")
 }
 
-// "buckets", "sites", "scopes" and "deployments" start empty: startup fills
-// them from their own switches, so an instance not listed there sees
-// exactly master.
+// "buckets", "sites", "scopes", "deployments", "deployments_pages" and
+// "personal" start empty: startup fills them from their own switches, so an
+// instance not listed there sees exactly master. "deployments_pages" gates no
+// route; it only decides where the pages capability is emitted.
 func hostingRouteInstances(allowed, push, usage projects.Instances) map[string]projects.Instances {
 	return map[string]projects.Instances{
-		"projects":    allowed,
-		"push":        push,
-		"usage":       usage,
-		"buckets":     nil,
-		"sites":       nil,
-		"scopes":      nil,
-		"deployments": nil,
+		"projects":          allowed,
+		"push":              push,
+		"usage":             usage,
+		"buckets":           nil,
+		"sites":             nil,
+		"scopes":            nil,
+		"deployments":       nil,
+		"deployments_pages": nil,
+		"personal":          nil,
 	}
+}
+
+// newHostingSet names the instance sets of routes master never had.
+func newHostingSet(name string) bool {
+	return name == "scopes" || name == "deployments" || name == "personal"
 }
 
 // Wire providers here before serving. Only registered keys are emitted.
@@ -67,6 +75,10 @@ func registerHostingCapabilities(r *capabilities.Registry) {
 	for _, feature := range []string{"docker_images", "plans", "private_network", "address", "previews"} {
 		r.Requires(feature, "build_settings")
 	}
+	// The project and thing pages and server Pinned and Recent each hang off
+	// the Deployments nav, and neither needs the other.
+	r.Requires("deployments_pages", "deployments_nav")
+	r.Requires("deployments_personal", "deployments_nav")
 	r.Freeze()
 }
 
@@ -96,10 +108,10 @@ func registerHostingRoutes(
 		// registered at all, so every method and every caller, signed in or
 		// not, gets exactly the router's answer for an unknown path, as on
 		// master.
-		if (route.Instances == "scopes" || route.Instances == "deployments") != newHostingPath(route.Template) {
+		if newHostingSet(route.Instances) != newHostingPath(route.Template) {
 			panic("Hosting route behind the scopes switch is not a new path: " + route.Template)
 		}
-		if (route.Instances == "scopes" || route.Instances == "deployments") && len(instances) == 0 {
+		if newHostingSet(route.Instances) && len(instances) == 0 {
 			continue
 		}
 		register(route.Template, route.Method, route.Permission, &handlers[i], instances)
@@ -110,6 +122,8 @@ func registerHostingRoutes(
 		server.RegisterHostingProductCapabilitiesFor(sets["sites"])
 		server.RegisterHostingBucketCapabilitiesFor(sets["buckets"])
 		server.RegisterHostingDeploymentsCapabilityFor(sets["deployments"])
+		server.RegisterHostingDeploymentsPagesCapabilityFor(sets["deployments_pages"])
+		server.RegisterHostingPlacesCapabilityFor(sets["personal"])
 		server.RegisterHostingScopeCapabilitiesFor(sets["scopes"])
 		registerHostingCapabilities(&server.HostingCapabilities)
 		for i, route := range routes {

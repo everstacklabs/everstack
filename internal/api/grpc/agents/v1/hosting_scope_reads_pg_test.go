@@ -635,11 +635,29 @@ func TestHostingScopeUsage(t *testing.T) {
 	}
 	require.Equal(t, []string{"60"}, quantities(read("shop")))
 	require.Equal(t, []string{"7"}, quantities(read("other")))
+	// Whether the caller sees every row is said from their rights alone: the
+	// answer is the same with and without a private machine in the project.
+	full := func(ctx context.Context) bool {
+		var page struct {
+			FullView bool `json:"full_view"`
+		}
+		got := s.post(t, ctx, scopeUsagePath, `{"project":"shop"}`, http.StatusOK)
+		require.NotContains(t, got, s.secID)
+		require.NoError(t, json.Unmarshal([]byte(got), &page))
+		return page.FullView
+	}
+	viewer := s.viewer(t)
+	require.True(t, full(s.owner))
+	require.False(t, full(viewer))
+	_, err = db.Exec(`DELETE FROM sandbox_app_private_machines WHERE sandbox_id=$1`, s.secID)
+	require.NoError(t, err)
+	require.True(t, full(s.owner))
+	require.False(t, full(viewer))
 	// Another environment has no ledger rows: an empty answer, not the 404.
 	_, err = db.Exec(`INSERT INTO hosting_environments(id,tenant_id,project_id,slug,name,kind) VALUES('qa-'||$2,$1,$2,'qa','QA','standing')`,
 		s.a, s.shop.ID)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"scope":{"level":"environment","project_id":"`+s.shop.ID+`","environment_id":"qa-`+s.shop.ID+`"},"available":true,"usage":null}`,
+	require.JSONEq(t, `{"scope":{"level":"environment","project_id":"`+s.shop.ID+`","environment_id":"qa-`+s.shop.ID+`"},"available":true,"full_view":true,"usage":null}`,
 		s.post(t, s.owner, scopeUsagePath, `{"project":"shop","env":"qa"}`, http.StatusOK))
 	// A product resource has no ledger rows: available, nothing to show.
 	s.post(t, s.owner, scopeUsagePath, `{"project":"`+s.foreign.ID+`"}`, http.StatusNotFound)

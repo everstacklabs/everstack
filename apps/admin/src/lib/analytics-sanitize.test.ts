@@ -22,6 +22,35 @@ describe('stripUrl', () => {
     expect(stripUrl('/settings/invites')).toBe('/settings/invites')
   })
 
+  it('replaces project, environment and app names in the path', () => {
+    const on = (path: string) => stripUrl(`https://i.everstack.ai${path}`).replace('https://i.everstack.ai', '')
+    expect(on('/deployments/projects/acme-shop/production')).toBe('/deployments/projects/:project/:env')
+    expect(on('/deployments/projects/acme-shop/production/logs?range=24h')).toBe('/deployments/projects/:project/:env/logs')
+    expect(on('/deployments/projects/acme-shop/production/services/storefront')).toBe('/deployments/projects/:project/:env/services/:thing')
+    expect(on('/deployments/projects/acme-shop/production/services/storefront/logs')).toBe('/deployments/projects/:project/:env/services/:thing/logs')
+    expect(on('/deployments/unplaced/app/sb-1/metrics')).toBe('/deployments/unplaced/app/:id/metrics')
+    expect(on('/hosting/acme-shop/production')).toBe('/hosting/:project/production')
+    expect(on('/hosting/acme-shop/usage')).toBe('/hosting/:project/usage')
+    // Pages that name nothing keep their path.
+    for (const path of ['/deployments', '/deployments/projects', '/deployments/studio', '/hosting/apps/sb-1', '/hosting/apps/usage', '/hosting/databases/db-1']) expect(on(path)).toBe(path)
+  })
+
+  it('replaces every name in a project API address, the pages of before included', () => {
+    const on = (path: string) => stripUrl(`https://gw.test${path}`).replace('https://gw.test', '')
+    expect(on('/v1/hosting/projects/acme-shop/environments/production')).toBe('/v1/hosting/projects/:project/environments/:env')
+    expect(on('/v1/hosting/projects/acme-shop/environments/production?include=products')).toBe('/v1/hosting/projects/:project/environments/:env')
+    expect(on('/v1/hosting/projects/p-1')).toBe('/v1/hosting/projects/:project')
+    expect(on('/v1/hosting/projects/acme-shop/usage?month=2026-12')).toBe('/v1/hosting/projects/:project/usage')
+    expect(on('/v1/hosting/projects/p-1/environments/e-1/placements/c-1/move')).toBe('/v1/hosting/projects/:project/environments/:env/placements/:id/move')
+    expect(on('/v1/hosting/projects/p-1/environments/e-1/buckets/b-1/files/report.pdf')).toBe('/v1/hosting/projects/:project/environments/:env/buckets/:id/files/:id')
+    // Under a base path, relative, named like a fixed word, or with a word not known here.
+    expect(on('/api/v1/hosting/projects/acme-shop/environments/staging')).toBe('/api/v1/hosting/projects/:project/environments/:env')
+    expect(stripUrl('/v1/hosting/projects/usage/environments/files/')).toBe('/v1/hosting/projects/:project/environments/:env/')
+    expect(on('/v1/hosting/projects/acme-shop/acme-secret')).toBe('/v1/hosting/projects/:project/:part')
+    for (const path of ['/v1/hosting/projects', '/v1/hosting/scopes/logs/list', '/v1/hosting/usage', '/v1/hosting/capabilities']) expect(on(path)).toBe(path)
+    expect(on('/v1/hosting/scopes/resolve?project=acme-shop&env=production')).toBe('/v1/hosting/scopes/resolve')
+  })
+
   it('leaves non-URL text alone', () => {
     expect(stripUrl('hello?')).toBe('hello?')
     expect(stripUrl('')).toBe('')

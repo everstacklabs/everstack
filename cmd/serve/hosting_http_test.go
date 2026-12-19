@@ -131,7 +131,12 @@ func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy 
 	}
 	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	t.Cleanup(guest.Close)
-	store := &projects.Store{Instances: projects.Instances{"one": {}, "two": {}}, DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
+	listed := projects.Instances{"one": {}, "two": {}}
+	// A test on a real instance id lists it for Deployments only.
+	for id := range fixtureDeployments.instances {
+		listed[id] = struct{}{}
+	}
+	store := &projects.Store{Instances: listed, DB: db, Domain: previewurl.Config{BaseDomain: "preview.test", TLSEnabled: true}}
 	cipher, err := encryption.NewCredentialCipher("test", map[string]string{"test": strings.Repeat("x", 32)}, "", false)
 	require.NoError(t, err)
 	svc := &apps.Service{DB: db, Domain: store.Domain, Projects: store, Transport: hostingTransport{}, Cipher: cipher,
@@ -176,6 +181,8 @@ func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy 
 	sets := hostingRouteInstances(store.Instances, store.Instances, usage)
 	sets["scopes"] = scoped
 	sets["deployments"] = fixtureDeployments.instances
+	sets["deployments_pages"] = fixtureDeployments.pages
+	sets["personal"] = fixtureDeployments.personal
 	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, register)
 	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
 	var stopUsage func(context.Context) error

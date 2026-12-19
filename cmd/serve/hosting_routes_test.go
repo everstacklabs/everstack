@@ -18,6 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func placesTemplate(template string) bool {
+	return strings.HasPrefix(template, "/v1/hosting/scopes/places")
+}
+
 func deploymentsTemplate(template string) bool {
 	return template == "/v1/hosting/me/visit" || template == "/v1/hosting/scopes/overview" || template == "/v1/hosting/scopes/nav"
 }
@@ -33,6 +37,7 @@ func TestHostingRouteBindings(t *testing.T) {
 	sets["sites"] = projects.Instances{"four": {}}
 	sets["scopes"] = projects.Instances{"four": {}, "one": {}}
 	sets["deployments"] = projects.Instances{"one": {}}
+	sets["personal"] = projects.Instances{"one": {}, "three": {}}
 	var got, want []string
 	table := agents.NewHostingRoutes()
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {
@@ -71,6 +76,8 @@ func TestHostingRouteBindings(t *testing.T) {
 			instances = "three"
 		} else if deploymentsTemplate(template) {
 			instances = "one"
+		} else if placesTemplate(template) {
+			instances = "one,three"
 		} else if strings.HasPrefix(template, "/v1/hosting/scopes/") {
 			instances = "four,one"
 		} else if strings.HasPrefix(template, "/v1/sandbox/") {
@@ -97,6 +104,8 @@ func TestHostingRouteBindings(t *testing.T) {
 			handler = (*agents.Server).HandleHostingUsage
 		case deploymentsTemplate(route.Template):
 			handler = (*agents.Server).HandleHostingDeployments
+		case placesTemplate(route.Template):
+			handler = (*agents.Server).HandleHostingPlaces
 		case route.Template == "/v1/hosting/scopes/resolve":
 			handler = (*agents.Server).HandleHostingScopes
 		case strings.HasPrefix(route.Template, "/v1/hosting/scopes/"):
@@ -143,7 +152,7 @@ func TestHostingFeatureRegistration(t *testing.T) {
 	// Usage and sites are listed for one, buckets for two, so each feature's
 	// capability keys must appear only for its own instance.
 	sets := map[string]projects.Instances{"projects": {"one": {}, "two": {}}, "push": nil,
-		"usage": {"one": {}}, "buckets": {"two": {}}, "sites": {"one": {}}, "scopes": nil, "deployments": nil, "pilot": {"one": {}}}
+		"usage": {"one": {}}, "buckets": {"two": {}}, "sites": {"one": {}}, "scopes": nil, "deployments": nil, "personal": nil, "pilot": {"one": {}}}
 	server.SetSandboxManager(&sandbox.SandboxManager{})
 	server.SetSandboxApps(&apps.Service{Projects: &projects.Store{Instances: sets["projects"]}})
 	bind := registerHostingRoutes(table, sets, func(template, method, permission string, h *http.Handler, instances projects.Instances) {

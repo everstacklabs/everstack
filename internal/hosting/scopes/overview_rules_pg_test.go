@@ -250,6 +250,45 @@ func TestOverviewPrivateLoneApp(t *testing.T) {
 	require.Equal(t, 1, nav.NeedsYou)
 }
 
+// With the project and thing pages on, a placed app's card names its
+// environment by id, beside the name it always had. A hidden machine's card
+// is the one it was with them off: no id, no environment, no project.
+func TestOverviewPrivateLoneAppWithPages(t *testing.T) {
+	e := newOverviewEnv(t, true)
+	x := e.a[:4]
+	e.machine("pa-"+x, e.a)
+	e.exec(`UPDATE sandbox_instances SET name='quiet-app',labels='{"framework":"next"}' WHERE id=$1`, "pa-"+x)
+	e.app("pa-"+x, e.a, "plabel-"+x)
+	e.release("prel-"+x, "plabel-"+x)
+	e.promote("plabel-"+x, "prel-"+x, "pa-"+x)
+	e.marker("pa-"+x, e.a)
+	ctx := WithBucketCell(e.ownerA, e.cell)
+
+	for name, machines := range map[string]Machines{"unset": nil, "viewer": allMachines(false)} {
+		e.svc.SetMachines(machines)
+		read := func(pages projects.Instances) (hidden, placed string) {
+			e.svc.EnablePages(pages)
+			o := e.overview(ctx)
+			for thing, out := range map[string]*string{"quiet-app": &hidden, "web": &placed} {
+				card := cardFor(o, "app", thing)
+				require.NotNil(t, card, "%s: %s", name, thing)
+				raw, err := json.Marshal(card)
+				require.NoError(t, err)
+				*out = string(raw)
+			}
+			return hidden, placed
+		}
+		hiddenOff, placedOff := read(nil)
+		hiddenOn, placedOn := read(projects.Instances{e.a: {}})
+		require.NotContains(t, placedOff, `"environment_id"`, name)
+		require.Contains(t, placedOn, `"environment_id":"prod-`+x+`"`, name)
+		require.Equal(t, hiddenOff, hiddenOn, name)
+		require.Contains(t, hiddenOn, `"restricted":true`, name)
+		require.NotContains(t, hiddenOn, `"environment`, name)
+		require.NotContains(t, hiddenOn, `"project"`, name)
+	}
+}
+
 // RL1 (plan R5): a placed app whose serving release has a copy on a private
 // machine shows no copy count to a caller without the private right.
 func TestOverviewPrivatePoolHidesCopies(t *testing.T) {

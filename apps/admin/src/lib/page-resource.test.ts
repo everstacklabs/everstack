@@ -10,9 +10,10 @@ describe('instance pages', () => {
     for (const match of manifest.matchAll(/^  '([^']+)': typeof /gm)) {
       const path = match[1]
       if (isPublicAuthRoute(path) || path === '/demo/tanstack-query') continue
-      expect(pageResource(path, true), path).not.toBe('unclassified')
-      // The Deployments project list is a page only with the nav switch on.
-      if (path !== '/deployments/projects') expect(pageResource(path), path).not.toBe('unclassified')
+      expect(pageResource(path, true, true), path).not.toBe('unclassified')
+      // The Deployments project list and the project and thing pages are
+      // pages only with their switches on.
+      if (!/^\/deployments\/(projects|unplaced)(\/|$)/.test(path)) expect(pageResource(path), path).not.toBe('unclassified')
       checked.add(path)
     }
     expect(checked.size).toBeGreaterThan(60)
@@ -34,5 +35,16 @@ describe('instance pages', () => {
       expect(pageResource('/deployments/projects/x', on)).toBe('unclassified')
       expect(pageResource('/deployments/sandboxes', on)).toBe('sandboxes')
     }
+  })
+  it('knows the project and thing pages only with their own switch', () => {
+    const scoped = ['/deployments/projects/shop/production', '/deployments/projects/shop/production/services/storefront/logs', '/deployments/unplaced/app/sb1']
+    for (const path of scoped) {
+      // They read what the project page reads; off, they are as unknown as on master.
+      expect(pageResource(path, true, true), path).toBe('sandboxes')
+      expect(pageResource(path, true), path).toBe('unclassified')
+      expect(pageResource(path), path).toBe('unclassified')
+    }
+    expect(pageResource('/deployments/projects/shop', true, true)).toBe('unclassified')
+    expect(pageResource('/deployments/unplaced/app', true, true)).toBe('unclassified')
   })
 })

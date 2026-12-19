@@ -47,17 +47,34 @@ func (s *Server) RegisterHostingDeploymentsCapabilityFor(instances projects.Inst
 		})
 }
 
-// deploymentsPerson is the verified platform user id of a dashboard person.
-// It never comes from the request.
-func deploymentsPerson(ctx context.Context, tenant string) string {
+// RegisterHostingDeploymentsPagesCapabilityFor emits deployments_pages only
+// for the pages set, which sits inside the nav set. An empty list registers
+// nothing, so every other instance keeps its capability response exactly.
+// The registry also denies it without deployments_nav.
+func (s *Server) RegisterHostingDeploymentsPagesCapabilityFor(instances projects.Instances) {
+	if len(instances) == 0 {
+		return
+	}
+	s.HostingCapabilities.ProvideFor("deployments_pages", []string{"deployments_pages"}, instances,
+		func(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
+			svc := s.hostingScopesFor(in.Tenant)
+			on := in.Enabled && in.Access.Read && svc != nil && svc.PagesFor(in.Tenant) &&
+				hostingScopeReader(ctx, in.Tenant)
+			return map[string]bool{"deployments_pages": on}, nil
+		})
+}
+
+// deploymentsCaller is the verified decision of a dashboard person. Its
+// PlatformUserID keys what is kept for them and never comes from the request.
+func deploymentsCaller(ctx context.Context, tenant string) entryaccess.Decision {
 	d, ok := entryaccess.RequestDecision(ctx)
 	if !ok {
-		return ""
+		return entryaccess.Decision{}
 	}
 	if d, ok = d.AwaitVerified(ctx, tenant); !ok {
-		return ""
+		return entryaccess.Decision{}
 	}
-	return d.PlatformUserID
+	return d
 }
 
 // deploymentsRange reads the one query the routes accept: the overview's
@@ -111,9 +128,14 @@ func (s *Server) HandleHostingDeployments(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusForbidden, "hosting access denied")
 		return
 	}
-	person := deploymentsPerson(ctx, tenant)
+	caller := deploymentsCaller(ctx, tenant)
+	person := caller.PlatformUserID
 	if person == "" {
 		writeJSONError(w, http.StatusForbidden, "hosting access denied")
+		return
+	}
+	if err := s.meantFor(r, caller); err != nil {
+		writeMeantForError(w, err)
 		return
 	}
 	span, ok := deploymentsRange(r)

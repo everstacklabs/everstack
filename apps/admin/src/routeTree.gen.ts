@@ -125,12 +125,18 @@ import { Route as DeploymentsAgentsAgentIdChatRouteImport } from './routes/deplo
 import { Route as DeploymentsAgentsAgentIdAutomationsRouteImport } from './routes/deployments/agents/$agentId/automations'
 import { Route as DeploymentsAgentsAgentIdApiRouteImport } from './routes/deployments/agents/$agentId/api'
 import { Route as DeploymentsAgentsAgentIdA2aRouteImport } from './routes/deployments/agents/$agentId/a2a'
+import { Route as DeploymentsUnplacedKindIdIndexRouteImport } from './routes/deployments/unplaced/$kind/$id/index'
 import { Route as DeploymentsSandboxesSandboxIdDeploymentsIndexRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/index'
+import { Route as DeploymentsProjectsProjectEnvIndexRouteImport } from './routes/deployments/projects_/$project/$env/index'
 import { Route as HostingAppsSandboxIdReleasesReleaseIdRouteImport } from './routes/hosting/apps/$sandboxId/releases/$releaseId'
+import { Route as DeploymentsUnplacedKindIdFeatureRouteImport } from './routes/deployments/unplaced/$kind/$id/$feature'
 import { Route as DeploymentsSandboxesSandboxIdDeploymentsVariablesRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/variables'
 import { Route as DeploymentsSandboxesSandboxIdDeploymentsNewRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/new'
 import { Route as DeploymentsSandboxesSandboxIdDeploymentsDomainRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/domain'
 import { Route as DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRouteImport } from './routes/deployments/sandboxes/$sandboxId/deployments/$releaseId'
+import { Route as DeploymentsProjectsProjectEnvFeatureRouteImport } from './routes/deployments/projects_/$project/$env/$feature'
+import { Route as DeploymentsProjectsProjectEnvServicesThingIndexRouteImport } from './routes/deployments/projects_/$project/$env/services/$thing/index'
+import { Route as DeploymentsProjectsProjectEnvServicesThingFeatureRouteImport } from './routes/deployments/projects_/$project/$env/services/$thing/$feature'
 
 const VerifyMagicLinkRoute = VerifyMagicLinkRouteImport.update({
   id: '/verify-magic-link',
@@ -756,16 +762,34 @@ const DeploymentsAgentsAgentIdA2aRoute =
     path: '/a2a',
     getParentRoute: () => DeploymentsAgentsAgentIdRoute,
   } as any)
+const DeploymentsUnplacedKindIdIndexRoute =
+  DeploymentsUnplacedKindIdIndexRouteImport.update({
+    id: '/deployments/unplaced/$kind/$id/',
+    path: '/deployments/unplaced/$kind/$id/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const DeploymentsSandboxesSandboxIdDeploymentsIndexRoute =
   DeploymentsSandboxesSandboxIdDeploymentsIndexRouteImport.update({
     id: '/deployments/',
     path: '/deployments/',
     getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
   } as any)
+const DeploymentsProjectsProjectEnvIndexRoute =
+  DeploymentsProjectsProjectEnvIndexRouteImport.update({
+    id: '/deployments/projects_/$project/$env/',
+    path: '/deployments/projects/$project/$env/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const HostingAppsSandboxIdReleasesReleaseIdRoute =
   HostingAppsSandboxIdReleasesReleaseIdRouteImport.update({
     id: '/hosting/apps/$sandboxId/releases/$releaseId',
     path: '/hosting/apps/$sandboxId/releases/$releaseId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DeploymentsUnplacedKindIdFeatureRoute =
+  DeploymentsUnplacedKindIdFeatureRouteImport.update({
+    id: '/deployments/unplaced/$kind/$id/$feature',
+    path: '/deployments/unplaced/$kind/$id/$feature',
     getParentRoute: () => rootRouteImport,
   } as any)
 const DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute =
@@ -791,6 +815,24 @@ const DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute =
     id: '/deployments/$releaseId',
     path: '/deployments/$releaseId',
     getParentRoute: () => DeploymentsSandboxesSandboxIdRoute,
+  } as any)
+const DeploymentsProjectsProjectEnvFeatureRoute =
+  DeploymentsProjectsProjectEnvFeatureRouteImport.update({
+    id: '/deployments/projects_/$project/$env/$feature',
+    path: '/deployments/projects/$project/$env/$feature',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DeploymentsProjectsProjectEnvServicesThingIndexRoute =
+  DeploymentsProjectsProjectEnvServicesThingIndexRouteImport.update({
+    id: '/deployments/projects_/$project/$env/services/$thing/',
+    path: '/deployments/projects/$project/$env/services/$thing/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DeploymentsProjectsProjectEnvServicesThingFeatureRoute =
+  DeploymentsProjectsProjectEnvServicesThingFeatureRouteImport.update({
+    id: '/deployments/projects_/$project/$env/services/$thing/$feature',
+    path: '/deployments/projects/$project/$env/services/$thing/$feature',
+    getParentRoute: () => rootRouteImport,
   } as any)
 
 export interface FileRoutesByFullPath {
@@ -910,12 +952,18 @@ export interface FileRoutesByFullPath {
   '/deployments/agents/$agentId/': typeof DeploymentsAgentsAgentIdIndexRoute
   '/deployments/sandboxes/$sandboxId/': typeof DeploymentsSandboxesSandboxIdIndexRoute
   '/hosting/apps/$sandboxId/': typeof HostingAppsSandboxIdIndexRoute
+  '/deployments/projects/$project/$env/$feature': typeof DeploymentsProjectsProjectEnvFeatureRoute
   '/deployments/sandboxes/$sandboxId/deployments/$releaseId': typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
   '/deployments/sandboxes/$sandboxId/deployments/domain': typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
   '/deployments/sandboxes/$sandboxId/deployments/new': typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
   '/deployments/sandboxes/$sandboxId/deployments/variables': typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  '/deployments/unplaced/$kind/$id/$feature': typeof DeploymentsUnplacedKindIdFeatureRoute
   '/hosting/apps/$sandboxId/releases/$releaseId': typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  '/deployments/projects/$project/$env/': typeof DeploymentsProjectsProjectEnvIndexRoute
   '/deployments/sandboxes/$sandboxId/deployments/': typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
+  '/deployments/unplaced/$kind/$id/': typeof DeploymentsUnplacedKindIdIndexRoute
+  '/deployments/projects/$project/$env/services/$thing/$feature': typeof DeploymentsProjectsProjectEnvServicesThingFeatureRoute
+  '/deployments/projects/$project/$env/services/$thing/': typeof DeploymentsProjectsProjectEnvServicesThingIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -1028,12 +1076,18 @@ export interface FileRoutesByTo {
   '/deployments/agents/$agentId': typeof DeploymentsAgentsAgentIdIndexRoute
   '/deployments/sandboxes/$sandboxId': typeof DeploymentsSandboxesSandboxIdIndexRoute
   '/hosting/apps/$sandboxId': typeof HostingAppsSandboxIdIndexRoute
+  '/deployments/projects/$project/$env/$feature': typeof DeploymentsProjectsProjectEnvFeatureRoute
   '/deployments/sandboxes/$sandboxId/deployments/$releaseId': typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
   '/deployments/sandboxes/$sandboxId/deployments/domain': typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
   '/deployments/sandboxes/$sandboxId/deployments/new': typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
   '/deployments/sandboxes/$sandboxId/deployments/variables': typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  '/deployments/unplaced/$kind/$id/$feature': typeof DeploymentsUnplacedKindIdFeatureRoute
   '/hosting/apps/$sandboxId/releases/$releaseId': typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  '/deployments/projects/$project/$env': typeof DeploymentsProjectsProjectEnvIndexRoute
   '/deployments/sandboxes/$sandboxId/deployments': typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
+  '/deployments/unplaced/$kind/$id': typeof DeploymentsUnplacedKindIdIndexRoute
+  '/deployments/projects/$project/$env/services/$thing/$feature': typeof DeploymentsProjectsProjectEnvServicesThingFeatureRoute
+  '/deployments/projects/$project/$env/services/$thing': typeof DeploymentsProjectsProjectEnvServicesThingIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -1153,12 +1207,18 @@ export interface FileRoutesById {
   '/deployments/agents/$agentId/': typeof DeploymentsAgentsAgentIdIndexRoute
   '/deployments/sandboxes/$sandboxId/': typeof DeploymentsSandboxesSandboxIdIndexRoute
   '/hosting/apps/$sandboxId/': typeof HostingAppsSandboxIdIndexRoute
+  '/deployments/projects_/$project/$env/$feature': typeof DeploymentsProjectsProjectEnvFeatureRoute
   '/deployments/sandboxes/$sandboxId/deployments/$releaseId': typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRoute
   '/deployments/sandboxes/$sandboxId/deployments/domain': typeof DeploymentsSandboxesSandboxIdDeploymentsDomainRoute
   '/deployments/sandboxes/$sandboxId/deployments/new': typeof DeploymentsSandboxesSandboxIdDeploymentsNewRoute
   '/deployments/sandboxes/$sandboxId/deployments/variables': typeof DeploymentsSandboxesSandboxIdDeploymentsVariablesRoute
+  '/deployments/unplaced/$kind/$id/$feature': typeof DeploymentsUnplacedKindIdFeatureRoute
   '/hosting/apps/$sandboxId/releases/$releaseId': typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  '/deployments/projects_/$project/$env/': typeof DeploymentsProjectsProjectEnvIndexRoute
   '/deployments/sandboxes/$sandboxId/deployments/': typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRoute
+  '/deployments/unplaced/$kind/$id/': typeof DeploymentsUnplacedKindIdIndexRoute
+  '/deployments/projects_/$project/$env/services/$thing/$feature': typeof DeploymentsProjectsProjectEnvServicesThingFeatureRoute
+  '/deployments/projects_/$project/$env/services/$thing/': typeof DeploymentsProjectsProjectEnvServicesThingIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1279,12 +1339,18 @@ export interface FileRouteTypes {
     | '/deployments/agents/$agentId/'
     | '/deployments/sandboxes/$sandboxId/'
     | '/hosting/apps/$sandboxId/'
+    | '/deployments/projects/$project/$env/$feature'
     | '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
     | '/deployments/sandboxes/$sandboxId/deployments/domain'
     | '/deployments/sandboxes/$sandboxId/deployments/new'
     | '/deployments/sandboxes/$sandboxId/deployments/variables'
+    | '/deployments/unplaced/$kind/$id/$feature'
     | '/hosting/apps/$sandboxId/releases/$releaseId'
+    | '/deployments/projects/$project/$env/'
     | '/deployments/sandboxes/$sandboxId/deployments/'
+    | '/deployments/unplaced/$kind/$id/'
+    | '/deployments/projects/$project/$env/services/$thing/$feature'
+    | '/deployments/projects/$project/$env/services/$thing/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1397,12 +1463,18 @@ export interface FileRouteTypes {
     | '/deployments/agents/$agentId'
     | '/deployments/sandboxes/$sandboxId'
     | '/hosting/apps/$sandboxId'
+    | '/deployments/projects/$project/$env/$feature'
     | '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
     | '/deployments/sandboxes/$sandboxId/deployments/domain'
     | '/deployments/sandboxes/$sandboxId/deployments/new'
     | '/deployments/sandboxes/$sandboxId/deployments/variables'
+    | '/deployments/unplaced/$kind/$id/$feature'
     | '/hosting/apps/$sandboxId/releases/$releaseId'
+    | '/deployments/projects/$project/$env'
     | '/deployments/sandboxes/$sandboxId/deployments'
+    | '/deployments/unplaced/$kind/$id'
+    | '/deployments/projects/$project/$env/services/$thing/$feature'
+    | '/deployments/projects/$project/$env/services/$thing'
   id:
     | '__root__'
     | '/'
@@ -1521,12 +1593,18 @@ export interface FileRouteTypes {
     | '/deployments/agents/$agentId/'
     | '/deployments/sandboxes/$sandboxId/'
     | '/hosting/apps/$sandboxId/'
+    | '/deployments/projects_/$project/$env/$feature'
     | '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
     | '/deployments/sandboxes/$sandboxId/deployments/domain'
     | '/deployments/sandboxes/$sandboxId/deployments/new'
     | '/deployments/sandboxes/$sandboxId/deployments/variables'
+    | '/deployments/unplaced/$kind/$id/$feature'
     | '/hosting/apps/$sandboxId/releases/$releaseId'
+    | '/deployments/projects_/$project/$env/'
     | '/deployments/sandboxes/$sandboxId/deployments/'
+    | '/deployments/unplaced/$kind/$id/'
+    | '/deployments/projects_/$project/$env/services/$thing/$feature'
+    | '/deployments/projects_/$project/$env/services/$thing/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1616,7 +1694,13 @@ export interface RootRouteChildren {
   VaultLlmProvidersIndexRoute: typeof VaultLlmProvidersIndexRoute
   EvaluationsAnnotationQueuesQueueIdAnnotateRoute: typeof EvaluationsAnnotationQueuesQueueIdAnnotateRoute
   HostingAppsSandboxIdIndexRoute: typeof HostingAppsSandboxIdIndexRoute
+  DeploymentsProjectsProjectEnvFeatureRoute: typeof DeploymentsProjectsProjectEnvFeatureRoute
+  DeploymentsUnplacedKindIdFeatureRoute: typeof DeploymentsUnplacedKindIdFeatureRoute
   HostingAppsSandboxIdReleasesReleaseIdRoute: typeof HostingAppsSandboxIdReleasesReleaseIdRoute
+  DeploymentsProjectsProjectEnvIndexRoute: typeof DeploymentsProjectsProjectEnvIndexRoute
+  DeploymentsUnplacedKindIdIndexRoute: typeof DeploymentsUnplacedKindIdIndexRoute
+  DeploymentsProjectsProjectEnvServicesThingFeatureRoute: typeof DeploymentsProjectsProjectEnvServicesThingFeatureRoute
+  DeploymentsProjectsProjectEnvServicesThingIndexRoute: typeof DeploymentsProjectsProjectEnvServicesThingIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -2433,6 +2517,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeploymentsAgentsAgentIdA2aRouteImport
       parentRoute: typeof DeploymentsAgentsAgentIdRoute
     }
+    '/deployments/unplaced/$kind/$id/': {
+      id: '/deployments/unplaced/$kind/$id/'
+      path: '/deployments/unplaced/$kind/$id'
+      fullPath: '/deployments/unplaced/$kind/$id/'
+      preLoaderRoute: typeof DeploymentsUnplacedKindIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/deployments/sandboxes/$sandboxId/deployments/': {
       id: '/deployments/sandboxes/$sandboxId/deployments/'
       path: '/deployments'
@@ -2440,11 +2531,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsIndexRouteImport
       parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
     }
+    '/deployments/projects_/$project/$env/': {
+      id: '/deployments/projects_/$project/$env/'
+      path: '/deployments/projects/$project/$env'
+      fullPath: '/deployments/projects/$project/$env/'
+      preLoaderRoute: typeof DeploymentsProjectsProjectEnvIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/hosting/apps/$sandboxId/releases/$releaseId': {
       id: '/hosting/apps/$sandboxId/releases/$releaseId'
       path: '/hosting/apps/$sandboxId/releases/$releaseId'
       fullPath: '/hosting/apps/$sandboxId/releases/$releaseId'
       preLoaderRoute: typeof HostingAppsSandboxIdReleasesReleaseIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/unplaced/$kind/$id/$feature': {
+      id: '/deployments/unplaced/$kind/$id/$feature'
+      path: '/deployments/unplaced/$kind/$id/$feature'
+      fullPath: '/deployments/unplaced/$kind/$id/$feature'
+      preLoaderRoute: typeof DeploymentsUnplacedKindIdFeatureRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/deployments/sandboxes/$sandboxId/deployments/variables': {
@@ -2474,6 +2579,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/deployments/sandboxes/$sandboxId/deployments/$releaseId'
       preLoaderRoute: typeof DeploymentsSandboxesSandboxIdDeploymentsReleaseIdRouteImport
       parentRoute: typeof DeploymentsSandboxesSandboxIdRoute
+    }
+    '/deployments/projects_/$project/$env/$feature': {
+      id: '/deployments/projects_/$project/$env/$feature'
+      path: '/deployments/projects/$project/$env/$feature'
+      fullPath: '/deployments/projects/$project/$env/$feature'
+      preLoaderRoute: typeof DeploymentsProjectsProjectEnvFeatureRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/projects_/$project/$env/services/$thing/': {
+      id: '/deployments/projects_/$project/$env/services/$thing/'
+      path: '/deployments/projects/$project/$env/services/$thing'
+      fullPath: '/deployments/projects/$project/$env/services/$thing/'
+      preLoaderRoute: typeof DeploymentsProjectsProjectEnvServicesThingIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/deployments/projects_/$project/$env/services/$thing/$feature': {
+      id: '/deployments/projects_/$project/$env/services/$thing/$feature'
+      path: '/deployments/projects/$project/$env/services/$thing/$feature'
+      fullPath: '/deployments/projects/$project/$env/services/$thing/$feature'
+      preLoaderRoute: typeof DeploymentsProjectsProjectEnvServicesThingFeatureRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -2717,8 +2843,18 @@ const rootRouteChildren: RootRouteChildren = {
   EvaluationsAnnotationQueuesQueueIdAnnotateRoute:
     EvaluationsAnnotationQueuesQueueIdAnnotateRoute,
   HostingAppsSandboxIdIndexRoute: HostingAppsSandboxIdIndexRoute,
+  DeploymentsProjectsProjectEnvFeatureRoute:
+    DeploymentsProjectsProjectEnvFeatureRoute,
+  DeploymentsUnplacedKindIdFeatureRoute: DeploymentsUnplacedKindIdFeatureRoute,
   HostingAppsSandboxIdReleasesReleaseIdRoute:
     HostingAppsSandboxIdReleasesReleaseIdRoute,
+  DeploymentsProjectsProjectEnvIndexRoute:
+    DeploymentsProjectsProjectEnvIndexRoute,
+  DeploymentsUnplacedKindIdIndexRoute: DeploymentsUnplacedKindIdIndexRoute,
+  DeploymentsProjectsProjectEnvServicesThingFeatureRoute:
+    DeploymentsProjectsProjectEnvServicesThingFeatureRoute,
+  DeploymentsProjectsProjectEnvServicesThingIndexRoute:
+    DeploymentsProjectsProjectEnvServicesThingIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -23,6 +23,7 @@ const otherSandboxRoutes = `DELETE /v1/hosting/projects/{project_id} sandboxes.d
 DELETE /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id} storage.delete
 DELETE /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files/{object_id} storage.delete
 DELETE /v1/hosting/projects/{project_id}/environments/{environment_id}/placements/{component_id} sandboxes.write
+DELETE /v1/hosting/scopes/places/pins/{kind}/{ref_id} sandboxes.read
 DELETE /v1/sandbox-webhooks/{webhook_id} sandboxes.delete
 DELETE /v1/sandbox/app-services/{service_id} sandboxes.delete
 DELETE /v1/sandbox/instances/{sandbox_id}/app sandboxes.delete
@@ -45,6 +46,7 @@ GET /v1/hosting/projects/{project_id}/usage sandboxes.read
 GET /v1/hosting/projects/{project_slug}/environments/{environment_slug} sandboxes.read
 GET /v1/hosting/scopes/nav sandboxes.read
 GET /v1/hosting/scopes/overview sandboxes.read
+GET /v1/hosting/scopes/places sandboxes.read
 GET /v1/hosting/scopes/resolve sandboxes.read
 GET /v1/hosting/unplaced sandboxes.read
 GET /v1/hosting/usage sandboxes.read
@@ -87,6 +89,7 @@ POST /v1/hosting/scopes/logs/count observability.read
 POST /v1/hosting/scopes/logs/list observability.read
 POST /v1/hosting/scopes/logs/stream observability.read
 POST /v1/hosting/scopes/metrics/series sandboxes.read
+POST /v1/hosting/scopes/places/recents/{kind}/{ref_id} sandboxes.read
 POST /v1/hosting/scopes/usage/list sandboxes.read
 POST /v1/images/build sandboxes.write
 POST /v1/sandbox-webhooks sandboxes.write
@@ -104,7 +107,9 @@ POST /v1/troopers/{trooper_id}/sessions/stream manual
 POST,OPTIONS /v1/deploy/{agent_id}/invoke direct
 POST,OPTIONS /v1/deploy/{agent_id}/stream direct
 PUT /v1/hosting/apps/{sandbox_id}/push-deploy sandboxes.write
-PUT /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files storage.write`
+PUT /v1/hosting/projects/{project_id}/environments/{environment_id}/buckets/{bucket_id}/files storage.write
+PUT /v1/hosting/scopes/places/pins/{kind}/{ref_id} sandboxes.read
+PUT /v1/hosting/scopes/places/recents/{kind}/{ref_id} sandboxes.read`
 
 func TestOtherMachineEntryPoints(t *testing.T) {
 	var routes, channels, forwarded []string

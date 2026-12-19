@@ -1,7 +1,8 @@
 import { getCloudBillingUrl, isCloudManaged } from '@/lib/cloud-mode'
 import { useEffect, useMemo } from 'react'
-import { useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
+import { useDeploymentsAnswered, useDeploymentsNav, useDeploymentsSettled, useHostingRedesign } from '@/lib/hosting-redesign'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { deploymentsSeen, deploymentsSeenKey } from '@/lib/deployments-seen'
 import { useDisplayedPathname } from './use-displayed-pathname'
 import { useQueryClient } from '@tanstack/react-query'
 import { useFeatureSet } from '@/hooks/use-features'
@@ -99,28 +100,26 @@ function hideUnviewable<T extends { products: Product[]; settings: Product }>(
  * first capability read finishes, the answer this browser last confirmed
  * for the same person stands in, so the list does not swap its rows (and
  * move every row under them) on each load. Only the drawing uses it: the
- * routes still wait for the confirmed answer.
+ * routes still wait for the confirmed answer. A browser that remembers
+ * nothing draws the original list at once, so an instance without the nav
+ * never sees anything else; one with it swaps on that first load only. A
+ * read that failed is not remembered.
  */
 function useSteadyDeploymentsNav() {
   const on = useDeploymentsNav()
   const settled = useDeploymentsSettled()
+  const answered = useDeploymentsAnswered()
   const identity = useHostingIdentity()
-  const key = identity?.[2] ? 'deployments-nav-seen:' + JSON.stringify(identity) : ''
-  const remembered = useMemo(() => {
-    try {
-      return key ? localStorage.getItem(key) === '1' : false
-    } catch {
-      return false
-    }
-  }, [key])
+  const key = deploymentsSeenKey(identity)
+  const remembered = useMemo(() => deploymentsSeen(key), [key])
   useEffect(() => {
-    if (!settled || !key) return
+    if (!settled || !answered || !key) return
     try {
       localStorage.setItem(key, on ? '1' : '0')
     } catch {
       /* Browsers can disable site storage. */
     }
-  }, [settled, on, key])
+  }, [settled, answered, on, key])
   return settled ? on : remembered
 }
 
@@ -167,6 +166,8 @@ export function useConsoleNav() {
   return {
     pathname,
     products,
+    /** Pinned and Recent belong under the products drawn (the steady nav). */
+    places: deploymentsNav,
     settings,
     current,
     page,

@@ -54,9 +54,10 @@ const sectionResources: Record<string, string> = {
 
 /**
  * `deployments` is the Deployments nav switch. Off, `/deployments` is still
- * master's redirect to Studio and classifies as workflows.
+ * master's redirect to Studio and classifies as workflows. `pages` is the
+ * project and thing pages' switch: off, those paths are unknown.
  */
-export function pageResource(pathname: string, deployments = false): string | null {
+export function pageResource(pathname: string, deployments = false, pages = false): string | null {
   const [section, page, child] = pathname.split('/').filter(Boolean)
   // Home, account settings and onboarding operate on the signed-in person.
   if (!section || section === 'start' || (section === 'account' && page === 'profile') ||
@@ -67,6 +68,9 @@ export function pageResource(pathname: string, deployments = false): string | nu
   // The Deployments entry and its project list read what Hosting reads.
   if (deployments && section === 'deployments' && (!page || (page === 'projects' && !child))) return 'hosting'
   if (section === 'hosting' && (child === 'production' || child === 'usage')) return 'sandboxes'
+  // The scoped project and thing pages read what the project page reads.
+  // Both name at least two more segments: a project and environment, or a kind and id.
+  if (pages && section === 'deployments' && (page === 'projects' || page === 'unplaced') && pathname.split('/').filter(Boolean).length >= 4) return 'sandboxes'
   if (!page) {
     if (section === 'evaluations') return 'evals'
     if (section === 'observability') return 'observability'

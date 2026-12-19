@@ -4,6 +4,7 @@ package producttest
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,8 @@ type Fixture struct {
 	Org, Instance, Sibling, Upstream, Session string
 	Owner                                     context.Context
 	Blocked                                   atomic.Bool
+	// Down makes the product access lookup fail, as an outage does.
+	Down atomic.Bool
 }
 
 func New(t *testing.T) *Fixture {
@@ -61,7 +64,12 @@ func New(t *testing.T) *Fixture {
  FROM everstack.tenant_config WHERE instance_id=$1`, id)
 			return &tc, err
 		},
-		Retention: func(context.Context) (bool, error) { return f.Blocked.Load(), nil },
+		Retention: func(context.Context) (bool, error) {
+			if f.Down.Load() {
+				return false, errors.New("retention lookup failed")
+			}
+			return f.Blocked.Load(), nil
+		},
 	}
 	f.Products, err = projects.NewProducts(f.Config)
 	require.NoError(t, err)

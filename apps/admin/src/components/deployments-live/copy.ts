@@ -1,3 +1,4 @@
+import { thingBase, unplacedBase } from '@/components/deployments-pages/scope'
 import { DEFAULT_RANGE, type DeploymentCard, type DeploymentKind, type DeploymentsOverview, type DeploymentsRange, type RequestCount } from '@/server/hosting-deployments'
 
 // Every word on a card comes from here, so the copy budget is tested in one
@@ -120,6 +121,14 @@ function traffic(hour: RequestCount | undefined, day: RequestCount | undefined, 
   return `No requests ${within(range)}`
 }
 
+/**
+ * The release serving a thing. A card for a failed release carries that
+ * failed one instead, which never went live, so there it is unknown.
+ */
+export function liveRelease(card: DeploymentCard) {
+  return card.rule === 'release_failed' ? undefined : card.release
+}
+
 /** The one number that matters, in words, over the page's range. */
 export function number(card: DeploymentCard, now: Date, range: DeploymentsRange = DEFAULT_RANGE): string {
   const { kind } = card.thing
@@ -189,11 +198,28 @@ export function sentence(card: DeploymentCard, now: Date): string {
 
 export type CardLink = { label: string; to: string }
 
-/** Where the whole card goes: the thing's page today. */
-export function target(card: DeploymentCard): string {
+const PAGE_KINDS: readonly DeploymentKind[] = ['app', 'worker', 'sandbox']
+
+/**
+ * The thing's own scoped page, where the deployments_pages capability is
+ * on: inside its project's environment, or "Not in a project" for an app
+ * or worker in none. A sandbox in no project keeps its console.
+ */
+export function thingPage(card: DeploymentCard): string | undefined {
+  const { kind, id, project, environment_id } = card.thing
+  if (card.restricted || !PAGE_KINDS.includes(kind)) return undefined
+  if (project && environment_id) return thingBase(project.slug, environment_id, id)
+  if (!project && kind !== 'sandbox') return unplacedBase(kind, id)
+  return undefined
+}
+
+/** Where the whole card goes: the thing's page. */
+export function target(card: DeploymentCard, pages = false): string {
   const { kind, id } = card.thing
   // Its own page answers 404 to this caller; the machine list shows it.
   if (card.restricted) return '/deployments/sandboxes'
+  const page = pages ? thingPage(card) : undefined
+  if (page) return page
   switch (kind) {
     case 'app':
     case 'worker':
@@ -233,15 +259,16 @@ export function asleepTitle(cards: DeploymentCard[]): string {
 }
 
 /** At most two links, each naming where it lands. */
-export function links(card: DeploymentCard): CardLink[] {
+export function links(card: DeploymentCard, pages = false): CardLink[] {
   const { kind, id } = card.thing
   const app = kind === 'app' || kind === 'worker'
+  const page = pages ? thingPage(card) : undefined
   const release = card.release && app
     ? `/hosting/apps/${encodeURIComponent(id)}/releases/${encodeURIComponent(card.release.id)}` : undefined
   switch (card.rule) {
     case 'failing':
       return [
-        { label: 'Logs', to: `/deployments/sandboxes/${encodeURIComponent(id)}/logs` },
+        { label: 'Logs', to: page ? `${page}/logs` : `/deployments/sandboxes/${encodeURIComponent(id)}/logs` },
         ...(release ? [{ label: 'The release', to: release }] : []),
       ]
     case 'release_failed':
@@ -249,7 +276,7 @@ export function links(card: DeploymentCard): CardLink[] {
     case 'shipped':
       return release ? [{ label: 'The release', to: release }] : []
     case 'variable_changed':
-      return app ? [{ label: 'Activity', to: `/deployments/sandboxes/${encodeURIComponent(id)}/activity` }] : []
+      return app ? [{ label: 'Activity', to: page ? `${page}/activity` : `/deployments/sandboxes/${encodeURIComponent(id)}/activity` }] : []
     default:
       return []
   }

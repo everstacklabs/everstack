@@ -40,7 +40,7 @@ import { useHostingInfo } from './hosting-scope'
 import { hostingGroups } from './hosting-navigation'
 import type { ConsoleNav } from './use-console-nav'
 import { useDeploymentsNavCounts } from '@/components/deployments-live/use-deployments'
-import { usePlaces, type ShownPlace } from '@/components/deployments-live/places'
+import { railPlaces, usePlaces, type ShownPlace } from '@/components/deployments-live/places'
 import { PlaceMark } from '@/components/deployments-live/place-mark'
 import { useDeploymentsNav } from '@/lib/hosting-redesign'
 import { deploymentsPageCount, NavCount } from './deployments-counts'
@@ -594,49 +594,87 @@ function PlaceRow({ place, onNavigate }: { place: ShownPlace; onNavigate?: () =>
 
 const PLACE_EMPTY = 'mx-2 mt-0.5 text-xs text-brand-main-450'
 
+/* Loading rows keep a loaded row's anatomy and height, tone on tone. */
+const HOLD_WIDTHS = ['w-[58%]', 'w-[44%]', 'w-[66%]', 'w-[50%]']
+
+function HoldRow({ i, className }: { i: number; className?: string }) {
+  return (
+    <div aria-hidden className={cn(ROW, 'pointer-events-none', className)}>
+      <span className="size-4 shrink-0 rounded-[5px] bg-[var(--es-skel)]" />
+      <span className={cn('h-2.5 rounded-sm bg-[var(--es-skel)]', HOLD_WIDTHS[i % HOLD_WIDTHS.length])} />
+    </div>
+  )
+}
+
+/** A list's rows while it loads, as many as it drew last time. */
+function PlaceHold({ rows, empty }: { rows: number; empty: string }) {
+  if (!rows) return <p aria-hidden className={cn(PLACE_EMPTY, 'invisible')}>{empty}</p>
+  return (
+    <div className="flex flex-col">
+      {Array.from({ length: rows }, (_, i) => <HoldRow key={i} i={i} className={PLACE_ROW} />)}
+    </div>
+  )
+}
+
 /**
  * Pinned and Recent, under Products (plan 9.1). They read this browser's
  * storage, so they draw with the first paint and never push Products.
  */
-function PlacesSection({ onNavigate }: { onNavigate?: () => void }) {
-  return useDeploymentsNav() ? <Places onNavigate={onNavigate} /> : null
+function PlacesSection({ onNavigate, steady }: { onNavigate?: () => void; steady?: boolean }) {
+  // The remembered nav draws them as early as the products it sits under.
+  return useDeploymentsNav() || steady ? <Places onNavigate={onNavigate} /> : null
 }
 
+const PINS_EMPTY = 'Star a project to keep it here'
+const RECENTS_EMPTY = 'Nothing opened yet'
+
 function Places({ onNavigate }: { onNavigate?: () => void }) {
-  const { ready, pins, recents } = usePlaces()
+  const { ready, hold, pins, recents } = usePlaces()
   if (!ready) return null
   // Names are customer content.
   return (
     <>
-      <section aria-label="Pinned" className="mt-1.5" {...replayMask}>
+      <section aria-label="Pinned" aria-busy={hold ? true : undefined} className="mt-1.5" {...replayMask}>
         <Label>Pinned</Label>
-        {pins.length ? (
+        {hold ? <PlaceHold rows={hold.pins} empty={PINS_EMPTY} /> : pins.length ? (
           <div className="flex flex-col">
             {pins.map((p) => <PlaceRow key={p.kind + '/' + p.id} place={p} onNavigate={onNavigate} />)}
           </div>
-        ) : <p className={PLACE_EMPTY}>Star a project to keep it here</p>}
+        ) : <p className={PLACE_EMPTY}>{PINS_EMPTY}</p>}
       </section>
-      <section aria-label="Recent" className="mt-1.5" {...replayMask}>
+      <section aria-label="Recent" aria-busy={hold ? true : undefined} className="mt-1.5" {...replayMask}>
         <Label>Recent</Label>
-        {recents.length ? (
+        {hold ? <PlaceHold rows={hold.recents} empty={RECENTS_EMPTY} /> : recents.length ? (
           <div className="flex flex-col">
             {recents.map((p) => <PlaceRow key={p.kind + '/' + p.id} place={p} onNavigate={onNavigate} />)}
           </div>
-        ) : <p className={PLACE_EMPTY}>Nothing opened yet</p>}
+        ) : <p className={PLACE_EMPTY}>{RECENTS_EMPTY}</p>}
       </section>
     </>
   )
 }
 
 /** Pinned and Recent on the rail, in the same place: after Products. */
-function RailPlaces() {
-  return useDeploymentsNav() ? <RailPlaceLinks /> : null
+function RailPlaces({ steady }: { steady?: boolean }) {
+  return useDeploymentsNav() || steady ? <RailPlaceLinks /> : null
 }
 
 function RailPlaceLinks() {
-  const { ready, pins, recents } = usePlaces()
+  const { ready, hold, pins, recents } = usePlaces()
   if (!ready) return null
-  const places = [...pins, ...recents.filter((r) => !pins.some((p) => p.kind === r.kind && p.id === r.id))]
+  if (hold) {
+    return hold.rail ? (
+      <>
+        <hr className="my-1 w-6 shrink-0 border-0 border-t border-[var(--es-edge)]" />
+        {Array.from({ length: hold.rail }, (_, i) => (
+          <span key={i} aria-hidden className={cn(RAIL_BTN, 'pointer-events-none')}>
+            <span className="size-[18px] rounded-[5px] bg-[var(--es-skel)]" />
+          </span>
+        ))}
+      </>
+    ) : null
+  }
+  const places = railPlaces(pins, recents)
   if (!places.length) return null
   return (
     <>
@@ -899,7 +937,7 @@ function MainLinks({ nav, touch, onNavigate }: {
             ))}
           </div>
         </section>
-        <PlacesSection onNavigate={onNavigate} />
+        <PlacesSection onNavigate={onNavigate} steady={nav.places} />
         {nav.inChat ? (
           <section aria-label="Chats" {...replayMask}>
             <ChatSessionsList />
@@ -1194,7 +1232,7 @@ function MainRailLinks({ nav }: { nav: ConsoleNav }) {
             dim={agentListed && p.id === 'agents'}
           />
         ))}
-        <RailPlaces />
+        <RailPlaces steady={nav.places} />
         <RailStack nav={nav} />
       </div>
       <RailAssistant />

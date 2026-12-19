@@ -233,7 +233,7 @@ func TestHostingScopeLogsStreamCaps(t *testing.T) {
 	two := s.startStream(t, s.owner, `{"project":"shop"}`)
 	time.Sleep(1500 * time.Millisecond)
 	got := refused(s.owner, http.StatusTooManyRequests)
-	require.Contains(t, got, "Too many live log streams are open.")
+	require.JSONEq(t, `{"code":"too_many_streams","error":"`+scopeStreamsMessage+`"}`, got)
 	// A refused caller takes no slot: the reader check runs first.
 	s.blocked.Store(true)
 	refused(s.owner, http.StatusForbidden)
@@ -259,6 +259,29 @@ func TestHostingScopeLogsStreamCaps(t *testing.T) {
 	defer st.mu.Unlock()
 	require.Empty(t, st.byUser, "every slot was released")
 	require.Empty(t, st.byTenant)
+}
+
+// A reader with no free history slot is busy, not over the stream limit:
+// the list, the count and the stream all say so by code, and a refused
+// stream keeps no stream slot.
+func TestHostingScopeLogsHistoryBusy(t *testing.T) {
+	s := newScopeHTTP(t)
+	h := s.server.sandboxLogHistory
+	for range maxHistoryQueriesPerTenant {
+		require.True(t, h.acquire(t.Context(), s.a))
+	}
+	for _, path := range []string{scopeLogsListPath, scopeLogsCountPath, scopeLogsStreamPath} {
+		require.JSONEq(t, `{"code":"history_busy","error":"History busy."}`,
+			s.post(t, s.owner, path, `{"project":"shop"}`, http.StatusTooManyRequests), path)
+	}
+	for range maxHistoryQueriesPerTenant {
+		h.release(s.a)
+	}
+	s.post(t, s.owner, scopeLogsListPath, `{"project":"shop"}`, http.StatusOK)
+	st := s.server.scopeState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	require.Empty(t, st.byUser)
 }
 
 // The count cache keeps a trail for a minute per caller view: the owner's

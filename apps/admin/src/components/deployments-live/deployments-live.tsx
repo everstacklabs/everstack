@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Box, ChevronRight, Cog, FolderGit2, FolderOpen, Globe, Plus } from 'lucide-react'
 import ubuntu from '@/assets/logos/ubuntu.svg'
@@ -17,9 +17,10 @@ import type { ProjectCapabilities } from '@/server/hosting-policy'
 import { DEFAULT_RANGE, type DeploymentCard, type DeploymentsOverview, type DeploymentsRange } from '@/server/hosting-deployments'
 import { releaseImageUrl } from '@/server/sandbox-app'
 import {
-  asleepTitle, changedTitle, chip, copies, grouped, links, number, overviewRange, quietNote, quietOrder, RANGES, sentence, subline,
+  asleepTitle, changedTitle, chip, copies, grouped, kindLabel, links, number, overviewRange, quietNote, quietOrder, RANGES, sentence, subline,
   summary, target, when, where, type ChangedTitle, type Grouped,
 } from './copy'
+import { useDeploymentsPages } from '@/lib/hosting-redesign'
 import { useDeploymentsEntry } from './use-deployments'
 import '@/components/hosting/hosting-page.css'
 import './deployments-live.css'
@@ -30,6 +31,13 @@ const closed: ProjectCapabilities = { redesign: false, enabled: false, write: fa
  * A thing's real logo: the app's own icon from its release when it stored
  * one, else the framework or image it runs, or its service.
  */
+/** Inside one project's page the cards drop "in shop": the page already says where. */
+export const BoardInProject = createContext(false)
+
+function useWhere(card: DeploymentCard) {
+  return useContext(BoardInProject) && card.thing.project ? kindLabel(card.thing.kind) : where(card)
+}
+
 export function ThingMark({ card, size = 20 }: { card: DeploymentCard; size?: number }) {
   const fallback = <BaseMark card={card} size={size} />
   const iconUrl = card.icon_release && (card.thing.kind === 'app' || card.thing.kind === 'worker')
@@ -73,7 +81,7 @@ function Preview({ card, size }: { card: DeploymentCard; size: 'face' | 'thumb' 
 }
 
 function CardLinks({ card }: { card: DeploymentCard }) {
-  const items = links(card)
+  const items = links(card, useDeploymentsPages())
   if (!items.length) return null
   return (
     <span className="dl-links">
@@ -92,6 +100,7 @@ function CardLinks({ card }: { card: DeploymentCard }) {
  * number; Changed is compact with a small preview in the header.
  */
 export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: { card: DeploymentCard; now: Date; range?: DeploymentsRange; solo?: boolean }) {
+  const pages = useDeploymentsPages()
   const needs = card.group === 'needs_you'
   const status = chip(card)
   const preview = !!card.preview_release && (card.thing.kind === 'app' || card.thing.kind === 'site')
@@ -100,10 +109,10 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
       <ThingMark card={card} />
       <div className="dl-name">
         <span className="dl-title">
-          <Link to={target(card) as never} className="dl-open">{card.thing.name}</Link>
+          <Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link>
           {needs && card.new && <span className="dl-new">New</span>}
         </span>
-        <span className="dl-meta">{where(card)}</span>
+        <span className="dl-meta">{useWhere(card)}</span>
       </div>
       {!needs && preview && <Preview card={card} size="thumb" />}
       {status && <span className={cn('dl-chip', status.tone && `es-tone-${status.tone}`)} data-tone={status.tone}>{status.label}</span>}
@@ -133,7 +142,7 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
   const words = needs ? (
     <>
       {say && <p className="dl-say">{say}</p>}
-      {!!links(card).length && <div className="dl-actions"><CardLinks card={card} /></div>}
+      {!!links(card, pages).length && <div className="dl-actions"><CardLinks card={card} /></div>}
     </>
   ) : say ? <p className="dl-say">{say}{'\u2003'}<CardLinks card={card} /></p> : null
   return (
@@ -143,17 +152,35 @@ export function DeployCard({ card, now, range = DEFAULT_RANGE, solo = false }: {
   )
 }
 
-function QuietCard({ card, now, range }: { card: DeploymentCard; now: Date; range: DeploymentsRange }) {
+export type KnownFact = { label: string; value: ReactNode }
+
+/** With `known`, the card takes the row alone: its number on the left, what is known of it on the right. */
+export function QuietCard({ card, now, range, known }: { card: DeploymentCard; now: Date; range: DeploymentsRange; known?: KnownFact[] }) {
+  const pages = useDeploymentsPages()
+  const figure = number(card, now, range)
+  const head = (
+    <header className="dl-head">
+      <ThingMark card={card} />
+      <div className="dl-name">
+        <span className="dl-title"><Link to={target(card, pages) as never} className="dl-open">{card.thing.name}</Link></span>
+        <span className="dl-meta">{useWhere(card)}</span>
+      </div>
+      {!known && <span className="dl-figure">{figure}</span>}
+    </header>
+  )
+  if (!known) return <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">{head}</article>
   return (
-    <article className="dl-card dl-quiet" data-testid="deploy-card" data-group="quiet">
-      <header className="dl-head">
-        <ThingMark card={card} />
-        <div className="dl-name">
-          <span className="dl-title"><Link to={target(card) as never} className="dl-open">{card.thing.name}</Link></span>
-          <span className="dl-meta">{where(card)}</span>
+    <article className="dl-card dl-quiet dl-solo" data-testid="deploy-card" data-group="quiet">
+      <div className="dl-solo-l">
+        {head}
+        <div className={cn(card.preview_release && 'dl-face')}>
+          <Preview card={card} size="face" />
+          <p className="dl-number">{figure}</p>
         </div>
-        <span className="dl-figure">{number(card, now, range)}</span>
-      </header>
+      </div>
+      <dl className="dl-known">
+        {known.map((fact) => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
+      </dl>
     </article>
   )
 }
@@ -164,6 +191,7 @@ function asleepPage(cards: DeploymentCard[]) {
 }
 
 function AsleepCard({ cards }: { cards: DeploymentCard[] }) {
+  const pages = useDeploymentsPages()
   const page = asleepPage(cards)
   const title = asleepTitle(cards)
   return (
@@ -175,7 +203,7 @@ function AsleepCard({ cards }: { cards: DeploymentCard[] }) {
           <span className="dl-meta">
             {cards.map((card, i) => (
               <span key={card.thing.kind + '/' + card.thing.id}>
-                {i > 0 && ', '}<Link to={target(card) as never} className="dl-inline">{card.thing.name}</Link>
+                {i > 0 && ', '}<Link to={target(card, pages) as never} className="dl-inline">{card.thing.name}</Link>
               </span>
             ))}
           </span>
@@ -211,11 +239,31 @@ function Cards({ cards, now, range }: { cards: DeploymentCard[]; now: Date; rang
   )
 }
 
+/** On a project's page quiet things stay cards up to this many; past it, names. */
+export const QUIET_CARDS_MAX = 8
+
+/**
+ * Running quietly on a project's page: one card each, its one figure on
+ * the right. A single app has the row to itself and says more.
+ */
+function QuietInProject({ cards, now, range, lone }: { cards: DeploymentCard[]; now: Date; range: DeploymentsRange; lone?: LoneCard }) {
+  const only = cards.length === 1 && !cards[0].restricted && (cards[0].thing.kind === 'app' || cards[0].thing.kind === 'worker') ? cards[0] : undefined
+  return (
+    <Group title="Running quietly" count={cards.length}>
+      <div className={cn('dl-grid', `dl-${layout(cards.length)}`)}>
+        {only && lone ? lone({ card: only, now, range })
+          : quietOrder(cards).map((card) => <QuietCard key={card.thing.kind + '/' + card.thing.id} card={card} now={now} range={range} />)}
+      </div>
+    </Group>
+  )
+}
+
 /**
  * Running quietly: every thing by name, sleeping ones last with a muted
  * "asleep"; "Show as cards" opens them, the sleeping ones as one card.
  */
 function Quiet({ cards, now, overview }: { cards: DeploymentCard[]; now: Date; overview: DeploymentsOverview }) {
+  const pages = useDeploymentsPages()
   const [open, setOpen] = useState(false)
   const range = overviewRange(overview)
   const awake = cards.filter((card) => !card.asleep)
@@ -232,7 +280,7 @@ function Quiet({ cards, now, overview }: { cards: DeploymentCard[]; now: Date; o
       ) : (
         <div className="dl-names">
           {quietOrder(cards).map((card) => (
-            <Link key={card.thing.kind + '/' + card.thing.id} to={target(card) as never} className="dl-name-chip">
+            <Link key={card.thing.kind + '/' + card.thing.id} to={target(card, pages) as never} className="dl-name-chip">
               <ThingMark card={card} size={16} /><span>{card.thing.name}</span>
               {card.asleep && <span className="dl-meta">asleep</span>}
             </Link>
@@ -268,8 +316,12 @@ function Header({ lead, rest, sub, actions }: { lead?: string; rest: string; sub
   )
 }
 
-export function Board({ overview, groups, now }: { overview: DeploymentsOverview; groups: Grouped; now: Date }) {
+/** Draws a project's only quiet app; its page has reads the board does not. */
+export type LoneCard = (props: { card: DeploymentCard; now: Date; range: DeploymentsRange }) => ReactNode
+
+export function Board({ overview, groups, now, lone }: { overview: DeploymentsOverview; groups: Grouped; now: Date; lone?: LoneCard }) {
   const range = overviewRange(overview)
+  const asCards = useContext(BoardInProject) && groups.quiet.length <= QUIET_CARDS_MAX
   return (
     <div className="dl-board">
       {!!groups.needs.length && <Group title="Needs you" count={groups.needs.length}><Cards cards={groups.needs} now={now} range={range} /></Group>}
@@ -278,7 +330,9 @@ export function Board({ overview, groups, now }: { overview: DeploymentsOverview
           <Cards cards={groups.changed} now={now} range={range} />
         </Group>
       )}
-      {!!groups.quiet.length && <Quiet cards={groups.quiet} now={now} overview={overview} />}
+      {!!groups.quiet.length && (asCards
+        ? <QuietInProject cards={groups.quiet} now={now} range={range} lone={lone} />
+        : <Quiet cards={groups.quiet} now={now} overview={overview} />)}
     </div>
   )
 }
@@ -358,7 +412,7 @@ function Newcomer({ caps, open }: { caps: ProjectCapabilities; open: ReturnType<
   )
 }
 
-function Skeleton() {
+export function Skeleton() {
   return (
     <div className="dl-board" aria-busy="true" aria-label="Loading">
       <div className="dl-grid dl-many">{[1, 2, 3].map((key) => <div key={key} className="dl-card dl-skeleton" />)}</div>

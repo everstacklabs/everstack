@@ -1,5 +1,6 @@
 /* Deployments entry: cards that say one number in words. Tokens only. */
-.deployments-live {
+/* The project page draws the same board, so it carries the same tokens. */
+.deployments-live, .dp-page {
   --dl-ink: var(--color-brand-main-50);
   --dl-text: var(--color-brand-main-100);
   --dl-soft: var(--color-brand-main-200);
@@ -110,6 +111,14 @@
 .dl-solo-l { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .dl-solo-r { display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; }
 .dl-changed.dl-solo .dl-solo-l { gap: 8px; }
+
+/* A lone quiet app says what is known of it: one fact a row. */
+.dl-known { display: grid; margin: 0; font-size: 13px; line-height: 19px; }
+.dl-known > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 30px; }
+.dl-known > div + div { border-top: var(--dl-hair); }
+.dl-known dt { font-size: 12px; color: var(--dl-meta); }
+.dl-known dd { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dl-text); }
+.dl-quiet.dl-solo { padding-top: 12px; padding-bottom: 12px; }
 
 .dl-names { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 4px; }
 .dl-name-chip {

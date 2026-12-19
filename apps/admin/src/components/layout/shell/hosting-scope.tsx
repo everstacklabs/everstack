@@ -45,7 +45,15 @@ export type HostingInfo = {
   domains: HostingChoice[]
 }
 
+/**
+ * One step of a scoped Deployments page's crumbs: project, environment,
+ * thing. `switcher` takes the step's place where there is another to pick.
+ */
+export type ScopeCrumb = { label: string; to: string; mark?: ReactNode; switcher?: ReactNode }
+
 const Read = createContext<HostingInfo | undefined>(undefined)
+const ReadCrumbs = createContext<ScopeCrumb[] | undefined>(undefined)
+const PublishCrumbs = createContext<((crumbs: ScopeCrumb[] | undefined) => void) | undefined>(undefined)
 const Publish = createContext<((info: HostingInfo | undefined) => void) | undefined>(undefined)
 const Identity = createContext<readonly [string, string | null, string | undefined] | null>(null)
 
@@ -63,6 +71,7 @@ export function HostingScope({ children }: PropsWithChildren) {
 
 function ScopeState({ children }: PropsWithChildren) {
   const [info, setInfo] = useState<HostingInfo>()
+  const [crumbs, setCrumbs] = useState<ScopeCrumb[]>()
   useEffect(() => {
     if (!info?.project || !info.start) return
     const start = info.start
@@ -86,13 +95,33 @@ function ScopeState({ children }: PropsWithChildren) {
   }, [info])
   return (
     <Publish.Provider value={setInfo}>
-      <Read.Provider value={info}>{children}</Read.Provider>
+      <PublishCrumbs.Provider value={setCrumbs}>
+        <ReadCrumbs.Provider value={crumbs}>
+          <Read.Provider value={info}>{children}</Read.Provider>
+        </ReadCrumbs.Provider>
+      </PublishCrumbs.Provider>
     </Publish.Provider>
   )
 }
 
 export function useHostingInfo() {
   return useContext(Read)
+}
+
+export function useScopeCrumbs() {
+  return useContext(ReadCrumbs)
+}
+
+/**
+ * The scoped project and thing pages name their scope in the top bar
+ * without publishing a project: the sidebar and palette stay as they are.
+ */
+export function usePublishScopeCrumbs(crumbs: ScopeCrumb[] | undefined) {
+  const publish = useContext(PublishCrumbs)
+  useLayoutEffect(() => {
+    publish?.(crumbs)
+    return () => publish?.(undefined)
+  }, [crumbs, publish])
 }
 
 export function usePublishHosting(info: HostingInfo) {

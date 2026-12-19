@@ -3,12 +3,14 @@ package projects
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
 	"github.com/everstacklabs/everstack/internal/retention"
+	"github.com/lib/pq"
 )
 
 // thingLimit bounds each part of one Deployments read. A larger instance
@@ -133,8 +135,7 @@ func placedMachinesSQL(f ThingFacts) string {
  JOIN hosting_components c ON c.tenant_id=h.tenant_id AND c.project_id=h.project_id AND c.id=h.component_id
  JOIN sandbox_instances s ON s.id=h.sandbox_id AND s.workspace_incarnation=h.incarnation AND ` + ownedMachine +
 		machineJoins + `
- WHERE h.tenant_id=$1 AND h.sandbox_id IS NOT NULL
- ORDER BY p.slug,c.slug,s.id LIMIT $2`
+ WHERE h.tenant_id=$1 AND h.sandbox_id IS NOT NULL`
 }
 
 const placedServicesSQL = `SELECT d.kind, d.id, c.name,
@@ -148,8 +149,7 @@ const placedServicesSQL = `SELECT d.kind, d.id, c.name,
  JOIN hosting_environments e ON e.tenant_id=h.tenant_id AND e.project_id=h.project_id AND e.id=h.environment_id
  JOIN hosting_components c ON c.tenant_id=h.tenant_id AND c.project_id=h.project_id AND c.id=h.component_id
  JOIN sandbox_app_services d ON d.tenant_id=h.tenant_id AND d.id=h.service_id AND d.kind=h.kind AND d.purge_after IS NULL
- WHERE h.tenant_id=$1 AND h.service_id IS NOT NULL
- ORDER BY p.slug,c.slug,d.id LIMIT $2`
+ WHERE h.tenant_id=$1 AND h.service_id IS NOT NULL`
 
 // The same machine set as the unplaced inventory: owned, not a replica,
 // not placed at its current incarnation.
@@ -163,8 +163,7 @@ func loneMachinesSQL(f ThingFacts) string {
  FROM sandbox_instances s` + machineJoins + `
  WHERE ` + ownedMachine + ` AND NOT (` + replica + `)
   AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1
-   AND h.sandbox_id=s.id AND h.incarnation=s.workspace_incarnation)
- ORDER BY s.created_at DESC,s.id LIMIT $2`
+   AND h.sandbox_id=s.id AND h.incarnation=s.workspace_incarnation)`
 }
 
 const loneServicesSQL = `SELECT d.kind, d.id, d.name,
@@ -175,8 +174,7 @@ const loneServicesSQL = `SELECT d.kind, d.id, d.name,
  false AS icon, 0 AS copies, 0::bigint AS bytes, 0::bigint AS objects, NULL::bytea AS summary
  FROM sandbox_app_services d
  WHERE d.tenant_id=$1 AND d.purge_after IS NULL
-  AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.service_id=d.id)
- ORDER BY d.created_at DESC,d.id LIMIT $2`
+  AND NOT EXISTS (SELECT 1 FROM hosting_placements h WHERE h.tenant_id=$1 AND h.service_id=d.id)`
 
 // Buckets are never unplaced. $3 is the server-supplied private cell.
 const bucketsSQL = `SELECT 'bucket' AS kind, b.id::text AS id, pp.name,
@@ -190,8 +188,7 @@ const bucketsSQL = `SELECT 'bucket' AS kind, b.id::text AS id, pp.name,
  JOIN hosting_environments e ON e.tenant_id=pp.tenant_id AND e.project_id=pp.project_id AND e.id=pp.environment_id
  JOIN hosting_buckets b ON b.tenant_id=pp.tenant_id AND b.project_id=pp.project_id AND b.environment_id=pp.environment_id
   AND b.id=pp.resource_id AND b.created_at=pp.resource_created_at AND b.cell_id=$3
- WHERE pp.tenant_id=$1 AND pp.kind='bucket'
- ORDER BY p.slug,pp.slug LIMIT $2`
+ WHERE pp.tenant_id=$1 AND pp.kind='bucket'`
 
 // DeploymentThings lists every thing the caller may read in tenant. Kinds
 // follow master's checks: machines and databases need sandboxes.read (the
@@ -205,6 +202,29 @@ func (s *Store) DeploymentThings(ctx context.Context, tenant, cell string, a Pro
 // DeploymentThingsFor is DeploymentThings reading only the machine facts f
 // needs. The rows, their kinds and every check are the same at each level.
 func (s *Store) DeploymentThingsFor(ctx context.Context, tenant, cell string, a ProductAccess, f ThingFacts) (Things, error) {
+	return s.deploymentThings(ctx, tenant, cell, a, f, "", nil)
+}
+
+// ThingKey is the column DeploymentThingsBy narrows on.
+type ThingKey string
+
+const (
+	ThingID      ThingKey = "id"
+	ThingProject ThingKey = "project_id"
+)
+
+// DeploymentThingsBy is DeploymentThingsFor for named things, or the things
+// of named projects, instead of the whole instance: the same rows under the
+// same checks, filtered before the limit. A missing, foreign and unreadable
+// id are alike simply absent.
+func (s *Store) DeploymentThingsBy(ctx context.Context, tenant, cell string, a ProductAccess, f ThingFacts, key ThingKey, values []string) (Things, error) {
+	if key != ThingID && key != ThingProject {
+		return Things{}, ErrInvalid
+	}
+	return s.deploymentThings(ctx, tenant, cell, a, f, key, values)
+}
+
+func (s *Store) deploymentThings(ctx context.Context, tenant, cell string, a ProductAccess, f ThingFacts, key ThingKey, values []string) (Things, error) {
 	if s.For(tenant) == nil {
 		return Things{}, ErrNotFound
 	}
@@ -228,26 +248,42 @@ func (s *Store) DeploymentThingsFor(ctx context.Context, tenant, cell string, a 
 	if err := tx.GetContext(ctx, &out.Projects, `SELECT count(*) FROM hosting_projects WHERE tenant_id=$1`, tenant); err != nil {
 		return Things{}, err
 	}
-	part := func(query string, args ...any) error {
+	// $1 is the tenant and $2 the limit in every part. With a key the part
+	// is filtered from outside, so its own rules stay as they are.
+	part := func(query, order string, args ...any) ([]Thing, error) {
+		args = append([]any{tenant, thingLimit + 1}, args...)
+		if key != "" {
+			args = append(args, pq.Array(values))
+			query = fmt.Sprintf("SELECT * FROM (%s) thing WHERE thing.%s=ANY($%d::text[])", query, key, len(args))
+			order = "project_slug,id"
+		}
 		var rows []Thing
-		if err := tx.SelectContext(ctx, &rows, query, append([]any{tenant, thingLimit + 1}, args...)...); err != nil {
-			return err
+		if err := tx.SelectContext(ctx, &rows, query+"\n ORDER BY "+order+" LIMIT $2", args...); err != nil {
+			return nil, err
 		}
 		if len(rows) > thingLimit {
 			rows, out.Truncated = rows[:thingLimit], true
 		}
-		out.Items = append(out.Items, rows...)
-		return nil
+		return rows, nil
 	}
-	for _, q := range []string{placedMachinesSQL(f), placedServicesSQL, loneMachinesSQL(f), loneServicesSQL} {
-		if err := part(q); err != nil {
+	for _, q := range []struct{ query, order string }{
+		{placedMachinesSQL(f), "p.slug,c.slug,s.id"},
+		{placedServicesSQL, "p.slug,c.slug,d.id"},
+		{loneMachinesSQL(f), "s.created_at DESC,s.id"},
+		{loneServicesSQL, "d.created_at DESC,d.id"},
+	} {
+		rows, err := part(q.query, q.order)
+		if err != nil {
 			return Things{}, err
 		}
+		out.Items = append(out.Items, rows...)
 	}
 	if cell != "" {
-		if err := part(bucketsSQL, cell); err != nil {
+		rows, err := part(bucketsSQL, "p.slug,pp.slug", cell)
+		if err != nil {
 			return Things{}, err
 		}
+		out.Items = append(out.Items, rows...)
 	}
 	for _, src := range a.sources {
 		if src.kind == "agent" {
@@ -268,14 +304,10 @@ func (s *Store) DeploymentThingsFor(ctx context.Context, tenant, cell string, a 
  LEFT JOIN hosting_projects p ON p.tenant_id=pp.tenant_id AND p.id=pp.project_id
  LEFT JOIN hosting_environments e ON e.tenant_id=pp.tenant_id AND e.project_id=pp.project_id AND e.id=pp.environment_id
  WHERE NOT EXISTS (SELECT 1 FROM hosting_product_placements o WHERE o.tenant_id=$1 AND o.kind='` + src.kind + `'
-  AND o.resource_id=r.id AND o.resource_created_at<>r.created_at)) x
- ORDER BY project_slug,name,id LIMIT $2`
-		var rows []Thing
-		if err := tx.SelectContext(ctx, &rows, q, tenant, thingLimit+1); err != nil {
+  AND o.resource_id=r.id AND o.resource_created_at<>r.created_at)) x`
+		rows, err := part(q, "project_slug,name,id")
+		if err != nil {
 			return Things{}, err
-		}
-		if len(rows) > thingLimit {
-			rows, out.Truncated = rows[:thingLimit], true
 		}
 		for i := range rows {
 			if src.kind == "site" && rows[i].Raw != nil {
