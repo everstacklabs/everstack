@@ -14,6 +14,14 @@ export function useDeploymentsNav() {
   return useContext(DeploymentsNav)
 }
 
+// Pinned and Recent on the server for this person. Off, they stay in this
+// browser's storage, as before.
+export const DeploymentsPersonal = createContext(false)
+
+export function useDeploymentsPersonal() {
+  return useContext(DeploymentsPersonal)
+}
+
 // Whether the first capability read after mount has finished.
 export const DeploymentsSettled = createContext(true)
 

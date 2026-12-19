@@ -1296,6 +1296,7 @@ func startAPI(ctx context.Context, config *validator.Config, configPath string, 
 	hostingSets["scopes"] = scopesInstances
 	hostingSets["deployments"] = deploymentsNav.instances
 	hostingSets["deployments_pages"] = deploymentsNav.pages
+	hostingSets["personal"] = deploymentsNav.personal
 	bindHosting := registerHostingRoutes(agents.NewHostingRoutes(), hostingSets, registerOptional)
 	registerOptionalRoute := func(pattern, method, permission string, h *http.Handler) {
 		registerOptional(pattern, method, permission, h, projectInstances)

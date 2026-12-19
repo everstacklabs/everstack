@@ -100,8 +100,10 @@ function hideUnviewable<T extends { products: Product[]; settings: Product }>(
  * first capability read finishes, the answer this browser last confirmed
  * for the same person stands in, so the list does not swap its rows (and
  * move every row under them) on each load. Only the drawing uses it: the
- * routes still wait for the confirmed answer. A read that failed is not
- * remembered.
+ * routes still wait for the confirmed answer. A browser that remembers
+ * nothing draws the original list at once, so an instance without the nav
+ * never sees anything else; one with it swaps on that first load only. A
+ * read that failed is not remembered.
  */
 function useSteadyDeploymentsNav() {
   const on = useDeploymentsNav()
@@ -164,6 +166,8 @@ export function useConsoleNav() {
   return {
     pathname,
     products,
+    /** Pinned and Recent belong under the products drawn (the steady nav). */
+    places: deploymentsNav,
     settings,
     current,
     page,

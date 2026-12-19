@@ -80,6 +80,10 @@ func TestHostingUnlistedStore(t *testing.T) {
 	for _, f := range []ThingFacts{FactsCards, FactsRules, FactsCount} {
 		check("DeploymentThingsFor", func() error { _, e := s.DeploymentThingsFor(ctx, other, "cell", ProductAccess{}, f); return e }, ErrNotFound)
 	}
+	check("DeploymentThingsBy", func() error {
+		_, e := s.DeploymentThingsBy(ctx, other, "cell", ProductAccess{}, FactsCount, ThingID, ids)
+		return e
+	}, ErrNotFound)
 	check("DeploymentEvents", func() error {
 		_, e := s.DeploymentEvents(ctx, other, time.Now(), "cell", ProductAccess{})
 		return e

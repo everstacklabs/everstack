@@ -177,6 +177,7 @@ func hostingFixtureScoped(t *testing.T, tokens *deviceauth.TokenManager, policy 
 	sets["scopes"] = scoped
 	sets["deployments"] = fixtureDeployments.instances
 	sets["deployments_pages"] = fixtureDeployments.pages
+	sets["personal"] = fixtureDeployments.personal
 	bindHosting := registerHostingRoutes(agentsv1.NewHostingRoutes(), sets, register)
 	bindHosting(agents, rawTenantVerified, rawSandboxOwned)
 	var stopUsage func(context.Context) error

@@ -58,17 +58,20 @@ func hostingScopesInstancesFromEnv(allowed projects.Instances) (projects.Instanc
 var (
 	errHostingDeploymentsInstances = errors.New("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES of explicit comma-separated instance IDs")
 	errHostingDeploymentsPages     = errors.New("EVS_HOSTING_DEPLOYMENTS_PAGES_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_PAGES_INSTANCES of explicit comma-separated instance IDs")
+	errHostingPersonalInstances    = errors.New("EVS_HOSTING_DEPLOYMENTS_PERSONAL_ENABLED requires a non-empty EVS_HOSTING_DEPLOYMENTS_PERSONAL_INSTANCES of explicit comma-separated instance IDs")
 )
 
 // hostingDeployments is the Deployments nav set, a subset of the scopes set,
 // and whether its Needs you rules order the entry instead of running in
-// shadow. pages is the project and thing pages set, a subset of the nav
-// set. Off, or scopes off for this gateway, both are empty and every
-// instance keeps master's console.
+// shadow. pages is the project and thing pages set and personal the server
+// Pinned and Recent set, each a subset of the nav set. Off, or scopes off
+// for this gateway, all are empty and every instance keeps master's console.
 type hostingDeployments struct {
 	instances projects.Instances
 	rulesLive bool
 	pages     projects.Instances
+	// Off, the console keeps Pinned and Recent in browser storage.
+	personal projects.Instances
 }
 
 func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, error) {
@@ -91,24 +94,29 @@ func hostingDeploymentsFromEnv(scoped projects.Instances) (hostingDeployments, e
 	if len(set) == 0 {
 		return hostingDeployments{}, nil
 	}
-	pages, err := hostingDeploymentsPagesFromEnv(set)
+	// Both hang off the nav set and neither needs the other.
+	pages, err := hostingNavSubset(set, "EVS_HOSTING_DEPLOYMENTS_PAGES", errHostingDeploymentsPages)
 	if err != nil {
 		return hostingDeployments{}, err
 	}
-	return hostingDeployments{instances: set, rulesLive: live, pages: pages}, nil
+	personal, err := hostingNavSubset(set, "EVS_HOSTING_DEPLOYMENTS_PERSONAL", errHostingPersonalInstances)
+	if err != nil {
+		return hostingDeployments{}, err
+	}
+	return hostingDeployments{instances: set, rulesLive: live, pages: pages, personal: personal}, nil
 }
 
-// hostingDeploymentsPagesFromEnv is the project and thing pages set: only
-// instances that also have the nav. Helm requires the list inside the nav
+// hostingNavSubset is the set of one switch that follows the nav: <name>_ENABLED
+// with the exact list <name>_INSTANCES. Helm requires that list inside the nav
 // list; here an id outside the effective nav set keeps the nav without the
-// pages, exactly as an id outside scopes keeps master's console.
-func hostingDeploymentsPagesFromEnv(nav projects.Instances) (projects.Instances, error) {
-	if enabled, _ := envBoolValue("EVS_HOSTING_DEPLOYMENTS_PAGES_ENABLED"); !enabled || len(nav) == 0 {
+// feature, exactly as an id outside scopes keeps master's console.
+func hostingNavSubset(nav projects.Instances, name string, refused error) (projects.Instances, error) {
+	if enabled, _ := envBoolValue(name + "_ENABLED"); !enabled || len(nav) == 0 {
 		return nil, nil
 	}
-	listed, err := projects.ParseInstances(os.Getenv("EVS_HOSTING_DEPLOYMENTS_PAGES_INSTANCES"))
+	listed, err := projects.ParseInstances(os.Getenv(name + "_INSTANCES"))
 	if err != nil {
-		return nil, errHostingDeploymentsPages
+		return nil, refused
 	}
 	set := projects.Instances{}
 	for id := range listed {
@@ -137,6 +145,7 @@ func installHostingScopes(ctx context.Context, server *agents.Server, app *sandb
 		service = scopes.New(app.Projects.DB, instances, app.Projects)
 		service.EnableDeployments(deployments.instances, deployments.rulesLive)
 		service.EnablePages(deployments.pages)
+		service.EnablePersonal(deployments.personal)
 		service.SetMachines(app)
 		server.SetHostingScopes(service)
 		if key := hostingScopeTokenKey(apikeylib.GetSecret()); key != nil {

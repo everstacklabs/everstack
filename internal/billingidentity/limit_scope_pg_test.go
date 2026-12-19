@@ -135,9 +135,8 @@ func TestPGResolveLimitScopeReadsTheExemptFlag(t *testing.T) {
 		t.Fatalf("before the column exists: scope = %+v, %v; want not exempt, no error", scope, err)
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	pgscratch.MustExec(t, db, limitScopeMigration(t),
+		`UPDATE everstack.organizations SET plan_limit_exempt = TRUE WHERE id = '`+scopeOrgA+`'`)
 
 	for _, tenant := range []string{scopeOrgA, scopeInstA} {
 		scope, err := ResolveLimitScope(ctx, db, tenant)

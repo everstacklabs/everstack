@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
-import type { DeploymentCard, DeploymentKind, DeploymentsOverview } from '@/server/hosting-deployments'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { hostingCapabilitiesQuery, isHostingIdentity, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { useDeploymentsAnswered, useDeploymentsPersonal, useDeploymentsSettled } from '@/lib/hosting-redesign'
+import {
+  deploymentsPlaces, writePlace, type PlaceWrite,
+  type DeploymentCard, type DeploymentKind, type DeploymentsOverview, type ServerPlace, type ServerPlaces,
+} from '@/server/hosting-deployments'
 import { chip, target, type Tone } from './copy'
 import { projectFace } from './project-face'
 
 /*
- * Pinned and Recent for the sidebar (plan 9.1). In Phase 3a both live in
- * this browser's local storage, per gateway, organization and person; 3b
- * moves them to the server. A place keeps the name it had when it was
- * opened, so the sidebar draws it at once, with no read of its own.
+ * Pinned and Recent for the sidebar (plan 9.1). Without the
+ * deployments_personal capability both live in this browser's local
+ * storage, per gateway, organization and person, and a place keeps the
+ * name it had when it was opened. With it they live on the server, which
+ * names each one with the reader's access every time.
+ *
+ * The browser's lists are handed to the server once and never deleted: they
+ * are what the sidebar shows if the feature is switched off. Until the
+ * server confirms an entry it is pending, and drawn after the server's own.
+ * A star removed while the feature is off returns when it is turned on
+ * again: only this browser's copy was changed, and the server kept its pin.
  */
 
 export type PlaceKind = DeploymentKind | 'project'
@@ -32,7 +43,7 @@ export type Place = {
 export const PINS_MAX = 12
 export const RECENTS_MAX = 8
 
-const SUFFIX: Record<string, PlaceSuffix> = {
+export const SUFFIX: Record<string, PlaceSuffix> = {
   logs: 'Logs', activity: 'Activity', releases: 'Releases', metrics: 'Metrics', settings: 'Settings',
   files: 'Files', terminal: 'Terminal', usage: 'Usage',
 }
@@ -91,7 +102,7 @@ function readFavourites(identity: readonly unknown[]): string[] {
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  const storage = (e: StorageEvent) => { if (e.key?.startsWith('deployments-places:') || e.key?.startsWith('hosting-favourites:')) listener() }
+  const storage = (e: StorageEvent) => { if (['deployments-places:', 'deployments-places-synced:', 'hosting-favourites:'].some((k) => e.key?.startsWith(k))) listener() }
   window.addEventListener('storage', storage)
   return () => {
     listeners.delete(listener)
@@ -118,8 +129,12 @@ function learnPins(key: string, places: Place[]) {
   write(key, { ...now, pins: pins.slice(0, PINS_MAX) })
 }
 
+type StarredProject = { id: string; slug: string; name: string }
+
 /** Pins or unpins a project from its star; the star's own id list is kept as it is. */
-export function setProjectPin(identity: readonly unknown[], project: { id: string; slug: string; name: string }, pinned: boolean) {
+export function setProjectPin(identity: readonly unknown[], project: StarredProject, pinned: boolean) {
+  // Chosen again here: whatever the server was told before is out of date.
+  unsettle(identity, refOf('pin', { kind: 'project', id: project.id }))
   const key = storageKey(identity)
   const now = read(key)
   const place: Place = { kind: 'project', id: project.id, name: project.name, to: `/hosting/${encodeURIComponent(project.slug)}/production` }
@@ -182,17 +197,455 @@ export function placeFor(pathname: string, cards: DeploymentCard[]): Place | und
   return { kind: 'project', id: project.id, name: project.name, to: `/hosting/${slug}/production`, mark: projectMark(inProject) }
 }
 
-/** Records a recent whenever the console opens a page that belongs to a thing on the entry. */
+/**
+ * Records a recent whenever the console opens a page that belongs to a
+ * thing on the entry. With server lists it also hands this browser's
+ * lists to the server, once, before the page being opened.
+ */
 export function RecentRecorder({ pathname }: { pathname: string }) {
   const identity = useHostingIdentity()
   const overview = useCachedOverview()
+  const personal = useDeploymentsPersonal()
+  const client = useQueryClient()
+  const server = useServerPlaces()
+  const loaded = server.isSuccess
+  // Each successful read is a chance to hand over what is still pending.
+  useEffect(() => {
+    if (personal && loaded && identity?.[2]) void importLocalPlaces(client, identity)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personal, loaded, server.dataUpdatedAt, client, identity?.[0], identity?.[1], identity?.[2]])
   useEffect(() => {
     if (!identity?.[2] || !overview) return
     const place = placeFor(pathname, overview.cards)
-    if (place) recordRecent(identity, place)
+    if (!place) return
+    if (!personal) recordRecent(identity, place)
+    else if (loaded) recordServerRecent(client, identity, place)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, overview, identity?.[0], identity?.[1], identity?.[2]])
+  }, [pathname, overview, personal, loaded, client, identity?.[0], identity?.[1], identity?.[2]])
   return null
+}
+
+/* ── Server Pinned and Recent ──────────────────────────────────────────── */
+
+export function placesKey(identity: readonly unknown[] | null | undefined) {
+  return ['deployments-places', ...(identity ?? [])] as const
+}
+
+const isUnchecked = (lists: ServerPlaces | undefined, p: { kind: string }) =>
+  !!lists?.unchecked?.some((kind) => kind === p.kind)
+
+/**
+ * A kind the server could not check is missing from its answer, not from the
+ * lists: its rows stay as they were last read until an answer that did
+ * check it.
+ */
+function keepUnchecked(now: ServerPlaces, before: ServerPlaces | undefined): ServerPlaces {
+  if (!now.unchecked?.length || !before) return now
+  const merge = (rows: ServerPlace[], last: ServerPlace[]) => {
+    const out = [...rows]
+    // Each goes back under the row it was under, if that one is still there.
+    let at = 0
+    for (const p of last) {
+      const i = out.findIndex((q) => placeRef(q) === placeRef(p))
+      if (i >= 0) at = i + 1
+      else if (isUnchecked(now, p)) out.splice(at++, 0, p)
+    }
+    return out
+  }
+  return { ...now, pins: merge(now.pins, before.pins), recents: merge(now.recents, before.recents) }
+}
+
+/** The person's server lists. Only read with deployments_personal. */
+export function useServerPlaces() {
+  const personal = useDeploymentsPersonal()
+  const identity = useHostingIdentity()
+  return useQuery({
+    queryKey: placesKey(identity),
+    queryFn: async ({ signal, client, queryKey }) => {
+      const now = await deploymentsPlaces(signal)
+      return keepUnchecked(now, client.getQueryData<ServerPlaces>(queryKey))
+    },
+    enabled: personal && !!identity?.[2],
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    retry: false,
+  })
+}
+
+/** Page words of recents, by kind and id: fixed product words, never names. */
+function pagesKey(identity: readonly unknown[]) {
+  return 'deployments-place-pages:' + JSON.stringify(identity)
+}
+
+const WORDS = new Set<string>(Object.values(SUFFIX))
+
+function readPages(identity: readonly unknown[]): Record<string, PlaceSuffix> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(pagesKey(identity)) || '{}')
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    return Object.fromEntries(Object.entries(raw).filter((e): e is [string, PlaceSuffix] => typeof e[1] === 'string' && WORDS.has(e[1])))
+  } catch {
+    return {}
+  }
+}
+
+function writePages(identity: readonly unknown[], pages: Record<string, PlaceSuffix>) {
+  try { localStorage.setItem(pagesKey(identity), JSON.stringify(pages)) } catch { /* Only the page word is lost. */ }
+}
+
+function notePage(identity: readonly unknown[], kind: string, id: string, suffix: PlaceSuffix | undefined) {
+  const pages = readPages(identity)
+  const ref = kind + '/' + id
+  if (pages[ref] === suffix) return
+  delete pages[ref]
+  // Newest last, so the oldest go first past the bound.
+  const kept = Object.entries(pages).slice(-(RECENTS_MAX * 2 - 1))
+  writePages(identity, Object.fromEntries(suffix ? [...kept, [ref, suffix]] : kept))
+}
+
+/** How many rows each list drew last, to hold their height while loading. */
+function shapeKey(identity: readonly unknown[]) {
+  return 'deployments-places-shape:' + JSON.stringify(identity)
+}
+
+function hasShape(store: string): boolean {
+  try {
+    return !!store && localStorage.getItem(store) !== null
+  } catch {
+    return false
+  }
+}
+
+/** rail is the collapsed rail's count: a recent that is also pinned is one. */
+type Hold = { pins: number; recents: number; rail: number }
+
+const NO_HOLD: Hold = { pins: 0, recents: 0, rail: 0 }
+
+function readShape(identity: readonly unknown[]): Hold {
+  try {
+    const raw = JSON.parse(localStorage.getItem(shapeKey(identity)) || '{}') as Partial<Record<keyof Hold, unknown>>
+    const n = (v: unknown, max: number) => (typeof v === 'number' && Number.isInteger(v) ? Math.max(0, Math.min(v, max)) : 0)
+    // Pins still pending are drawn past the server's twelve.
+    const pins = n(raw.pins, PINS_MAX * 2)
+    const recents = n(raw.recents, RECENTS_MAX)
+    return { pins, recents, rail: n(raw.rail, pins + recents) }
+  } catch {
+    return NO_HOLD
+  }
+}
+
+/** What the collapsed rail draws: each place once. */
+export function railPlaces<T extends Pick<Place, 'kind' | 'id'>>(pins: T[], recents: T[]): T[] {
+  return [...pins, ...recents.filter((r) => !pins.some((p) => placeRef(p) === placeRef(r)))]
+}
+
+function fromServer(p: ServerPlace, suffix?: PlaceSuffix): Place | undefined {
+  const mark = p.mark && { kind: p.mark.kind, image: p.mark.image, framework: p.mark.framework }
+  if (p.kind === 'project') {
+    if (!p.project?.slug) return undefined
+    return { kind: 'project', id: p.id, name: p.name, to: `/hosting/${encodeURIComponent(p.project.slug)}/production`, mark }
+  }
+  const to = target({ group: 'quiet', thing: { kind: p.kind, id: p.id, name: p.name } })
+  return { kind: p.kind, id: p.id, name: p.name, to, suffix, mark }
+}
+
+function toServer(place: Place): ServerPlace {
+  const slug = place.kind === 'project' ? place.to.match(/^\/hosting\/([^/]+)\//)?.[1] : undefined
+  return {
+    kind: place.kind, id: place.id, name: place.name, mark: place.mark,
+    project: slug ? { id: place.id, slug: decodeURIComponent(slug), name: place.name } : undefined,
+  }
+}
+
+/** Changes the cached lists without passing for a read of them. */
+function patch(client: QueryClient, key: ReturnType<typeof placesKey>, change: (now: ServerPlaces) => ServerPlaces) {
+  const state = client.getQueryState<ServerPlaces>(key)
+  if (state?.data) client.setQueryData<ServerPlaces>(key, change(state.data), { updatedAt: state.dataUpdatedAt })
+}
+
+const lanes = new Map<string, Promise<unknown>>()
+
+/** One identity's writes go one at a time, so a star and its undo, or an import, cannot cross. */
+function inOrder<T>(identity: readonly unknown[], write: () => Promise<T>): Promise<T> {
+  const key = storageKey(identity)
+  const next = (lanes.get(key) ?? Promise.resolve()).then(write)
+  lanes.set(key, next.catch(() => undefined))
+  return next
+}
+
+/** Puts a place first in the server's Recent, at once on screen, then for real. */
+function recordServerRecent(client: QueryClient, identity: readonly unknown[], place: Place) {
+  const key = placesKey(identity)
+  const first = client.getQueryData<ServerPlaces>(key)?.recents[0]
+  if (first && first.kind === place.kind && first.id === place.id && readPages(identity)[place.kind + '/' + place.id] === place.suffix) return
+  notePage(identity, place.kind, place.id, place.suffix)
+  patch(client, key, (now) => ({ ...now, recents: [toServer(place), ...now.recents.filter((p) => placeRef(p) !== placeRef(place))].slice(0, RECENTS_MAX) }))
+  // Kept recents go first, so this one ends on top. A failed write keeps the
+  // optimistic row until the next read.
+  void (importing.get(storageKey(identity)) ?? Promise.resolve())
+    .then(() => inOrder(identity, () => writePlace(AbortSignal.timeout(15_000), 'recent', place.kind, place.id)))
+    .then(() => client.invalidateQueries({ queryKey: key }))
+    .catch(() => undefined)
+}
+
+/**
+ * Pins or unpins a project on the server from its star. Once the server has
+ * it, this browser's copy follows, so switching the feature off keeps it.
+ */
+export async function setServerProjectPin(client: QueryClient, identity: readonly unknown[], project: StarredProject, pinned: boolean) {
+  const key = placesKey(identity)
+  patch(client, key, (now) => {
+    const rest = now.pins.filter((p) => !(p.kind === 'project' && p.id === project.id))
+    // Past the cap there is nothing to show early: the server decides.
+    if (pinned && rest.length >= PINS_MAX) return now
+    return { ...now, pins: pinned ? [...rest, { kind: 'project' as const, id: project.id, name: project.name, project }] : rest }
+  })
+  try {
+    return await inOrder(identity, async () => {
+      const answer = await writePlace(AbortSignal.timeout(15_000), pinned ? 'pin' : 'unpin', 'project', project.id)
+      if (answer === 'ok') {
+        const stars = readFavourites(identity).filter((id) => id !== project.id)
+        try {
+          localStorage.setItem(favouritesKey(identity), JSON.stringify(pinned ? [...stars, project.id] : stars))
+        } catch { /* Only the copy for a switch-off is missed. */ }
+        setProjectPin(identity, project, pinned)
+        settle(identity, [refOf('pin', { kind: 'project', id: project.id })])
+      }
+      return answer
+    })
+  } finally {
+    await client.invalidateQueries({ queryKey: key })
+  }
+}
+
+/* ── The one-time import ───────────────────────────────────────────────── */
+
+/** A machine changes kind as it becomes an app; it stays the same place. */
+function placeRef(p: { kind: string; id: string }) {
+  const family = ['app', 'worker', 'sandbox'].includes(p.kind) ? 'machine' : ['postgres', 'redis'].includes(p.kind) ? 'service' : p.kind
+  return family + '/' + p.id
+}
+
+const refOf = (list: 'pin' | 'recent', p: { kind: string; id: string }) => list + ':' + placeRef(p)
+
+/**
+ * The entries of this browser's lists the server has confirmed. One that is
+ * here is never sent again, so a pin removed on the server stays removed.
+ */
+function syncedKey(identity: readonly unknown[]) {
+  return 'deployments-places-synced:' + JSON.stringify(identity)
+}
+
+/**
+ * The confirmed entries this browser refused to store (its storage is full
+ * or off), by syncedKey. They count until the page is loaded again: without
+ * them every read would send the same entries, and bring back an unpin.
+ */
+const unstored = new Map<string, Set<string>>()
+
+function readSynced(identity: readonly unknown[]): Set<string> {
+  const key = syncedKey(identity)
+  const held = unstored.get(key) ?? []
+  try {
+    const refs: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+    return new Set([...(Array.isArray(refs) ? refs.filter((r): r is string => typeof r === 'string') : []), ...held])
+  } catch {
+    return new Set(held)
+  }
+}
+
+/** Stores the whole set, or holds it for this page load when refused. */
+function writeSynced(identity: readonly unknown[], refs: string[]) {
+  const key = syncedKey(identity)
+  try {
+    localStorage.setItem(key, JSON.stringify(refs))
+    unstored.delete(key)
+  } catch {
+    unstored.set(key, new Set(refs))
+  }
+}
+
+/** This browser's pins as the sidebar lists them: stars, then other things. */
+function localPins(identity: readonly unknown[]): { kind: PlaceKind; id: string }[] {
+  return [
+    ...readFavourites(identity).map((id) => ({ kind: 'project' as const, id })),
+    ...read(storageKey(identity)).pins.filter((p) => p.kind !== 'project'),
+  ]
+}
+
+function settle(identity: readonly unknown[], refs: string[]) {
+  const synced = readSynced(identity)
+  // Only what the browser still lists needs an entry, which bounds it.
+  const listed = new Set([
+    ...localPins(identity).map((p) => refOf('pin', p)),
+    ...read(storageKey(identity)).recents.map((p) => refOf('recent', p)),
+  ])
+  const next = [...new Set([...synced, ...refs])].filter((r) => listed.has(r))
+  if (next.length === synced.size && next.every((r) => synced.has(r))) return
+  writeSynced(identity, next)
+  listeners.forEach((l) => l())
+}
+
+function unsettle(identity: readonly unknown[], ref: string) {
+  const synced = readSynced(identity)
+  if (synced.delete(ref)) writeSynced(identity, [...synced])
+}
+
+/** Runs per page load that sent a write or failed; then the next load tries. */
+const IMPORT_TRIES = 5
+class SessionChanged extends Error {}
+const importing = new Map<string, Promise<void>>()
+const tries = new Map<string, number>()
+/** Refused as gone on this load, with the feature confirmed on. */
+const refused = new Map<string, Set<string>>()
+
+/** Starts over, as a page load does. */
+export function forgetImports() {
+  importing.clear()
+  tries.clear()
+  refused.clear()
+  lanes.clear()
+  cache.clear()
+  unstored.clear()
+}
+
+/**
+ * Hands this browser's Pinned and Recent to the server, after a successful
+ * read of its lists. Nothing here is deleted: an entry the server stored, or
+ * already lists, is noted as confirmed, and everything else (gone, full, or
+ * an error) stays pending, stays on screen and is offered again later.
+ *
+ * The lists belong to one person, but a request goes out as whoever the
+ * browser is signed in as. So the session is read again before anything is
+ * noted and before each write, and the run ends once it is someone else.
+ */
+export function importLocalPlaces(client: QueryClient, identity: readonly unknown[]): Promise<void> {
+  const key = storageKey(identity)
+  const running = importing.get(key)
+  if (running) return running
+  const lists = client.getQueryData<ServerPlaces>(placesKey(identity))
+  // Drops the notes on entries this browser no longer lists.
+  settle(identity, [])
+  const gone = refused.get(key) ?? new Set<string>()
+  refused.set(key, gone)
+  const waiting = (list: 'pin' | 'recent', p: { kind: string; id: string }) => {
+    const ref = refOf(list, p)
+    return !gone.has(ref) && !readSynced(identity).has(ref)
+  }
+  // Nothing is decided about a kind the server could not check: not sent, not
+  // confirmed, even by a row kept from an earlier answer.
+  const listed = new Set([
+    ...(lists?.pins ?? []).filter((p) => !isUnchecked(lists, p)).map((p) => refOf('pin', p)),
+    ...(lists?.recents ?? []).filter((p) => !isUnchecked(lists, p)).map((p) => refOf('recent', p)),
+  ])
+  const open = (list: 'pin' | 'recent', rows: { kind: PlaceKind; id: string }[]) =>
+    rows.filter((p) => waiting(list, p) && !isUnchecked(lists, p))
+  const openPins = open('pin', localPins(identity))
+  const openRecents = open('recent', read(key).recents)
+  const found = [...openPins.map((p) => refOf('pin', p)), ...openRecents.map((p) => refOf('recent', p))].filter((r) => listed.has(r))
+  // Out of tries, nothing more is sent. With no room on the server there is
+  // no point in asking for a pin.
+  const spent = (tries.get(key) ?? 0) >= IMPORT_TRIES
+  const pins = spent || (lists?.pins.length ?? 0) >= PINS_MAX ? [] : openPins.filter((p) => !listed.has(refOf('pin', p)))
+  const recents = spent ? [] : openRecents.filter((p) => !listed.has(refOf('recent', p)))
+  if (!found.length && !pins.length && !recents.length) return Promise.resolve()
+
+  const signal = AbortSignal.timeout(30_000)
+  let confirmed = false
+  // Every run that sends a write counts, whatever comes of it, so nothing
+  // that goes wrong after the answer can make the import repeat for ever.
+  let counted = false
+  const count = () => {
+    if (!counted) tries.set(key, (tries.get(key) ?? 0) + 1)
+    counted = true
+  }
+  // The other writes wait behind this one, so a session read that hangs is
+  // given up with the rest of the run.
+  const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  stopped.catch(() => undefined)
+  const check = async () => {
+    if (!await Promise.race([isHostingIdentity(identity), stopped])) throw new SessionChanged()
+  }
+  /** Sends one entry, unless it needs it no more. */
+  const send = (list: 'pin' | 'recent', write: PlaceWrite, p: { kind: PlaceKind; id: string }) => inOrder(identity, async () => {
+    const still = list === 'pin' ? localPins(identity) : read(key).recents
+    // Unstarred, or confirmed by another tab, while this was waiting.
+    if (!waiting(list, p) || !still.some((q) => placeRef(q) === placeRef(p))) return 'ok'
+    await check()
+    count()
+    const answer = await writePlace(signal, write, p.kind, p.id)
+    if (answer === 'ok') {
+      // On screen from the server's side before it stops being pending.
+      const kept = read(key)[list === 'pin' ? 'pins' : 'recents'].find((q) => placeRef(q) === placeRef(p))
+      const place = kept ? toServer(kept) : { kind: p.kind, id: p.id, name: '' }
+      patch(client, placesKey(identity), (now) => {
+        const rows = list === 'pin' ? now.pins : now.recents
+        if (rows.some((q) => placeRef(q) === placeRef(p))) return now
+        return list === 'pin' ? { ...now, pins: [...rows, place] } : { ...now, recents: [...rows, place].slice(0, RECENTS_MAX) }
+      })
+      if (kept && list === 'recent') notePage(identity, p.kind, p.id, kept.suffix)
+      settle(identity, [refOf(list, p)])
+    } else if (answer === 'gone') {
+      // Only the feature itself may say so: switched off, every thing is a 404.
+      if (!confirmed) {
+        const caps = await client.fetchQuery({ ...hostingCapabilitiesQuery(identity as ReturnType<typeof useHostingIdentity>), staleTime: 0 })
+        if (caps.feature?.('deployments_personal') !== true) throw new Error('Pinned and Recent are not on the server here.')
+        confirmed = true
+      }
+      gone.add(refOf(list, p))
+    }
+    return answer
+  })
+  const run = (async () => {
+    try {
+      await check()
+      settle(identity, found)
+      for (const p of pins) if ((await send('pin', 'pin', p)) === 'full') break
+      // Newest first: each one goes under the last.
+      for (const p of recents) await send('recent', 'older', p)
+    } catch (error) {
+      // Someone else's session is no fault of the import: it waits.
+      if (!(error instanceof SessionChanged)) count()
+      return
+    }
+    if (counted) await client.invalidateQueries({ queryKey: placesKey(identity) })
+  })().finally(() => importing.delete(key))
+  importing.set(key, run)
+  return run
+}
+
+const NO_REFS = '[]'
+
+/** This browser's entries the server has not confirmed, as the server lists stand. */
+function usePending() {
+  const identity = useHostingIdentity()
+  // The text is the snapshot: it changes exactly when the set does.
+  useSyncExternalStore(subscribe, () => (identity?.[2] ? JSON.stringify([...readSynced(identity)]) : NO_REFS), () => NO_REFS)
+  return (list: 'pin' | 'recent', lists: ServerPlaces) => {
+    const synced = identity?.[2] ? readSynced(identity) : new Set<string>()
+    const listed = new Set((list === 'pin' ? lists.pins : lists.recents).map((p) => refOf(list, p)))
+    return (p: { kind: string; id: string }) => !synced.has(refOf(list, p)) && !listed.has(refOf(list, p))
+  }
+}
+
+/**
+ * The starred projects with server Pinned: the server's, and this browser's
+ * until the server has them. Without the server's answer, the browser's.
+ * undefined without the feature, where the star keeps its own list.
+ */
+export function useProjectStars(): Set<string> | undefined {
+  const personal = useDeploymentsPersonal()
+  const identity = useHostingIdentity()
+  const server = useServerPlaces()
+  const pending = usePending()
+  const stars = useSyncExternalStore(subscribe, () => (identity?.[2] ? favouritesSnapshot(identity) : NONE), () => NONE)
+  if (!personal || !identity?.[2]) return undefined
+  if (!server.data) return new Set(stars)
+  const waiting = pending('pin', server.data)
+  return new Set([
+    ...server.data.pins.filter((p) => p.kind === 'project').map((p) => p.id),
+    ...stars.filter((id) => waiting({ kind: 'project', id })),
+  ])
 }
 
 export type ShownPlace = Place & { tone?: Tone }
@@ -211,7 +664,52 @@ function toneOf(place: Place, cards: DeploymentCard[]): Tone {
  * store has no name for yet takes it from the entry's cards; one with no
  * name anywhere is left out rather than shown as an id.
  */
-export function usePlaces(): { ready: boolean; pins: ShownPlace[]; recents: ShownPlace[] } {
+export function usePlaces(): { ready: boolean; hold?: Hold; pins: ShownPlace[]; recents: ShownPlace[] } {
+  const personal = useDeploymentsPersonal()
+  const settled = useDeploymentsSettled()
+  const answered = useDeploymentsAnswered()
+  const identity = useHostingIdentity()
+  const local = useLocalPlaces()
+  const server = useServerPlaces()
+  const pending = usePending()
+  const cards = useCachedOverview()?.cards ?? []
+  const shapeStore = identity?.[2] ? shapeKey(identity) : ''
+  const data = personal && identity ? server.data : undefined
+  const shown = (p: Place): ShownPlace => ({ ...p, tone: toneOf(p, cards) })
+  let pins: ShownPlace[] = []
+  let recents: ShownPlace[] = []
+  if (data && identity) {
+    const pages = readPages(identity)
+    // The server's first, then what this browser still has to hand over.
+    pins = [...data.pins.flatMap((p) => fromServer(p) ?? []).map(shown), ...local.pins.filter(pending('pin', data))]
+    recents = [
+      ...data.recents.flatMap((p) => fromServer(p, pages[p.kind + '/' + p.id]) ?? []).map(shown),
+      ...local.recents.filter(pending('recent', data)),
+    ].slice(0, RECENTS_MAX)
+  }
+  const shape = data ? JSON.stringify({ pins: pins.length, recents: recents.length, rail: railPlaces(pins, recents).length }) : ''
+  useEffect(() => {
+    if (!shape || !shapeStore) return
+    try { localStorage.setItem(shapeStore, shape) } catch { /* Only the loading height is lost. */ }
+  }, [shape, shapeStore])
+  // A shape is only kept while the lists live on the server: once the
+  // capability is confirmed off, drop it so a later load draws at once.
+  useEffect(() => {
+    if (!settled || !answered || personal || !shapeStore) return
+    try { localStorage.removeItem(shapeStore) } catch { /* Nothing to drop. */ }
+  }, [settled, answered, personal, shapeStore])
+  if (data) return { ready: true, pins, recents }
+  // A browser that last drew the server's lists holds their height until
+  // they, or the answer that they are off, arrive. One that never has draws
+  // its own lists, which the server's then take over in place.
+  const waiting = personal ? !server.isError && server.fetchStatus !== 'paused' : !settled
+  if (waiting && identity && hasShape(shapeStore)) return { ready: true, hold: readShape(identity), pins: [], recents: [] }
+  // A failed read, or no network, shows what this browser still has.
+  return local
+}
+
+/** Today's browser-storage lists, exactly as without the capability. */
+function useLocalPlaces(): { ready: boolean; pins: ShownPlace[]; recents: ShownPlace[] } {
   const identity = useHostingIdentity()
   const key = identity?.[2] ? storageKey(identity) : ''
   const stored = useSyncExternalStore(subscribe, () => (key ? read(key) : EMPTY), () => EMPTY)

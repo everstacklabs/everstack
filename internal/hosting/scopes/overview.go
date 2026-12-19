@@ -234,24 +234,33 @@ type readSet struct {
 	grant   projects.ProductAccess
 	things  projects.Things
 	private map[string]bool
+	// unknown are kinds whose access check failed, not kinds refused.
+	unknown []string
 }
 
 // read takes the machine facts the caller needs; private is false only
 // where no card or badge depends on a private machine's facts.
 func (s *Service) read(ctx context.Context, tenant, person string, facts projects.ThingFacts, private bool) (readSet, error) {
+	return s.readThings(ctx, tenant, person, private, func(r readSet) (projects.Things, error) {
+		return s.store.DeploymentThingsFor(ctx, tenant, r.cell, r.grant, facts)
+	})
+}
+
+// readThings is read over the things list gives for the decided access.
+func (s *Service) readThings(ctx context.Context, tenant, person string, private bool, list func(readSet) (projects.Things, error)) (readSet, error) {
 	if !s.DeploymentsFor(tenant) || s.store == nil || person == "" {
 		return readSet{}, ErrNotFound
 	}
-	kinds, can, grant := s.readableAccess(ctx, tenant)
+	kinds, can, grant, unknown := s.accessKinds(ctx, tenant)
 	if !can.Read {
 		return readSet{}, ErrNotFound
 	}
-	r := readSet{kinds: kinds, grant: grant}
+	r := readSet{kinds: kinds, grant: grant, unknown: unknown}
 	if slices.Contains(kinds, "bucket") {
 		r.cell = bucketCell(ctx)
 	}
 	var err error
-	if r.things, err = s.store.DeploymentThingsFor(ctx, tenant, r.cell, grant, facts); err != nil {
+	if r.things, err = list(r); err != nil {
 		return readSet{}, err
 	}
 	if private {

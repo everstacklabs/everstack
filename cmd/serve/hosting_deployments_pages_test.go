@@ -2,7 +2,9 @@ package serve
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
@@ -120,4 +122,38 @@ func containsKey(body, key string) bool {
 		}
 	}
 	return false
+}
+
+// Pages and server Pinned and Recent each follow the nav set and neither
+// needs the other: all four combinations parse, and the capability answer
+// carries exactly the keys that are on.
+func TestHostingDeploymentsPagesAndPersonalAreIndependent(t *testing.T) {
+	scoped := projects.Instances{"one": {}, "two": {}}
+	person := deploymentsLogin(t, 0, "one", "person")
+	for _, tc := range []struct{ pages, personal bool }{{}, {pages: true}, {personal: true}, {pages: true, personal: true}} {
+		t.Run(fmt.Sprintf("pages=%t personal=%t", tc.pages, tc.personal), func(t *testing.T) {
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_NAV_ENABLED", "true")
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_NAV_INSTANCES", "one,two")
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_PAGES_ENABLED", strconv.FormatBool(tc.pages))
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_PAGES_INSTANCES", "one")
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_ENABLED", strconv.FormatBool(tc.personal))
+			t.Setenv("EVS_HOSTING_DEPLOYMENTS_PERSONAL_INSTANCES", "one")
+			got, err := hostingDeploymentsFromEnv(scoped)
+			require.NoError(t, err)
+			require.Equal(t, tc.pages, got.pages.Contains("one"))
+			require.Equal(t, tc.personal, got.personal.Contains("one"))
+			h := deploymentsFixture(t, scoped, got)
+			h.create(t, "one")
+			var flags map[string]bool
+			require.NoError(t, json.Unmarshal([]byte(h.call(t, person, http.MethodGet, hostingRoot+"/capabilities", "", http.StatusOK)), &flags))
+			require.True(t, flags["deployments_nav"])
+			require.Equal(t, tc.pages, flags["deployments_pages"])
+			require.Equal(t, tc.personal, flags["deployments_personal"])
+			places := http.StatusNotFound
+			if tc.personal {
+				places = http.StatusOK
+			}
+			require.Equal(t, places, answer(h, person, http.MethodGet, placesRoot).Code)
+		})
+	}
 }

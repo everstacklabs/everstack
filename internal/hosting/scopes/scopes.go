@@ -50,7 +50,9 @@ type Service struct {
 	deployments projects.Instances
 	rulesLive   bool
 	// pages is the project and thing pages set, inside deployments.
-	pages    projects.Instances
+	pages projects.Instances
+	// personal is the Pinned and Recent set, inside deployments.
+	personal projects.Instances
 	machines Machines
 
 	mu       sync.Mutex
