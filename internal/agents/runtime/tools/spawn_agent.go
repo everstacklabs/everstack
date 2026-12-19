@@ -250,7 +250,10 @@ func withoutSelectedChildRuntimeTools(tools []string) []string {
 	return filtered
 }
 
-func disabledRuntimeToolSet(config map[string]interface{}) map[string]struct{} {
+// DisabledRuntimeToolSet reads the runtime tools an agent has switched off.
+// Runtime tools (sandbox, browser, memory and the like) are offered by default;
+// config.disabled_runtime_tools is the only list that removes one.
+func DisabledRuntimeToolSet(config map[string]interface{}) map[string]struct{} {
 	disabled := make(map[string]struct{})
 	if config == nil {
 		return disabled
@@ -787,7 +790,7 @@ func (h *SpawnAgentHandler) execute(ctx context.Context, args map[string]interfa
 	var childSandboxCtx *SandboxSessionContext
 	var childRevision *revision.Revision
 	var childBrowserConfig sandbox.BrowserConfig
-	childDisabledRuntimeTools := disabledRuntimeToolSet(childAgentConfig)
+	childDisabledRuntimeTools := DisabledRuntimeToolSet(childAgentConfig)
 	childRuntimeToolEnabled := func(name string) bool {
 		_, disabled := childDisabledRuntimeTools[name]
 		return !disabled
