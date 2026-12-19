@@ -1,98 +1,115 @@
-# Everstack local quickstart
+# Run Everstack locally
 
-This Compose file builds the Community Edition from this repository and runs it
-on your machine for evaluation. Nothing is pulled from a private registry: the
-only images downloaded are the public `pgvector/pgvector:pg16` database image
-and the public base images the build uses.
+The quickstart builds Community Edition from source and starts two containers.
+The Everstack server includes the gateway, API and dashboard. PostgreSQL 16 with
+pgvector stores accounts, workflows and projects. The server applies database
+migrations when it starts.
 
-## What it starts
+You need Docker with Compose v2, about 6 GB of memory for the first build and
+port `8089` available on `127.0.0.1`. The first build can take several minutes.
 
-| Service | What it is | Port |
-| --- | --- | --- |
-| `everstack` | Gateway, API and the embedded admin dashboard, built from `build/Dockerfile` with the `ce` build tag | `127.0.0.1:8089` |
-| `postgres` | PostgreSQL 16 with pgvector, for platform state | not published |
-
-The gateway applies its database migrations when it starts. There is no
-separate migration step.
-
-Sign-in is on (`EVS_AUTH_MODE=builtin`): the first account you register in the
-dashboard becomes the instance owner. The port is still published on
-`127.0.0.1` only, because this setup uses plain HTTP and example secrets. Do not
-expose it to a network.
-
-## What it leaves out
-
-These are left out on purpose so the first run stays small. Each one changes
-what you can see in the dashboard.
-
-- **ClickHouse.** The gateway runs with `EVS_DATABASE_MODE=single` (PostgreSQL
-  only). Trace and log storage needs ClickHouse, so the trace views stay empty
-  in this setup. See [Adding tracing](#adding-tracing).
-- **Telemetry.** It is switched off: `EVS_TELEMETRY_ENABLED` is `false`.
-- **Redis.** The cache is in memory (`EVS_CACHE_TYPE=memory`).
-- **Sandboxes.** The container has no access to a Docker daemon, so sandboxes
-  and isolated functions are not available. See [Sandboxes](#sandboxes).
-
-## Requirements
-
-- Docker with Compose v2
-- About 6 GB of memory for the first source build
-- Port `8089` free on `127.0.0.1`
+> [!IMPORTANT]
+> Use this setup on your own machine only. It uses plain HTTP and example
+> secrets. Keep the port bound to loopback. The first person to register owns
+> the instance.
 
 ## Start
 
-From the repository root. The first build takes several minutes; later builds
-reuse Docker's cache.
+Run these commands from the repository root.
 
 ```bash
 docker compose -f examples/quickstart/compose.yaml up -d --build
-curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8089/debug/healthz
+curl --fail --retry 30 --retry-delay 2 --retry-all-errors \
+  http://localhost:8089/debug/healthz
 ```
 
-Open [http://localhost:8089](http://localhost:8089). In the dashboard:
+Open [localhost:8089](http://localhost:8089) and create an account.
+You can try Studio and save a sandbox project before you connect a model.
 
-1. Register the first account. It becomes the instance owner.
-2. Add an OpenAI, Anthropic, Google, Ollama or other provider key under
-   **Vault → LLM Providers**.
-3. Create an Everstack API key under **Vault → API Keys**.
-4. Send an OpenAI-compatible request with a model that provider serves.
+## Test a workflow
 
-The API needs an Everstack API key, and you create the first one from the
-signed-in dashboard. Until a provider is configured, `GET /v1/models`
-returns an empty list and a chat completion returns `404` with
-`model not found`.
+1. Open **Agents → Studio → New workflow** and choose **Triage a ticket**.
+2. Once the draft is saved, select **Test example** (**Test** on smaller screens).
+3. In **Tests**, run the **Invoice question** case with **Run case**.
 
-The gateway accepts the Everstack API key in the `x-evs-api-key` header:
+The example pins a response on **Classify ticket**. Look for **Passed**, three
+green checks and `billing · Duplicate charge`. Open **Case outputs** to see how
+**Prepare handoff** turns the classification into a queue and subject.
+
+Run the example when you first open it. If you reopen a saved graph without
+the example's pin, start a new example to repeat the test without a provider.
+
+## Sandboxes
+
+Try the [ticket router](./sandbox/) locally with Python 3.
+It uses only the standard library.
 
 ```bash
-export EVERSTACK_API_KEY="replace-with-your-everstack-api-key"
+python3 -B examples/quickstart/sandbox/test.py
+```
 
+Expect `All 4 tickets routed correctly.` To save the same files in Everstack,
+use the dashboard on a desktop.
+
+1. Open **Sandboxes → Projects → New project**. On narrower screens, look for
+   the folder icon labelled **Coding projects**.
+2. Name the project and select **Python 3**. Before editing the starter, choose
+   **Import files** and select [`triage.py`](./sandbox/triage.py) and
+   [`test.py`](./sandbox/test.py) together from `examples/quickstart/sandbox/`.
+3. Check that **Test entry** is `test.py` and choose **Save project**.
+4. With a sandbox backend configured, choose **Tests only → Run tests**.
+   Everstack runs the saved version in a fresh offline sandbox without a model
+   call. You can review the result under **Tasks**.
+
+The quickstart can store and version projects. It leaves sandbox execution and
+isolated functions off. The Docker backend needs a Docker daemon and a guest
+image. Keep the host Docker socket out of the quickstart. The default guest
+images are built separately using the
+[Dockerfiles in this repository](../../internal/sandbox/docker/).
+
+**Coding agent** shares project content and your instructions with the selected
+model. Use sample files without credentials or customer data. Review proposed
+changes before accepting a new version. See [Sandbox projects](https://docs.everstack.ai/sandboxes/projects/).
+
+## Connect a model
+
+Under **Gateway → Providers**, connect a provider and enable a model. Create a
+separate key under **Gateway → API keys** for your application. Store this
+Everstack key in the `EVERSTACK_API_KEY` environment variable. Keep the provider
+credential in the dashboard.
+
+```bash
+curl --fail-with-body http://localhost:8089/v1/models \
+  -H "Authorization: Bearer $EVERSTACK_API_KEY"
+```
+
+Choose a model ID from the response. Replace `gpt-4o-mini` below if needed.
+
+```bash
 curl --fail-with-body http://localhost:8089/v1/chat/completions \
-  -H 'content-type: application/json' \
-  -H "x-evs-api-key: ${EVERSTACK_API_KEY}" \
+  -H "Authorization: Bearer $EVERSTACK_API_KEY" \
+  -H 'Content-Type: application/json' \
   -d '{
     "model": "gpt-4o-mini",
-    "messages": [{"role": "user", "content": "Say hello from Everstack"}]
+    "messages": [{"role": "user", "content": "My invoice has two charges."}]
   }'
 ```
 
-The OpenAI-compatible endpoints under `/v1` also accept it as a bearer token,
-so OpenAI client libraries work with only a base URL change:
-
-```bash
-curl --fail-with-body http://localhost:8089/v1/chat/completions \
-  -H 'content-type: application/json' \
-  -H "Authorization: Bearer ${EVERSTACK_API_KEY}" \
-  -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hello"}]}'
-```
-
-With your own provider key, the provider bills inference directly and the
-Everstack model-usage charge is **$0**.
+OpenAI-compatible clients can use `http://localhost:8089/v1` as the base URL
+and the Everstack key as the API key. The gateway also accepts that key in
+`x-evs-api-key`. With your own provider credentials, the provider bills
+inference directly.
 
 ## Adding tracing
 
-Traces, logs and the observability views are stored in ClickHouse. To enable
-them, run a ClickHouse server and start the gateway in hybrid mode:
+The quickstart uses PostgreSQL alone, an in-memory cache and
+`EVS_TELEMETRY_ENABLED=false`. It does not start Redis or ClickHouse. Traces
+and logs need ClickHouse, so the dashboard has no stored traces by default.
+
+To ingest traces from an application, start a ClickHouse server reachable from
+the gateway. Configure the `everstack` service for hybrid mode and supply a DSN
+for your server. Replace the example values and keep credentials out of source
+control.
 
 ```yaml
 environment:
@@ -100,25 +117,14 @@ environment:
   EVS_CLICKHOUSE_DSN: clickhouse://USER:PASSWORD@clickhouse:9000/everstack
 ```
 
-In hybrid mode the gateway creates its ClickHouse tables at startup and accepts
-OpenTelemetry traces from your own applications over OTLP/HTTP at
-`/api/public/otel/v1/traces`, authenticated with an Everstack API key.
+Restart the gateway so it can create its ClickHouse tables. Send OTLP/HTTP
+traces to `http://localhost:8089/api/public/otel/v1/traces` with an
+`Authorization: Bearer <Everstack API key>` header. Open **Observability → Traces**
+to inspect the span waterfall. Send synthetic data while testing.
 
-This repository does not yet ship a tested Compose file for this setup, and the
-pipeline that turns the gateway's own requests into trace rows (an
-OpenTelemetry Collector writing to the same ClickHouse database, see
-`build/otel-collector-config.yaml`) has not been verified end to end for
-self-hosting. Treat it as work in progress and report what you find in
-[GitHub Discussions](https://github.com/everstacklabs/everstack/discussions).
-
-## Sandboxes
-
-The sandbox Docker backend starts containers through a Docker daemon, which
-means giving the gateway access to that daemon. That is equivalent to root on
-the host, so the quickstart does not do it. The default sandbox images are not
-yet published to a public registry; their Dockerfiles are in
-`internal/sandbox/docker/`. Running sandboxes on a self-hosted install is not
-covered by a tested guide yet.
+Collecting the gateway's own telemetry takes additional setup. The
+[collector configuration](../../build/otel-collector-config.yaml) is a
+reference. The quickstart does not configure or test that pipeline.
 
 ## Stop
 
@@ -126,7 +132,8 @@ covered by a tested guide yet.
 docker compose -f examples/quickstart/compose.yaml down
 ```
 
-Add `--volumes` to delete the local database and Everstack data.
+This preserves the local volumes. Adding `--volumes` deletes the local
+database and Everstack data.
 
 ## Troubleshooting
 
@@ -135,8 +142,13 @@ docker compose -f examples/quickstart/compose.yaml ps
 docker compose -f examples/quickstart/compose.yaml logs -f everstack
 ```
 
+- If the health check cannot connect, check for a port conflict or a failed build.
+- If `GET /v1/models` returns an empty list or chat returns `404`, confirm that
+  you connected a provider and selected a model it serves.
+- If a project saves but cannot run, check the [sandbox requirements](#sandboxes).
+
 ## Before you run it anywhere else
 
-Do not reuse the example database password or API-key hash secret. Keep
-authentication on, use TLS and managed secrets, and set up backups before
-exposing the service to a network.
+Replace the example database password and API key hash secret. Keep
+authentication enabled, use TLS and managed secrets, and set up backups
+before exposing the service to a network.
