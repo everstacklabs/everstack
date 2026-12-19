@@ -1775,10 +1775,10 @@ export function AgentFormDialog({
     }
   }, [activeTab, registryView, debouncedSkillSearch, fetchRegistryBrowse])
 
-  // Infinite scroll for registry browse — listens on the sheet's scroll container
+  // Infinite scroll for registry browse: listens on the Skills tab, which scrolls
+  // as a whole so a long installed list never runs under the footer
   const handleSkillsScroll = useCallback(() => {
     if (!registryHasMore || registryLoading || debouncedSkillSearch) return
-    // The sheet itself is the scroll container (SheetContent with overflow-y-auto)
     const el = skillsScrollRef.current?.closest(
       '[data-radix-scroll-area-viewport], [class*="overflow-y-auto"]',
     ) as HTMLElement | null
@@ -1798,7 +1798,6 @@ export function AgentFormDialog({
 
   useEffect(() => {
     if (activeTab !== 'skills') return
-    // Find the sheet scroll container
     const sentinel = skillsScrollRef.current
     const el = sentinel?.closest(
       '[data-radix-scroll-area-viewport], [class*="overflow-y-auto"]',
@@ -3548,7 +3547,7 @@ export function AgentFormDialog({
                 <TabsContent
                   value="skills"
                   forceMount
-                  className="flex flex-col gap-4 mt-0 flex-1 min-h-0 data-[state=inactive]:hidden"
+                  className="space-y-4 mt-0 flex-1 min-h-0 overflow-y-auto scrollbar-macos data-[state=inactive]:hidden"
                 >
                   {/* Installed skills */}
                   {skills.length > 0 && (
@@ -3590,7 +3589,7 @@ export function AgentFormDialog({
                   )}
 
                   {/* Browse registry */}
-                  <div className="space-y-3 flex-1 min-h-0 overflow-y-auto scrollbar-macos">
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <Label className="text-xs text-zinc-400 uppercase tracking-wide">
                         Browse Registry
