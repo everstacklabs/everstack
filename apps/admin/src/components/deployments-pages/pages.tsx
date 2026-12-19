@@ -19,7 +19,7 @@ import {
 } from '@/server/hosting-scopes'
 import type { DeploymentCard, DeploymentsOverview } from '@/server/hosting-deployments'
 import { useLogTrail, useScopeActivity, useScopeUsage } from './adapters'
-import { ProjectMark, useCrumbs } from './crumbs'
+import { ProjectMark, useCrumbs, useUnplacedCrumbs } from './crumbs'
 import { kindPage, kindHasFeature } from './kinds'
 import { PageNotice } from './parts'
 import { AddButton, LoneApp, addressesOf, useProjectEnvironment } from './project-environment'
@@ -391,6 +391,7 @@ function Unplaced({ kind, id, feature }: { kind: string; id: string; feature?: s
   const card = cards.data?.cards.find((c) => c.thing.kind === kind && c.thing.id === id && !c.thing.project && !c.restricted)
   const known = isPageKind(kind) && (feature === undefined || (isFeature(feature) && kindHasFeature(kind, feature)))
   useOpened(card && known ? thingPlace(card, true, feature ? SUFFIX[feature] : undefined) : undefined)
+  useUnplacedCrumbs(known ? card : undefined, unplacedBase(kind, id), feature as Feature | undefined)
   if (!isPageKind(kind) || (feature !== undefined && !(isFeature(feature) && kindHasFeature(kind, feature)))) return <DefaultGlobalNotFound />
   if (cards.isPending) return <Waiting />
   if (!cards.data) return <div className="hosting-page"><Retry onRetry={() => void cards.refetch()}>Couldn’t load this page.</Retry></div>

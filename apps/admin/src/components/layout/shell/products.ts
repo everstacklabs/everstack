@@ -367,6 +367,7 @@ const PREFIX_OWNERS: Array<[string, ProductId, ProductId?]> = [
   ['/deployments/sandboxes', 'sandboxes', 'deployments'],
   ['/deployments/functions', 'functions', 'deployments'],
   ['/deployments/projects', 'deployments', 'agents'],
+  ['/deployments/unplaced', 'deployments', 'agents'],
   ['/deployments/memory', 'memory'],
   ['/deployments', 'agents'],
   ['/observability', 'observability'],
@@ -396,6 +397,16 @@ export function productForPath(
       return all.find((p) => p.id === id) ?? (then ? all.find((p) => p.id === then) : undefined) ?? null
   }
   return null
+}
+
+/**
+ * Pages that run inside the Hosting scope: the Hosting product, or under
+ * Deployments its project list, project pages and the pages of things in no
+ * project.
+ */
+export function hostingScoped(product: ProductId | undefined, pathname: string): boolean {
+  if (product === 'hosting') return true
+  return product === 'deployments' && /^\/(?:hosting|deployments\/(?:projects|unplaced))(?:\/|$)/.test(pathname)
 }
 
 // These top-level pages are reachable by URL without adding navigation tabs.

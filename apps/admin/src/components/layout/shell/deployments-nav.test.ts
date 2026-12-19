@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeTab, buildProducts, productForPath } from './products'
+import { hostingScoped, activeTab, buildProducts, productForPath } from './products'
 import { deploymentsPageCount } from './deployments-counts'
 
 const flags = { guardrails: true, customDomain: true, catalog: true, canManageBilling: true, badges: {} }
@@ -16,7 +16,7 @@ describe('Deployments nav', () => {
       ])
       const all = [...unset.products, unset.settings]
       for (const [path, owner] of [
-        ['/deployments/projects', 'agents'], ['/deployments', 'agents'], ['/storage/overview', 'sandboxes'],
+        ['/deployments/projects', 'agents'], ['/deployments/unplaced/app/box-1', 'agents'], ['/deployments', 'agents'], ['/storage/overview', 'sandboxes'],
         ['/sites/docs', 'sandboxes'], ['/deployments/functions', 'functions'],
         ['/hosting/shop/production', hostingRedesign ? 'hosting' : null],
       ] as const) {
@@ -37,6 +37,8 @@ describe('Deployments nav', () => {
     for (const [path, tab] of [
       ['/deployments', '/deployments'],
       ['/deployments/projects', '/deployments/projects'],
+      ['/deployments/unplaced/app/box-1', null],
+      ['/deployments/unplaced/app/box-1/logs', null],
       ['/hosting/shop/production', null],
       ['/hosting/apps/box-1', null],
       ['/deployments/sandboxes/box-1/logs', '/deployments/sandboxes'],
@@ -47,6 +49,12 @@ describe('Deployments nav', () => {
       expect(product?.id, path).toBe('deployments')
       expect(activeTab(product, path)?.href ?? null, path).toBe(tab)
     }
+    // A project's pages and an unplaced thing's carry no product tabs.
+    for (const path of ['/deployments/projects', '/deployments/projects/shop/production', '/deployments/unplaced/app/box-1', '/deployments/unplaced/app/box-1/logs', '/hosting/shop/production']) {
+      expect(hostingScoped('deployments', path), path).toBe(true)
+      expect(hostingScoped('agents', path), path).toBe(false)
+    }
+    for (const path of ['/deployments', '/deployments/sandboxes/box-1', '/sites/docs']) expect(hostingScoped('deployments', path), path).toBe(false)
     // Studio and the agent pages stay with Agents.
     expect(productForPath(all, '/deployments/studio')?.id).toBe('agents')
     expect(productForPath(all, '/deployments/agents/a-1')?.id).toBe('agents')

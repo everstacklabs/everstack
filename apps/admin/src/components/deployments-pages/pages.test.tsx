@@ -448,6 +448,18 @@ describe('the crumbs', () => {
   const Crumbs = () => <nav aria-label="Crumbs">{useScopeCrumbs()?.map((c) => <div key={c.label}>{c.switcher ?? c.label}</div>)}</nav>
   const page = () => <HostingScope><Crumbs /><ProjectScopeRoute project="shop" env="production" feature="logs" /></HostingScope>
 
+  it('name a thing in no project, then its grown feature', async () => {
+    show(<HostingScope><Crumbs /><UnplacedRoute kind="app" id="sb-loose" /></HostingScope>)
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'Crumbs' }).textContent).toBe('loose-api'))
+    cleanup()
+    show(<HostingScope><Crumbs /><UnplacedRoute kind="app" id="sb-loose" feature="logs" /></HostingScope>)
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'Crumbs' }).textContent).toBe('loose-apiLogs'))
+    cleanup()
+    show(<HostingScope><Crumbs /><UnplacedRoute kind="app" id="nobody" /></HostingScope>)
+    await screen.findByTestId('not-found')
+    expect(screen.getByRole('navigation', { name: 'Crumbs' }).textContent).toBe('')
+  })
+
   it('switch nothing while there is one project and one environment', async () => {
     show(page())
     const crumbs = await screen.findByRole('navigation', { name: 'Crumbs' })
