@@ -92,17 +92,17 @@ describe('Pinned', () => {
     expect(later.result.current.pins[0].tone).toBeUndefined()
   })
 
-  it('gives a project the logo its own page draws: attention, then an address, then id', () => {
+  it('gives a project the logo its own page draws: its first app or worker by id, however they are doing', () => {
     const app = (id: string, framework: string, extra: Partial<DeploymentCard> = {}): DeploymentCard => ({ group: 'quiet', thing: { kind: 'app', id, name: id, project: shop, framework }, ...extra })
     const worker: DeploymentCard = { group: 'needs_you', rule: 'release_failed', thing: { kind: 'worker', id: 'a-worker', name: 'w', project: shop, framework: 'python' } }
     const first = app('b', 'vite')
     const served = app('c', 'astro', { release: { id: 'r', at: '2026-12-18T10:00:00Z' } })
     const broken = app('d', 'next', { group: 'needs_you', rule: 'failing' })
     const mark = (cards: DeploymentCard[]) => placeFor('/hosting/shop/production', cards)?.mark?.framework
-    expect(mark([orders, worker, first, served, broken])).toBe('next')
-    expect(mark([orders, worker, first, served])).toBe('astro')
-    expect(mark([orders, worker, first])).toBe('python')
-    expect(mark([orders, first])).toBe('vite')
+    expect(mark([orders, broken, served, first, worker])).toBe('python')
+    expect(mark([orders, broken, served, first])).toBe('vite')
+    // The logo holds still while an app fails, recovers or goes live.
+    expect(mark([orders, { ...first, group: 'needs_you', rule: 'failing' }, { ...broken, group: 'quiet', rule: undefined }])).toBe('vite')
     expect(placeFor('/hosting/shop/production', [orders])?.mark?.kind).toBe('postgres')
   })
 

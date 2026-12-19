@@ -229,7 +229,8 @@ const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-di
 /** How long one point of the series covers. */
 export const bucketMs = (metrics: ScopeMetrics) => (metrics.range === '7d' ? 3_600_000 : 900_000)
 
-export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; lastVisit?: string | null }) {
+/** `end`: what to call the right edge when it is no longer now. */
+export function MetricsChart({ metrics, lastVisit, end }: { metrics: ScopeMetrics; lastVisit?: string | null; end?: string }) {
   const from = Date.parse(metrics.from)
   const to = Date.parse(metrics.to)
   const span = Math.max(1, to - from)
@@ -255,7 +256,7 @@ export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; la
   const visit = lastVisit ? Date.parse(lastVisit) : NaN
   const showVisit = visit > from && visit < to
   // A tick label gives way to "Your last visit" and to "Now".
-  const crowded = (at: number) => x(at) < 4 || x(at) > 92 || (showVisit && Math.abs(x(at) - x(visit)) < 9)
+  const crowded = (at: number) => x(at) < 4 || x(at) > (end ? 82 : 92) || (showVisit && Math.abs(x(at) - x(visit)) < 9)
   return (
     <div className="dp-chart" data-testid="metrics-chart">
       <div className="dp-chart-plot">
@@ -284,7 +285,7 @@ export function MetricsChart({ metrics, lastVisit }: { metrics: ScopeMetrics; la
           </span>
         ))}
         {showVisit && <span className="dp-chart-visit-label" style={{ left: `${x(visit)}%` }}>Your last visit</span>}
-        <span className="dp-chart-now">Now</span>
+        <span className="dp-chart-now">{end ?? 'Now'}</span>
       </div>
     </div>
   )

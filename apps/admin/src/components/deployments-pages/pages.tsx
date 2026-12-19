@@ -22,7 +22,7 @@ import { kindPage, kindHasFeature } from './kinds'
 import { PageNotice } from './parts'
 import { AddButton, LoneApp, addressesOf, useProjectEnvironment } from './project-environment'
 import { gone, refused } from './reads'
-import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, lineCount, usageAmounts, usageWords, type TrailNames } from './slices'
+import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, lastRead, lineCount, usageAmounts, usageWords, type TrailNames } from './slices'
 import { featureHref, isFeature, unplacedBase, type Feature, type Scope, type ThingKind } from './scope'
 import { ThingPage, thingNames, useInstanceLabel, useOverviewCards } from './thing-page'
 import '@/components/hosting/hosting-page.css'
@@ -161,11 +161,12 @@ function FeatureRow({ scope, where }: { scope: Scope; where: string }) {
   const activity = useScopeActivity(scope, 50)
   const lines = trail.data?.find((step) => step.level === 'environment')
   const bill = usage.data?.available ? usageAmounts(usage.data.usage) : undefined
-  const today = activity.data?.filter((row) => new Date(row.at).toDateString() === new Date().toDateString()).length
+  // An old reading can say nothing of today.
+  const today = activity.lastRead ? undefined : activity.data?.filter((row) => new Date(row.at).toDateString() === new Date().toDateString()).length
   // All of the rows given are today's, and there are more: so may those be.
   const most = !!activity.more && today === activity.data?.length
   const items: { feature: 'logs' | 'usage' | 'activity'; count?: string }[] = [
-    ...(trail.available && !trail.refused ? [{ feature: 'logs' as const, count: lines?.count != null ? `${lineCount(lines)} ${lines.count === 1 ? 'line' : 'lines'} last hour` : undefined }] : []),
+    ...(trail.available && !trail.refused ? [{ feature: 'logs' as const, count: lines?.count != null ? `${lineCount(lines)} ${lines.count === 1 ? 'line' : 'lines'}${trail.lastRead ? `, ${lastRead(trail.lastRead).toLowerCase()}` : ' last hour'}` : undefined }] : []),
     ...(usage.available && !usage.refused && usage.data?.available !== false ? [{ feature: 'usage' as const, count: bill?.charge ?? (bill?.estimate && `est. ${bill.estimate}`) }] : []),
     ...(activity.available && !activity.refused ? [{ feature: 'activity' as const, count: today !== undefined ? `${n(today)}${most ? '+' : ''} today` : undefined }] : []),
   ]
@@ -198,7 +199,7 @@ function ProjectLine({ r, scope, domains }: { r: ResolvedScope; scope: Scope; do
     <div className="dp-pline">
       <div><span className="dp-meta">Environment</span><span {...replayMask}>{r.environment?.name}</span></div>
       {!!domains.length && <div><span className="dp-meta">Domains</span><span className="min-w-0 truncate" {...replayMask}>{domainWords(domains)}</span></div>}
-      {usage.data?.available && <div><span className="dp-meta">This month</span><span>{usageWords(usage.data.usage)}</span></div>}
+      {usage.data?.available && <div><span className="dp-meta">This month</span><span>{usageWords(usage.data)}</span></div>}
     </div>
   )
 }

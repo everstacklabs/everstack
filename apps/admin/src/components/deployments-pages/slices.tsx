@@ -6,27 +6,36 @@ import {
 import { SkelLine } from '@everstack/ui/rows'
 import { replayBlock, replayMask } from '@/lib/replay-privacy'
 import { cn } from '@/lib/utils'
+import { when } from '@/components/deployments-live/copy'
 import { metricName, money } from '@/components/hosting/usage-format'
 import { NewerGatewayError, ScopeReadError, type ScopeMetrics, type ScopeUsage } from '@/server/hosting-scopes'
 import { useLogTrail, useScopeActivity, useScopeLogs, useScopeMetrics, useScopeUsage, type ActivityRow, type LogRow, type TrailStep } from './adapters'
 import { CountTrail, Figures, MetricsChart, Pick, Slice, bucketMs, type TrailLabel } from './parts'
+import type { Cut } from './lines'
+import type { LiveProblem } from './live'
 import { refused } from './reads'
 import { LOG_RANGES, featureHref, logRange, type LogRange, type Scope } from './scope'
 
 const numbers = new Intl.NumberFormat('en-US')
 const clock = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 
-/** Time, the copy or source a line came from, and the line. */
-function Lines({ rows, wide = false }: { rows: LogRow[]; wide?: boolean }) {
+/** "Last read 14:05": these figures are from then, not now. */
+export const lastRead = (at: number) => `Last read ${when(new Date(at).toISOString(), new Date())}`
+
+/** Time, the copy or source a line came from, and the line. A cut says where lines are missing. */
+function Lines({ rows, wide = false, cut }: { rows: LogRow[]; wide?: boolean; cut?: Cut }) {
+  const line = (row: LogRow) => (
+    <div key={row.id} className={cn('dp-line', row.level === 'error' && 'dp-line-bad', row.level === 'warn' && 'dp-line-warn')}>
+      <span className="dp-line-at">{clock(row.ts)}</span>
+      <span className="dp-line-who">{row.who}</span>
+      <span className="dp-line-text">{row.line}</span>
+    </div>
+  )
   return (
     <div className={cn('dp-lines', wide && 'dp-lines-wide')} {...replayMask}>
-      {rows.map((row) => (
-        <div key={row.id} className={cn('dp-line', row.level === 'error' && 'dp-line-bad', row.level === 'warn' && 'dp-line-warn')}>
-          <span className="dp-line-at">{clock(row.ts)}</span>
-          <span className="dp-line-who">{row.who}</span>
-          <span className="dp-line-text">{row.line}</span>
-        </div>
-      ))}
+      {rows.slice(0, cut?.at).map(line)}
+      {cut && <p className="dp-cut">{cut.sure ? 'Lines left out' : 'Lines may be missing here'}</p>}
+      {cut && rows.slice(cut.at).map(line)}
     </div>
   )
 }
@@ -52,11 +61,12 @@ function trailLabels(names: TrailNames, scope: Scope, range: LogRange): TrailLab
 }
 
 /** "3,906 of 20,004 lines in acme, last hour": this scope's share of the instance. */
-function logsMeta(steps: TrailStep[] | undefined, instance: string) {
+function logsMeta(steps: TrailStep[] | undefined, instance: string, old?: number) {
   const all = steps?.find((s) => s.level === 'instance')
   const here = steps?.[steps.length - 1]
-  if (!here || here.count === null) return 'Last hour'
-  return all?.count ? `${lineCount(here)} of ${lineCount(all)} lines in ${instance}, last hour` : `${lineCount(here)} lines, last hour`
+  if (!here || here.count === null) return old ? lastRead(old) : 'Last hour'
+  const span = old ? lastRead(old).toLowerCase() : 'last hour'
+  return all?.count ? `${lineCount(here)} of ${lineCount(all)} lines in ${instance}, ${span}` : `${lineCount(here)} lines, ${span}`
 }
 
 /** "3,906", or "about 3,906" where the gateway did not count them all. */
@@ -94,6 +104,32 @@ function useSettled(value: string) {
   return settled
 }
 
+/** What the gateway takes as a search, in bytes. */
+const SEARCH_BYTES = 256
+
+/** As much of `text` as the gateway searches for, never half a character. */
+export function searchable(text: string) {
+  let bytes = 0
+  let out = ''
+  for (const char of text) {
+    bytes += new TextEncoder().encode(char).length
+    if (bytes > SEARCH_BYTES) break
+    out += char
+  }
+  return out
+}
+
+/** Why no new lines arrive, and what would help. */
+function problemWords(problem: LiveProblem, search: string) {
+  switch (problem) {
+    case 'reconnecting': return 'Reconnecting'
+    case 'busy': return 'Too many live logs are open. Close one and try again.'
+    case 'large': return 'There is too much here to follow live.'
+    case 'rejected': if (search) return 'This search can’t be followed live. Try another one.'
+  }
+  return 'New lines can’t be followed here.'
+}
+
 const LEVELS = [{ value: 'any', label: 'Any level' }, { value: 'errors', label: 'Errors only' }] as const
 
 /** Logs: one component. A slice and its full page are this with a different size. */
@@ -113,7 +149,7 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   // Only a narrow scope has a stream; a thing in no project reads its history.
   const follows = full && scope.level === 'narrow'
   const logs = useScopeLogs(scope, full ? { range, live: follows ? live : 0, search, errorsOnly, names: machineNames } : { limit: 6, names: machineNames })
-  const following = live > 0 && !logs.problem
+  const following = live > 0 && (!logs.problem || logs.problem === 'reconnecting')
   const trail = useLogTrail(scope, range)
   if (!logs.available || (logs.refused && !full)) return null
   const words = rangeWords(range, logs.retention)
@@ -124,9 +160,9 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
   const tooLarge = logs.error instanceof ScopeReadError && logs.error.status === 422
   const body = logs.isPending ? <Waiting rows={full ? 8 : 4} />
     : logs.isError ? (tooLarge ? <p className="dp-empty">There are too many lines in this range. Pick a shorter one.</p> : <Failed error={logs.error} what="lines" feature="logs" />)
-      : !logs.data?.length ? (
+      : !logs.data?.length && !logs.cut ? (
         <p className="dp-empty">
-          {filtered ? `No lines match ${words}.` : `No lines ${words}.`}
+          {logs.lastRead ? `${filtered ? 'No lines match' : 'No lines'}. ${lastRead(logs.lastRead)}.` : filtered ? `No lines match ${words}.` : `No lines ${words}.`}
           {wider && (full
             ? <button type="button" className="dp-more" onClick={() => pickRange(wider.value)}>Show the {wider.label.toLowerCase()}</button>
             : <Link to={featureHref(scope, 'logs') as never} search={rangeSearch(wider.value) as never} className="dp-more">Show the {wider.label.toLowerCase()}</Link>)}
@@ -134,7 +170,7 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
       )
         : (
           <div className={cn('contents', logs.holding && 'dp-holding')} aria-busy={logs.holding || undefined}>
-            <Lines rows={logs.data} wide={!(scope.level === 'narrow' && scope.resolved.resource) && scope.level !== 'thing'} />
+            <Lines rows={logs.data ?? []} cut={logs.cut} wide={!(scope.level === 'narrow' && scope.resolved.resource) && scope.level !== 'thing'} />
             {full && logs.older && (
               <button type="button" className="dp-quiet dp-older" disabled={logs.older.loading} onClick={logs.older.load}>
                 {logs.older.loading ? 'Loading older lines' : logs.older.failed ? 'Couldn’t load older lines. Try again' : 'Show older lines'}
@@ -144,7 +180,6 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
         )
   const actions = full ? (
     <>
-      {logs.problem && <span className="dp-meta dp-hide-s" role="status">{logs.problem === 'busy' ? 'Too many live logs are open. Close one and try again.' : 'New lines can’t be followed here.'}</span>}
       <Pick label="Time range" value={range} options={ranges} onPick={pickRange} />
       {follows && !logs.refused && (
         <button type="button" className={cn('dp-select', following && 'dp-pressed')} aria-pressed={following}
@@ -159,20 +194,21 @@ export function LogsFeature({ scope, full = false, names, back, machineNames }: 
       {/* Fixed words: replay records a placeholder as it is. */}
       <label className="dp-search" {...replayBlock}>
         <Search aria-hidden size={14} />
-        <input type="search" value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="Search lines" />
+        <input type="search" value={typed} onChange={(event) => setTyped(searchable(event.target.value))} placeholder="Search lines" />
       </label>
       <Pick label="Level" value={errorsOnly ? 'errors' : 'any'} options={LEVELS} onPick={(level) => setErrorsOnly(level === 'errors')} />
+      {logs.problem && <span className="dp-meta" role="status">{problemWords(logs.problem, search)}</span>}
     </>
   ) : undefined
   return (
     <Slice
       icon={<ScrollText size={full ? 17 : 15} />}
       title="Logs"
-      meta={full ? undefined : logsMeta(trail.data, names.instance)}
+      meta={full ? logs.lastRead && lastRead(logs.lastRead) : logsMeta(trail.data, names.instance, trail.lastRead ?? logs.lastRead)}
       grow={featureHref(scope, 'logs')}
       full={full}
       back={back}
-      trail={full && trail.data ? <CountTrail steps={trail.data} labels={trailLabels(names, scope, range)} unit={`lines ${words}`} /> : undefined}
+      trail={full && trail.data ? <CountTrail steps={trail.data} labels={trailLabels(names, scope, range)} unit={trail.lastRead ? `lines, ${lastRead(trail.lastRead).toLowerCase()}` : `lines ${words}`} /> : undefined}
       filters={filters}
       actions={actions}
       testId="slice-logs"
@@ -291,11 +327,12 @@ export function MetricsFeature({ scope, chart, full = false, back, lastVisit, co
   if (!metrics.available || (metrics.refused && !full)) return null
   const data = metrics.data
   const who = copies && copies > 1 ? (copies === 2 ? 'both copies' : `all ${copies} copies`) : undefined
-  const meta = chart ? ['Requests a minute, last 24 hours', who].filter(Boolean).join(', ') : 'Now'
+  const old = metrics.lastRead ? lastRead(metrics.lastRead) : undefined
+  const meta = chart ? [old ? `Requests a minute, ${old.toLowerCase()}` : 'Requests a minute, last 24 hours', who].filter(Boolean).join(', ') : old ?? 'Now'
   const figures = data ? [
     ...(chart ? [
       { label: 'Requests', value: perMinute(data) },
-      { label: 'Failed, last 24 hours', value: numbers.format(failedTotal(data)), tone: failedTotal(data) > 0 ? 'bad' as const : undefined },
+      { label: old ? 'Failed, in 24 hours' : 'Failed, last 24 hours', value: numbers.format(failedTotal(data)), tone: failedTotal(data) > 0 ? 'bad' as const : undefined },
     ] : []),
     ...machineFigures(data),
   ] : []
@@ -303,12 +340,13 @@ export function MetricsFeature({ scope, chart, full = false, back, lastVisit, co
     : metrics.isError ? <Failed error={metrics.error} what="metrics" />
       : (
         <>
-          {chart && data && <MetricsChart metrics={data} lastVisit={lastVisit} />}
+          {chart && data && <MetricsChart metrics={data} lastVisit={lastVisit} end={old} />}
           {figures.length ? <Figures items={figures} /> : !chart && <p className="dp-empty">No readings while it is asleep.</p>}
+          {chart && data?.truncated && <p className="dp-empty dp-short">{data.scope.level === 'resource' ? 'Some readings are' : 'Some apps are'} left out, so these totals are low.</p>}
         </>
       )
   return (
-    <Slice icon={<Gauge size={full ? 17 : 15} />} title="Metrics" meta={full ? undefined : meta} grow={featureHref(scope, 'metrics')}
+    <Slice icon={<Gauge size={full ? 17 : 15} />} title="Metrics" meta={full ? old : meta} grow={featureHref(scope, 'metrics')}
       full={full} back={back} testId="slice-metrics">
       {body}
     </Slice>
@@ -346,12 +384,19 @@ export function usageAmounts(usage: Usage) {
   }
 }
 
+/**
+ * What nothing to show means. Only a caller who may see every machine can
+ * be told that nothing was billed; for anyone else the words hold whether
+ * or not there is more, and do not hint that there is.
+ */
+const nothingWords = (all: boolean) => (all ? 'Nothing billed' : 'No charges to show')
+
 /** The month in a few words: "$3.00 so far", "About $7.60, an estimate", "No price yet". */
-export function usageWords(usage: Usage) {
+export function usageWords({ usage, full_view }: Pick<ScopeUsage, 'usage' | 'full_view'>) {
   const { state, charge, estimate } = usageAmounts(usage)
   if (charge) return `${charge} so far`
   if (estimate) return `About ${estimate}, an estimate`
-  return state === 'nothing' ? 'Nothing billed' : 'No price yet'
+  return state === 'nothing' ? nothingWords(full_view) : 'No price yet'
 }
 
 /** Usage: what is charged, then what is only an estimate, with no bar. */
@@ -364,7 +409,7 @@ export function UsageFeature({ scope, full = false, back }: { scope: Scope; full
   const monthName = month ? new Date(month + '-01T00:00:00Z').toLocaleDateString([], { month: 'long', timeZone: 'UTC' }) : 'This month'
   const body = usage.isPending ? <Waiting rows={2} />
     : usage.isError || !usage.data ? <Failed error={usage.error} what="usage" />
-      : <UsageBody usage={usage.data.usage} />
+      : <UsageBody usage={usage.data.usage} all={usage.data.full_view} />
   return (
     <Slice icon={<ChartNoAxesCombined size={full ? 17 : 15} />} title="Usage" meta={full ? undefined : monthName} grow={featureHref(scope, 'usage')}
       full={full} back={back} testId="slice-usage">
@@ -373,12 +418,12 @@ export function UsageFeature({ scope, full = false, back }: { scope: Scope; full
   )
 }
 
-function UsageBody({ usage }: { usage: Usage }) {
+function UsageBody({ usage, all }: { usage: Usage; all: boolean }) {
   const { state, charge, partial, estimate, partialEstimate, parts } = usageAmounts(usage)
   return (
     <div className="dp-usage">
       {charge ? <div className="dp-usage-total"><b>{charge}</b><span className="dp-meta">{partial ? 'charged so far, with some still to come' : 'charged so far'}</span></div>
-        : <p className="dp-empty">{state === 'nothing' ? 'Nothing billed here this month.' : 'No price yet.'}</p>}
+        : <p className="dp-empty">{state === 'nothing' ? `${nothingWords(all)}${all ? ' here' : ''} this month.` : 'No price yet.'}</p>}
       {estimate && (
         <div className="dp-usage-row"><span className="flex-1 truncate">{partialEstimate ? 'Partial estimate, not charged' : 'Estimate, not charged'}</span><span>{estimate}</span></div>
       )}

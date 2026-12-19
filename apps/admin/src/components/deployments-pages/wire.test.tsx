@@ -452,10 +452,11 @@ describe('every screen', () => {
 })
 
 describe('Live', () => {
-  type Stream = { call: Call; line: (id: string, text: string) => Promise<void>; end: (reason: string) => Promise<void> }
+  type Stream = { call: Call; line: (id: string, text: string) => Promise<void>; many: (count: number) => Promise<void>; end: (reason: string) => Promise<void> }
   let streams: Stream[]
   let hidden: ReturnType<typeof vi.spyOn>
   const open = () => streams.filter((s) => !s.call.signal!.aborted)
+  const wireLine = (call: Call, id: string, text: string, ms = 0) => JSON.stringify({ ...world.logs('busy', echoOf(call.body)).rows[0], id, ts: new Date(Date.now() + ms).toISOString(), level: 'info', stream: 'stdout', line: text })
 
   beforeEach(() => {
     streams = []
@@ -469,7 +470,8 @@ describe('Live', () => {
       })
       streams.push({
         call,
-        line: (id, text) => send(`event: line\ndata: ${JSON.stringify({ ...world.logs('busy', echoOf(call.body)).rows[0], id, ts: new Date().toISOString(), level: 'info', stream: 'stdout', line: text })}\n\nevent: checkpoint\ndata: {"resume":"after-${id}"}\n\n`),
+        line: (id, text) => send(`event: line\ndata: ${wireLine(call, id, text)}\n\nevent: checkpoint\ndata: {"resume":"after-${id}"}\n\n`),
+        many: (count) => send(Array.from({ length: count }, (_, i) => `event: line\ndata: ${wireLine(call, `m${i}`, `line ${i}`, i - count)}\n\n`).join('') + 'event: checkpoint\ndata: {"resume":"many"}\n\n'),
         end: (reason) => send(`event: end\ndata: {"reason":"${reason}"}\n\n`),
       })
       return new Response(new ReadableStream<Uint8Array>({ start: (c) => { out = c } }), { status: 200 })
@@ -510,17 +512,112 @@ describe('Live', () => {
     expect(open()).toHaveLength(0)
   })
 
-  it('holds none in a hidden tab, and resumes after the last line when shown', async () => {
+  const tab = (shown: boolean) => act(() => {
+    hidden.mockReturnValue(!shown as never)
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const pause = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)))
+
+  it('holds none in a hidden tab, and opens a new one when shown', async () => {
     await follow()
-    hidden.mockReturnValue(true as never)
-    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    tab(false)
     expect(open()).toHaveLength(0)
-    await new Promise((done) => setTimeout(done, 50))
+    await pause(50)
     expect(streams).toHaveLength(1)
-    hidden.mockReturnValue(false as never)
-    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    tab(true)
     await waitFor(() => expect(open()).toHaveLength(1))
-    expect(open()[0].call.body.resume).toBe('after-n1')
+    expect(open()[0].call.body).not.toHaveProperty('resume')
+  })
+
+  // Each way the right to read can go while lines are followed. History
+  // fails throughout: the lines must go by themselves, not by its answer.
+  describe('no followed line outlives the right to read it', () => {
+    const real = () => net.answers[`${SCOPES}/logs/stream`] as Answer
+    it.each([
+      ['a machine goes private or moves while followed', async () => { await streams[0].end('scope_changed') }],
+      ['all access goes while followed', async () => { await streams[0].end('access_lost') }],
+      ['the right changes in a hidden tab, and the gateway refuses with 409', async () => {
+        const opens = real()
+        on(`${SCOPES}/logs/stream`, () => { on(`${SCOPES}/logs/stream`, opens); return status(409) })
+        tab(false); tab(true)
+      }],
+      ['all access goes in a hidden tab: 404', async () => { on(`${SCOPES}/logs/stream`, () => status(404)); tab(false); tab(true) }],
+      ['all access goes in a hidden tab: 403', async () => { on(`${SCOPES}/logs/stream`, () => status(403)); tab(false); tab(true) }],
+      ['a machine goes private in a hidden tab, with no word of it', async () => { tab(false); tab(true) }],
+    ])('%s', async (_, happens) => {
+      const { container } = await follow()
+      const reads = asked('/logs/list').length
+      on(`${SCOPES}/logs/list`, () => status(503))
+      await happens()
+      await pause(50)
+      expect(lines(container)).not.toContain('from the first stream')
+      expect(asked('/logs/list').length).toBeGreaterThan(reads)
+    })
+
+    it.each([409, 404, 403])('a reconnect answered %i', async (code) => {
+      const { container } = await follow()
+      const reads = asked('/logs/list').length
+      await streams[0].end('unavailable')
+      on(`${SCOPES}/logs/list`, () => status(503))
+      on(`${SCOPES}/logs/stream`, () => status(code))
+      await waitFor(() => expect(asked('/logs/stream')).toHaveLength(2), { timeout: 3000 })
+      await pause(50)
+      expect(lines(container)).not.toContain('from the first stream')
+      expect(asked('/logs/list').length).toBeGreaterThan(reads)
+    })
+
+    it('a Live that stopped for good, in a hidden tab', async () => {
+      const { container } = await follow()
+      on(`${SCOPES}/logs/list`, () => status(503))
+      on(`${SCOPES}/logs/stream`, () => status(422))
+      await streams[0].end('unavailable')
+      expect(await screen.findByText('There is too much here to follow live.', {}, { timeout: 3000 })).toBeTruthy()
+      expect(lines(container)).toContain('from the first stream')
+      const reads = asked('/logs/list').length
+      tab(false); tab(true)
+      await pause(50)
+      expect(lines(container)).not.toContain('from the first stream')
+      expect(asked('/logs/list').length).toBeGreaterThan(reads)
+      expect(screen.getByText('There is too much here to follow live.')).toBeTruthy()
+      expect(asked('/logs/stream')).toHaveLength(2)
+    })
+
+    it('history read before the change is read again until it answers, though new lines follow', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const { container } = await follow()
+      const answers = net.answers[`${SCOPES}/logs/list`] as Answer
+      on(`${SCOPES}/logs/list`, () => status(503))
+      await streams[0].end('scope_changed')
+      await act(() => vi.advanceTimersByTimeAsync(1_200))
+      await waitFor(() => expect(open()).toHaveLength(1))
+      await streams.at(-1)!.line('n9', 'after the change')
+      expect(screen.getByText('Lines may be missing here')).toBeTruthy()
+      on(`${SCOPES}/logs/list`, ({ body }) => { const page = answers({ path: '', url: new URL('https://gw.test'), body }) as ReturnType<typeof world.logs>; return { ...page, rows: page.rows.map((row) => ({ ...row, line: 'corrected history' })) } })
+      await act(() => vi.advanceTimersByTimeAsync(16_000))
+      expect(lines(container)).toEqual(['after the change', 'corrected history'])
+      expect(screen.queryByText('Lines may be missing here')).toBeNull()
+    })
+  })
+
+  it('after a plain break, followed lines stay only until history answers', async () => {
+    const { container } = await follow()
+    let answer!: () => void
+    const held = new Promise<void>((done) => { answer = done })
+    const reads = net.answers[`${SCOPES}/logs/list`] as Answer
+    on(`${SCOPES}/logs/list`, async (call) => { await held; return reads(call) })
+    on(`${SCOPES}/logs/stream`, () => status(503))
+    await streams[0].end('unavailable')
+    await pause(1_200)
+    expect(lines(container)).toContain('from the first stream')
+    answer()
+    await waitFor(() => expect(lines(container)).toEqual(['history of storefront for user']))
+  })
+
+  it('switched off, it reads history at once for what it had followed', async () => {
+    await follow()
+    const reads = asked('/logs/list').length
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }))
+    await waitFor(() => expect(asked('/logs/list')).toHaveLength(reads + 1))
   })
 
   it('opened in a hidden tab, it waits to be seen', async () => {
@@ -549,7 +646,6 @@ describe('Live', () => {
     expect(now).toContain('from the second stream')
     expect(now.filter((text) => text?.includes('first stream'))).toEqual([])
     expect(now).toHaveLength(2)
-    expect(open()[0].call.body.resume).toBeUndefined()
   })
 
   it('a caller who may not follow is told so, and not asked for again', async () => {
@@ -571,9 +667,12 @@ describe('Live', () => {
     expect(open()).toHaveLength(0)
   })
 
+  const busy = (code: unknown, seconds: string) => new Response(JSON.stringify({ code, error: 'Words that do not matter.' }), { status: 429, headers: { 'Retry-After': seconds } })
+  const pressed = () => screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')
+
   it('too many streams: waits the time the gateway names, then stops after two more tries', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    on(`${SCOPES}/logs/stream`, () => status(429, { 'Retry-After': '20' }))
+    on(`${SCOPES}/logs/stream`, () => busy('too_many_streams', '20'))
     render(wrap(client(), app('logs')))
     expect(await screen.findByText(/Too many live logs are open/)).toBeTruthy()
     const tries = () => asked('/logs/stream').length
@@ -587,5 +686,215 @@ describe('Live', () => {
     await act(() => vi.advanceTimersByTimeAsync(120_000))
     expect(tries()).toBe(first + 2)
     expect(screen.getByText(/Too many live logs are open/)).toBeTruthy()
+  })
+
+  it.each([['history_busy'], ['something_new'], [undefined]])('a busy reader (code %s) is an ordinary retry that never gives up', async (code) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const opens = net.answers[`${SCOPES}/logs/stream`] as Answer
+    on(`${SCOPES}/logs/stream`, () => busy(code, '2'))
+    render(wrap(client(), app('logs')))
+    expect(await screen.findByText('Reconnecting')).toBeTruthy()
+    expect(screen.queryByText(/Too many live logs/)).toBeNull()
+    expect(pressed()).toBe('true')
+    // 2, 2, 4, 8, 16, then every 30 seconds.
+    const tries = () => asked('/logs/stream').length
+    await act(() => vi.advanceTimersByTimeAsync(33_000))
+    expect(tries()).toBe(6)
+    await act(() => vi.advanceTimersByTimeAsync(300_000))
+    expect(tries()).toBeGreaterThanOrEqual(15)
+    expect(tries()).toBeLessThanOrEqual(17)
+    on(`${SCOPES}/logs/stream`, opens)
+    await act(() => vi.advanceTimersByTimeAsync(31_000))
+    await waitFor(() => expect(open()).toHaveLength(1))
+    await streams[0].line('n1', 'at last')
+    expect(screen.queryByText('Reconnecting')).toBeNull()
+    expect(screen.getByText('at last')).toBeTruthy()
+  })
+
+  it.each([
+    [400, 'New lines can’t be followed here.'],
+    [422, 'There is too much here to follow live.'],
+  ])('a %i will not clear: it stops and says why', async (code, words) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    on(`${SCOPES}/logs/stream`, () => status(code))
+    render(wrap(client(), app('logs')))
+    expect(await screen.findByText(words)).toBeTruthy()
+    expect(pressed()).toBe('false')
+    const tries = asked('/logs/stream').length
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(asked('/logs/stream')).toHaveLength(tries)
+  })
+
+  it('a search the gateway will not follow is named as the reason', async () => {
+    on(`${SCOPES}/logs/stream`, ({ body }) => (body.search ? status(400) : new Promise(() => {})))
+    render(wrap(client(), app('logs')))
+    fireEvent.change(await screen.findByPlaceholderText('Search lines'), { target: { value: 'mug' } })
+    expect(await screen.findByText('This search can’t be followed live. Try another one.')).toBeTruthy()
+  })
+
+  it('a failing gateway is said to be reconnecting, with Live still on', async () => {
+    on(`${SCOPES}/logs/stream`, () => status(500))
+    render(wrap(client(), app('logs')))
+    expect(await screen.findByText('Reconnecting')).toBeTruthy()
+    expect(pressed()).toBe('true')
+  })
+
+  it('the search box takes what the gateway does: 256 bytes, never half a character', async () => {
+    render(wrap(client(), app('logs')))
+    const box = await screen.findByPlaceholderText<HTMLInputElement>('Search lines')
+    const typed = (value: string) => { fireEvent.change(box, { target: { value } }); return box.value }
+    expect(typed('a'.repeat(300))).toBe('a'.repeat(256))
+    expect(typed('é'.repeat(200))).toBe('é'.repeat(128))
+    expect(typed('a' + '😀'.repeat(100))).toBe('a' + '😀'.repeat(63))
+  })
+
+  it.each(['gap', 'unavailable'])('streams that open and end (%s) are asked for less and less often, and history no oftener', async (reason) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const text = 'event: checkpoint\ndata: {"resume":"t"}\n\n' + (reason === 'gap' ? 'event: gap\ndata: {"reason":"resync"}\n\n' : `event: end\ndata: {"reason":"${reason}"}\n\n`)
+    on(`${SCOPES}/logs/stream`, () => new Response(text, { status: 200 }))
+    render(wrap(client(), app('logs')))
+    await waitFor(() => expect(asked('/logs/stream')).toHaveLength(1))
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    // 1, 2, 4, 8, 16, 30, 30, 30.
+    const streamed = asked('/logs/stream').length
+    expect(streamed).toBeGreaterThanOrEqual(8)
+    expect(streamed).toBeLessThanOrEqual(9)
+    expect(asked('/logs/list').length).toBeLessThanOrEqual(streamed)
+  })
+
+  it('a stream that lasted 30 seconds starts the waits over', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const opens = net.answers[`${SCOPES}/logs/stream`] as Answer
+    on(`${SCOPES}/logs/stream`, () => status(500))
+    render(wrap(client(), app('logs')))
+    await waitFor(() => expect(asked('/logs/stream')).toHaveLength(1))
+    await act(() => vi.advanceTimersByTimeAsync(16_000))
+    on(`${SCOPES}/logs/stream`, opens)
+    await act(() => vi.advanceTimersByTimeAsync(17_000))
+    await waitFor(() => expect(open()).toHaveLength(1))
+    await streams[0].line('n1', 'steady')
+    await act(() => vi.advanceTimersByTimeAsync(31_000))
+    await streams[0].end('unavailable')
+    await act(() => vi.advanceTimersByTimeAsync(1_100))
+    expect(streams).toHaveLength(2)
+  })
+
+  it('marks where lines were let go at the limit', async () => {
+    const { container } = await follow()
+    expect(container.querySelector('.dp-cut')).toBeNull()
+    await streams[0].many(1_200)
+    const all = [...container.querySelectorAll('.dp-line-text, .dp-cut')].map((el) => el.textContent)
+    expect(all).toHaveLength(1_002)
+    expect(all.slice(-3)).toEqual(['line 200', 'Lines left out', 'history of storefront for user'])
+    // New lines keep coming: the mark stays.
+    await streams[0].line('n2', 'newest')
+    expect(lines(container)[0]).toBe('newest')
+    expect(screen.getByText('Lines left out')).toBeTruthy()
+  })
+})
+
+describe('old readings say when they are from', () => {
+  const READ = /Last read \d\d:\d\d/i
+  const later = async (ms: number) => { await act(() => vi.advanceTimersByTimeAsync(ms)) }
+  const fails = () => { for (const path of ['logs/list', 'logs/count', 'metrics/series', 'activity/list', 'usage/list']) on(`${SCOPES}/${path}`, () => status(503)) }
+  const meta = (slice: string) => screen.getByTestId(slice).querySelector('.dp-panel-meta')?.textContent
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }) })
+
+  it('an app page: not "last hour", not "Now"', async () => {
+    const { container } = show(app())
+    await settled(container)
+    await later(61_000)
+    expect(meta('slice-logs')).toBe('3,140 of 48,210 lines in acme, last hour')
+    expect(container.querySelector('.dp-chart-now')!.textContent).toBe('Now')
+    fails()
+    await later(125_000)
+    expect(meta('slice-logs')).toMatch(/^3,140 of 48,210 lines in acme, last read \d\d:\d\d$/)
+    for (const slice of ['slice-logs', 'slice-metrics']) expect(screen.getByTestId(slice).textContent).not.toMatch(/last hour|last 24 hours/)
+    expect(meta('slice-metrics')).toMatch(/^Requests a minute, last read \d\d:\d\d, both copies$/)
+    expect(container.querySelector('.dp-chart-now')!.textContent).toMatch(READ)
+  })
+
+  it('an hour with no lines', async () => {
+    on(`${SCOPES}/logs/list`, ({ body }) => ({ ...world.logs('busy', echoOf(body)), rows: [] }))
+    const { container } = show(app())
+    await settled(container)
+    expect(screen.getByText(/^No lines in the last hour\./)).toBeTruthy()
+    fails()
+    await later(65_000)
+    expect(screen.getByText(/^No lines\. Last read \d\d:\d\d\./)).toBeTruthy()
+  })
+
+  it('a sandbox page, whose readings are called now', async () => {
+    thing = 'scratch'
+    const { container } = show(<ThingScopeRoute project="shop" env="production" thing="scratch" />)
+    await settled(container)
+    expect(meta('slice-metrics')).toBe('Now')
+    fails()
+    await later(125_000)
+    expect(meta('slice-metrics')).toMatch(READ)
+    on(`${SCOPES}/metrics/series`, ({ body }) => world.metrics('busy', echoOf(body)))
+    await later(61_000)
+    expect(meta('slice-metrics')).toBe('Now')
+  })
+
+  it('the project page and the full pages', async () => {
+    const { container } = show(project())
+    await settled(container)
+    expect(screen.getByText('8,430 lines last hour')).toBeTruthy()
+    expect(screen.getByText(/^\d+\+? today$/)).toBeTruthy()
+    fails()
+    await later(125_000)
+    expect(screen.getByText(/^8,430 lines, last read \d\d:\d\d$/)).toBeTruthy()
+    expect(screen.queryByText(/^\d+\+? today$/)).toBeNull()
+  })
+
+  it.each([['metrics', 'slice-metrics'], ['logs', 'slice-logs']])('the full %s page', async (feature, slice) => {
+    on(`${SCOPES}/logs/stream`, () => status(403))
+    const { container } = show(app(feature))
+    await settled(container)
+    expect(meta(slice)).toBeUndefined()
+    fails()
+    await later(125_000)
+    expect(meta(slice)).toMatch(READ)
+    if (feature === 'logs') expect(container.querySelector('.dp-trail-unit')!.textContent).toMatch(/^lines, last read/)
+  })
+})
+
+describe('what a caller may not know', () => {
+  const nothing = (extra: object) => on(`${SCOPES}/usage/list`, ({ body }) => ({ ...world.usage('busy', echoOf(body)), usage: null, ...extra }))
+  it('only someone who may see every machine is told nothing was billed', async () => {
+    nothing({ full_view: true })
+    show(project())
+    expect(await screen.findByText('Nothing billed')).toBeTruthy()
+    cleanup()
+    show(project('usage'))
+    expect(await screen.findByText('Nothing billed here this month.')).toBeTruthy()
+  })
+
+  it.each([['may not', { full_view: false }], ['has an older gateway', { full_view: undefined }]])('someone who %s gets words that hold either way', async (_, extra) => {
+    nothing(extra)
+    show(project())
+    expect(await screen.findByText('No charges to show')).toBeTruthy()
+    cleanup()
+    show(project('usage'))
+    expect(await screen.findByText('No charges to show this month.')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/billed|hidden|private|withheld|shown to you/i)
+  })
+})
+
+describe('metrics cut short', () => {
+  const cut = (truncated: boolean) => on(`${SCOPES}/metrics/series`, ({ body }) => ({ ...world.metrics('busy', echoOf(body)), truncated }))
+  it('says the totals are low wherever they are drawn', async () => {
+    cut(true)
+    show(project('metrics'))
+    expect(await screen.findByText('Some apps are left out, so these totals are low.')).toBeTruthy()
+    cleanup()
+    show(app())
+    expect(await screen.findByText('Some readings are left out, so these totals are low.')).toBeTruthy()
+    cleanup()
+    cut(false)
+    const { container } = show(app())
+    await settled(container)
+    expect(screen.queryByText(/left out/)).toBeNull()
   })
 })

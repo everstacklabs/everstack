@@ -22,11 +22,11 @@ function answer(text: string, size = 7) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('names the scope by its ids and hands over whole batches with their token', async () => {
+it('names the scope by its ids and hands over whole batches', async () => {
   const fetch = answer(sse('line', line('é1')) + ': heartbeat\n\n' + sse('line', line('2')) + sse('checkpoint', { resume: 't1' }) + sse('line', line('3')) + sse('gap', { reason: 'resync' }))
-  const batches: [string[], string][] = []
-  await expect(scopeLogStream(new AbortController().signal, echo, { search: 'x' }, (lines, resume) => batches.push([lines.map((l) => l.id), resume]))).resolves.toBe('gap')
-  expect(batches).toEqual([[['é1', '2'], 't1']])
+  const batches: string[][] = []
+  await expect(scopeLogStream(new AbortController().signal, echo, { search: 'x' }, (lines) => void batches.push(lines.map((l) => l.id)))).resolves.toBe('gap')
+  expect(batches).toEqual([['é1', '2']])
   expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({ project: 'p1', env: 'e1', kind: 'app', id: 'sb1', search: 'x' })
 })
 
@@ -38,4 +38,14 @@ it('says why it ended', async () => {
   await expect(run()).resolves.toBe('closed')
   vi.stubGlobal('fetch', async () => new Response('{"error":"not found"}', { status: 404 }))
   await expect(run()).rejects.toBeInstanceOf(ScopeNotFoundError)
+})
+
+it('says which limit a 429 hit by its code alone', async () => {
+  const refusal = async (body: string) => {
+    vi.stubGlobal('fetch', async () => new Response(body, { status: 429, headers: { 'Retry-After': '2' } }))
+    return scopeLogStream(new AbortController().signal, echo, {}, () => {}).catch((error: unknown) => error)
+  }
+  expect(await refusal('{"code":"too_many_streams","error":"x"}')).toMatchObject({ status: 429, retryAfter: 2000, code: 'too_many_streams' })
+  expect(await refusal('{"code":"history_busy","error":"x"}')).toMatchObject({ code: 'history_busy' })
+  for (const body of ['{"error":"Too many live logs are open."}', '{"code":7}', 'null', 'busy']) expect(await refusal(body)).toMatchObject({ status: 429, code: undefined })
 })

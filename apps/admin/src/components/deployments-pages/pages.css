@@ -141,6 +141,8 @@ a.dp-trail-step:hover { background: var(--es-hover); color: var(--dp-ink); }
 .dp-line-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono, ui-monospace, monospace); }
 .dp-line-bad .dp-line-text { color: var(--es-bad); }
 .dp-line-warn .dp-line-text { color: var(--es-warn); }
+.dp-cut { display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px; font-size: 12px; color: var(--dp-meta); }
+.dp-cut::before, .dp-cut::after { content: ''; flex: 1; border-top: var(--dp-hair); }
 .dp-older { justify-self: start; margin: 8px 0 0; }
 .dp-more { margin-left: 8px; border-radius: 4px; font-weight: 500; color: var(--dp-ink); }
 .dp-more:hover { text-decoration: underline; text-underline-offset: 3px; }

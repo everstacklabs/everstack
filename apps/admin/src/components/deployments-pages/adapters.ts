@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useActivityEvents, isFailure, eventLabel } from '@/components/deployments/sandbox/events-list'
@@ -9,7 +9,7 @@ import {
 } from '@/server/hosting-scopes'
 import type { SandboxLogFilter } from '@/utils/esql/sandbox-logs'
 import type { LogRange, Scope } from './scope'
-import { lineLevel, mergeLines, rawLine, type LogRow, type RawLine } from './lines'
+import { joinLines, lineLevel, rawLine, type Cut, type LogRow, type RawLine } from './lines'
 import { useLiveLines, type LiveProblem } from './live'
 import { every, patient, settle, useGoneCheck, type Read } from './reads'
 
@@ -48,6 +48,12 @@ function whoOf(rows: RawLine[], scope: Scope, names: Map<string, string>, copies
 }
 
 const HOUR = 3_600_000
+/** How often each is read again. */
+const LOGS_EVERY = 15_000
+const COUNTS_EVERY = 60_000
+const ACTIVITY_EVERY = 30_000
+const METRICS_EVERY = 60_000
+const USAGE_FRESH = 60_000
 const RANGE_MS: Record<LogRange, number> = { '1h': HOUR, '6h': 6 * HOUR, '24h': 24 * HOUR, '7d': 7 * 24 * HOUR }
 
 /**
@@ -58,7 +64,8 @@ function rangeStart(range: LogRange) {
   return new Date(Math.floor((Date.now() - RANGE_MS[range]) / 60_000) * 60_000).toISOString()
 }
 
-type LogsPage = { rows: RawLine[]; from: string; to?: string; before?: string; retention?: number }
+/** `read`: when this page was asked for, by this browser's clock. */
+type LogsPage = { read: number; rows: RawLine[]; from: string; to?: string; before?: string; retention?: number }
 
 /** A loose thing's history is searched by the gateway too, not only in the page held here. */
 function historyFilter(search: string, errorsOnly: boolean): SandboxLogFilter {
@@ -77,6 +84,8 @@ export type LogsRead = Read<LogRow[]> & {
   holding?: boolean
   /** Why new lines do not follow although Live is on. */
   problem?: LiveProblem
+  /** Lines are missing before the row at `cut.at`. */
+  cut?: Cut
 }
 
 export function useScopeLogs(scope: Scope, { limit, range = '1h', live = 0, search = '', errorsOnly = false, names = new Map<string, string>() }: {
@@ -87,14 +96,14 @@ export function useScopeLogs(scope: Scope, { limit, range = '1h', live = 0, sear
   const thing = scope.level === 'thing' ? scope : undefined
   const enabled = !!identity?.[2] && (!!narrow || !!thing)
   const where = ['scope-logs', ...(identity ?? []), ...keyOf(scope)]
-  const [following, setFollowing] = useState(false)
+  const [running, setRunning] = useState(false)
   const query = useInfiniteQuery({
     queryKey: [...where, search, errorsOnly, range],
     enabled,
     staleTime: 10_000,
     ...patient,
-    // A live stream brings new lines itself; older pages hold still.
-    refetchInterval: (q) => (following || (q.state.data?.pages.length ?? 0) > 1 ? false : every(15_000)(q)),
+    // Live brings new lines and has history read itself; older pages hold still.
+    refetchInterval: (q) => (running || (q.state.data?.pages.length ?? 0) > 1 ? false : every(LOGS_EVERY)(q)),
     // A new search or range keeps the last lines while it loads, but only
     // ever this person's lines of this same scope.
     placeholderData: (last, from) => (JSON.stringify(from?.queryKey.slice(0, where.length)) === JSON.stringify(where) ? last : undefined),
@@ -102,11 +111,12 @@ export function useScopeLogs(scope: Scope, { limit, range = '1h', live = 0, sear
     getNextPageParam: (last: LogsPage) => (last.before ? { from: last.from, to: last.to, before: last.before } : undefined),
     queryFn: async ({ signal, pageParam }): Promise<LogsPage> => {
       const from = pageParam?.from ?? rangeStart(range)
+      const read = Date.now()
       if (narrow) {
         const page = await scopeLogs(signal, narrow.ref, narrow.resolved.scope, {
           from, before: pageParam?.before, search: search || undefined, errors_only: errorsOnly || undefined,
         })
-        return { rows: page.rows.map(rawLine), from, before: page.before, retention: page.retention_days }
+        return { read, rows: page.rows.map(rawLine), from, before: page.before, retention: page.retention_days }
       }
       // A page token belongs to one exact range, so older pages repeat it.
       const to = pageParam?.to ?? new Date().toISOString()
@@ -118,26 +128,44 @@ export function useScopeLogs(scope: Scope, { limit, range = '1h', live = 0, sear
       const rows = (page.rows ?? [])
         .filter((row) => (!errorsOnly || lineLevel(row.level, row.stream) === 'error') && (!search || row.line.toLowerCase().includes(search.toLowerCase())))
         .map((row) => ({ id: `${row.block_id}:${row.seq}`, ts: row.ts, machine: thing!.sandboxId, source: row.source, level: lineLevel(row.level, row.stream), line: row.line }))
-      return { rows, from, to, before: page.has_more ? page.next_cursor : undefined, retention: page.retention_days }
+      return { read, rows, from, to, before: page.has_more ? page.next_cursor : undefined, retention: page.retention_days }
     },
   })
   useGoneCheck(query.error)
   // Which copy is which comes with the metrics; only a thing's own lines need it.
   const copies = useScopeMetrics(narrow?.resolved.resource ? scope : { level: 'instance' }).data?.copies
   const { refetch } = query
-  const resync = useCallback(() => void refetch({ cancelRefetch: false }), [refetch])
-  const read = settle(query, query.data?.pages.flatMap((page) => page.rows))
+  const resync = useCallback((anew: boolean) => void refetch({ cancelRefetch: anew }), [refetch])
+  const read = settle(query, query.data?.pages.flatMap((page) => page.rows), LOGS_EVERY)
   const stream = useLiveLines(narrow?.resolved.scope, {
-    on: enabled && !read.refused ? live : 0, id: JSON.stringify([...where, search, errorsOnly]), search, errorsOnly, resync, onFollowing: setFollowing,
+    on: enabled && !read.refused ? live : 0, id: JSON.stringify([...where, search, errorsOnly]), search, errorsOnly, resync, onRunning: setRunning,
   })
-  if (scope.level === 'instance') return off()
   const holding = query.isPlaceholderData
-  const rows = read.data && (holding ? read.data : mergeLines(stream.lines, read.data))
+  const at = query.data?.pages[0]?.read ?? 0
+  const joined = read.data && (holding ? { rows: read.data } : joinLines(stream, read.data, at))
+  // The history here is older than what the stream repeats: keep asking until it is not.
+  const behind = !!joined && !holding && !!stream.open && at < (stream.from ?? 0)
+  useEffect(() => {
+    if (!behind) return
+    const timer = setInterval(() => resync(false), LOGS_EVERY)
+    return () => clearInterval(timer)
+  }, [behind, resync])
+  // Switching Live off lets go of what it brought: history has it.
+  const was = useRef(live)
+  useEffect(() => {
+    if (was.current && !live && enabled) resync(true)
+    was.current = live
+  }, [live, enabled, resync])
+  if (scope.level === 'instance') return off()
+  // While history is on its way for the first time since, nothing is known to be missing.
+  const cut = joined?.cut && (joined.cut.sure || query.isError || !query.isFetching) ? joined.cut : undefined
   return {
     ...read,
+    // An open stream is current whatever history says.
+    lastRead: stream.open ? undefined : read.lastRead,
     // Names are applied here, not in the read: the overview may land after it.
-    data: rows && whoOf(rows, scope, names, copies).slice(0, limit),
-    holding, retention: query.data?.pages[0]?.retention, problem: stream.problem,
+    data: joined && whoOf(joined.rows, scope, names, copies).slice(0, limit),
+    cut, holding, retention: query.data?.pages[0]?.retention, problem: stream.problem,
     older: query.hasNextPage && !holding
       ? { load: () => void query.fetchNextPage(), loading: query.isFetchingNextPage, failed: query.isFetchNextPageError } : undefined,
   }
@@ -154,7 +182,7 @@ export function useLogTrail(scope: Scope, range: LogRange = '1h'): Read<TrailSte
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 30_000,
     ...patient,
-    refetchInterval: every(60_000),
+    refetchInterval: every(COUNTS_EVERY),
     queryFn: async ({ signal }) => {
       const { counts } = await scopeLogCounts(signal, narrow!.ref, narrow!.resolved.scope, { from: rangeStart(range) })
       const order = ['instance', 'project', 'environment', 'resource'] as const
@@ -165,7 +193,7 @@ export function useLogTrail(scope: Scope, range: LogRange = '1h'): Read<TrailSte
     },
   })
   useGoneCheck(query.error)
-  return narrow ? settle(query, query.data) : off()
+  return narrow ? settle(query, query.data, COUNTS_EVERY) : off()
 }
 
 const verbs: Record<string, string> = {
@@ -190,7 +218,7 @@ export function useScopeActivity(scope: Scope, limit = 4): Read<ActivityRow[]> &
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 15_000,
     ...patient,
-    refetchInterval: every(30_000),
+    refetchInterval: every(ACTIVITY_EVERY),
     queryFn: async ({ signal }): Promise<{ rows: ActivityRow[]; more: boolean }> => {
       const page = await scopeActivity(signal, narrow!.ref, narrow!.resolved.scope)
       const rows = page.rows.map((row) => ({ id: row.id, at: row.occurred_at, text: activityText(row), tone: row.action === 'release_failed' ? 'bad' as const : 'plain' as const, action: row.action }))
@@ -207,7 +235,7 @@ export function useScopeActivity(scope: Scope, limit = 4): Read<ActivityRow[]> &
     return { available: true, data: events.isLoading ? undefined : data, isPending: events.isLoading, isError: !!events.error && !data.length, error: events.error, refetch: () => {}, more: events.total > limit }
   }
   if (!narrow) return off()
-  return { ...settle(query, query.data?.rows.slice(0, limit)), more: !!query.data && (query.data.more || query.data.rows.length > limit) }
+  return { ...settle(query, query.data?.rows.slice(0, limit), ACTIVITY_EVERY), more: !!query.data && (query.data.more || query.data.rows.length > limit) }
 }
 
 /** Numbers copies by machine id the first time, and gives each new one the next number. */
@@ -226,14 +254,14 @@ export function useScopeMetrics(scope: Scope, range: MetricsRange = '24h'): Read
     enabled: !!identity?.[2] && !!narrow,
     staleTime: 30_000,
     ...patient,
-    refetchInterval: every(60_000),
+    refetchInterval: every(METRICS_EVERY),
     queryFn: async ({ signal, client, queryKey }): Promise<NumberedMetrics> => {
       const metrics = await scopeMetrics(signal, narrow!.ref, narrow!.resolved.scope, range)
       return { ...metrics, copies: numberCopies(metrics.machines, client.getQueryData<NumberedMetrics>(queryKey)?.copies) }
     },
   })
   useGoneCheck(query.error)
-  return narrow ? settle(query, query.data) : off()
+  return narrow ? settle(query, query.data, METRICS_EVERY) : off()
 }
 
 export function useScopeUsage(scope: Scope): Read<ScopeUsage> {
@@ -242,10 +270,10 @@ export function useScopeUsage(scope: Scope): Read<ScopeUsage> {
   const query = useQuery({
     queryKey: ['scope-usage', ...(identity ?? []), ...keyOf(scope)],
     enabled: !!identity?.[2] && !!narrow,
-    staleTime: 60_000,
+    staleTime: USAGE_FRESH,
     ...patient,
     queryFn: ({ signal }) => scopeUsage(signal, narrow!.ref, narrow!.resolved.scope),
   })
   useGoneCheck(query.error)
-  return narrow ? settle(query, query.data) : off()
+  return narrow ? settle(query, query.data, USAGE_FRESH) : off()
 }

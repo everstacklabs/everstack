@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   projects: [{ id: 'p1', slug: 'shop', name: 'shop' }] as { id: string; slug: string; name: string }[],
   logQueries: [] as Record<string, unknown>[],
   countQueries: [] as Record<string, unknown>[],
-  streams: [] as { query: Record<string, unknown>; send: (lines: unknown[], resume: string) => void; end: (reason: string) => void; fail: (error: Error) => void; signal: AbortSignal }[],
+  streams: [] as { query: Record<string, unknown>; send: (lines: unknown[]) => void; end: (reason: string) => void; fail: (error: Error) => void; signal: AbortSignal }[],
   retention: 7,
   empty: false,
   extra: [] as import('@/server/hosting-deployments').DeploymentCard[],
@@ -83,10 +83,10 @@ vi.mock('@/server/hosting-scopes', async (original) => {
       return { ...world.logs(state.world, echo), ...(state.empty ? { rows: [] } : {}), retention_days: state.retention }
     },
     scopeLogCounts: async (_: AbortSignal, __: Ref, echo: Echo, query: Record<string, unknown>) => { state.countQueries.push(query); return world.counts(state.world, echo) },
-    scopeLogStream: (signal: AbortSignal, _: Echo, query: Record<string, unknown>, onBatch: (lines: never[], resume: string) => void) =>
+    scopeLogStream: (signal: AbortSignal, _: Echo, query: Record<string, unknown>, onBatch: (lines: never[]) => void) =>
       new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-        state.streams.push({ query, signal, send: (lines, resume) => onBatch(lines as never[], resume), end: resolve, fail: reject })
+        state.streams.push({ query, signal, send: (lines) => onBatch(lines as never[]), end: resolve, fail: reject })
       }),
     scopeActivity: async (_: AbortSignal, __: Ref, echo: Echo) => world.activity(state.world, echo),
     scopeMetrics: async (_: AbortSignal, __: Ref, echo: Echo) => world.metrics(state.world, echo),
@@ -374,8 +374,8 @@ describe('Logs', () => {
     unmount()
     const page = show(full())
     await waitFor(() => expect(state.streams).toHaveLength(1))
-    act(() => state.streams[0].send([live('n1', 'fresh line'), live('l0', 'already read')], 'token'))
-    act(() => state.streams[0].send([live('n1', 'fresh line')], 'token-2'))
+    act(() => state.streams[0].send([live('n1', 'fresh line'), live('l0', 'already read')]))
+    act(() => state.streams[0].send([live('n1', 'fresh line')]))
     expect(await screen.findAllByText('fresh line')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Live' }))
     expect(state.streams[0].signal.aborted).toBe(true)
@@ -385,24 +385,24 @@ describe('Logs', () => {
     expect(state.streams[1].signal.aborted).toBe(true)
   })
 
-  it('a hidden tab holds no stream, and resumes where it was', async () => {
+  it('a hidden tab holds no stream, and opens a new one when shown', async () => {
     show(full())
     await waitFor(() => expect(state.streams).toHaveLength(1))
-    act(() => state.streams[0].send([], 'token'))
+    act(() => state.streams[0].send([]))
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     act(() => void document.dispatchEvent(new Event('visibilitychange')))
     expect(state.streams[0].signal.aborted).toBe(true)
     hidden.mockReturnValue(false)
     act(() => void document.dispatchEvent(new Event('visibilitychange')))
     await waitFor(() => expect(state.streams).toHaveLength(2))
-    expect(state.streams[1].query.resume).toBe('token')
+    expect(state.streams[1].query).toEqual({})
     hidden.mockRestore()
   })
 
   it('says when too many are open, stops asking, and can be tried again', async () => {
     show(full())
     await waitFor(() => expect(state.streams).toHaveLength(1))
-    act(() => state.streams[0].fail(new ScopeReadError(429)))
+    act(() => state.streams[0].fail(new ScopeReadError(429, undefined, 'too_many_streams')))
     expect(await screen.findByText(/Too many live logs are open/)).toBeTruthy()
     const button = screen.getByRole('button', { name: 'Live' })
     expect(button.getAttribute('aria-pressed')).toBe('false')
@@ -413,7 +413,7 @@ describe('Logs', () => {
   it('drops what it followed once the caller may not read it', async () => {
     show(full())
     await waitFor(() => expect(state.streams).toHaveLength(1))
-    act(() => state.streams[0].send([live('n1', 'fresh line')], 'token'))
+    act(() => state.streams[0].send([live('n1', 'fresh line')]))
     await screen.findByText('fresh line')
     act(() => state.streams[0].end('access_lost'))
     await waitFor(() => expect(screen.queryByText('fresh line')).toBeNull())

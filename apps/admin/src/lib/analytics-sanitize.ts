@@ -30,7 +30,27 @@ const PRIVATE_PATH_SEGMENTS: Array<[RegExp, string]> = [
   [/^\/hosting\/(?!apps\/|databases\/)[^/]+\/(production|usage)(?=\/|$)/, '/hosting/:project/$1'],
 ]
 
+/**
+ * The project API under any base path: `/v1/hosting/projects/<slug>/
+ * environments/<slug>/placements/<id>`. Names and fixed words take turns,
+ * so every name goes whatever it is, and a word not listed here goes too.
+ * The scoped API names its scope in the query (stripped) or the body.
+ */
+const PROJECT_API = /^(.*\/v1\/hosting\/projects)\/(.+)$/
+const PROJECT_API_WORDS = new Set(['environments', 'usage', 'placements', 'move', 'buckets', 'files'])
+const PROJECT_API_NAMES = [':project', ':env']
+
+function redactProjectApi(rest: string): string {
+  return rest.split('/').map((part, i) => {
+    if (!part) return part
+    if (i % 2) return PROJECT_API_WORDS.has(part) ? part : ':part'
+    return PROJECT_API_NAMES[i / 2] ?? ':id'
+  }).join('/')
+}
+
 function redactPath(path: string): string {
+  const api = PROJECT_API.exec(path)
+  if (api) return `${api[1]}/${redactProjectApi(api[2])}`
   for (const [pattern, replacement] of PRIVATE_PATH_SEGMENTS) {
     if (pattern.test(path)) return path.replace(pattern, replacement)
   }

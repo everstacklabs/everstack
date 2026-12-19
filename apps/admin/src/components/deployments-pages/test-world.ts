@@ -120,7 +120,7 @@ export function metrics(world: World, scope: ScopeEcho) {
 
 export function usage(world: World, scope: ScopeEcho) {
   return {
-    scope, available: true,
+    scope, available: true, full_view: true,
     usage: {
       month: '2026-12', gaps: [] as string[],
       totals: {
