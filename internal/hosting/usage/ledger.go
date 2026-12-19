@@ -91,6 +91,13 @@ func (l *Ledger) ObservesTenant(tenant string) bool {
 	return l.enabled(tenant)
 }
 
+// FullView reports whether this reader may see every row a read can hold:
+// read leaves out removed machines without Production access, and private
+// ones without the tenant-wide machine grant. It looks at rights only.
+func (l *Ledger) FullView(ctx context.Context, tenant string) bool {
+	return l.enabled(tenant) && l.machines != nil && projects.Access(ctx, tenant).Production && l.machines.AllMachines(ctx, tenant)
+}
+
 // Counters are process totals. Never put customer or resource identifiers
 // in metric labels or in observer errors.
 func (l *Ledger) Counters() (failed, dropped uint64) {

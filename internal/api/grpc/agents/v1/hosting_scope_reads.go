@@ -243,14 +243,23 @@ func writeScopeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, scopes.ErrTooLarge), loghistory.IsRangeTooLarge(err):
 		writeJSONError(w, http.StatusUnprocessableEntity, "History range too large.")
 	case errors.Is(err, errLogBusy):
-		w.Header().Set("Retry-After", "2")
-		writeJSONError(w, http.StatusTooManyRequests, "History busy.")
+		writeScopeBusy(w, "2", "history_busy", "History busy.")
 	case errors.Is(err, errScopeStreams):
-		w.Header().Set("Retry-After", "15")
-		writeJSONError(w, http.StatusTooManyRequests, scopeStreamsMessage)
+		writeScopeBusy(w, "15", "too_many_streams", scopeStreamsMessage)
 	default:
 		writeJSONError(w, http.StatusServiceUnavailable, "hosting unavailable")
 	}
+}
+
+// writeScopeBusy refuses with 429 and says by code which of the two limits
+// it was: a reader slot comes back by itself, a stream slot only when
+// another stream closes. A client tells them apart by the code, never by
+// the message.
+func writeScopeBusy(w http.ResponseWriter, retryAfter, code, message string) {
+	w.Header().Set("Retry-After", retryAfter)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "error": message})
 }
 
 var errLogBusy = errors.New("history busy")
@@ -835,7 +844,12 @@ func (s *Server) scopeMetrics(ctx context.Context, r *http.Request, tenant strin
 type scopeUsagePage struct {
 	Scope     scopes.Echo `json:"scope"`
 	Available bool        `json:"available"`
-	Usage     any         `json:"usage"`
+	// FullView is the caller's own right to every row the ledger can hold.
+	// It is decided before any row is read and never from what was found, so
+	// it tells nobody that something is hidden. Without it the console must
+	// not say that nothing was billed.
+	FullView bool `json:"full_view"`
+	Usage    any  `json:"usage"`
 }
 
 // scopeUsage reads the ledger for the resolved project, environment and
@@ -857,6 +871,7 @@ func (s *Server) scopeUsage(ctx context.Context, r *http.Request, tenant string,
 	if !access.Read || !verified {
 		return nil, projects.ErrForbidden
 	}
+	out.FullView = s.hostingUsage.ledger.FullView(ctx, tenant)
 	q := usage.Query{ProjectID: resolved.Project.ID, Month: req.Month}
 	if resolved.Environment != nil {
 		if resolved.Environment.Kind != "production" {
