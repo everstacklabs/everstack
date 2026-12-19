@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -367,10 +368,10 @@ func TestNewManagedHostServesFirstRequestBeforeSnapshotRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
+			AddRow(activeID, "org-2", "prod", "active", "https://"+host))
 	for _, path := range []string{"/auth/cloud-callback?code=fixture", "/start"} {
-		mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
-			WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
-				AddRow(activeID, "org-2", "prod", "active", "https://"+host))
 		h := HostGuard(c, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context())
 			if !ok || scope.InstanceID != activeID || scope.OrganizationID != "org-2" {
@@ -381,6 +382,85 @@ func TestNewManagedHostServesFirstRequestBeforeSnapshotRefresh(t *testing.T) {
 		if rec := serve(h, http.MethodGet, path, host); rec.Code != http.StatusNoContent {
 			t.Fatalf("%s: got %d, want 204", path, rec.Code)
 		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Opening a new instance loads the console, which requests well over a
+// hundred assets at once. All of them must be served, for one lookup.
+func TestNewManagedHostServesConsoleBurstBeforeSnapshotRefresh(t *testing.T) {
+	const (
+		host     = "prod-d4e5f6.eu-gra-1.everstack.ai"
+		requests = 200
+	)
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+		WillDelayFor(20 * time.Millisecond).
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "organization_id", "slug", "status", "gateway_url"}).
+			AddRow(activeID, "org-2", "prod", "active", "https://"+host))
+	h := HostGuard(c, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scope, ok := contextkeys.HostSelectedTenantFromContext(r.Context()); !ok || scope.InstanceID != activeID {
+			w.WriteHeader(http.StatusInternalServerError) // passed through unscoped
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	codes := make([]int, requests)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			codes[i] = serve(h, http.MethodGet, "/assets/chunk.js", host).Code
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	got := map[int]int{}
+	for _, code := range codes {
+		got[code]++
+	}
+	if got[http.StatusNoContent] != requests {
+		t.Fatalf("status counts %v, want all %d served", got, requests)
+	}
+	// The label is now known, so the same label on another domain is a miss
+	// without a query.
+	if rec := serve(h, http.MethodGet, "/", "prod-d4e5f6.other.test"); rec.Code != http.StatusNotFound {
+		t.Fatalf("wrong region: got %d, want 404", rec.Code)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One visitor leaving must not fail the lookup the others are waiting on.
+func TestNewManagedHostLookupOutlivesItsFirstCaller(t *testing.T) {
+	const host = "prod-d4e5f6.eu-gra-1.everstack.ai"
+	c, mock, _ := newChecker(t)
+	mock.ExpectQuery(loadSQL).WillReturnRows(sqlmock.NewRows([]string{"instance_id"}))
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery("FROM everstack.instance_host_labels WHERE label=").WithArgs("prod-d4e5f6").
+		WillReturnRows(sqlmock.NewRows([]string{"instance_id", "slug", "status", "gateway_url"}).
+			AddRow(activeID, "prod", "active", "https://"+host))
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, ok, err := c.ResolveHost(gone, host); !ok || err != nil {
+		t.Fatalf("a cancelled first caller failed the shared lookup: found=%v err=%v", ok, err)
+	}
+	if _, ok, err := c.ResolveHost(context.Background(), host); !ok || err != nil {
+		t.Fatalf("next caller: found=%v err=%v", ok, err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
