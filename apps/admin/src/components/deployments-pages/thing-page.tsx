@@ -2,6 +2,8 @@ import { useCallback, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Globe } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { ThingMark } from '@/components/deployments-live/deployments-live'
+import type { Place } from '@/components/deployments-live/places'
+import { ThingStar } from '@/components/deployments-live/star'
 import { links as cardLinks, liveRelease, number, sentence, when } from '@/components/deployments-live/copy'
 import { useDeployments } from '@/components/deployments/sandbox/deployments/use-deployments'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
@@ -154,7 +156,7 @@ function SizeSheet({ name, scopeLabel, size, locked, sandboxId, onClose, sizes, 
  * the shared features at its own scope, and Setup. With `feature`, that
  * slice is grown to full size under the same crumbs.
  */
-export function ThingPage({ scope, thing, feature, canChange, envLabel, production, names }: {
+export function ThingPage({ scope, thing, feature, canChange, envLabel, production, names, place }: {
   scope: Scope
   thing: ThingIdentity
   feature?: Feature
@@ -164,6 +166,8 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
   envLabel: string
   production: boolean
   names: TrailNames
+  /** The thing as its star keeps it in Pinned. */
+  place: Place
 }) {
   const page = kindPage(thing.kind)
   const cards = useOverviewCards()
@@ -212,7 +216,7 @@ export function ThingPage({ scope, thing, feature, canChange, envLabel, producti
   }
   return (
     <div className="hosting-page dp-page" data-testid="thing-page">
-      <ThingHeader thing={thing} card={card} address={address} actions={open} />
+      <ThingHeader thing={thing} card={card} address={address} actions={<><ThingStar place={place} />{open}</>} />
       <Banner card={card} scope={scope} now={now} />
       <div className="dp-hub">
         <div className="dp-hub-main">{page.main.map((key) => slice(key))}</div>

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DeploymentsAnswered, DeploymentsPages } from '@/lib/hosting-redesign'
+import { DeploymentsAnswered, DeploymentsPages, DeploymentsPersonal } from '@/lib/hosting-redesign'
 import routes from '../../routeTree.gen.ts?raw'
 import * as world from './test-world'
 
@@ -23,7 +23,12 @@ const state = vi.hoisted(() => ({
   empty: false,
   extra: [] as import('@/server/hosting-deployments').DeploymentCard[],
   reads: [] as string[],
+  lists: { pins: [], recents: [] } as import('@/server/hosting-deployments').ServerPlaces,
+  writes: [] as string[],
+  answer: (() => 'ok') as () => 'ok' | 'full' | 'gone' | Promise<never>,
+  toast: vi.fn(),
 }))
+vi.mock('@everstack/ui/components', async (original) => ({ ...(await original<object>()), toast: { error: state.toast } }))
 
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
@@ -33,6 +38,8 @@ vi.mock('@tanstack/react-router', async (original) => ({
   useNavigate: () => state.navigate,
 }))
 vi.mock('@/hooks/use-hosting-capabilities', async (original) => ({ ...(await original<object>()), useHostingIdentity: () => ['api', 'org', 'user'] as const }))
+vi.mock('@/lib/api-url', async (original) => ({ ...(await original<object>()), getApiBaseUrl: () => 'api' }))
+vi.mock('@/lib/active-org', async (original) => ({ ...(await original<object>()), getActiveOrgId: () => 'org' }))
 vi.mock('@/hooks/auth/use-auth', () => ({ useSession: () => ({ data: { user: { organizations: [{ id: 'org', name: 'acme', slug: 'acme' }] } } }) }))
 vi.mock('@/hooks/deployments/use-sandbox', () => ({
   useSandboxInstance: () => ({ data: { config: { cpuLimit: 2, memoryMb: 4096 } } }),
@@ -61,6 +68,11 @@ vi.mock('@/hooks/auth/use-my-access', () => ({ useMyAccess: () => ({ isSuccess: 
 vi.mock('@/server/hosting-deployments', async (original) => ({
   ...(await original<typeof import('@/server/hosting-deployments')>()),
   deploymentsOverview: async () => { const o = world.overview(state.world); return { ...o, cards: [...o.cards, ...state.extra] } },
+  deploymentsPlaces: async () => state.lists,
+  writePlace: async (_: AbortSignal, write: string, kind: string, id: string, person: string) => {
+    state.writes.push(`${write} ${kind}/${id} for ${person}`)
+    return state.answer()
+  },
 }))
 vi.mock('@/server/hosting-scopes', async (original) => {
   const real = await original<typeof import('@/server/hosting-scopes')>()
@@ -106,18 +118,25 @@ beforeEach(() => {
   state.path = '/'
   state.reads = []
   Object.assign(state, {
-    search: {}, place: true, projects: [{ id: 'p1', slug: 'shop', name: 'shop' }], logQueries: [], countQueries: [], streams: [], retention: 7, empty: false, extra: [],
+    search: {}, place: true, projects: [{ id: 'p1', slug: 'shop', name: 'shop' }], logQueries: [], countQueries: [], streams: [], retention: 7, empty: false, extra: [], lists: { pins: [], recents: [] }, writes: [], answer: () => 'ok',
   })
   state.navigate.mockReset()
+  state.toast.mockReset()
+  const stored = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+    removeItem: (key: string) => stored.delete(key),
+  })
 })
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-function show(page: ReactNode, { on = true, answered = true, held = undefined as unknown } = {}) {
+function show(page: ReactNode, { on = true, answered = true, personal = false, held = undefined as unknown } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (held) client.setQueryData(['hosting-capabilities', 'api', 'org', 'user'], held)
   return render(
     <QueryClientProvider client={client}>
-      <DeploymentsPages value={on}><DeploymentsAnswered value={answered}>{page}</DeploymentsAnswered></DeploymentsPages>
+      <DeploymentsPages value={on}><DeploymentsAnswered value={answered}><DeploymentsPersonal value={personal}>{page}</DeploymentsPersonal></DeploymentsAnswered></DeploymentsPages>
     </QueryClientProvider>,
   )
 }
@@ -307,6 +326,102 @@ describe('the project page', () => {
     show(project())
     await screen.findByText('Domains')
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
+  })
+})
+
+describe('the star and Recent', () => {
+  const ID = JSON.stringify(['api', 'org', 'user'])
+  const stored = () => JSON.parse(localStorage.getItem('deployments-places:' + ID) ?? '{"pins":[],"recents":[]}') as { pins: Record<string, string>[]; recents: Record<string, string>[] }
+  const PAGES: [string, () => ReactNode, string, string][] = [
+    ['project', () => <ProjectScopeRoute project="shop" env="production" />, 'project/p1', 'shop'],
+    ['app', () => <ThingScopeRoute project="shop" env="production" thing="storefront" />, 'app/sb-store', 'Storefront'],
+  ]
+  const star = (name: string) => screen.findByRole('button', { name: 'Favourite ' + name })
+
+  it.each(PAGES)('a %s is pinned from its header in this browser, and unpinned again', async (_, page, ref, name) => {
+    show(page())
+    const button = await star(name)
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(stored().pins.map((p) => p.kind + '/' + p.id)).toEqual([ref])
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    expect(stored().pins).toEqual([])
+    expect(state.writes.filter((w) => !w.startsWith('recent'))).toEqual([])
+  })
+
+  it('a project star is the project list’s own star', async () => {
+    show(PAGES[0][1]())
+    fireEvent.click(await star('shop'))
+    expect(localStorage.getItem('hosting-favourites:' + ID)).toBe('["p1"]')
+    cleanup()
+    show(PAGES[0][1]())
+    expect((await star('shop')).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it.each(PAGES)('a %s is pinned for the person the page shows with server lists, and a refusal is told', async (_, page, ref, name) => {
+    show(page(), { personal: true })
+    const button = await star(name)
+    await waitFor(() => expect(state.writes).toContain(`recent ${ref} for user`))
+    state.writes = []
+    fireEvent.click(button)
+    await waitFor(() => expect(state.writes).toEqual([`pin ${ref} for user`]))
+    expect(state.toast).not.toHaveBeenCalled()
+    for (const [answer, words] of [
+      [() => 'full' as const, 'Pinned is full (12)'], [() => 'gone' as const, 'Couldn’t save the star. Try again.'],
+      [() => Promise.reject(new Error('down')), 'Couldn’t save the star. Try again.'],
+    ] as const) {
+      state.toast.mockReset()
+      state.answer = answer
+      fireEvent.click(button)
+      await waitFor(() => expect(state.toast).toHaveBeenCalledWith(words))
+    }
+  })
+
+  it('shows the server’s star', async () => {
+    state.lists = { pins: [{ kind: 'app', id: 'sb-store', name: 'storefront' }, { kind: 'project', id: 'p1', name: 'shop', project: { id: 'p1', slug: 'shop', name: 'shop' } }], recents: [] }
+    for (const [, page, , name] of PAGES) {
+      show(page(), { personal: true })
+      const button = await star(name)
+      await waitFor(() => expect(button.getAttribute('aria-pressed')).toBe('true'))
+      cleanup()
+    }
+  })
+
+  it.each([
+    ['project', SCREENS[0][1], 'project', 'p1', undefined], ['project logs', SCREENS[1][1], 'project', 'p1', 'Logs'], ['project metrics', SCREENS[2][1], 'project', 'p1', 'Metrics'],
+    ['app', SCREENS[3][1], 'app', 'sb-store', undefined], ['app logs', SCREENS[4][1], 'app', 'sb-store', 'Logs'],
+  ] as const)('opening the %s page by its address puts it in Recent, with its word', async (_, page, kind, id, suffix) => {
+    show(page())
+    await waitFor(() => expect(stored().recents).toHaveLength(1))
+    const [recent] = stored().recents
+    expect([recent.kind, recent.id, recent.suffix]).toEqual([kind, id, suffix])
+    // Both addresses: the one every gateway has, and the page that was opened.
+    if (kind === 'app') expect([recent.to, recent.page]).toEqual(['/hosting/apps/sb-store', '/deployments/projects/shop/e1/services/sb-store'])
+    else expect([recent.to, recent.page]).toEqual(['/hosting/shop/production', undefined])
+  })
+
+  it('opening a thing in no project counts too; a page that is not there does not', async () => {
+    show(<UnplacedRoute kind="app" id="sb-loose" feature="logs" />)
+    await waitFor(() => expect(stored().recents).toMatchObject([{ kind: 'app', id: 'sb-loose', suffix: 'Logs', page: '/deployments/unplaced/app/sb-loose' }]))
+    cleanup()
+    localStorage.removeItem('deployments-places:' + ID)
+    show(<UnplacedRoute kind="app" id="sb-store" />)
+    await screen.findByTestId('not-found')
+    cleanup()
+    show(<ProjectScopeRoute project="someone-else" env="production" />)
+    await screen.findByTestId('not-found')
+    expect(stored().recents).toEqual([])
+  })
+
+  it('draws no star and records nothing without the pages', () => {
+    for (const [, page] of SCREENS) {
+      show(page(), { on: false })
+      expect(screen.queryByRole('button', { name: /^Favourite/ })).toBeNull()
+      cleanup()
+    }
+    expect(stored().recents).toEqual([])
   })
 })
 

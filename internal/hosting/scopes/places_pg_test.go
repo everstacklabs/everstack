@@ -508,3 +508,24 @@ func TestPlacesUncheckedPinLeavesTheRest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"project/p-" + x, "bucket/" + e.bucket, "app/o-" + x}, refs(back.Pins), "back in its place")
 }
+
+// Where the project and thing pages are on, a placed thing carries its
+// project and environment, which its own page's address needs. Off, the
+// answer names nothing the old address does not use.
+func TestPlacesCarryPlacementOnlyWithPages(t *testing.T) {
+	e := newPlacesEnv(t)
+	x := e.a[:4]
+	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "app", ID: "o-" + x}))
+	require.NoError(t, e.svc.Pin(e.ownerA, e.a, e.person, PlaceRef{Kind: "sandbox", ID: "lone-" + x}))
+	off, _ := e.places(t, e.a, e.person)
+	for _, p := range off.Pins {
+		require.Nil(t, p.Project)
+		require.Empty(t, p.EnvironmentID)
+	}
+	e.svc.EnablePages(projects.Instances{e.a: {}})
+	on, _ := e.places(t, e.a, e.person)
+	require.Equal(t, &Named{ID: "p-" + x, Slug: "shop", Name: "SHOP"}, on.Pins[0].Project)
+	require.Equal(t, "e-"+x, on.Pins[0].EnvironmentID)
+	require.Nil(t, on.Pins[1].Project, "a loose machine is in no project")
+	require.Empty(t, on.Pins[1].EnvironmentID)
+}

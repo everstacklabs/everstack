@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { hostingCapabilitiesQuery, isHostingIdentity, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
-import { useDeploymentsAnswered, useDeploymentsPersonal, useDeploymentsSettled } from '@/lib/hosting-redesign'
+import { hostingCapabilitiesQuery, rereadSession, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { getActiveOrgId } from '@/lib/active-org'
+import { getApiBaseUrl } from '@/lib/api-url'
+import { useDeploymentsAnswered, useDeploymentsPages, useDeploymentsPersonal, useDeploymentsSettled } from '@/lib/hosting-redesign'
 import {
-  deploymentsPlaces, writePlace, type PlaceWrite,
+  deploymentsPlaces, OtherPersonError, writePlace, type PlaceWrite,
   type DeploymentCard, type DeploymentKind, type DeploymentsOverview, type ServerPlace, type ServerPlaces,
 } from '@/server/hosting-deployments'
-import { chip, target, type Tone } from './copy'
+import { chip, target, thingPage, type Tone } from './copy'
+import { projectBase } from '@/components/deployments-pages/scope'
 import { projectFace } from './project-face'
 
 /*
@@ -21,6 +24,16 @@ import { projectFace } from './project-face'
  * server confirms an entry it is pending, and drawn after the server's own.
  * A star removed while the feature is off returns when it is turned on
  * again: only this browser's copy was changed, and the server kept its pin.
+ *
+ * The lists belong to the person the page was drawn for, but a request goes
+ * out as whoever the browser is signed in as, and another tab can change
+ * that. So the gateway says whose lists it answers, an answer for anyone
+ * else is dropped, and each write says who it is for and is refused, with
+ * nothing written, for anyone else.
+ *
+ * A place keeps the address every gateway has. Its new page is drawn over
+ * that only while deployments_pages is on, so what was stored before either
+ * switch moved still opens after it.
  */
 
 export type PlaceKind = DeploymentKind | 'project'
@@ -34,7 +47,10 @@ export type Place = {
   kind: PlaceKind
   id: string
   name: string
+  /** The address every gateway has. */
   to: string
+  /** The new page's address, kept where deployments_pages was on. */
+  page?: string
   suffix?: PlaceSuffix
   /** The logo to draw; a project borrows one of its apps' (projectFace). */
   mark?: PlaceMarkRef
@@ -65,7 +81,12 @@ const cache = new Map<string, { raw: string | null; value: Stored }>()
 function isPlace(value: unknown): value is Place {
   const p = value as Place
   return !!p && typeof p === 'object' && typeof p.kind === 'string' && typeof p.id === 'string' &&
-    typeof p.name === 'string' && typeof p.to === 'string' && p.to.startsWith('/') && !p.to.startsWith('//')
+    typeof p.name === 'string' && isPath(p.to) && (p.page === undefined || isPath(p.page))
+}
+
+/** A path inside the console, never another site. */
+function isPath(to: unknown) {
+  return typeof to === 'string' && to.startsWith('/') && !to.startsWith('//')
 }
 
 function read(key: string): Stored {
@@ -117,7 +138,7 @@ export function recordRecent(identity: readonly unknown[], place: Place) {
   const key = storageKey(identity)
   const now = read(key)
   const first = now.recents[0]
-  if (first && same(first, place) && first.suffix === place.suffix && first.name === place.name) return
+  if (first && same(first, place) && first.suffix === place.suffix && first.name === place.name && first.page === place.page) return
   write(key, { ...now, recents: [place, ...now.recents.filter((p) => !same(p, place))].slice(0, RECENTS_MAX) })
 }
 
@@ -129,17 +150,36 @@ function learnPins(key: string, places: Place[]) {
   write(key, { ...now, pins: pins.slice(0, PINS_MAX) })
 }
 
-type StarredProject = { id: string; slug: string; name: string }
+export type StarredProject = { id: string; slug: string; name: string }
+
+/** A project as a place, opened at the page word given. */
+export function projectPlace(project: StarredProject, cards: DeploymentCard[] = [], suffix?: PlaceSuffix): Place {
+  return {
+    kind: 'project', id: project.id, name: project.name, to: `/hosting/${encodeURIComponent(project.slug)}/production`,
+    suffix, mark: projectMark(cards.filter((card) => card.thing.project?.id === project.id)),
+  }
+}
 
 /** Pins or unpins a project from its star; the star's own id list is kept as it is. */
 export function setProjectPin(identity: readonly unknown[], project: StarredProject, pinned: boolean) {
+  setPin(identity, projectPlace(project), pinned)
+}
+
+/** Pins or unpins a place in this browser. */
+function setPin(identity: readonly unknown[], place: Place, pinned: boolean) {
   // Chosen again here: whatever the server was told before is out of date.
-  unsettle(identity, refOf('pin', { kind: 'project', id: project.id }))
+  unsettle(identity, refOf('pin', place))
   const key = storageKey(identity)
   const now = read(key)
-  const place: Place = { kind: 'project', id: project.id, name: project.name, to: `/hosting/${encodeURIComponent(project.slug)}/production` }
   const rest = now.pins.filter((p) => !same(p, place))
-  write(key, { ...now, pins: pinned ? [...rest, place].slice(0, PINS_MAX) : rest })
+  write(key, { ...now, pins: pinned ? [...rest, { ...place, suffix: undefined }].slice(0, PINS_MAX) : rest })
+}
+
+/** Pins or unpins a thing in this browser; one past the cap is refused, as on the server. */
+export function setThingPin(identity: readonly unknown[], place: Place, pinned: boolean): 'ok' | 'full' {
+  if (pinned && localPins(identity).filter((p) => !same(p, place)).length >= PINS_MAX) return 'full'
+  setPin(identity, place, pinned)
+  return 'ok'
 }
 
 /**
@@ -180,13 +220,36 @@ function homes(card: DeploymentCard): string[] {
   return kind === 'app' || kind === 'worker' ? [own, `/deployments/sandboxes/${encodeURIComponent(id)}`] : [own]
 }
 
-/** The place a pathname opens, if it is one of the cards' things or projects. */
-export function placeFor(pathname: string, cards: DeploymentCard[]): Place | undefined {
+/** A thing as a place, with its new page's address where those pages are on. */
+export function thingPlace(card: DeploymentCard, pages: boolean, suffix?: PlaceSuffix): Place {
+  return {
+    kind: card.thing.kind, id: card.thing.id, name: card.thing.name, to: target(card),
+    page: pages ? thingPage(card) : undefined, suffix, mark: markOf(card),
+  }
+}
+
+/**
+ * Where a place goes: its new page while those are on, else the address
+ * every gateway has. A project's follows from its slug; a thing's needs its
+ * project and environment, so the entry's card says it where one is read.
+ */
+function linkOf(place: Place, pages: boolean, cards: DeploymentCard[] = []): string {
+  if (!pages) return place.to
+  if (place.kind === 'project') {
+    const slug = place.to.match(/^\/hosting\/([^/]+)\//)?.[1]
+    return slug ? projectBase(decodeURIComponent(slug), 'production') : place.to
+  }
+  const card = cards.find((c) => c.thing.kind === place.kind && c.thing.id === place.id)
+  return card ? target(card, true) : place.page ?? place.to
+}
+
+/** The place one of the addresses every gateway has opens, if it is one of the cards' things or projects. */
+export function placeFor(pathname: string, cards: DeploymentCard[], pages = false): Place | undefined {
   for (const card of cards) {
     for (const home of homes(card)) {
       if (pathname !== home && !pathname.startsWith(home + '/')) continue
       const rest = pathname.slice(home.length + 1).split('/')[0]
-      return { kind: card.thing.kind, id: card.thing.id, name: card.thing.name, to: target(card), suffix: SUFFIX[rest], mark: markOf(card) }
+      return thingPlace(card, pages, SUFFIX[rest])
     }
   }
   const slug = pathname.match(/^\/hosting\/([^/]+)(?:\/|$)/)?.[1]
@@ -194,7 +257,32 @@ export function placeFor(pathname: string, cards: DeploymentCard[]): Place | und
   const inProject = cards.filter((card) => card.thing.project && encodeURIComponent(card.thing.project.slug) === slug)
   const project = inProject[0]?.thing.project
   if (!project) return undefined
-  return { kind: 'project', id: project.id, name: project.name, to: `/hosting/${slug}/production`, mark: projectMark(inProject) }
+  return projectPlace(project, inProject)
+}
+
+/** Puts a place first in Recent, wherever this person's lists live. again asks once more. */
+function useRecord(place: Place | undefined, again?: unknown) {
+  const identity = useHostingIdentity()
+  const personal = useDeploymentsPersonal()
+  const client = useQueryClient()
+  const loaded = useServerPlaces().isSuccess
+  // The text stands for the place: a new object for the same one is no opening.
+  const opened = place && JSON.stringify(place)
+  useEffect(() => {
+    if (!identity?.[2] || !opened) return
+    const now = JSON.parse(opened) as Place
+    if (!personal) recordRecent(identity, now)
+    else if (loaded) recordServerRecent(client, identity, now)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, again, personal, loaded, client, identity?.[0], identity?.[1], identity?.[2]])
+}
+
+/**
+ * Counts a new project or thing page as opening it. Its address names slugs
+ * the entry's cards do not carry, so the page itself says what it shows.
+ */
+export function useOpened(place: Place | undefined) {
+  useRecord(place)
 }
 
 /**
@@ -206,6 +294,7 @@ export function RecentRecorder({ pathname }: { pathname: string }) {
   const identity = useHostingIdentity()
   const overview = useCachedOverview()
   const personal = useDeploymentsPersonal()
+  const pages = useDeploymentsPages()
   const client = useQueryClient()
   const server = useServerPlaces()
   const loaded = server.isSuccess
@@ -214,14 +303,7 @@ export function RecentRecorder({ pathname }: { pathname: string }) {
     if (personal && loaded && identity?.[2]) void importLocalPlaces(client, identity)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personal, loaded, server.dataUpdatedAt, client, identity?.[0], identity?.[1], identity?.[2]])
-  useEffect(() => {
-    if (!identity?.[2] || !overview) return
-    const place = placeFor(pathname, overview.cards)
-    if (!place) return
-    if (!personal) recordRecent(identity, place)
-    else if (loaded) recordServerRecent(client, identity, place)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname, overview, personal, loaded, client, identity?.[0], identity?.[1], identity?.[2]])
+  useRecord(overview && placeFor(pathname, overview.cards, pages), overview)
   return null
 }
 
@@ -255,6 +337,27 @@ function keepUnchecked(now: ServerPlaces, before: ServerPlaces | undefined): Ser
   return { ...now, pins: merge(now.pins, before.pins), recents: merge(now.recents, before.recents) }
 }
 
+/** The request carries this page's gateway and organization: the identity's own, or it is not sent. */
+function sendable(identity: readonly unknown[]): identity is readonly [string, string | null, string] {
+  return !!identity[2] && getActiveOrgId() === identity[1] && getApiBaseUrl() === identity[0]
+}
+
+/** One write for the person the page was drawn for, or an OtherPersonError and nothing written. */
+async function writeFor(client: QueryClient, identity: readonly unknown[], signal: AbortSignal, write: PlaceWrite, p: { kind: PlaceKind; id: string }) {
+  if (!sendable(identity)) throw new OtherPersonError()
+  try {
+    return await writePlace(signal, write, p.kind, p.id, identity[2])
+  } catch (error) {
+    if (error instanceof OtherPersonError) {
+      // What was shown ahead of the answer goes with it: only a read that
+      // is this person's fills the lists again.
+      rereadSession(client)
+      void client.resetQueries({ queryKey: placesKey(identity) })
+    }
+    throw error
+  }
+}
+
 /** The person's server lists. Only read with deployments_personal. */
 export function useServerPlaces() {
   const personal = useDeploymentsPersonal()
@@ -262,8 +365,14 @@ export function useServerPlaces() {
   return useQuery({
     queryKey: placesKey(identity),
     queryFn: async ({ signal, client, queryKey }) => {
-      const now = await deploymentsPlaces(signal)
-      return keepUnchecked(now, client.getQueryData<ServerPlaces>(queryKey))
+      if (!identity || !sendable(identity)) throw new OtherPersonError()
+      try {
+        const now = await deploymentsPlaces(signal, identity[2])
+        return keepUnchecked(now, client.getQueryData<ServerPlaces>(queryKey))
+      } catch (error) {
+        if (error instanceof OtherPersonError) rereadSession(client)
+        throw error
+      }
     },
     enabled: personal && !!identity?.[2],
     staleTime: 30_000,
@@ -343,16 +452,18 @@ function fromServer(p: ServerPlace, suffix?: PlaceSuffix): Place | undefined {
   const mark = p.mark && { kind: p.mark.kind, image: p.mark.image, framework: p.mark.framework }
   if (p.kind === 'project') {
     if (!p.project?.slug) return undefined
-    return { kind: 'project', id: p.id, name: p.name, to: `/hosting/${encodeURIComponent(p.project.slug)}/production`, mark }
+    return { ...projectPlace({ id: p.id, slug: p.project.slug, name: p.name }, [], suffix), mark }
   }
-  const to = target({ group: 'quiet', thing: { kind: p.kind, id: p.id, name: p.name } })
-  return { kind: p.kind, id: p.id, name: p.name, to, suffix, mark }
+  const card: DeploymentCard = { group: 'quiet', thing: { kind: p.kind, id: p.id, name: p.name, project: p.project, environment_id: p.environment_id } }
+  return { kind: p.kind, id: p.id, name: p.name, to: target(card), page: p.page ?? thingPage(card), suffix, mark }
 }
 
 function toServer(place: Place): ServerPlace {
   const slug = place.kind === 'project' ? place.to.match(/^\/hosting\/([^/]+)\//)?.[1] : undefined
   return {
     kind: place.kind, id: place.id, name: place.name, mark: place.mark,
+    // Not known from here to be in no project: the old address still opens it.
+    page: place.page ?? place.to,
     project: slug ? { id: place.id, slug: decodeURIComponent(slug), name: place.name } : undefined,
   }
 }
@@ -383,33 +494,39 @@ function recordServerRecent(client: QueryClient, identity: readonly unknown[], p
   // Kept recents go first, so this one ends on top. A failed write keeps the
   // optimistic row until the next read.
   void (importing.get(storageKey(identity)) ?? Promise.resolve())
-    .then(() => inOrder(identity, () => writePlace(AbortSignal.timeout(15_000), 'recent', place.kind, place.id)))
+    .then(() => inOrder(identity, () => writeFor(client, identity, AbortSignal.timeout(15_000), 'recent', place)))
     .then(() => client.invalidateQueries({ queryKey: key }))
     .catch(() => undefined)
 }
 
+export function setServerProjectPin(client: QueryClient, identity: readonly unknown[], project: StarredProject, pinned: boolean) {
+  return setServerPin(client, identity, projectPlace(project), pinned)
+}
+
 /**
- * Pins or unpins a project on the server from its star. Once the server has
+ * Pins or unpins a place on the server from its star. Once the server has
  * it, this browser's copy follows, so switching the feature off keeps it.
  */
-export async function setServerProjectPin(client: QueryClient, identity: readonly unknown[], project: StarredProject, pinned: boolean) {
+export async function setServerPin(client: QueryClient, identity: readonly unknown[], place: Place, pinned: boolean) {
   const key = placesKey(identity)
   patch(client, key, (now) => {
-    const rest = now.pins.filter((p) => !(p.kind === 'project' && p.id === project.id))
+    const rest = now.pins.filter((p) => placeRef(p) !== placeRef(place))
     // Past the cap there is nothing to show early: the server decides.
     if (pinned && rest.length >= PINS_MAX) return now
-    return { ...now, pins: pinned ? [...rest, { kind: 'project' as const, id: project.id, name: project.name, project }] : rest }
+    return { ...now, pins: pinned ? [...rest, toServer(place)] : rest }
   })
   try {
     return await inOrder(identity, async () => {
-      const answer = await writePlace(AbortSignal.timeout(15_000), pinned ? 'pin' : 'unpin', 'project', project.id)
+      const answer = await writeFor(client, identity, AbortSignal.timeout(15_000), pinned ? 'pin' : 'unpin', place)
       if (answer === 'ok') {
-        const stars = readFavourites(identity).filter((id) => id !== project.id)
-        try {
-          localStorage.setItem(favouritesKey(identity), JSON.stringify(pinned ? [...stars, project.id] : stars))
-        } catch { /* Only the copy for a switch-off is missed. */ }
-        setProjectPin(identity, project, pinned)
-        settle(identity, [refOf('pin', { kind: 'project', id: project.id })])
+        if (place.kind === 'project') {
+          const stars = readFavourites(identity).filter((id) => id !== place.id)
+          try {
+            localStorage.setItem(favouritesKey(identity), JSON.stringify(pinned ? [...stars, place.id] : stars))
+          } catch { /* Only the copy for a switch-off is missed. */ }
+        }
+        setPin(identity, place, pinned)
+        settle(identity, [refOf('pin', place)])
       }
       return answer
     })
@@ -493,7 +610,6 @@ function unsettle(identity: readonly unknown[], ref: string) {
 
 /** Runs per page load that sent a write or failed; then the next load tries. */
 const IMPORT_TRIES = 5
-class SessionChanged extends Error {}
 const importing = new Map<string, Promise<void>>()
 const tries = new Map<string, number>()
 /** Refused as gone on this load, with the feature confirmed on. */
@@ -515,9 +631,8 @@ export function forgetImports() {
  * already lists, is noted as confirmed, and everything else (gone, full, or
  * an error) stays pending, stays on screen and is offered again later.
  *
- * The lists belong to one person, but a request goes out as whoever the
- * browser is signed in as. So the session is read again before anything is
- * noted and before each write, and the run ends once it is someone else.
+ * The read it starts from is this person's, as each of its writes is, or it
+ * is refused and the run ends.
  */
 export function importLocalPlaces(client: QueryClient, identity: readonly unknown[]): Promise<void> {
   const key = storageKey(identity)
@@ -559,21 +674,13 @@ export function importLocalPlaces(client: QueryClient, identity: readonly unknow
     if (!counted) tries.set(key, (tries.get(key) ?? 0) + 1)
     counted = true
   }
-  // The other writes wait behind this one, so a session read that hangs is
-  // given up with the rest of the run.
-  const stopped = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
-  stopped.catch(() => undefined)
-  const check = async () => {
-    if (!await Promise.race([isHostingIdentity(identity), stopped])) throw new SessionChanged()
-  }
   /** Sends one entry, unless it needs it no more. */
   const send = (list: 'pin' | 'recent', write: PlaceWrite, p: { kind: PlaceKind; id: string }) => inOrder(identity, async () => {
     const still = list === 'pin' ? localPins(identity) : read(key).recents
     // Unstarred, or confirmed by another tab, while this was waiting.
     if (!waiting(list, p) || !still.some((q) => placeRef(q) === placeRef(p))) return 'ok'
-    await check()
     count()
-    const answer = await writePlace(signal, write, p.kind, p.id)
+    const answer = await writeFor(client, identity, signal, write, p)
     if (answer === 'ok') {
       // On screen from the server's side before it stops being pending.
       const kept = read(key)[list === 'pin' ? 'pins' : 'recents'].find((q) => placeRef(q) === placeRef(p))
@@ -598,14 +705,12 @@ export function importLocalPlaces(client: QueryClient, identity: readonly unknow
   })
   const run = (async () => {
     try {
-      await check()
       settle(identity, found)
       for (const p of pins) if ((await send('pin', 'pin', p)) === 'full') break
       // Newest first: each one goes under the last.
       for (const p of recents) await send('recent', 'older', p)
-    } catch (error) {
-      // Someone else's session is no fault of the import: it waits.
-      if (!(error instanceof SessionChanged)) count()
+    } catch {
+      count()
       return
     }
     if (counted) await client.invalidateQueries({ queryKey: placesKey(identity) })
@@ -648,6 +753,18 @@ export function useProjectStars(): Set<string> | undefined {
   ])
 }
 
+/** Whether a thing is pinned, wherever this person's lists live. */
+export function useThingPinned(place: Pick<Place, 'kind' | 'id'>): boolean {
+  const personal = useDeploymentsPersonal()
+  const server = useServerPlaces()
+  const pending = usePending()
+  const identity = useHostingIdentity()
+  const key = identity?.[2] ? storageKey(identity) : ''
+  const here = useSyncExternalStore(subscribe, () => (key ? read(key) : EMPTY), () => EMPTY).pins.some((p) => placeRef(p) === placeRef(place))
+  if (!personal || !server.data) return here
+  return server.data.pins.some((p) => placeRef(p) === placeRef(place)) || (here && pending('pin', server.data)(place))
+}
+
 export type ShownPlace = Place & { tone?: Tone }
 
 /** A place's attention dot: the worst chip tone among its cards. */
@@ -672,10 +789,11 @@ export function usePlaces(): { ready: boolean; hold?: Hold; pins: ShownPlace[]; 
   const local = useLocalPlaces()
   const server = useServerPlaces()
   const pending = usePending()
+  const pages = useDeploymentsPages()
   const cards = useCachedOverview()?.cards ?? []
   const shapeStore = identity?.[2] ? shapeKey(identity) : ''
   const data = personal && identity ? server.data : undefined
-  const shown = (p: Place): ShownPlace => ({ ...p, tone: toneOf(p, cards) })
+  const shown = (p: Place): ShownPlace => ({ ...p, to: linkOf(p, pages), tone: toneOf(p, cards) })
   let pins: ShownPlace[] = []
   let recents: ShownPlace[] = []
   if (data && identity) {
@@ -711,6 +829,7 @@ export function usePlaces(): { ready: boolean; hold?: Hold; pins: ShownPlace[]; 
 /** Today's browser-storage lists, exactly as without the capability. */
 function useLocalPlaces(): { ready: boolean; pins: ShownPlace[]; recents: ShownPlace[] } {
   const identity = useHostingIdentity()
+  const pages = useDeploymentsPages()
   const key = identity?.[2] ? storageKey(identity) : ''
   const stored = useSyncExternalStore(subscribe, () => (key ? read(key) : EMPTY), () => EMPTY)
   const favourites = useSyncExternalStore(subscribe, () => (key && identity ? favouritesSnapshot(identity) : NONE), () => NONE)
@@ -723,7 +842,7 @@ function useLocalPlaces(): { ready: boolean; pins: ShownPlace[]; recents: ShownP
     const card = cards.find((c) => c.thing.project?.id === id)
     if (card?.thing.project) {
       // The overview names the project; keep that so every page can draw it.
-      const place: Place = { kind: 'project', id, name: card.thing.project.name, to: `/hosting/${encodeURIComponent(card.thing.project.slug)}/production`, mark: projectMark(cards.filter((c) => c.thing.project?.id === id)) }
+      const place = projectPlace(card.thing.project, cards)
       pins.push(place)
       if (!kept || JSON.stringify(kept) !== JSON.stringify(place)) learned.push(place)
     } else if (kept) {
@@ -736,7 +855,7 @@ function useLocalPlaces(): { ready: boolean; pins: ShownPlace[]; recents: ShownP
   }, [key, learnedKey])
   // Things pinned in a later phase come after the starred projects.
   for (const p of stored.pins) if (p.kind !== 'project') pins.push(p)
-  const shown = (p: Place): ShownPlace => ({ ...p, tone: toneOf(p, cards) })
+  const shown = (p: Place): ShownPlace => ({ ...p, to: linkOf(p, pages, cards), tone: toneOf(p, cards) })
   return { ready: !!key, pins: pins.slice(0, PINS_MAX).map(shown), recents: stored.recents.map(shown) }
 }
 

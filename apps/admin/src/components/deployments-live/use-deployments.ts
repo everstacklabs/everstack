@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { rereadSession, useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsNav } from '@/lib/hosting-redesign'
-import { deploymentsNavCounts, deploymentsOverview, recordDeploymentsVisit, type DeploymentsRange } from '@/server/hosting-deployments'
+import { deploymentsNavCounts, deploymentsOverview, OtherPersonError, recordDeploymentsVisit, type DeploymentsRange } from '@/server/hosting-deployments'
 
 /** Sidebar and tab counts. Only read where the Deployments nav is on. */
 export function useDeploymentsNavCounts() {
@@ -29,11 +29,18 @@ export function useDeploymentsEntry(range: DeploymentsRange) {
   const ready = !!identity?.[2]
   const visit = useQuery({
     queryKey: ['deployments-visit', ...(identity ?? []), mount],
-    queryFn: ({ signal }) => recordDeploymentsVisit(signal),
+    queryFn: async ({ signal, client }) => {
+      try {
+        return await recordDeploymentsVisit(signal, identity![2]!)
+      } catch (error) {
+        if (error instanceof OtherPersonError) rereadSession(client)
+        throw error
+      }
+    },
     enabled: ready,
     staleTime: Infinity,
     gcTime: 0,
-    retry: 1,
+    retry: (failures, error) => failures < 1 && !(error instanceof OtherPersonError),
   })
   const overview = useQuery({
     queryKey: ['deployments-overview', ...(identity ?? []), range],

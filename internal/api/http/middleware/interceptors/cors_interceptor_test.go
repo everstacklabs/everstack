@@ -20,7 +20,7 @@ func TestConsoleClientPreflight(t *testing.T) {
 			req := httptest.NewRequest(http.MethodOptions, "/v1/chat/completions", nil)
 			req.Header.Set("Origin", "http://localhost:5173")
 			req.Header.Set("Access-Control-Request-Method", "POST")
-			req.Header.Set("Access-Control-Request-Headers", "authorization,content-type,x-everstack-client")
+			req.Header.Set("Access-Control-Request-Headers", "authorization,content-type,x-everstack-client,x-everstack-for")
 			res := httptest.NewRecorder()
 			handler.ServeHTTP(res, req)
 			if res.Code != http.StatusNoContent || res.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" || !strings.Contains(strings.ToLower(res.Header().Get("Access-Control-Allow-Headers")), "x-everstack-client") {

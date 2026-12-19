@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
 	"github.com/everstacklabs/everstack/internal/hosting/capabilities"
@@ -45,26 +46,65 @@ func (s *Server) RegisterHostingPlacesCapabilityFor(instances projects.Instances
 		func(ctx context.Context, in capabilities.Input) (map[string]bool, error) {
 			svc := s.hostingScopesFor(in.Tenant)
 			on := in.Enabled && in.Access.Read && svc != nil && svc.PersonalFor(in.Tenant) &&
-				hostingScopeReader(ctx, in.Tenant) && placesMember(ctx, in.Tenant) != ""
+				hostingScopeReader(ctx, in.Tenant) && placesMember(ctx, in.Tenant).PlatformUserID != ""
 			return map[string]bool{"deployments_personal": on}, nil
 		})
 }
 
-// placesMember is the verified platform user id of a member of the instance,
-// from this request's entry decision. That decision may come from the entry
+// forPersonHeader says which signed-in person the page that sends a request
+// was drawn for, as the console's session names them. Another tab can sign in
+// as someone else while a page stays open, and the cookie then belongs to
+// them. The value is only ever compared, never used as the identity.
+const forPersonHeader = "X-Everstack-For"
+
+var errOtherPerson = errors.New("signed in as another person")
+
+// meantFor refuses a request meant for anyone but the verified caller. The
+// comparison is with the id the session read answers (Decision.UserID): for
+// a gateway-local session it is not the platform user id. A request without
+// the header is served as before.
+func meantFor(r *http.Request, caller entryaccess.Decision) error {
+	values := r.Header.Values(forPersonHeader)
+	if len(values) == 0 {
+		return nil
+	}
+	if len(values) != 1 || values[0] == "" || len(values[0]) > 255 ||
+		strings.ContainsFunc(values[0], func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) {
+		return projects.ErrInvalid
+	}
+	if caller.UserID == "" || values[0] != caller.UserID {
+		return errOtherPerson
+	}
+	return nil
+}
+
+func writeMeantForError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errOtherPerson) {
+		writeJSONError(w, http.StatusConflict, errOtherPerson.Error())
+		return
+	}
+	writeHostingError(w, err)
+}
+
+// placesAnswer is one person's lists and, in the form the console's session
+// has, whose they are: the console drops an answer for anyone else.
+type placesAnswer struct {
+	Person string `json:"person"`
+	scopes.Places
+}
+
+// placesMember is the verified decision of a member of the instance, from
+// this request's entry decision. That decision may come from the entry
 // cache, which lives for at most sessionlive.MaxCacheTTL (30 seconds), as on
 // the entry page: a person who just left the organization can still read and
 // write their own lists for that long. After it they have no role and get
 // nothing, whatever rows remain under their id.
-func placesMember(ctx context.Context, tenant string) string {
-	d, ok := entryaccess.RequestDecision(ctx)
-	if !ok {
-		return ""
+func placesMember(ctx context.Context, tenant string) entryaccess.Decision {
+	d := deploymentsCaller(ctx, tenant)
+	if d.Role == "" {
+		return entryaccess.Decision{}
 	}
-	if d, ok = d.AwaitVerified(ctx, tenant); !ok || d.Role == "" {
-		return ""
-	}
-	return d.PlatformUserID
+	return d
 }
 
 // HandleHostingPlaces serves one person's Pinned and Recent and their
@@ -95,9 +135,16 @@ func (s *Server) HandleHostingPlaces(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "hosting access denied")
 		return
 	}
-	person := placesMember(ctx, tenant)
+	caller := placesMember(ctx, tenant)
+	person := caller.PlatformUserID
 	if person == "" {
 		writeJSONError(w, http.StatusForbidden, "hosting access denied")
+		return
+	}
+	// Before the reference is looked at: "not found" for one person says
+	// nothing about another's pin.
+	if err := meantFor(r, caller); err != nil {
+		writeMeantForError(w, err)
 		return
 	}
 	if r.URL.RawQuery != "" || r.ContentLength > 0 || len(r.TransferEncoding) != 0 {
@@ -113,7 +160,9 @@ func (s *Server) HandleHostingPlaces(w http.ResponseWriter, r *http.Request) {
 	)
 	switch {
 	case r.URL.Path == placesPath && r.Method == http.MethodGet:
-		out, err = svc.Places(ctx, tenant, person)
+		var lists scopes.Places
+		lists, err = svc.Places(ctx, tenant, person)
+		out = placesAnswer{Person: caller.UserID, Places: lists}
 	case !scopes.ValidPlaceRef(ref):
 		err = scopes.ErrNotFound
 	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, placesPath+"/recents/"):

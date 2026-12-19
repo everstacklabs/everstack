@@ -25,6 +25,9 @@
 .dp-head-col { min-width: 0; }
 .dp-head-line { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 2px; }
 .dp-head-actions { display: flex; align-items: center; gap: 8px; }
+.hosting-control.dp-star { width: 28px; padding: 0; color: var(--dp-soft); }
+.hosting-control.dp-star:hover, .hosting-control.dp-star[aria-pressed="true"] { color: var(--dp-ink); }
+.dp-star[aria-pressed="true"] svg { fill: currentColor; }
 .dp-hst { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; color: var(--dp-soft); }
 .dp-hst svg { color: var(--dp-meta); }
 .dp-head-slim { gap: 10px; margin: -4px 0 12px; }

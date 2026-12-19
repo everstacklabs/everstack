@@ -146,7 +146,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 		require.Equal(t, "no-store", header.Get("Cache-Control"))
 		return body
 	}
-	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(owner))
+	require.JSONEq(t, `{"person":"user","pins":[],"recents":[]}`, list(owner))
 
 	_, header := call(owner, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNoContent)
 	require.Equal(t, "no-store", header.Get("Cache-Control"))
@@ -169,7 +169,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	// The same person id in another instance sees and writes none of it,
 	// and cannot name the first instance's project.
 	other := deploymentsLogin(t, 0, "two", "person")
-	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(other))
+	require.JSONEq(t, `{"person":"user","pins":[],"recents":[]}`, list(other))
 	call(other, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNotFound)
 	call(other, http.MethodPost, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
 	call(other, http.MethodPut, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
@@ -177,7 +177,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	call(owner, http.MethodPut, placesRoot+"/pins/project/"+foreign.ID, http.StatusNotFound)
 	require.Contains(t, list(owner), p.ID, "unpinning in another instance leaves mine")
 	// Another person in the same instance starts empty.
-	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(deploymentsLogin(t, 0, "one", "someone-else")))
+	require.JSONEq(t, `{"person":"user","pins":[],"recents":[]}`, list(deploymentsLogin(t, 0, "one", "someone-else")))
 
 	// A missing thing and an unknown kind are one 404 with one body.
 	missing, _ := call(owner, http.MethodPut, placesRoot+"/pins/project/nope", http.StatusNotFound)
@@ -313,6 +313,11 @@ func TestHostingPlacesAnswersMatchConsoleFixture(t *testing.T) {
 	}
 	got := map[string]placesAnswer{"stored": put(owner, "/pins/project/"+p.ID), "gone": put(owner, "/pins/project/nope"),
 		"off": put(deploymentsLogin(t, 0, "two", "person"), "/pins/project/"+q.ID)}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(owner, http.MethodPut, placesRoot+"/pins/project/"+p.ID, nil)
+	r.Header.Set("X-Everstack-For", "someone-else")
+	h.ServeHTTP(w, r)
+	got["other"] = placesAnswer{w.Code, w.Header().Get("Content-Type"), w.Header().Get("Cache-Control"), w.Body.String()}
 	require.Equal(t, got["gone"], put(owner, "/recents/project/nope"))
 	require.Equal(t, got["stored"], put(owner, "/recents/project/"+p.ID))
 	for i := range scopes.PinsMax {
@@ -325,4 +330,115 @@ func TestHostingPlacesAnswersMatchConsoleFixture(t *testing.T) {
 	require.NoError(t, err)
 	got["unavailable"] = put(owner, "/pins/project/"+p.ID)
 	require.Equal(t, want, got)
+}
+
+// signedIn is a person as a gateway-local session gives one: the id the
+// console's session read answers is not the platform user id their rows are
+// kept under.
+func signedIn(t *testing.T, tenant, session, platform string) context.Context {
+	ctx := withDecision(t, deploymentsLogin(t, 0, tenant, platform), func(d *entryaccess.Decision) { d.UserID = session })
+	return contextkeys.WithUserID(ctx, session)
+}
+
+// A page says which person it was drawn for. The gateway compares that with
+// the verified caller before anything else is decided and refuses anyone
+// else with 409, writing nothing. Without the header nothing changes.
+func TestHostingPersonalWritesAreForThePersonThePageShows(t *testing.T) {
+	both := projects.Instances{"one": {}, "two": {}}
+	h := deploymentsFixture(t, both, hostingDeployments{instances: both, personal: both})
+	p := h.create(t, "one")
+	ada := signedIn(t, "one", "ada-session", "ada-platform")
+	send := func(ctx context.Context, method, path string, meant ...string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(ctx, method, path, nil)
+		for _, v := range meant {
+			r.Header.Add("X-Everstack-For", v)
+		}
+		h.ServeHTTP(w, r)
+		return w
+	}
+	rows := func() [3]int {
+		var n [3]int
+		for i, table := range []string{"hosting_user_pins", "hosting_user_recents", "hosting_user_visits"} {
+			require.NoError(t, h.store.DB.Get(&n[i], `SELECT count(*) FROM `+table))
+		}
+		return n
+	}
+	// The answer says whose lists these are, as the session read does, and
+	// never gives out the platform user id.
+	lists := send(ada, http.MethodGet, placesRoot)
+	require.JSONEq(t, `{"person":"ada-session","pins":[],"recents":[]}`, lists.Body.String())
+
+	routes := append(placesRoutes("project", p.ID), struct{ method, path string }{http.MethodPost, deploymentsVisit})
+	for name, tc := range map[string]struct {
+		meant []string
+		want  int
+	}{
+		"someone else":                       {[]string{"bob-session"}, http.StatusConflict},
+		"another instance's person":          {[]string{"carol-session"}, http.StatusConflict},
+		"the same person's platform id":      {[]string{"ada-platform"}, http.StatusConflict},
+		"another case":                       {[]string{"Ada-session"}, http.StatusConflict},
+		"empty":                              {[]string{""}, http.StatusBadRequest},
+		"spaces":                             {[]string{"ada session"}, http.StatusBadRequest},
+		"a list":                             {[]string{"ada-session, bob-session"}, http.StatusBadRequest},
+		"twice":                              {[]string{"ada-session", "ada-session"}, http.StatusBadRequest},
+		"twice, the second for someone else": {[]string{"ada-session", "bob-session"}, http.StatusBadRequest},
+		"longer than any id":                 {[]string{strings.Repeat("a", 256)}, http.StatusBadRequest},
+	} {
+		for _, route := range routes {
+			w := send(ada, route.method, route.path, tc.meant...)
+			require.Equal(t, tc.want, w.Code, "%s: %s %s", name, route.method, route.path)
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+			for _, secret := range []string{"ada-session", "ada-platform", p.ID, "Shop"} {
+				require.NotContains(t, w.Body.String(), secret, "%s: %s %s", name, route.method, route.path)
+			}
+		}
+		// Said before the reference is looked at: a missing thing, a kind
+		// that does not exist and a readable thing are one answer.
+		for _, ref := range []string{"project/nope", "agent/x"} {
+			require.Equal(t, tc.want, send(ada, http.MethodPut, placesRoot+"/pins/"+ref, tc.meant...).Code, name)
+		}
+		require.Equal(t, [3]int{}, rows(), name)
+	}
+
+	// Meant for the caller, or saying nothing, each is served.
+	for _, meant := range [][]string{{"ada-session"}, nil} {
+		for _, route := range routes {
+			w := send(ada, route.method, route.path, meant...)
+			require.Contains(t, []int{http.StatusOK, http.StatusNoContent}, w.Code, "%v: %s %s: %s", meant, route.method, route.path, w.Body.String())
+		}
+	}
+	require.Equal(t, [3]int{0, 1, 1}, rows())
+
+	// A star, then someone else signs in: their cookie neither adds to
+	// their own list nor takes from hers, and a person of another instance
+	// is no different.
+	require.Equal(t, http.StatusNoContent, send(ada, http.MethodPut, placesRoot+"/pins/project/"+p.ID, "ada-session").Code)
+	for _, other := range []context.Context{signedIn(t, "one", "bob-session", "bob-platform"), signedIn(t, "two", "carol-session", "carol-platform")} {
+		for _, route := range routes {
+			require.Equal(t, http.StatusConflict, send(other, route.method, route.path, "ada-session").Code, "%s %s", route.method, route.path)
+		}
+	}
+	require.Equal(t, [3]int{1, 1, 1}, rows())
+	var owner string
+	require.NoError(t, h.store.DB.Get(&owner, `SELECT platform_user_id FROM hosting_user_pins`))
+	require.Equal(t, "ada-platform", owner, "the header is compared, never stored")
+}
+
+// The header changes nothing where the routes do not exist: an instance
+// outside the sets answers as for an unknown path.
+func TestHostingPersonalHeaderKeepsMastersNotFound(t *testing.T) {
+	both := projects.Instances{"one": {}, "two": {}}
+	h := deploymentsFixture(t, both, hostingDeployments{instances: projects.Instances{"one": {}}, personal: projects.Instances{"one": {}}})
+	two := deploymentsLogin(t, 0, "two", "person")
+	master := answer(h, two, http.MethodGet, hostingRoot+"/scopes/never-registered")
+	for _, route := range append(placesRoutes("project", "p"), struct{ method, path string }{http.MethodPost, deploymentsVisit}) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(two, route.method, route.path, nil)
+		r.Header.Set("X-Everstack-For", "someone-else")
+		h.ServeHTTP(w, r)
+		require.Equal(t, master.Code, w.Code)
+		require.Equal(t, master.Body.String(), w.Body.String())
+		require.Equal(t, master.Header(), w.Header())
+	}
 }

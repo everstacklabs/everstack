@@ -83,18 +83,30 @@ export type DeploymentsNavCounts = {
   needs_you?: number
 }
 
-async function read<T>(signal: AbortSignal, path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+/**
+ * The browser is signed in as someone else than the page was drawn for:
+ * another tab changed the session. Nothing was read for, or written to, them.
+ */
+export class OtherPersonError extends Error {
+  constructor() { super('You are signed in as someone else now.') }
+}
+
+/** Says who a write is for, as the session names them; the gateway refuses it for anyone else. */
+const meantFor = (person: string) => ({ 'X-Everstack-For': person })
+
+async function read<T>(signal: AbortSignal, path: string, post?: { person: string }): Promise<T> {
   const request = hostingRequest(signal)
   // A POST is a cookie write: the gateway's cross-site guard wants JSON.
-  const headers = method === 'POST' ? { ...request.headers, 'Content-Type': 'application/json' } : request.headers
-  const response = await fetch(getApiBaseUrl() + path, { ...request, headers, method })
+  const headers = post ? { ...request.headers, ...meantFor(post.person), 'Content-Type': 'application/json' } : request.headers
+  const response = await fetch(getApiBaseUrl() + path, { ...request, headers, method: post ? 'POST' : 'GET' })
+  if (post && response.status === 409) throw new OtherPersonError()
   if (!response.ok) throw new Error(response.status === 404 ? 'Deployments is not available here.' : 'Couldn’t load Deployments.')
   return response.json() as Promise<T>
 }
 
-/** Records this visit and returns the previous one. */
-export function recordDeploymentsVisit(signal: AbortSignal) {
-  return read<{ last_visit: string | null }>(signal, '/v1/hosting/me/visit', 'POST')
+/** Records this visit of the person the page shows and returns the previous one. */
+export function recordDeploymentsVisit(signal: AbortSignal, person: string) {
+  return read<{ last_visit: string | null }>(signal, '/v1/hosting/me/visit', { person })
 }
 
 export function deploymentsOverview(signal: AbortSignal, range: DeploymentsRange = DEFAULT_RANGE) {
@@ -114,8 +126,11 @@ export type ServerPlace = {
   kind: PlaceRefKind
   id: string
   name: string
-  /** Set on a project, for its link. */
+  /** A project's own, or the one a placed thing is in where its new page is on: for the link. */
   project?: { id: string; slug: string; name: string }
+  environment_id?: string
+  /** The new page's address, on a row this console added before the gateway named it. */
+  page?: string
   mark?: { kind: DeploymentKind; image?: string; framework?: string }
 }
 
@@ -126,8 +141,11 @@ export type ServerPlaces = {
   unchecked?: PlaceRefKind[]
 }
 
-export function deploymentsPlaces(signal: AbortSignal) {
-  return read<ServerPlaces>(signal, '/v1/hosting/scopes/places')
+/** The lists of the person named; an answer that is anyone else's, or does not say, is dropped. */
+export async function deploymentsPlaces(signal: AbortSignal, person: string): Promise<ServerPlaces> {
+  const { person: whose, ...lists } = await read<ServerPlaces & { person?: unknown }>(signal, '/v1/hosting/scopes/places')
+  if (!person || whose !== person) throw new OtherPersonError()
+  return lists
 }
 
 /** "older" hands over a recent this browser kept: it goes under the others. */
@@ -146,16 +164,20 @@ async function said(response: Response, error: string) {
 /**
  * Pins, unpins or opens one thing. "gone" is the handler's one answer for a
  * thing that is missing or not readable; "full" refuses a pin past the cap.
- * Anything else throws, so a caller can keep what it has and try later.
+ * Anything else throws, so a caller can keep what it has and try later: an
+ * OtherPersonError when the browser is signed in as someone else than person.
  */
-export async function writePlace(signal: AbortSignal, write: PlaceWrite, kind: PlaceRefKind, id: string): Promise<'ok' | 'gone' | 'full'> {
+export async function writePlace(signal: AbortSignal, write: PlaceWrite, kind: PlaceRefKind, id: string, person: string): Promise<'ok' | 'gone' | 'full'> {
   const request = hostingRequest(signal)
   const path = `/v1/hosting/scopes/places/${write === 'recent' || write === 'older' ? 'recents' : 'pins'}/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`
   const method = write === 'unpin' ? 'DELETE' : write === 'recent' ? 'POST' : 'PUT'
   // A cookie write: the gateway's cross-site guard wants JSON.
-  const response = await fetch(getApiBaseUrl() + path, { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, method })
+  const response = await fetch(getApiBaseUrl() + path, { ...request, headers: { ...request.headers, ...meantFor(person), 'Content-Type': 'application/json' }, method })
   if (response.ok) return 'ok'
   if (response.status === 404 && await said(response, 'resource not found')) return 'gone'
-  if (response.status === 409 && await said(response, 'pins are full')) return 'full'
+  if (response.status === 409) {
+    if (await said(response.clone(), 'pins are full')) return 'full'
+    if (await said(response, 'signed in as another person')) throw new OtherPersonError()
+  }
   throw new Error('Couldn’t save Pinned and Recent.')
 }

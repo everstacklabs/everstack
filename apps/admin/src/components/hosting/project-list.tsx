@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { useQueries, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search, Star } from 'lucide-react'
+import { useQueries } from '@tanstack/react-query'
+import { Check, ChevronDown, Folder, LayoutGrid, List, Plus, Search } from 'lucide-react'
 import { ui } from '@everstack/ui'
-import { toast } from '@everstack/ui/components'
 import { DatabaseLogo } from '@/components/deployments/sandbox/deployments/database-controls'
 import { phaseIsRunning } from '@/components/deployments/sandbox/lifecycle'
 import { useHostingKey, usePublishHosting } from '@/components/layout/shell/hosting-scope'
@@ -29,8 +28,7 @@ import { HomeUsageLink, HomeUsageNote, UsageAllowances } from './usage-summary'
 import { useHomeUsage } from './use-usage'
 import { productionQuery, useMachineMarks, useProjectRelease, useProjects } from './use-projects'
 import './project-home.css'
-import { notifyPlaces, PINS_MAX, setProjectPin, setServerProjectPin, useProjectStars } from '@/components/deployments-live/places'
-import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
+import { StarButton, useFavourites } from '@/components/deployments-live/star'
 
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = ui
 const pageSize = 9
@@ -150,8 +148,7 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
     const status = <Status environment={environment} model={model} />
     const month = usage && environment && <HomeUsageLink data={usage} project={project} />
     const app = model?.primary ?? model?.map.apps[0]
-    const star = <button type="button" {...replayBlock} aria-label={'Favourite ' + name} className="project-star" aria-pressed={favourite.has(id)}
-      onClick={() => toggle(project)}><Star size={15} aria-hidden /></button>
+    const star = <StarButton name={name} pressed={favourite.has(id)} onToggle={() => toggle(project)} className="project-star" />
     // The scoped project page where deployments_pages is on; master's page elsewhere.
     const link = pages
       ? <Link to="/deployments/projects/$project/$env" params={{ project: slug, env: 'production' }} className="project-title">{name}</Link>
@@ -212,58 +209,6 @@ function ProjectRows({ entries, favourite, toggle, grid, usage }: {
   )
 }
 
-function readStars(storage: string) {
-  try {
-    const ids: unknown = JSON.parse(localStorage.getItem(storage) || '[]')
-    if (Array.isArray(ids)) return new Set<string>(ids.filter((id) => typeof id === 'string'))
-  } catch { /* Browsers can disable site storage. */ }
-  return new Set<string>()
-}
-
-function useFavourites() {
-  const key = useHostingKey()
-  const storage = 'hosting-favourites:' + JSON.stringify(key)
-  // HostingScope remounts its children on gateway, organization or user change.
-  const [favourite, set] = useState(() => readStars(storage))
-  // With server Pinned, a star is a server pin of the project.
-  const identity = useHostingIdentity()
-  const client = useQueryClient()
-  const stars = useProjectStars()
-  // Switched off while this page is open: stars changed meanwhile are in
-  // this browser's copy, not in the state from when the page opened.
-  const onServer = !!stars
-  const was = useRef(onServer)
-  useEffect(() => {
-    if (was.current && !onServer) set(readStars(storage))
-    was.current = onServer
-  }, [onServer, storage])
-  if (stars && identity?.[2]) {
-    return {
-      favourite: stars,
-      toggle(project: { id: string; slug: string; name: string }) {
-        setServerProjectPin(client, identity, project, !stars.has(project.id)).then(
-          (answer) => {
-            if (answer === 'full') toast.error(`Pinned is full (${PINS_MAX})`)
-            else if (answer !== 'ok') toast.error('Couldn’t save the star. Try again.')
-          },
-          () => toast.error('Couldn’t save the star. Try again.'),
-        )
-      },
-    }
-  }
-  function toggle(project: { id: string; slug: string; name: string }) {
-    const next = new Set(favourite)
-    const pinned = !next.delete(project.id)
-    if (pinned) next.add(project.id)
-    set(next)
-    try { localStorage.setItem(storage, JSON.stringify([...next])) } catch { /* Keep the session selection. */ }
-    // A starred project is Pinned in the sidebar, under its name.
-    if (key[2]) setProjectPin(key, project, pinned)
-    notifyPlaces()
-  }
-  return { favourite, toggle }
-}
-
 export function ProjectList({ caps, page, onPage }: {
   caps: ProjectCapabilities; page: number; onPage: (page: number) => void
 }) {
@@ -274,7 +219,8 @@ export function ProjectList({ caps, page, onPage }: {
   const [grid, setGrid] = useState(true)
   const [term, setTerm] = useState('')
   const [sort, setSort] = useState('Recent activity')
-  const { favourite, toggle } = useFavourites()
+  // HostingScope remounts its children on gateway, organization or user change.
+  const { favourite, toggle } = useFavourites(key)
   const projects = list.isSuccess ? list.data : []
   const palette = useStartPalette(caps)
   const matching = projects.filter((item) => item.name.toLowerCase().includes(term.trim().toLowerCase()))

@@ -8,6 +8,8 @@ import { Retry } from '@/components/hosting/detail-parts'
 import { Board, BoardInProject, Skeleton as BoardSkeleton, ThingMark } from '@/components/deployments-live/deployments-live'
 import { Undecided } from '@/components/deployments-live/undecided'
 import { grouped, n, plural, summary } from '@/components/deployments-live/copy'
+import { SUFFIX, projectPlace, thingPlace, useOpened, type Place as OpenedPlace } from '@/components/deployments-live/places'
+import { ProjectStar } from '@/components/deployments-live/star'
 import { useDeploymentsPagesAwaited } from '@/hooks/use-deployments-awaited'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
 import { useDeploymentsPages } from '@/lib/hosting-redesign'
@@ -23,8 +25,8 @@ import { PageNotice } from './parts'
 import { AddButton, LoneApp, addressesOf, useProjectEnvironment } from './project-environment'
 import { gone, refused } from './reads'
 import { ActivityFeature, LogsFeature, MetricsFeature, UsageFeature, lastRead, lineCount, usageAmounts, usageWords, type TrailNames } from './slices'
-import { featureHref, isFeature, unplacedBase, type Feature, type Scope, type ThingKind } from './scope'
-import { ThingPage, thingNames, useInstanceLabel, useOverviewCards } from './thing-page'
+import { featureHref, isFeature, thingBase, unplacedBase, type Feature, type Scope, type ThingKind } from './scope'
+import { ThingPage, thingNames, useInstanceLabel, useOverviewCards, type ThingIdentity } from './thing-page'
 import '@/components/hosting/hosting-page.css'
 import './pages.css'
 
@@ -239,10 +241,16 @@ function ProjectHeader({ r, count, slim, cards, actions }: { r: ResolvedScope; c
   )
 }
 
+/** A project page counts as opening the project, once the cards that give its logo were read or failed. */
+function useProjectOpened(r: ResolvedScope, cards: ReturnType<typeof useOverviewCards>, feature?: Feature) {
+  useOpened(cards.isPending ? undefined : projectPlace(r.project, cards.data?.cards, feature && SUFFIX[feature]))
+}
+
 function ProjectPage({ r: res }: { r: Resolution }) {
   const r = res.resolved
   const scope = narrowOf(res)
   const cards = useOverviewCards()
+  useProjectOpened(r, cards)
   useCrumbs(r, cards.data?.cards)
   const { environment, caps } = useProjectEnvironment(r)
   const mine = cards.data?.cards.filter((card) => inScope(card, r)) ?? []
@@ -254,7 +262,7 @@ function ProjectPage({ r: res }: { r: Resolution }) {
   return (
     <div className="hosting-page dp-page" data-testid="project-page">
       <ProjectHeader r={r} count={cards.data ? mine.length : undefined} cards={ofProject(cards.data?.cards, r)}
-        actions={<AddButton key={r.project.id} r={r} environment={environment} caps={caps} />} />
+        actions={<><ProjectStar project={r.project} /><AddButton key={r.project.id} r={r} environment={environment} caps={caps} /></>} />
       <ProjectLine r={r} scope={scope} domains={[...new Set(addresses.values())]} />
       <FeatureRow scope={scope} where={where} />
       {cards.isPending ? <BoardSkeleton />
@@ -278,6 +286,7 @@ function EnvFeaturePage({ r: res, feature }: { r: Resolution; feature: Feature }
   const instance = useInstanceLabel()
   const back = { to: r.path, label: r.project.name }
   const cards = useOverviewCards()
+  useProjectOpened(r, cards, feature)
   useCrumbs(r, cards.data?.cards, feature)
   const body = feature === 'logs' ? <LogsFeature scope={scope} full back={back} names={trailNames(r, instance, cards.data?.cards)} machineNames={thingNames(cards.data?.cards)} />
     : feature === 'activity' ? <ActivityFeature scope={scope} full back={back} own={r.project.name} />
@@ -343,10 +352,25 @@ function ThingScope({ project, env, thing, feature, kind }: { project: string; e
   )
 }
 
-function PlacedThing({ r, instance, ...props }: { r: ResolvedScope; instance: string } & Omit<Parameters<typeof ThingPage>[0], 'names'>) {
-  const cards = useOverviewCards().data?.cards
+/**
+ * The thing as Pinned and Recent keep it: the card's own name and logo, and
+ * this environment's page, which a truncated or failed entry cannot give.
+ */
+function placedPlace(r: ResolvedScope, thing: ThingIdentity, cards: DeploymentCard[] = []): OpenedPlace {
+  const card = cards.find((c) => c.thing.kind === thing.kind && c.thing.id === thing.id) ?? { group: 'quiet' as const, thing }
+  return {
+    ...thingPlace(card, true), name: thing.name,
+    page: r.environment && thingBase(r.project.slug, r.environment.id, thing.id),
+  }
+}
+
+function PlacedThing({ r, instance, ...props }: { r: ResolvedScope; instance: string } & Omit<Parameters<typeof ThingPage>[0], 'names' | 'place'>) {
+  const overview = useOverviewCards()
+  const cards = overview.data?.cards
   useCrumbs(r, cards, props.feature)
-  return <ThingPage {...props} names={trailNames(r, instance, cards)} />
+  const place = placedPlace(r, props.thing, cards)
+  useOpened(overview.isPending ? undefined : { ...place, suffix: props.feature && SUFFIX[props.feature] })
+  return <ThingPage {...props} place={place} names={trailNames(r, instance, cards)} />
 }
 
 // ---------------------------------------------------------------------------
@@ -360,11 +384,13 @@ function Unplaced({ kind, id, feature }: { kind: string; id: string; feature?: s
   const cards = useOverviewCards()
   const instance = useInstanceLabel()
   const caps = useProjectCapabilities(true)
+  // Only a thing the overview shows this caller, in no project, readable.
+  const card = cards.data?.cards.find((c) => c.thing.kind === kind && c.thing.id === id && !c.thing.project && !c.restricted)
+  const known = isPageKind(kind) && (feature === undefined || (isFeature(feature) && kindHasFeature(kind, feature)))
+  useOpened(card && known ? thingPlace(card, true, feature ? SUFFIX[feature] : undefined) : undefined)
   if (!isPageKind(kind) || (feature !== undefined && !(isFeature(feature) && kindHasFeature(kind, feature)))) return <DefaultGlobalNotFound />
   if (cards.isPending) return <Waiting />
   if (!cards.data) return <div className="hosting-page"><Retry onRetry={() => void cards.refetch()}>Couldn’t load this page.</Retry></div>
-  // Only a thing the overview shows this caller, in no project, readable.
-  const card = cards.data.cards.find((c) => c.thing.kind === kind && c.thing.id === id && !c.thing.project && !c.restricted)
   if (!card) {
     // Past the list's limit, "not found" would be a guess.
     return cards.data.truncated
@@ -382,6 +408,7 @@ function Unplaced({ kind, id, feature }: { kind: string; id: string; feature?: s
       production={false}
       envLabel="Not in a project"
       names={{ instance }}
+      place={thingPlace(card, true)}
     />
   )
 }

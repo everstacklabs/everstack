@@ -82,13 +82,16 @@ type PlaceMark struct {
 }
 
 // Place is one resolved reference. Project is set for a project place so
-// the console can link to it by slug.
+// the console can link to it by slug. Where the project and thing pages are
+// on, a placed thing carries its project and environment for its own page's
+// address, as its card on the entry does.
 type Place struct {
-	Kind    string     `json:"kind"`
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Project *Named     `json:"project,omitempty"`
-	Mark    *PlaceMark `json:"mark,omitempty"`
+	Kind          string     `json:"kind"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Project       *Named     `json:"project,omitempty"`
+	EnvironmentID string     `json:"environment_id,omitempty"`
+	Mark          *PlaceMark `json:"mark,omitempty"`
 }
 
 type Places struct {
@@ -175,8 +178,13 @@ func (s *Service) catalogFor(ctx context.Context, tenant, person string, refs []
 			c.hidden[catalogKey(t.Kind, t.ID)] = true
 			continue
 		}
-		c.places[catalogKey(t.Kind, t.ID)] = Place{Kind: t.Kind, ID: t.ID, Name: t.Name,
+		place := Place{Kind: t.Kind, ID: t.ID, Name: t.Name,
 			Mark: &PlaceMark{Kind: t.Kind, Image: t.Image, Framework: t.Framework}}
+		if t.ProjectID != "" && s.PagesFor(tenant) {
+			place.Project = &Named{ID: t.ProjectID, Slug: t.ProjectSlug, Name: t.ProjectName}
+			place.EnvironmentID = t.EnvironmentID
+		}
+		c.places[catalogKey(t.Kind, t.ID)] = place
 	}
 	if len(projectIDs) == 0 {
 		return c, nil

@@ -4,31 +4,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActiveOrgId } from '@/lib/active-org'
-import { DeploymentsAnswered, DeploymentsPersonal, DeploymentsSettled } from '@/lib/hosting-redesign'
+import { DeploymentsAnswered, DeploymentsPages, DeploymentsPersonal, DeploymentsSettled } from '@/lib/hosting-redesign'
 import type { DeploymentsOverview, ServerPlace, ServerPlaces } from '@/server/hosting-deployments'
 // The gateway's own answers: a Go route test keeps this file true.
 import answers from './places-answers.json'
 
 // The page's own address is its gateway, as in the embedded console.
 const identity = [window.location.origin, 'org-1', 'user-1'] as const
-/** Who the browser's cookie belongs to now; another tab can change it. */
-let session: { person: string; org: string; authenticated: boolean; reads: number; fails?: boolean; hangs?: boolean }
-vi.mock('@/server/auth', async (load) => ({
-  ...await load<object>(),
-  getSession: async () => {
-    session.reads++
-    if (session.fails) throw new Error('offline')
-    if (session.hangs && session.reads > 1) await new Promise(() => {})
-    return { authenticated: session.authenticated, user: { user: { id: session.person }, organizations: [{ id: session.org }] } }
-  },
-}))
 vi.mock('@/hooks/use-hosting-capabilities', async (load) => ({
   ...await load<typeof import('@/hooks/use-hosting-capabilities')>(),
   useHostingIdentity: () => identity,
 }))
 
 const places = await import('./places')
-const { importLocalPlaces, placesKey, recordRecent, setProjectPin, setServerProjectPin, useProjectStars, usePlaces, RecentRecorder } = places
+const { importLocalPlaces, placesKey, recordRecent, setProjectPin, setServerPin, setServerProjectPin, thingPlace, useOpened, useProjectStars, usePlaces, useThingPinned, RecentRecorder } = places
 
 const PLACES = 'deployments-places:' + JSON.stringify(identity)
 const STARS = 'hosting-favourites:' + JSON.stringify(identity)
@@ -39,6 +28,14 @@ type Answer = keyof typeof answers
 /** A gateway: its lists, its capability, and how it answers each write. */
 let gateway: {
   lists: ServerPlaces
+  /** Who the browser's cookie belongs to now; another tab can change it. */
+  person: string
+  /** The lists of anyone but this page's person. */
+  theirs: ServerPlaces
+  /** What it knows of a thing beyond its id. */
+  known: Record<string, ServerPlace>
+  /** Writes refused because they were meant for someone else. */
+  refused: string[]
   personal: boolean
   read: () => Answer | undefined
   write: (method: string, list: string, ref: string) => Answer | undefined
@@ -56,6 +53,7 @@ function reply(name: Answer) {
 }
 
 function named(ref: string): ServerPlace {
+  if (gateway.known[ref]) return gateway.known[ref]
   const [kind, id] = ref.split('/') as [ServerPlace['kind'], string]
   return { kind, id, name: id, project: kind === 'project' ? { id, slug: id.replace(/^p-/, ''), name: id } : undefined }
 }
@@ -68,12 +66,18 @@ async function serve(url: string, init: RequestInit = {}) {
   }
   if (path === '/v1/hosting/scopes/places') {
     const refused = gateway.read()
-    return refused ? reply(refused) : json(gateway.lists)
+    return refused ? reply(refused) : json({ person: gateway.person, ...(gateway.person === identity[2] ? gateway.lists : gateway.theirs) })
   }
   const [, list, kind, id] = path.match(/\/scopes\/places\/(pins|recents)\/([^/]+)\/([^/]+)$/) ?? []
   if (!list) throw new Error('unexpected ' + path)
   const ref = kind + '/' + id
   const method = init.method ?? 'GET'
+  // As the gateway does: compared with the signed-in person, before anything is read or written.
+  if ((init.headers as Record<string, string>)['X-Everstack-For'] !== gateway.person) {
+    gateway.refused.push(`${method} ${list} ${ref}`)
+    return reply('other')
+  }
+  if (gateway.person !== identity[2]) throw new Error('written for ' + gateway.person)
   gateway.writes.push(`${method} ${list} ${ref}`)
   const answer = gateway.write(method, list, ref)
   if (answer && answer !== 'stored') return reply(answer)
@@ -88,9 +92,9 @@ async function serve(url: string, init: RequestInit = {}) {
   return reply('stored')
 }
 
-const wrap = (personal: boolean, settled = true, answered = settled) => ({ children }: { children: ReactNode }) => (
+const wrap = (personal: boolean, settled = true, answered = settled, pages = false) => ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={client}>
-    <DeploymentsSettled value={settled}><DeploymentsAnswered value={answered}><DeploymentsPersonal value={personal}>{children}</DeploymentsPersonal></DeploymentsAnswered></DeploymentsSettled>
+    <DeploymentsSettled value={settled}><DeploymentsAnswered value={answered}><DeploymentsPersonal value={personal}><DeploymentsPages value={pages}>{children}</DeploymentsPages></DeploymentsPersonal></DeploymentsAnswered></DeploymentsSettled>
   </QueryClientProvider>
 )
 
@@ -108,9 +112,8 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   })
-  gateway = { lists: { pins: [], recents: [] }, personal: true, read: () => undefined, write: () => undefined, writes: [] }
+  gateway = { lists: { pins: [], recents: [] }, personal: true, person: 'user-1', theirs: { pins: [], recents: [] }, known: {}, refused: [], read: () => undefined, write: () => undefined, writes: [] }
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => serve(String(url), init)))
-  session = { person: 'user-1', org: 'org-1', authenticated: true, reads: 0 }
   setActiveOrgId('org-1')
   places.forgetImports()
   client = new QueryClient()
@@ -430,35 +433,123 @@ it('counts a run that sent a write as a try, even when the server stored it', as
 
 describe('an account switch in another tab', () => {
   const SYNCED = 'deployments-places-synced:' + JSON.stringify(identity)
+  const shop = { id: 'p-shop', slug: 'shop', name: 'shop' }
+  const box = thingPlace({ group: 'quiet', thing: { kind: 'sandbox', id: 'box', name: 'box' } }, false)
 
-  for (const [what, change] of [
-    ['person', () => { session.person = 'user-2' }],
-    ['organization', () => { session.org = 'org-2' }],
-    ['sign-in', () => { session.authenticated = false }],
-    ['organization this page sends', () => setActiveOrgId('org-2')],
-  ] as const) {
-    it(`sends nothing and confirms nothing once the ${what} has changed`, async () => {
-      seedLocal()
-      const before = local()
-      change()
-      // The lists this page reads now are the other person's.
-      gateway.lists = { pins: [named('sandbox/box')], recents: [] }
-      const { result } = console_()
-      await read()
-      await read()
-      expect(gateway.writes).toEqual([])
-      expect(storage.get(SYNCED)).toBeUndefined()
-      expect(local()).toEqual(before)
-      expect(ids(result.current.pins)).toContain('p-shop')
-      // The first person is back: their pins are still theirs to hand over.
-      session = { person: 'user-1', org: 'org-1', authenticated: true, reads: 0 }
-      setActiveOrgId('org-1')
-      gateway.lists = { pins: [], recents: [] }
-      reload()
-      console_()
-      await waitFor(() => expect(ids(gateway.lists.pins)).toEqual(['p-shop', 'box']))
-    })
-  }
+  it('takes nothing from another person’s lists, and hands this person’s over once they are back, with no reload', async () => {
+    seedLocal()
+    const before = local()
+    gateway.person = 'user-2'
+    // Both have this machine: A's pin must not pass for handed over.
+    gateway.theirs = { pins: [named('sandbox/box'), named('project/p-theirs')], recents: [named('app/sf')] }
+    const { result } = console_()
+    await read()
+    await read()
+    expect(client.getQueryData(placesKey(identity))).toBeUndefined()
+    expect(ids(result.current.pins)).toEqual(['p-shop', 'box'])
+    expect([gateway.writes, gateway.refused, storage.get(SYNCED), storage.get(SHAPE)]).toEqual([[], [], undefined, undefined])
+    expect(local()).toEqual(before)
+    gateway.person = 'user-1'
+    await read()
+    await waitFor(() => expect(ids(gateway.lists.recents)).toEqual(['sf', 'orders']))
+    expect(ids(gateway.lists.pins)).toEqual(['p-shop', 'box'])
+  })
+
+  it('keeps this person’s lists on their own page when a later read is someone else’s', async () => {
+    gateway.lists = { pins: [named('project/p-mine')], recents: [] }
+    const { result } = console_()
+    await waitFor(() => expect(ids(result.current.pins)).toEqual(['p-mine']))
+    gateway.person = 'user-2'
+    gateway.theirs = { pins: [named('project/p-theirs')], recents: [named('app/secret')] }
+    await read()
+    expect(ids(result.current.pins)).toEqual(['p-mine'])
+    expect(JSON.stringify(client.getQueryData(placesKey(identity)))).not.toMatch(/theirs|secret/)
+  })
+
+  it('drops lists that do not say whose they are', async () => {
+    seedLocal()
+    gateway.person = ''
+    const { result } = console_()
+    await read()
+    expect(client.getQueryData(placesKey(identity))).toBeUndefined()
+    expect([gateway.writes, gateway.refused]).toEqual([[], []])
+    expect(ids(result.current.pins)).toEqual(['p-shop', 'box'])
+  })
+
+  it('stops an import at the first write that is refused, and confirms only what was stored', async () => {
+    seedLocal()
+    gateway.write = () => { gateway.person = 'user-2'; return undefined }
+    console_()
+    await waitFor(() => expect(gateway.refused).toHaveLength(1))
+    await read()
+    await read()
+    expect(gateway.writes).toEqual(['PUT pins project/p-shop'])
+    expect(gateway.refused).toEqual(['PUT pins sandbox/box'])
+    expect(JSON.parse(storage.get(SYNCED)!)).toEqual(['pin:project/p-shop'])
+    gateway.write = () => undefined
+    gateway.person = 'user-1'
+    await read()
+    await waitFor(() => expect(ids(gateway.lists.pins)).toEqual(['p-shop', 'box']))
+  })
+
+  it('does not call a star saved when it was refused, and takes it off the screen again', async () => {
+    const { result } = console_()
+    const stars = renderHook(() => useProjectStars(), { wrapper: wrap(true) })
+    const pinned = renderHook(() => useThingPinned(box), { wrapper: wrap(true) })
+    await read()
+    gateway.person = 'user-2'
+    const reread = vi.spyOn(client, 'invalidateQueries')
+    for (const place of [places.projectPlace(shop), box]) {
+      await act(async () => { await expect(setServerPin(client, identity, place, true)).rejects.toThrow() })
+    }
+    expect(gateway.refused).toEqual(['PUT pins project/p-shop', 'PUT pins sandbox/box'])
+    expect(reread).toHaveBeenCalledWith({ queryKey: ['auth', 'session'] })
+    await waitFor(() => expect(result.current.pins).toEqual([]))
+    expect([...stars.result.current!]).toEqual([])
+    expect(pinned.result.current).toBe(false)
+    expect([storage.get(STARS), storage.get(PLACES), storage.get(SYNCED)]).toEqual([undefined, undefined, undefined])
+  })
+
+  it('does not unpin, here or there, when the unpin was refused', async () => {
+    seedStars(['p-shop'])
+    const { result } = console_()
+    await waitFor(() => expect(ids(gateway.lists.pins)).toEqual(['p-shop']))
+    await read()
+    const before = [...local(), storage.get(SYNCED)]
+    gateway.person = 'user-2'
+    await act(async () => { await expect(setServerProjectPin(client, identity, shop, false)).rejects.toThrow() })
+    expect([...local(), storage.get(SYNCED)]).toEqual(before)
+    expect(ids(gateway.lists.pins)).toEqual(['p-shop'])
+    gateway.person = 'user-1'
+    await read()
+    expect(ids(result.current.pins)).toEqual(['p-shop'])
+  })
+
+  it('takes a refused recent off the screen again', async () => {
+    const { result } = console_()
+    await read()
+    gateway.person = 'user-2'
+    renderHook(() => useOpened(box), { wrapper: wrap(true) })
+    await waitFor(() => expect(gateway.refused).toEqual(['POST recents sandbox/box']))
+    await waitFor(() => expect(result.current.recents).toEqual([]))
+    expect([storage.get(PLACES), storage.get(SYNCED)]).toEqual([undefined, undefined])
+  })
+
+  it('sends nothing once this page’s own organization has changed', async () => {
+    seedLocal()
+    const before = local()
+    setActiveOrgId('org-2')
+    const { result } = console_()
+    await read()
+    await act(async () => { await expect(setServerProjectPin(client, identity, shop, true)).rejects.toThrow() })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(storage.get(SYNCED)).toBeUndefined()
+    expect(local()).toEqual(before)
+    expect(ids(result.current.pins)).toEqual(['p-shop', 'box'])
+    setActiveOrgId('org-1')
+    await read()
+    await waitFor(() => expect(ids(gateway.lists.pins)).toEqual(['p-shop', 'box']))
+  })
 
   it('sends nothing to another instance than the page’s own', async () => {
     seedLocal()
@@ -466,49 +557,18 @@ describe('an account switch in another tab', () => {
     storage.set('hosting-favourites:' + JSON.stringify(other), JSON.stringify(['p-x']))
     client.setQueryData(placesKey(other), { pins: [], recents: [] })
     await importLocalPlaces(client, other)
-    expect(gateway.writes).toEqual([])
+    expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('stops between two writes, and keeps the rest for the first person', async () => {
-    seedLocal()
-    gateway.write = () => { session.person = 'user-2'; return undefined }
+  it('needs one request an entry, and the two reads around them', async () => {
+    seedStars(Array.from({ length: 12 }, (_, i) => 'p-' + i))
+    storage.set(PLACES, JSON.stringify({ ...JSON.parse(storage.get(PLACES)!), recents: Array.from({ length: 8 }, (_, i) => ({ kind: 'sandbox', id: 's' + i, name: 's' + i, to: '/deployments/sandboxes/s' + i })) }))
     console_()
-    await waitFor(() => expect(gateway.writes).toHaveLength(1))
-    await read()
-    await read()
-    expect(gateway.writes).toEqual(['PUT pins project/p-shop'])
-    expect(JSON.parse(storage.get(SYNCED)!)).toEqual(['pin:project/p-shop'])
-  })
-
-  it('sends nothing when the session cannot be read, a few times only', async () => {
-    seedLocal()
-    session.fails = true
-    const { result } = console_()
-    await readPast(() => session.reads, 5)
-    expect(gateway.writes).toEqual([])
-    expect(session.reads).toBe(5)
-    expect(ids(result.current.pins)).toEqual(['p-shop', 'box'])
-  })
-
-  it('does not hold up a star while the session read hangs', async () => {
-    seedStars(['p-a'])
-    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
-      const c = new AbortController()
-      setTimeout(() => c.abort(new Error('timed out')), 60)
-      return c.signal
-    })
-    session.hangs = true
-    console_()
-    // The second read is the one right before the write, with the star behind it.
-    await waitFor(() => expect(session.reads).toBe(2))
-    await act(async () => { await expect(setServerProjectPin(client, identity, { id: 'p-b', slug: 'b', name: 'b' }, true)).resolves.toBe('ok') })
-    expect(gateway.writes).toEqual(['PUT pins project/p-b'])
-    // The import was given up, so the next read starts another.
-    await read()
-    expect(session.reads).toBeGreaterThan(2)
-    // Let that run end here too, not in the next test.
-    await new Promise((r) => setTimeout(r, 100))
-    limit.mockRestore()
+    await waitFor(() => expect(gateway.lists.recents).toHaveLength(8))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(22))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(gateway.writes).toHaveLength(20)
+    expect(fetch).toHaveBeenCalledTimes(22)
   })
 
   it('still notes what the server lists once the tries are used up', async () => {
@@ -522,14 +582,6 @@ describe('an account switch in another tab', () => {
     await read()
     await waitFor(() => expect(JSON.parse(storage.get(SYNCED) ?? '[]')).toEqual(['pin:project/p-a']))
     expect(gateway.writes).toHaveLength(5)
-  })
-
-  it('does not read the session when there is nothing to hand over', async () => {
-    gateway.lists = { pins: [named('project/p-a')], recents: [] }
-    console_()
-    await read()
-    await read()
-    expect(session.reads).toBe(0)
   })
 })
 
@@ -674,3 +726,40 @@ describe('server lists', () => {
   })
 })
 
+describe('with the new pages', () => {
+  const project = { id: 'p-shop', slug: 'shop', name: 'shop' }
+  const app: ServerPlace = { kind: 'app', id: 'sf', name: 'Storefront', project, environment_id: 'e1' }
+  const pages = (on: boolean) => renderHook(() => usePlaces(), { wrapper: wrap(true, true, true, on) })
+
+  it('links from the server’s own answer, with no overview read', async () => {
+    gateway.lists = { pins: [named('project/p-shop'), app], recents: [app, { kind: 'sandbox', id: 'loose', name: 'loose' }] }
+    const on = pages(true)
+    await waitFor(() => expect(on.result.current.pins).toHaveLength(2))
+    expect(on.result.current.pins.map((p) => p.to)).toEqual(['/deployments/projects/shop/production', '/deployments/projects/shop/e1/services/sf'])
+    expect(on.result.current.recents.map((p) => p.to)).toEqual(['/deployments/projects/shop/e1/services/sf', '/deployments/sandboxes/loose'])
+    on.unmount()
+    // Switched off, the same lists go to the addresses every gateway has.
+    const off = pages(false)
+    expect(off.result.current.pins.map((p) => p.to)).toEqual(['/hosting/shop/production', '/hosting/apps/sf'])
+    expect(off.result.current.recents.map((p) => p.to)).toEqual(['/hosting/apps/sf', '/deployments/sandboxes/loose'])
+  })
+
+  it('counts a new page as opening the thing once, with its page word, whichever address came first', async () => {
+    const card = { group: 'quiet' as const, thing: { kind: 'app' as const, id: 'sf', name: 'Storefront', project, environment_id: 'e1' } }
+    client.setQueryData<DeploymentsOverview>(['deployments-overview', ...identity], { now: '2026-12-18T14:00:00Z', since: '2026-12-17T14:00:00Z', cards: [card] })
+    gateway.known = { 'app/sf': app }
+    const { result } = pages(true)
+    await waitFor(() => expect(client.getQueryData(placesKey(identity))).toBeTruthy())
+    const old = renderHook(() => RecentRecorder({ pathname: '/hosting/apps/sf' }), { wrapper: wrap(true, true, true, true) })
+    await waitFor(() => expect(gateway.writes).toEqual(['POST recents app/sf']))
+    old.unmount()
+    const opened = renderHook(() => useOpened(thingPlace(card, true, 'Logs')), { wrapper: wrap(true, true, true, true) })
+    await waitFor(() => expect(gateway.writes).toHaveLength(2))
+    await waitFor(() => expect(result.current.recents).toMatchObject([{ id: 'sf', suffix: 'Logs', to: '/deployments/projects/shop/e1/services/sf' }]))
+    // Reading again is no opening.
+    opened.rerender()
+    await read()
+    expect(gateway.writes).toHaveLength(2)
+    expect(ids(gateway.lists.recents)).toEqual(['sf'])
+  })
+})

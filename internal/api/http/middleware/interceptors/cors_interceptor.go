@@ -47,6 +47,7 @@ var (
 			common.ContentType,
 			"Cookie", // Allow Cookie header for auth
 			"x-everstack-client",
+			"x-everstack-for",
 		},
 		AllowedMethods: []string{
 			http.MethodOptions,
@@ -72,7 +73,7 @@ var (
 )
 
 func CORSInterceptorOpts(opts cors.Options, h http.Handler) http.Handler {
-	// Explicit self-hosted allowlists must also accept the console tag.
+	// Explicit self-hosted allowlists must also accept what the console adds.
 	if len(opts.AllowedHeaders) > 0 {
 		wildcard := false
 		for _, header := range opts.AllowedHeaders {
@@ -82,7 +83,7 @@ func CORSInterceptorOpts(opts cors.Options, h http.Handler) http.Handler {
 			}
 		}
 		if !wildcard {
-			opts.AllowedHeaders = append(append([]string(nil), opts.AllowedHeaders...), "x-everstack-client")
+			opts.AllowedHeaders = append(append([]string(nil), opts.AllowedHeaders...), "x-everstack-client", "x-everstack-for")
 		}
 	}
 	return cors.New(opts).Handler(h)
