@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DeploymentsAnswered, DeploymentsPages, DeploymentsPersonal } from '@/lib/hosting-redesign'
+import { DeploymentsAnswered, DeploymentsPages, DeploymentsPersonal, DeploymentsSettled } from '@/lib/hosting-redesign'
 import routes from '../../routeTree.gen.ts?raw'
 import * as world from './test-world'
 
@@ -131,12 +131,12 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-function show(page: ReactNode, { on = true, answered = true, personal = false, held = undefined as unknown } = {}) {
+function show(page: ReactNode, { on = true, answered = true, settled = true, personal = false, held = undefined as unknown } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   if (held) client.setQueryData(['hosting-capabilities', 'api', 'org', 'user'], held)
   return render(
     <QueryClientProvider client={client}>
-      <DeploymentsPages value={on}><DeploymentsAnswered value={answered}><DeploymentsPersonal value={personal}>{page}</DeploymentsPersonal></DeploymentsAnswered></DeploymentsPages>
+      <DeploymentsPages value={on}><DeploymentsSettled value={settled}><DeploymentsAnswered value={answered}><DeploymentsPersonal value={personal}>{page}</DeploymentsPersonal></DeploymentsAnswered></DeploymentsSettled></DeploymentsPages>
     </QueryClientProvider>,
   )
 }
@@ -189,9 +189,28 @@ describe('without the capability', () => {
     expect(state.reads).toEqual([])
   })
 
-  it('waits instead of guessing before the first answer', () => {
-    show(<ProjectScopeRoute project="shop" env="production" />, { on: false, answered: false })
+  it.each(SCREENS)('%s waits instead of guessing before the first answer, and never says so', async (_, page) => {
+    vi.useFakeTimers()
+    show(page(), { on: false, answered: false, settled: false })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    vi.useRealTimers()
     expect(screen.queryByTestId('not-found')).toBeNull()
+    expect(screen.queryByText(/Still waiting/)).toBeNull()
+    expect(state.reads).toEqual([])
+  })
+
+  it.each(SCREENS)('%s is the unknown-path page after a failed read, for a person never known to have it', (_, page) => {
+    localStorage.setItem('deployments-nav-seen:' + JSON.stringify(['api', 'org', 'someone-else']), '1')
+    show(page(), { on: false, answered: false })
+    expect(screen.getByTestId('not-found')).toBeTruthy()
+    expect(state.reads).toEqual([])
+  })
+
+  it.each(SCREENS)('%s waits after a failed read, for a person known to have the nav', (_, page) => {
+    localStorage.setItem('deployments-nav-seen:' + JSON.stringify(['api', 'org', 'user']), '1')
+    show(page(), { on: false, answered: false })
+    expect(screen.queryByTestId('not-found')).toBeNull()
+    expect(state.reads).toEqual([])
   })
 
   const held = (...on: string[]) => ({ redesign: true, enabled: true, feature: (name: string) => on.includes(name) })

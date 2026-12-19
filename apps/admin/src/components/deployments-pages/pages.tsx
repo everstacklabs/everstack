@@ -12,7 +12,7 @@ import { SUFFIX, projectPlace, thingPlace, useOpened, type Place as OpenedPlace 
 import { ProjectStar } from '@/components/deployments-live/star'
 import { useDeploymentsPagesAwaited } from '@/hooks/use-deployments-awaited'
 import { useHostingIdentity } from '@/hooks/use-hosting-capabilities'
-import { useDeploymentsPages } from '@/lib/hosting-redesign'
+import { useDeploymentsPages, useDeploymentsSettled } from '@/lib/hosting-redesign'
 import { replayMask } from '@/lib/replay-privacy'
 import {
   NewerGatewayError, ScopeNotFoundError, narrowScope, resolveScope, type NarrowScope, type ResolvedScope,
@@ -47,13 +47,16 @@ function Waiting() {
 
 /**
  * The scoped pages exist only where the capability is confirmed; where the
- * gateway says it is off the path is unknown, exactly as on master.
+ * gateway says it is off, or the read failed for a person never known to
+ * have Deployments, the path is unknown, exactly as on master.
  */
 function Gate({ children }: { children: ReactNode }) {
   const on = useDeploymentsPages()
   const awaited = useDeploymentsPagesAwaited()
-  if (!on) return awaited ? <Undecided /> : <DefaultGlobalNotFound />
-  return <>{children}</>
+  const settled = useDeploymentsSettled()
+  if (on) return <>{children}</>
+  if (awaited) return <Undecided />
+  return settled ? <DefaultGlobalNotFound /> : <Waiting />
 }
 
 type Resolution = { ref: NarrowScope; resolved: ResolvedScope }

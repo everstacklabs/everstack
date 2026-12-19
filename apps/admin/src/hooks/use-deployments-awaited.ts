@@ -25,12 +25,12 @@ export function useDeploymentsAwaited() {
 }
 
 /**
- * The same for the project and thing pages. No older console has them, so
- * anyone may wait, unless the last answer already said they are off.
+ * The same for the project and thing pages. The marker records the nav, not
+ * the pages, so without a held answer a person known to have the nav waits.
  */
 export function useDeploymentsPagesAwaited() {
   const answered = useDeploymentsAnswered()
   const { identity, caps } = useHeld()
   if (answered || !identity?.[2]) return false
-  return !caps || (navOn(caps) && caps.feature?.('deployments_pages') === true)
+  return caps ? navOn(caps) && caps.feature?.('deployments_pages') === true : deploymentsSeen(deploymentsSeenKey(identity))
 }
