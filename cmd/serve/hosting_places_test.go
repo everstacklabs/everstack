@@ -435,7 +435,8 @@ func TestHostingPersonalHeaderKeepsMastersNotFound(t *testing.T) {
 	both := projects.Instances{"one": {}, "two": {}}
 	h := deploymentsFixture(t, both, hostingDeployments{instances: projects.Instances{"one": {}}, personal: projects.Instances{"one": {}}})
 	two := deploymentsLogin(t, 0, "two", "person")
-	master := answer(h, two, http.MethodGet, hostingRoot+"/scopes/never-registered")
+	master := httptest.NewRecorder()
+	h.ServeHTTP(master, httptest.NewRequestWithContext(two, http.MethodGet, hostingRoot+"/scopes/never-registered", nil))
 	for _, route := range append(placesRoutes("project", "p"), struct{ method, path string }{http.MethodPost, deploymentsVisit}) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequestWithContext(two, route.method, route.path, nil)
