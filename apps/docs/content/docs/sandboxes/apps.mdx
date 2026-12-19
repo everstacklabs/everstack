@@ -4,10 +4,6 @@ description: Keep a web process running under supervision inside a sandbox, then
 icon: AppWindow
 ---
 
-<Callout type="info">
-`evs sandbox app` requires an `evs` release newer than v0.1.45. With v0.1.45, use the API calls on this page.
-</Callout>
-
 ```bash
 evs sandbox app start sbx_abc123 --port 3000 -- npm start
 evs sandbox app deploy sbx_abc123 --public --port 3000 --health-path /ready

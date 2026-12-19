@@ -54,10 +54,10 @@ On the console **Overview**, each instance shows its gateway URL with a copy but
 
 ### Switch instances
 
-In the console, open an instance from the **Overview**. In the CLI, sign in to an instance with `--api-url`:
+In the console, open an instance from the **Overview**. In the CLI, pick one when you sign in, or name it:
 
 ```bash title="Terminal"
-evs login --api-url https://<instance URL>
+evs login --instance staging
 ```
 
 After a sign-in through Everstack Cloud, list and switch instances without signing in again:
@@ -66,10 +66,6 @@ After a sign-in through Everstack Cloud, list and switch instances without signi
 evs instances list
 evs instances use staging
 ```
-
-<Callout type="info">
-`evs instances` and `evs login --instance` need an `evs` release newer than v0.1.45, which is not out yet.
-</Callout>
 
 ## Next
 

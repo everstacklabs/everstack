@@ -80,10 +80,6 @@ evs login
 | `evs login --api-url <instance URL>` | Signs in to that instance in the browser, and falls back to a device code. |
 | `evs login --api-url <instance URL> --api-key <key>` | Uses an [API key](/platform/api-keys). Use this in CI. |
 
-<Callout type="info">
-Signing in through Everstack Cloud with no URL needs an `evs` release newer than v0.1.45, which is not out yet. With v0.1.45, pass `--api-url` with your instance URL.
-</Callout>
-
 The CLI saves credentials in `~/.config/everstack/credentials`, readable only by you. `evs logout` signs out; `evs whoami` shows who you are signed in as. Read [evs login](/cli/login) for every flag.
 
 ## Next

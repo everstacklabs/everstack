@@ -4,10 +4,6 @@ description: Create a sandbox, run a command in it and open a preview URL, from 
 icon: Zap
 ---
 
-<Callout type="info">
-These steps work with `evs` v0.1.45, the current release. Newer builds also wait for the sandbox and open a shell for you; the notes below say where they differ.
-</Callout>
-
 ## 1. Install the CLI
 
 ```bash title="Terminal"
@@ -25,12 +21,10 @@ Open a new terminal if the installer added `evs` to your `PATH`. See [installati
 ## 2. Sign in
 
 ```bash title="Terminal"
-evs login --api-url https://<your instance URL>
+evs login
 ```
 
-Find your instance URL on the instance's overview page in the console. `evs login` opens your browser to sign you in, or prints a code to enter on a machine without one. Every `evs` command after this runs against that instance.
-
-Releases newer than v0.1.45 also accept a bare `evs login`, which signs you in to Everstack Cloud and asks you to pick an instance.
+`evs login` opens your browser to sign you in to Everstack Cloud, or prints a code to enter on a machine without one, then asks you to pick an instance. Every `evs` command after this runs against that instance. For a self-hosted gateway, pass its URL: `evs login --api-url https://<your gateway URL>`.
 
 ## 3. Add your SSH key
 
@@ -38,7 +32,7 @@ Releases newer than v0.1.45 also accept a bare `evs login`, which signs you in t
 evs sandbox ssh-keys add --name laptop --file ~/.ssh/id_ed25519.pub
 ```
 
-The CLI signs shell connections with your SSH key. You need one to open a shell with `evs sandbox ssh`. Skip this step if you only want to run commands.
+The CLI signs shell connections with your SSH key. You need one for the shell that `create` and `evs sandbox ssh` open. Skip this step if you only want to run commands.
 
 ## 4. Create a sandbox
 
@@ -46,9 +40,7 @@ The CLI signs shell connections with your SSH key. You need one to open a shell 
 evs sandbox create --template python --name demo
 ```
 
-`create` prints the sandbox ID and returns while the sandbox boots. Check that it has reached `started` with `evs sandbox get <sandbox-id>`, then open a shell with `evs sandbox ssh <sandbox-id>`. Press `Ctrl+]` to leave the shell; the sandbox keeps running.
-
-In releases newer than v0.1.45, `create` in an interactive terminal waits until the sandbox is running and opens the shell for you. Pass `--no-ssh` to skip the shell.
+In an interactive terminal, `create` waits until the sandbox is running and opens a shell in it. Press `Ctrl+]` to leave the shell; the sandbox keeps running. Pass `--no-ssh` to wait without opening a shell, or `--wait=false` to return as soon as the sandbox ID is printed.
 
 What you get by default:
 
