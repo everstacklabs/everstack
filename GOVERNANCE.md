@@ -6,7 +6,7 @@ Everstack is currently a maintainer-led open-source project.
 
 - **Users** run Everstack and participate in issues and discussions.
 - **Contributors** submit documentation, tests, fixes, integrations, and design
-  proposals.
+  proposals. Accepted contributions retain their attribution.
 - **Maintainers** review changes, manage releases, uphold security boundaries,
   and decide what enters the project.
 
@@ -26,25 +26,6 @@ Commercial roadmap commitments do not override the Apache 2.0 license of
 code already published in the public repository.
 [LICENSING.md](./LICENSING.md) states the licence terms. Edition boundaries are
 documented in [EDITIONS.md](./EDITIONS.md).
-
-## Repository synchronization
-
-[Public commits](https://github.com/everstacklabs/everstack/commits/master/)
-record changes to Community Edition. Open issues and pull requests here.
-Contributors keep their commits and attribution in the public history.
-Maintainers bring accepted contributions back into the shared source. The
-next export stops if it would overwrite a public change that has yet to be
-incorporated.
-
-For changes developed in the shared codebase, maintainers select the public
-files and review the exported tree. Each export becomes a new commit on top
-of public history. It can combine several development changes. Private Git
-history, including earlier versions of files, commit messages and author
-details, stays separate.
-
-Use the [release notes](https://github.com/everstacklabs/everstack/releases)
-or [compare two tags](https://github.com/everstacklabs/everstack/compare)
-to see what changed between versions.
 
 ## Conduct and security
 

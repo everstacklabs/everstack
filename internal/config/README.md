@@ -86,7 +86,7 @@ grpc:
 gateway:
   models:
     - provider: "openai"
-      model: "gpt-4"
+      model: "gpt-5-mini"
       api_key: "${OPENAI_API_KEY}"
 `
 

@@ -83,16 +83,22 @@ curl --fail-with-body http://localhost:8089/v1/models \
   -H "Authorization: Bearer $EVERSTACK_API_KEY"
 ```
 
-Choose a model ID from the response. Replace `gpt-4o-mini` below if needed.
+Set `EVERSTACK_MODEL` in your shell to an `id` from the response. If the
+list is empty, enable a model under **Gateway → Providers** first.
 
 ```bash
 curl --fail-with-body http://localhost:8089/v1/chat/completions \
   -H "Authorization: Bearer $EVERSTACK_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [{"role": "user", "content": "My invoice has two charges."}]
-  }'
+  --data-binary @- <<JSON
+{
+  "model": "$EVERSTACK_MODEL",
+  "messages": [{
+    "role": "user",
+    "content": "My invoice has two charges. Choose billing, access or help."
+  }]
+}
+JSON
 ```
 
 OpenAI-compatible clients can use `http://localhost:8089/v1` as the base URL
