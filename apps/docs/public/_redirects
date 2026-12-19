@@ -70,6 +70,7 @@
 /api-reference/sandbox/sandbox/*  /api-reference/sandbox/:splat  301
 
 # Sandbox guides moved to their own section (2026-12).
+# Cloudflare applies a splat before a more specific line, so every moved guide is listed.
 /getting-started/sandboxes/overview  /sandboxes/  301
 /getting-started/sandboxes/overview/  /sandboxes/  301
 /getting-started/sandboxes/shell-and-files  /sandboxes/shell-and-ssh/  301
@@ -80,7 +81,12 @@
 /getting-started/sandboxes/snapshots/  /sandboxes/lifecycle/  301
 /getting-started/sandboxes/computer-use  /sandboxes/desktop/  301
 /getting-started/sandboxes/computer-use/  /sandboxes/desktop/  301
-/getting-started/sandboxes/*  /sandboxes/:splat  301
+/getting-started/sandboxes/automation  /sandboxes/automation/  301
+/getting-started/sandboxes/automation/  /sandboxes/automation/  301
+/getting-started/sandboxes/lifecycle-webhooks  /sandboxes/lifecycle-webhooks/  301
+/getting-started/sandboxes/lifecycle-webhooks/  /sandboxes/lifecycle-webhooks/  301
+/getting-started/sandboxes/projects  /sandboxes/projects/  301
+/getting-started/sandboxes/projects/  /sandboxes/projects/  301
 
 # Pages for endpoints that are not available were removed.
 /api-reference/sandbox/image-builder  /api-reference/sandbox/  301
