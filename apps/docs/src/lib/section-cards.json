@@ -70,5 +70,11 @@
     "path": "/getting-started/voice",
     "art": "channels",
     "tone": "green"
+  },
+  "platform": {
+    "title": "Accounts, API keys and billing",
+    "path": "/platform",
+    "art": "guard-keys",
+    "tone": "orange"
   }
 }
