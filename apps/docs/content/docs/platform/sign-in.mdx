@@ -1,0 +1,91 @@
+---
+title: Sign-in
+description: How people sign in to Everstack Cloud and to a self-hosted gateway, how sessions last, and how the CLI signs in.
+icon: LogIn
+---
+
+## Everstack Cloud
+
+Go to [app.everstack.ai](https://app.everstack.ai) and pick a method.
+
+| Method | Notes |
+| --- | --- |
+| Email and password | 12 to 128 characters. You must verify your email address before you can use the account. |
+| Magic link | A one-time link sent by email. It expires after 10 minutes. |
+| Passkey | Add one in **Settings → Authentication** once you are signed in. |
+| Google | Sign in with a Google account. |
+| GitHub | Sign in with a GitHub account. |
+| Single sign-on (SSO) | Your company's OpenID Connect provider, set up by an owner or admin. |
+
+### Single sign-on
+
+Owners and admins connect an OpenID Connect provider in **Settings → Authentication**. The console has presets for Okta, Microsoft Entra ID and Google Workspace, and accepts any provider that publishes an OIDC issuer.
+
+1. Add the provider's issuer URL, client ID and client secret.
+2. Verify your email domains. People on a verified domain choose **Single sign-on** and enter their work email to reach your provider.
+3. Optionally require SSO for every member. **Requiring SSO needs the Enterprise plan.** On other plans SSO is offered next to the other methods.
+
+<Callout type="info">
+SSO uses OpenID Connect. SAML is not available.
+</Callout>
+
+### Sessions
+
+A browser session lasts 30 days and renews while you use it. On your **Account** page:
+
+- **Sign-in methods** shows your password, passkeys, connected Google and GitHub accounts, and single sign-on.
+- **Sessions** lists every signed-in device. Sign out one device, or choose **Sign out other sessions**.
+
+Resetting your password signs out your other sessions.
+
+## Self-hosted gateway
+
+A self-hosted gateway has its own sign-in, set by `auth.mode` in the gateway config.
+
+| `auth.mode` | What it does |
+| --- | --- |
+| `none` (default) | No sign-in. Anyone who can reach the dashboard can use it. |
+| `builtin` | Email and password, plus magic links. Needs a Postgres database. |
+| `oidc` | Not available yet. The gateway refuses to start with it. |
+
+<Callout type="warn">
+The default is `none`. Set `auth.mode: builtin` before you expose a self-hosted gateway to anyone else. Read [Self-hosted security](/platform/self-hosted-security).
+</Callout>
+
+With `builtin`:
+
+- **The first person to register becomes the owner.** Registration closes once the gateway has a user. After that, people join by invitation.
+- **Magic links** expire after 24 hours and work only for existing accounts.
+- **Sessions** last 7 days by default. Change it with `auth.builtin.session_max_age` (seconds).
+- **Cookies** are `Secure` by default. Set `auth.builtin.session_secure: false` only for local development over plain HTTP.
+- **Set `auth.builtin.session_secret`.** Without it the gateway picks a random secret at startup, and CLI sign-ins (`evs login`) stop working after each restart.
+
+```yaml title="gateway.yaml"
+auth:
+  mode: builtin
+  builtin:
+    session_secret: "<random string>"
+    session_max_age: 604800
+```
+
+## The CLI
+
+```bash title="Terminal"
+evs login
+```
+
+| How you sign in | What happens |
+| --- | --- |
+| `evs login` | Signs in through Everstack Cloud with a device code, opening your browser when it can, then selects an instance. If an instance URL is already configured, it signs in there instead. |
+| `evs login --api-url <instance URL>` | Signs in to that instance in the browser, and falls back to a device code. |
+| `evs login --api-url <instance URL> --api-key <key>` | Uses an [API key](/platform/api-keys). Use this in CI. |
+
+The CLI saves credentials in `~/.config/everstack/credentials`, readable only by you. `evs logout` signs out; `evs whoami` shows who you are signed in as. Read [evs login](/cli/login) for every flag.
+
+## Next
+
+<Cards>
+  <Card title="Organizations and instances" href="/platform/organizations-and-instances">Invite your team and pick an instance.</Card>
+  <Card title="API keys" href="/platform/api-keys">Credentials for code, CI and agents.</Card>
+  <Card title="Security" href="/platform/security">What protects your account, and what to turn on.</Card>
+</Cards>

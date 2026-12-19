@@ -1,0 +1,135 @@
+---
+title: Files
+description: List, upload, download, move and delete files in a sandbox, and search across its contents.
+icon: FolderOpen
+---
+
+```ts
+const fs = client.agents.sandboxes.fs;
+await fs.upload("sbx_abc123", "/workspace/data.csv", await readFile("data.csv"));
+const report = await fs.download("sbx_abc123", "/workspace/out/report.json");
+```
+
+The file API takes the sandbox ID and works on a running sandbox. Paths are absolute paths inside the guest. Your work lives under `/workspace`, which is also what survives a [stop](/sandboxes/lifecycle).
+
+There is no `evs sandbox` file command. From a terminal, use [`evs sandbox ssh`](/sandboxes/shell-and-ssh) with `scp`-style tools, or [`evs sandbox exec`](/sandboxes/commands) with `cat`.
+
+## Operations
+
+| Operation | Request | TypeScript | Python | Go |
+| --- | --- | --- | --- | --- |
+| List a directory | `GET .../fs/list?path=/workspace` | `fs.list(id, path?)` | `fs.list(id, path=None)` | `FS.List(ctx, id, params)` |
+| Upload a file | `POST .../fs/upload?path=...` | `fs.upload(id, path, content)` | `fs.upload(id, path, content)` | `FS.Upload(ctx, id, path, content)` |
+| Download a file | `GET .../fs/download?path=...` | `fs.download(id, path)` | `fs.download(id, path)` | `FS.Download(ctx, id, path)` |
+| Create a directory | `POST .../fs/mkdir` `{"path", "mode"?}` | `fs.mkdir(id, path, mode?)` | `fs.mkdir(id, path)` | `FS.Mkdir(ctx, id, body)` |
+| Delete | `POST .../fs/delete` `{"path", "recursive"?}` | `fs.delete(id, path, recursive?)` | `fs.delete(id, path)` | `FS.Delete(ctx, id, body)` |
+| Move or rename | `POST .../fs/move` `{"source", "destination"}` | `fs.move(id, src, dst)` | `fs.move(id, src, dst)` | `FS.Move(ctx, id, body)` |
+| Change mode or owner | `POST .../fs/permissions` `{"path", "mode", "owner"?, "group"?}` | `fs.setPermissions(...)` | `fs.set_permissions(...)` | `FS.SetPermissions(ctx, id, body)` |
+
+Every request path starts with `/v1/sandbox/instances/{sandbox_id}`. In the SDKs, `fs` is `client.agents.sandboxes.fs` (`client.Agents.Sandboxes.FS` in Go).
+
+## Upload and download
+
+<Tabs items={['TypeScript', 'Python', 'Go', 'curl']}>
+<Tab value="TypeScript">
+
+```ts
+import { readFile } from "node:fs/promises";
+import Everstack from "@everstack/node";
+
+const client = new Everstack();
+const fs = client.agents.sandboxes.fs;
+
+await fs.mkdir("sbx_abc123", "/workspace/input");
+await fs.upload("sbx_abc123", "/workspace/input/data.csv", await readFile("data.csv"));
+const { files } = await fs.list("sbx_abc123", "/workspace/input");
+const bytes = await fs.download("sbx_abc123", "/workspace/input/data.csv"); // Uint8Array
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+from everstack import Everstack
+
+client = Everstack()
+fs = client.agents.sandboxes.fs
+
+fs.mkdir("sbx_abc123", "/workspace/input")
+with open("data.csv", "rb") as f:
+    fs.upload("sbx_abc123", "/workspace/input/data.csv", f.read())
+listing = fs.list("sbx_abc123", "/workspace/input")
+data = fs.download("sbx_abc123", "/workspace/input/data.csv")  # bytes
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+fs := client.Agents.Sandboxes.FS
+
+_, err := fs.Mkdir(ctx, "sbx_abc123", map[string]any{"path": "/workspace/input"})
+content, _ := os.ReadFile("data.csv")
+_, err = fs.Upload(ctx, "sbx_abc123", "/workspace/input/data.csv", content)
+data, err := fs.Download(ctx, "sbx_abc123", "/workspace/input/data.csv") // []byte
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+FS=$EVERSTACK_BASE_URL/v1/sandbox/instances/sbx_abc123/fs
+
+# Multipart upload: a "file" part and a "path" field
+curl -X POST $FS/upload -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -F file=@data.csv -F path=/workspace/input/data.csv
+
+curl "$FS/list?path=/workspace/input" -H "x-evs-api-key: $EVERSTACK_API_KEY"
+
+curl -o data.csv "$FS/download?path=/workspace/input/data.csv" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY"
+```
+
+</Tab>
+</Tabs>
+
+`fs/upload` also accepts a raw request body with the destination in `?path=`. `fs/list` defaults to `/workspace` and returns `path` plus `files`, where each entry has `name`, `path`, `size`, `is_dir` and `protected`.
+
+## Size limits
+
+| Limit | Value |
+| --- | --- |
+| Download (one file) | 1 MiB on Everstack Cloud |
+| Upload (one file) | Keep single uploads to a few MiB |
+| Command output read back | 1 MiB per stream |
+
+For larger data, fetch it from inside the sandbox (`curl`, `git`, a package manager), or keep it on a [volume](/sandboxes/volumes-and-mounts).
+
+## System files are protected
+
+Delete and move refuse system paths with `403`. That covers `/` and its top-level entries, system trees such as `/etc`, `/usr`, `/bin`, `/var` and `/proc`, home directories, and the working directory with its parents. A move is checked at both ends. `fs/list` marks these entries `"protected": true`, so a file browser can hide the delete action.
+
+<Callout type="warn">
+This guard prevents accidents through the file API. It is not a security boundary: commands run as root and can change any file. Read [Isolation](/sandboxes/isolation) for the real boundary.
+</Callout>
+
+## Search and replace
+
+| Request | Body | Does |
+| --- | --- | --- |
+| `POST .../files/content-search` | `{"pattern", "path"?}` | Returns matches with `path`, `line` and `match_text` |
+| `POST .../files/global-replace` | `{"pattern", "replacement", "path"?, "recursive"?, "dry_run"?}` | Replaces across files; `dry_run` previews without writing |
+
+Both are under `/v1/sandbox/instances/{sandbox_id}` and default to the working directory. Not in the SDKs yet; use the API.
+
+<Callout type="info">
+An older file API under `/v1/sandbox/{sandbox_id}/files` is still served. New code should use `fs/*`. The [API overview](/api-reference/sandbox) lists both.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Run commands" href="/sandboxes/commands">Process files with shell commands.</Card>
+  <Card title="Volumes and mounts" href="/sandboxes/volumes-and-mounts">Keep data outside any one sandbox.</Card>
+  <Card title="Stop, resume and delete" href="/sandboxes/lifecycle">What survives a stop.</Card>
+</Cards>

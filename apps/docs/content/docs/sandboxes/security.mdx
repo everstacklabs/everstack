@@ -1,0 +1,75 @@
+---
+title: Security overview
+description: Each sandbox is its own microVM, every request to it is authenticated and scoped to your instance, and nothing inside it is reachable until you open a path in.
+icon: ShieldCheck
+---
+
+```mermaid
+flowchart LR
+    YOU["You, your agents, SDK or CLI"] -->|"API key or session"| GW
+    VIEWER["Preview visitor"] -->|"signed URL"| GW
+    SSHU["SSH client"] -->|"key + grant, or token"| GW
+
+    subgraph GW ["Everstack gateway"]
+        direction TB
+        AUTH["Authenticate"] --> SCOPE["Scope to your instance"]
+    end
+
+    GW --> HOST
+
+    subgraph HOST ["Sandbox host"]
+        direction LR
+        VM1["microVM: sandbox A<br/><small>own kernel, own disk</small>"]
+        VM2["microVM: sandbox B<br/><small>own kernel, own disk</small>"]
+    end
+
+    VM1 -->|"outbound policy"| NET["Internet"]
+    VM2 -->|"outbound policy"| NET
+```
+
+The trust boundary is between sandboxes and between tenants. Inside one sandbox there is no boundary: any code you run there can read and change everything in it.
+
+## How Everstack protects a sandbox
+
+1. **One microVM per sandbox.** Every sandbox boots its own Firecracker microVM with its own guest kernel and its own copy-on-write root disk. Sandboxes share no disk, memory or processes. Read [Isolation](/sandboxes/isolation).
+2. **Every request is authenticated and scoped.** API calls, shells, previews and SSH logins are checked against your instance. Another tenant's sandbox ID returns `404`, so its existence is never confirmed. Read [Who can reach a sandbox](/sandboxes/access).
+3. **Nothing is reachable from outside until you open it.** A sandbox has no public address. You reach it through the gateway: an exposed port behind a signed preview URL, a published app, or SSH. Read [Who can reach a sandbox](/sandboxes/access).
+4. **Outbound traffic is filtered.** Guests cannot reach private networks, cloud metadata, the platform's internal services or other sandboxes. On Everstack Cloud the managed network policy also enforces outbound rules at the IP level. Read [Network policy](/sandboxes/network-policy).
+5. **Stored data stays under your tenant.** Saved workspaces are stored per tenant in object storage and checked on every upload and restore. Logs are redacted on capture and age out by plan. Read [Data, retention and deletion](/sandboxes/data).
+
+## Inside a sandbox
+
+- **Commands and file operations you send through the API run as `root`.** The interactive shell user `sandbox` has passwordless `sudo`.
+- **Anything you put in a sandbox is readable by everything that runs in it.** That includes environment values you pass to a command, files you upload, and tokens your agent writes to disk.
+- **The system-file guard prevents accidents, not attacks.** The file API refuses to delete or move system paths such as `/etc` or `/usr`, but `root` in a shell can still change them.
+- **A stop keeps `/workspace` only.** Memory, running processes, and anything outside `/workspace` are gone after a stop. Read [Lifecycle](/sandboxes/lifecycle).
+
+<Callout type="warn">
+Treat a sandbox like a machine you hand to the code running in it. Give one sandbox to each end user or untrusted task, and keep long-lived secrets out of it. Read [Run untrusted code](/sandboxes/untrusted-code).
+</Callout>
+
+## Cloud and self-hosted
+
+Some controls depend on how your gateway runs. This section describes self-hosted gateways that run sandboxes as Firecracker microVMs.
+
+<Callout type="info">
+A self-hosted gateway can also run sandboxes as Docker containers or Kubernetes pods. Those backends do not give each sandbox its own kernel, and they use their own, different network controls. The guarantees on this page describe the Firecracker backend. Use the Firecracker backend for untrusted code.
+</Callout>
+
+| Control | Everstack Cloud | Self-hosted (Firecracker) |
+| --- | --- | --- |
+| Guests blocked from private, metadata and internal addresses | Always | Yes, unless the operator reopens a private range |
+| Outbound rules enforced at the IP level | Yes, managed network policy | No. `whitelist` is enforced at DNS only |
+| Preview URLs | Signed URLs only | Signed URLs available; unsigned access allowed unless the operator requires tokens |
+| Lifecycle webhooks refuse private targets | Yes | No. Your gateway can call private addresses |
+| Free plans limited to essential hosts | Yes | Not applicable |
+
+## Next
+
+<Cards>
+  <Card title="Isolation" href="/sandboxes/isolation">What a microVM separates, and what it does not.</Card>
+  <Card title="Who can reach a sandbox" href="/sandboxes/access">API keys, roles, previews and SSH.</Card>
+  <Card title="Network policy" href="/sandboxes/network-policy">Outbound modes and what is always blocked.</Card>
+  <Card title="Data, retention and deletion" href="/sandboxes/data">Where data lives and how long it stays.</Card>
+  <Card title="Run untrusted code" href="/sandboxes/untrusted-code">A locked-down recipe for user-submitted code.</Card>
+</Cards>

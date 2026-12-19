@@ -1,0 +1,64 @@
+---
+title: Plans
+description: Each Everstack Cloud plan sets what your organization can create and how much compute is included each month.
+icon: Layers
+---
+
+Change plan in the Cloud console under **Settings → Billing → Overview → Change plan**. Prices and every per-plan number are on the [pricing page](https://everstack.ai/pricing).
+
+| Plan | How you get it |
+| --- | --- |
+| Starter | Every new organization starts here. It is free. |
+| Build | Self-serve subscription |
+| Scale | Self-serve subscription |
+| Enterprise | A custom contract with Everstack |
+
+You can move between Starter, Build and Scale yourself. Read [Subscriptions](/platform/subscriptions) for when a change takes effect.
+
+## What a plan controls
+
+| Area | What the plan sets |
+| --- | --- |
+| Included compute | Sandbox vCPU-hours, sandbox memory GiB-hours and hosted browser hours each month. Usage above them draws [credit](/platform/credit). |
+| Seats | How many members and pending invitations your organization can have. Starter includes 3; Build and Scale have no seat limit. |
+| Instances | How many gateway instances run without an extra fee. |
+| Creation caps | How many agents, persistent agents, dataset items, evaluation runs per month, annotation queues, channels, channel bindings and hosted sites you can create. |
+| Features | Spend limits, private-repository deploys, alerts, custom dashboards and evaluation features. |
+| Idle instances | How long an instance can go unused before it is paused. You can resume it at any time. |
+
+## When you reach a creation cap
+
+Everstack refuses to create the next item and keeps everything you already have. The API returns `resource_exhausted` with the reason `plan_limit_reached` and a message like:
+
+```text
+Agent limit reached: your plan includes N and you have N. Upgrade your plan to add more agents: https://everstack.ai/pricing
+```
+
+If a feature is not in your plan at all, the message reads `... are not included in your current plan. Upgrade your plan to use them: ...`.
+
+If you downgrade below what you already have, nothing is deleted. You cannot create more until you are under the cap again.
+
+## When you have more instances than your plan includes
+
+You have 7 days to fix it. Pause or delete an instance, upgrade, or pay for extra instances from credit. After 7 days the instances over the limit are paused. After a downgrade, a cancellation or a failed renewal takes effect there is no grace: instances over the new count pause at once. A paused instance answers requests with `403` and the `instance_paused` error. Read [Subscriptions](/platform/subscriptions#paused-instances).
+
+## Starter
+
+Starter is free and has the same building blocks as the paid plans, with these differences:
+
+- No [spend limits](/platform/spend-limits) on API keys.
+- No deploys from private repositories.
+- Sandboxes reach a fixed list of essential hosts only: package registries, git hosts, OS mirrors and model APIs. Read [Network policy](/sandboxes/network-policy).
+- Included compute resets on the first day of each UTC month instead of with a billing period.
+
+<Callout type="info">
+Starter has no trial period, and no plan has one. New organizations get a one-time [signup credit](/platform/credit#signup-credit) for sandbox and browser usage.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Credit" href="/platform/credit">How the wallet pays for usage above your plan.</Card>
+  <Card title="Subscriptions" href="/platform/subscriptions">Upgrade, downgrade, cancel and failed payments.</Card>
+  <Card title="Limits and errors" href="/platform/limits-and-errors">Every billing and limit error in one table.</Card>
+</Cards>

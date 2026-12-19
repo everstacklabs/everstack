@@ -1,0 +1,115 @@
+---
+title: Concepts
+description: The states a sandbox moves through, how sandboxes are identified, and what survives a stop.
+icon: BookOpen
+---
+
+## Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> creating
+    creating --> started
+    started --> stopping: stop, or auto-stop
+    stopping --> stopped
+    stopped --> starting: start
+    starting --> started
+    stopped --> archiving: archive, or auto-archive
+    archiving --> archived
+    archived --> starting: start
+    started --> destroying: delete
+    stopped --> destroying: delete
+    archived --> destroying: delete
+    destroying --> destroyed
+    creating --> error
+    started --> error
+    starting --> error
+    error --> starting: recover
+    destroyed --> [*]
+```
+
+Every lifecycle call is asynchronous. The API accepts the request, records the state you asked for, and the sandbox converges on it. Read the sandbox again to see where it is.
+
+## States
+
+The `state` field on a sandbox is the one to branch on.
+
+| State | Meaning | What you can do |
+| --- | --- | --- |
+| `creating` | The VM is being provisioned and booted | Wait |
+| `started` | Running | Run commands, open shells, expose ports, stop, delete |
+| `stopping` | `/workspace` is being saved and the VM shut down | Wait |
+| `stopped` | No VM is running. `/workspace` is stored. | Start, archive, delete |
+| `starting` | A fresh VM is booting and `/workspace` is being restored | Wait |
+| `archiving` | The stored workspace is moving to long-term storage | Wait |
+| `archived` | Kept in long-term storage | Start (slower than from `stopped`), delete |
+| `destroying` | Being deleted | Wait |
+| `destroyed` | Gone. Its workspace is deleted. | Nothing |
+| `error` | A create, start or stop failed, or the VM died | Recover, delete. Read `error_reason`. |
+
+### Field mapping
+
+Sandbox objects also carry `lifecycle_state` and an older `status`. The CLI's `--status` filter uses the coarse status.
+
+| `state` | `lifecycle_state` | CLI status |
+| --- | --- | --- |
+| `creating` | `creating` | `pending` |
+| `starting` | `restoring` | `pending` |
+| `started` | `running` | `running` |
+| `stopping` | `stopping` | `pending` |
+| `stopped` | `stopped` | `stopped` |
+| `archiving` | `archiving` | `stopped` |
+| `archived` | `archived` | `stopped` |
+| `destroying` | `deleting` | `stopped` |
+| `destroyed` | `deleted` | `stopped` |
+| `error` | `failed` | `failed` |
+
+## What persists
+
+A stop saves `/workspace` and shuts the VM down. A start boots a fresh VM from the image and restores `/workspace` into it.
+
+| Kept across stop and start | Lost on stop |
+| --- | --- |
+| Everything under `/workspace` | Memory and running processes |
+| Dependencies you install inside `/workspace` (a virtualenv, `node_modules`) | Packages installed with `apt` or anywhere outside `/workspace` |
+| The sandbox's ID, name, labels and settings | Files in `/tmp` and the home directory |
+| | Exposed ports (expose them again after a start) |
+
+Keep anything you need after a stop under `/workspace`. Process sessions keep their state in `/tmp`, so they end with the VM. See [lifecycle](/sandboxes/lifecycle) for auto-stop, archive and the workspace size limit.
+
+## IDs
+
+| Identifier | Looks like | Where you use it |
+| --- | --- | --- |
+| Sandbox ID | `sbx_...` | Most calls: lifecycle, files, process sessions, previews, SSH |
+| Session ID | The part after `sbx_` | Ports, stats and `destroy`. Returned as `session_id` on create. |
+| Name | Anything you choose | A label for people. `evs sandbox ssh`, `ssh-info` and `revive` accept it. |
+| Short code | A short public code | Preview hostnames and the SSH username |
+
+You can set your own session ID on create. If you don't, one is generated. A session ID that belongs to another organization is refused.
+
+Names are case-insensitive for the reserved prefixes: a name may not start with `sbx_` or `wks_`, so it can't be mistaken for an ID.
+
+## Words
+
+| Word | Meaning |
+| --- | --- |
+| Sandbox | One microVM with its own kernel, disk and network. Read [isolation](/sandboxes/isolation). |
+| Template | A starting configuration: image, size, network mode and environment. Read [templates and sizes](/sandboxes/templates-and-sizes). |
+| Size | A fixed CPU, memory and disk combination, from `nano` to `xlarge` |
+| Workspace | The `/workspace` directory, the part of the disk that persists |
+| Process session | A shell context that keeps its working directory and exported variables between commands. Read [commands](/sandboxes/commands). |
+| Preview URL | A signed HTTPS URL that reaches one exposed port. Read [previews and ports](/sandboxes/previews-and-ports). |
+| Auto-stop | Stopping a sandbox after a period without activity. 15 minutes by default. |
+| Archive | Moving a stopped sandbox's workspace to long-term storage. Automatic 7 days after a stop by default. |
+
+## Next
+
+<Cards>
+  <Card title="Lifecycle" href="/sandboxes/lifecycle">
+    Stop, start, archive, recover and delete, and the auto-intervals.
+  </Card>
+  <Card title="Commands" href="/sandboxes/commands">
+    Run commands and keep shell state between them.
+  </Card>
+</Cards>

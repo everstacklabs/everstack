@@ -1,0 +1,157 @@
+---
+title: Run untrusted code
+description: Give each untrusted task its own short-lived sandbox with no network and no secrets, collect the output through the API, then delete it.
+icon: ShieldAlert
+---
+
+Use this recipe for code you did not write: code from your users, code an agent generated, or a repository you have not reviewed.
+
+## The rules
+
+1. **One sandbox per user or task.** Everything in a sandbox can read everything else in it. Never let two users share one. Read [Isolation](/sandboxes/isolation).
+2. **No network unless the task needs it.** Create the sandbox with `network_mode: deny`. Any network access is a way for data to leave: even the essential hosts a free plan allows (package registries, git hosts, model APIs) accept uploads. If the task must download packages, accept that risk knowingly. Read [Network policy](/sandboxes/network-policy).
+3. **No secrets inside.** Do not pass API keys, tokens or credentials into the sandbox, and never put your Everstack API key there. Keep it on your server and drive the sandbox from outside.
+4. **Short-lived and ephemeral.** Set a short `auto_stop_interval` and `auto_delete_interval: 0`, so a forgotten sandbox is deleted soon after it stops.
+5. **No inbound access.** Don't expose ports, publish apps or grant SSH. If someone must see a preview, mint a signed URL with a short expiry.
+6. **Read results through the API.** Run commands and download files from your server. Don't let the sandbox call back into your systems.
+7. **Delete when done.** Delete the sandbox as soon as you have the output.
+
+## Example
+
+The example creates a network-denied, ephemeral sandbox, uploads a script, runs it with a timeout, reads the output, and deletes the sandbox. `request_id` (a UUID) makes the create safe to retry with an identical request body. Read [Commands](/sandboxes/commands) and [Files](/sandboxes/files) for the calls it uses.
+
+<Tabs items={['TypeScript', 'Python', 'curl']}>
+<Tab value="TypeScript">
+
+```ts
+import { randomUUID } from "node:crypto";
+import { Everstack } from "@everstack/node";
+
+const client = new Everstack(); // reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+const sandboxes = client.agents.sandboxes;
+
+const created = await sandboxes.create({
+  networkMode: "deny",
+  autoStopInterval: 5, // minutes without activity
+  autoDeleteInterval: 0, // delete as soon as it stops
+  requestId: randomUUID(), // safe to retry with the same value
+  labels: { purpose: "untrusted", user: "u_123" },
+});
+const id = created.id;
+
+// Wait until the sandbox is running.
+for (;;) {
+  const { instance } = await sandboxes.getInstance({ sandboxId: id });
+  if (instance?.state === "started") break;
+  if (instance?.state === "error") throw new Error(instance.errorReason);
+  await new Promise((r) => setTimeout(r, 1000));
+}
+
+try {
+  await sandboxes.fs.upload(id, "/workspace/main.py", userCode);
+  const { session_id } = await sandboxes.process.createSession(id);
+  const result = await sandboxes.process.executeSessionCommand(
+    id,
+    session_id,
+    "python3 /workspace/main.py",
+    { timeoutSeconds: 60 },
+  );
+  console.log(result.exit_code, result.output);
+} finally {
+  await sandboxes.delete(id);
+}
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import time
+import uuid
+
+from everstack import Everstack
+
+client = Everstack()  # reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+sandboxes = client.agents.sandboxes
+
+created = sandboxes.create(
+    network_mode="deny",
+    auto_stop_interval=5,  # minutes without activity
+    auto_delete_interval=0,  # delete as soon as it stops
+    request_id=str(uuid.uuid4()),  # safe to retry with the same value
+    labels={"purpose": "untrusted", "user": "u_123"},
+)
+sandbox_id = created["id"]
+
+# Wait until the sandbox is running.
+while True:
+    state = sandboxes.get_instance(sandbox_id)["instance"].get("state")
+    if state == "started":
+        break
+    if state == "error":
+        raise RuntimeError("sandbox failed to start")
+    time.sleep(1)
+
+try:
+    sandboxes.fs.upload(sandbox_id, "/workspace/main.py", user_code.encode())
+    session = sandboxes.process.create_session(sandbox_id)
+    result = sandboxes.process.execute_session_command(
+        sandbox_id,
+        session["session_id"],
+        "python3 /workspace/main.py",
+        timeout_seconds=60,
+    )
+    print(result["exit_code"], result["output"])
+finally:
+    sandboxes.delete(sandbox_id)
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+H="x-evs-api-key: $EVERSTACK_API_KEY"
+
+# 1. Create a network-denied, ephemeral sandbox.
+ID=$(curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox" -H "$H" \
+  -H "Content-Type: application/json" \
+  -d "{\"network_mode\":\"deny\",\"auto_stop_interval\":5,\"auto_delete_interval\":0,\"request_id\":\"$(uuidgen)\"}" \
+  | jq -r .id)
+
+# 2. Wait until it is running.
+until [ "$(curl -s "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID" -H "$H" | jq -r .instance.state)" = "started" ]; do
+  sleep 1
+done
+
+# 3. Upload the code and run it.
+curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID/fs/upload?path=/workspace/main.py" \
+  -H "$H" --data-binary @main.py
+SID=$(curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID/process/sessions" -H "$H" | jq -r .session_id)
+curl -s -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID/process/sessions/$SID/exec" -H "$H" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 /workspace/main.py","timeout_seconds":60}' | jq '{exit_code, output}'
+
+# 4. Delete it.
+curl -s -X DELETE "$EVERSTACK_BASE_URL/v1/sandbox/instances/$ID" -H "$H"
+```
+
+</Tab>
+</Tabs>
+
+<Callout type="info">
+A process-session command runs for 60 seconds by default and at most one hour. The command and its output are recorded in the sandbox's log history, with known secret shapes redacted. Read [Data, retention and deletion](/sandboxes/data).
+</Callout>
+
+## What this does not protect against
+
+- **Code reading what you put in the sandbox.** Anything you upload or pass to a command is readable by the code you run. That is why the rules keep secrets out.
+- **Code using its own compute.** A task can use all of its sandbox's CPU and memory until the command times out. Set `timeout_seconds` on every command.
+- **Output you trust blindly.** Treat files and output from the sandbox as untrusted input to your own systems.
+
+## Next
+
+<Cards>
+  <Card title="Network policy" href="/sandboxes/network-policy">Choose between deny, whitelist and allow.</Card>
+  <Card title="Who can reach a sandbox" href="/sandboxes/access">Keep keys and previews scoped.</Card>
+  <Card title="Limits" href="/sandboxes/limits">Timeouts, output caps and file sizes.</Card>
+</Cards>

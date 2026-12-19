@@ -1,0 +1,140 @@
+---
+title: Previews and ports
+description: Expose a port in a sandbox and reach it over HTTPS with a signed preview URL.
+icon: Globe
+---
+
+```bash title="Terminal"
+evs sandbox ports expose <sandbox-id> 3000
+```
+
+Nothing inside a sandbox is reachable from outside until you expose a port. **Start your server first**, then expose the port it listens on. Exposing a port never happens automatically.
+
+## 1. Find the port
+
+```bash title="Terminal"
+evs sandbox ports detect <sandbox-id>
+```
+
+This lists the ports that processes in the sandbox listen on, with the address, process name and PID. Apps bound to `127.0.0.1` or `localhost` work: you don't need to bind to `0.0.0.0`.
+
+## 2. Expose it
+
+<Tabs items={['CLI', 'TypeScript', 'Python', 'Go', 'curl']}>
+  <Tab value="CLI">
+    ```bash title="Terminal"
+    evs sandbox ports expose <sandbox-id> 3000
+    ```
+  </Tab>
+  <Tab value="TypeScript">
+    ```ts title="expose.ts"
+    // Ports take the session ID (returned as sessionId on create).
+    await client.agents.sandboxes.exposePort({ sessionId, port: 3000, protocol: "http" });
+    ```
+  </Tab>
+  <Tab value="Python">
+    ```python title="expose.py"
+    # Ports take the session ID (returned as session_id on create).
+    client.agents.sandboxes.expose_port(session_id, port=3000, protocol="http")
+    ```
+  </Tab>
+  <Tab value="Go">
+    ```go title="expose.go"
+    // Ports take the session ID (returned as session_id on create).
+    _, err := client.Agents.Sandboxes.ExposePort(ctx, sessionID, map[string]any{"port": 3000, "protocol": "http"})
+    ```
+  </Tab>
+  <Tab value="curl">
+    ```bash title="Terminal"
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/$SESSION_ID/ports" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+      -d '{"port": 3000, "protocol": "http"}'
+    ```
+  </Tab>
+</Tabs>
+
+The port endpoints take the sandbox's **session ID**, not its `sbx_` ID. The CLI looks it up for you.
+
+## 3. Get a preview URL
+
+Request a signed URL for the exposed port:
+
+<Tabs items={['TypeScript', 'curl']}>
+  <Tab value="TypeScript">
+    ```ts title="preview.ts"
+    const { url, expiresAt } = await client.agents.raw.getSandboxPreviewUrl({
+      sandboxId: "sbx_...",
+      port: 3000,
+      expiresInSeconds: 3600,
+    });
+    ```
+  </Tab>
+  <Tab value="curl">
+    ```bash title="Terminal"
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/preview-url" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+      -d '{"port": 3000, "expires_in_seconds": 3600}'
+    ```
+  </Tab>
+</Tabs>
+
+The Python and Go SDKs and the CLI don't wrap this call yet; use the API. In the console, open the sandbox and click the port.
+
+| Field | Meaning |
+| --- | --- |
+| `url` | `https://<short-code>-<port>.<region>.evs.run/?_preview_token=...` |
+| `expires_at` | When the link stops working (RFC 3339) |
+
+`expires_in_seconds` defaults to 3600 (1 hour). The maximum is 86400 (24 hours).
+
+## How a signed URL works
+
+1. The first request carries the token in the `_preview_token` query parameter.
+2. Everstack checks that the token was signed for this sandbox, port and organization, sets it as an `HttpOnly`, `SameSite=Strict` cookie scoped to the preview hostname, and redirects to the same path without the token.
+3. Later requests, including your app's own assets and API calls, use the cookie until the token expires.
+4. The cookie is removed before the request reaches your app, so your app never sees it.
+
+<Callout type="warn">
+  A signed URL is a bearer credential. Anyone who has the link can reach the port until `expires_at`. You can't revoke a single link. Unexposing the port or stopping the sandbox blocks the link only until that port is exposed again, because the hostname stays the same. Ask for the shortest lifetime that works.
+</Callout>
+
+Preview responses carry `X-Frame-Options: DENY`, so other sites can't embed a preview in an iframe. The Everstack console is the one exception: it can show your preview in its own frame.
+
+## Cloud and self-hosted
+
+| Behaviour | Everstack Cloud | Self-hosted |
+| --- | --- | --- |
+| Signed URL required | Always | Only if the operator turns on token enforcement (`EVS_SANDBOX_PREVIEW_REQUIRE_TOKEN`). Otherwise the bare preview hostname works without a token. |
+| Hostname | `<short-code>-<port>.<region>.evs.run` | On the operator's preview domain. With a `localhost` base domain, previews use the path `/_sandbox/<sandbox-id>/port/<port>/`. |
+
+## Limits and behaviour
+
+| Item | Value |
+| --- | --- |
+| Exposed ports per sandbox | 5 |
+| Reserved port | 8080 is used by the in-VM agent and can't be exposed |
+| Time to first response byte | 120 seconds. After headers arrive, the response can stream for as long as it needs. |
+| Request body | 50 MB |
+| Streaming | Server-sent events and WebSockets pass through |
+| After a stop | Exposed ports close. Expose them again after a start. The hostname is built from the short code and port, so it stays the same. |
+
+Preview traffic doesn't count as activity. A sandbox serving only preview requests still stops after its auto-stop window. To keep a server up, change the [auto-stop interval](/sandboxes/lifecycle) or publish it as an [app](/sandboxes/apps).
+
+## Manage ports
+
+| Task | CLI | API |
+| --- | --- | --- |
+| List exposed ports | `evs sandbox ports list <sandbox-id>` | `GET /v1/sandbox/{session_id}/ports` |
+| Detect listening ports | `evs sandbox ports detect <sandbox-id>` | `GET /v1/sandbox/{session_id}/ports/detect` |
+| Close a port | `evs sandbox ports unexpose <sandbox-id> <port>` | `DELETE /v1/sandbox/{session_id}/ports/{port}` |
+
+## Next
+
+<Cards>
+  <Card title="Apps" href="/sandboxes/apps">
+    Run a supervised server and publish it at a public URL.
+  </Card>
+  <Card title="Who can reach a sandbox" href="/sandboxes/access">
+    Every way into a sandbox, and what each one requires.
+  </Card>
+</Cards>

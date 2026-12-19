@@ -1,26 +1,38 @@
 ---
 title: evs sandbox
-description: Create, manage, and connect to Everstack sandbox environments from the CLI.
+description: Every evs sandbox command, its flags, and the API call behind it.
 icon: Container
 ---
 
-## What it does
-
-`evs sandbox` manages isolated execution environments: creating them from images or templates, inspecting their state, streaming logs, executing commands, and connecting via SSH.
-
-## Authentication
-
-Run `evs login` once and sandbox commands automatically use the active context's saved endpoint and credential. Connection flags remain available as per-command overrides.
+<Callout type="info">
+`evs sandbox app`, `machines` and `wait`, and the `create` flags `--coding-agent`, `--machine-class`, `--no-ssh`, `--request-id`, `--wait` and `--wait-timeout`, need `evs` v0.1.47 or later. Run `evs version` to check yours and `evs update` to upgrade.
+</Callout>
 
 ```bash
-# After evs login, no flags needed
-evs sandbox list
-
-# Optional one-command override
-evs sandbox list --api-key <key> --api-url https://api.your-domain.com
+evs login
+evs sandbox create --template python
 ```
 
-## Commands
+`evs sandbox` creates sandboxes, runs commands in them, opens shells, exposes ports and manages their lifecycle. **Run `evs login` first.** Every command then uses the endpoint and credential of the active context. For what sandboxes are and how they behave, read the [Sandboxes guide](/sandboxes).
+
+## Flags for every command
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `--api-url` | `EVS_API_URL` | Active context | Instance API URL. |
+| `--api-key` | `EVS_API_KEY` | Active login | Use an API key instead of the saved login. |
+| `--tenant-id` | `EVS_TENANT_ID` | | The instance ID. Required with an API key for `exec`, `stop`, `start`, `terminate` and `app start/stop/logs`. |
+| `-o`, `--output` | `EVS_OUTPUT` | `table` | `table`, `json` or `yaml`. |
+| `--json` | | `false` | Print JSON. |
+| `--timeout` | | `30s` | Request timeout. For `ssh`, bounds connection attempts, not the session. |
+| `--yes` | | `false` | Skip confirmation prompts. |
+| `--no-color` | | `false` | Disable color. |
+
+<Callout type="info">
+Commands that take `<sandbox-id>` accept the sandbox ID, such as `sbx_abc123`. `start`, `ssh` and `ssh-info` also accept the sandbox name.
+</Callout>
+
+## Get started
 
 ### create
 
@@ -28,69 +40,64 @@ evs sandbox list --api-key <key> --api-url https://api.your-domain.com
 evs sandbox create [flags]
 ```
 
-Creates a sandbox and prints its ID immediately. In an interactive terminal the CLI then follows startup for up to two minutes. Once the gateway reports that the sandbox is running, the CLI automatically opens a shell using the same SSH key discovery and WebSocket connection as `evs sandbox ssh`. Type `exit` to leave the shell.
+Creates a sandbox. In an interactive terminal it waits until the sandbox is running and opens a shell. In scripts it returns as soon as the create is accepted.
 
-Use `--no-ssh` to wait for the sandbox without connecting, or `--wait=false` to return immediately. If the connection fails, the sandbox still exists. Reconnect with `evs sandbox ssh <sandbox-id>` after checking your SSH key.
-
-Press `Ctrl+C` to stop waiting. The sandbox continues starting. Use `evs sandbox wait <sandbox-id>` to resume watching it.
-
-In CI, with redirected output, or with JSON or YAML output, creation returns immediately by default. Add `--wait` to wait in a script. The CLI skips automatic SSH in these modes and when standard input is redirected. A failed startup or an expired wait returns a nonzero exit code. Check the original ID before retrying creation.
-
-| Flag | Description |
-|---|---|
-| `--name` | Friendly sandbox name |
-| `--wait` | Wait for startup. Use `--wait=false` to return immediately in a terminal. |
-| `--wait-timeout` | Maximum startup wait, such as `30s` or `5m`. Defaults to `2m`. |
-| `--template` | Template ID or slug |
-| `--image` | Container image |
-| `--from-github` | GitHub repo (`owner/repo`) to clone into the sandbox |
-| `--git-repo-url` | Git repository URL to clone |
-| `--git-branch` | Git branch to clone |
-| `--git-installation-id` | GitHub App installation ID |
-| `--cpu` | CPU limit |
-| `--memory-mb` | Memory in MB |
-| `--disk-mb` | Disk in MB |
-| `--network-mode` | `deny`, `whitelist`, or `allow` |
-| `--timeout-seconds` | Execution timeout |
-| `--idle-retention-seconds` | Idle retention (0 = plan default) |
-| `--session-id` | Custom session ID (auto-generated when omitted) |
-| `--no-ssh` | Skip the automatic shell after startup |
-| `--identity-file` | Private key path for the automatic shell |
-| `--ssh-enabled` | Request server-side SSH access. An explicit `--ssh-enabled=false` also skips the automatic shell. |
+| Flag | Default | Meaning |
+|---|---|---|
+| `--name` | Generated | Friendly name. Names starting with `sbx_` or `wks_` are reserved. |
+| `--template` | | Template ID: `node`, `deno`, `python`, `go`, `rust` or `ubuntu`. See `GET /v1/sandbox/templates`. |
+| `--machine-class` | | Machine class from `evs sandbox machines`. |
+| `--cpu`, `--memory-mb` | Template size | CPU and memory. On Everstack Cloud they must match a size from `evs sandbox machines`. |
+| `--network-mode` | Template | `deny`, `whitelist` or `allow`. See [Network policy](/sandboxes/network-policy). |
+| `--from-github` | | Clone `owner/repo` from GitHub into the sandbox. |
+| `--git-repo-url` | | Clone any Git URL. Use one of `--from-github` and `--git-repo-url`. |
+| `--git-branch` | Default branch | Branch to clone. |
+| `--git-installation-id` | | GitHub App installation for a private repository. |
+| `--coding-agent` | | Start a coding agent in the first shell: `claude`, `codex`, `opencode`, `pi`, `cursor`, `kilo`, `droid`, `gemini` or `amp`. |
+| `--ssh-enabled` | `false` | Request SSH access. `--ssh-enabled=false` also skips the automatic shell. |
+| `--wait` | Automatic in a terminal | Wait for the sandbox to run. `--wait=false` detaches. |
+| `--wait-timeout` | `2m` | How long to wait. |
+| `--no-ssh` | `false` | Wait, but do not open a shell. |
+| `--identity-file` | Discovered | SSH private key for the automatic shell. |
+| `--request-id` | | A UUID that makes the create safe to retry. Do not combine with `--session-id`. |
+| `--session-id` | Generated | Choose the session ID. The sandbox ID is `sbx_<session-id>`. |
+| `--idle-retention-seconds` | `0` | Legacy idle setting. Change auto-stop with the [auto-intervals API](/sandboxes/lifecycle#change-the-timers-later) instead. |
 
 ```bash
-evs sandbox create --template node-22 --name my-sandbox
-evs sandbox create --image ubuntu:24.04 --memory-mb 2048
-evs sandbox create --from-github myorg/myrepo --git-branch main
+evs sandbox create --name api-test --template node --from-github acme/api --no-ssh
 ```
+
+API: `POST /v1/sandbox`
+
+### machines
+
+```bash
+evs sandbox machines
+```
+
+Lists the machine classes and sizes this gateway offers. API: `GET /v1/sandbox/catalog/machines`
 
 ### wait
 
 ```bash
-evs sandbox wait <sandbox-id> --wait-timeout 5m
+evs sandbox wait <sandbox-id> [--wait-timeout 2m]
 ```
 
-Checks an existing sandbox until it is running. This command never creates, starts, or stops a sandbox. Use `evs sandbox get <sandbox-id>` to inspect its current status or `evs sandbox events <sandbox-id>` to investigate a failure.
+Waits until the sandbox is running. It does not start a stopped sandbox. API: `GET /v1/sandbox/instances/{sandbox_id}`, polled.
 
 ### list
 
 ```bash
-evs sandbox list [flags]
+evs sandbox list [--status running] [--limit 50] [--offset 0]
 ```
 
-Lists sandbox instances.
+| Flag | Default | Meaning |
+|---|---|---|
+| `--status` | All | `pending`, `running`, `stopped` or `failed`. |
+| `--limit` | `50` | Maximum results. |
+| `--offset` | `0` | Skip this many results. |
 
-| Flag | Description |
-|---|---|
-| `--status` | Filter by status: `pending`, `running`, `stopped`, `failed` |
-| `--limit` | Max results (default 50) |
-| `--offset` | Result offset |
-
-```bash
-evs sandbox list
-evs sandbox list --status running
-evs sandbox list --json
-```
+API: `GET /v1/sandbox/instances`
 
 ### get
 
@@ -98,7 +105,7 @@ evs sandbox list --json
 evs sandbox get <sandbox-id>
 ```
 
-Shows full details for a single sandbox.
+Shows one sandbox, including its `session_id`, `state` and size. API: `GET /v1/sandbox/instances/{sandbox_id}`
 
 ### overview
 
@@ -106,74 +113,9 @@ Shows full details for a single sandbox.
 evs sandbox overview
 ```
 
-Shows a summary of the entire sandbox subsystem: counts by status, quota usage, and recent activity.
+Shows counts and usage for your sandboxes. API: `GET /v1/sandbox/overview`
 
-### logs
-
-```bash
-evs sandbox logs <sandbox-id> [flags]
-```
-
-Streams sandbox logs.
-
-| Flag | Description |
-|---|---|
-| `--follow` | Follow the log stream (default true) |
-| `--session-id` | Session ID override |
-
-```bash
-evs sandbox logs abc123
-evs sandbox logs abc123 --follow=false   # print existing logs and exit
-```
-
-### stats
-
-```bash
-evs sandbox stats <sandbox-id> [flags]
-```
-
-Shows CPU, memory, and network stats for a running sandbox.
-
-| Flag | Description |
-|---|---|
-| `--watch` | Stream stats continuously |
-| `--session-id` | Session ID override |
-
-### events
-
-```bash
-evs sandbox events <sandbox-id> [flags]
-```
-
-Lists or streams lifecycle events for a sandbox.
-
-| Flag | Description |
-|---|---|
-| `--follow` | Stream events as they arrive |
-| `--event-type` | Filter by event type |
-| `--limit` | Max results (default 50) |
-| `--offset` | Result offset |
-
-### exec
-
-```bash
-evs sandbox exec <sandbox-id> -- <command...> [flags]
-```
-
-Executes a command inside a running sandbox and returns the output.
-
-Arguments after `--` are passed with POSIX shell quoting, so spaces and shell characters remain part of the original arguments. The CLI exits with the command's exit code, maps invalid exit codes to 1, and exits with 124 when the command times out.
-
-| Flag | Description |
-|---|---|
-| `--work-dir` | Working directory inside the sandbox |
-| `--env` | Environment variables (`KEY=VALUE`, repeatable) |
-| `--timeout-seconds` | Command timeout |
-
-```bash
-evs sandbox exec abc123 -- ls /app
-evs sandbox exec abc123 --work-dir /app --env NODE_ENV=test -- npm test
-```
+## Connect
 
 ### ssh
 
@@ -181,21 +123,15 @@ evs sandbox exec abc123 --work-dir /app --env NODE_ENV=test -- npm test
 evs sandbox ssh <sandbox-id-or-name> [flags]
 ```
 
-Opens an interactive shell to a sandbox. Connects via WebSocket through the API port by default (firewall-friendly). SSH keys are discovered from the SSH agent and `~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa` automatically.
+Opens an interactive shell. By default it connects over a WebSocket through the API URL, which works through most firewalls. Press Ctrl+] to disconnect.
 
-| Flag | Description |
-|---|---|
-| `--identity-file` | Explicit SSH private key path |
-| `--direct-ssh` | Use the SSH proxy directly (requires TCP access to port 2223) |
-| `--dry-run` | Print the SSH command without running it (only with `--direct-ssh`) |
+| Flag | Default | Meaning |
+|---|---|---|
+| `--identity-file` | Discovered | Private key. Otherwise the SSH agent, then `~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`. |
+| `--direct-ssh` | `false` | Connect through the SSH proxy instead. Needs direct TCP access to the proxy. |
+| `--dry-run` | `false` | With `--direct-ssh`, print the `ssh` command instead of running it. |
 
-```bash
-evs sandbox ssh abc123
-evs sandbox ssh my-sandbox --identity-file ~/.ssh/id_ed25519
-evs sandbox ssh abc123 --direct-ssh --dry-run
-```
-
-Type `exit` to end the shell or press `Ctrl+]` to disconnect the client. Press `Ctrl+C` to cancel while connecting or retrying. Inside an active shell, `Ctrl+C` goes to the remote process. The WebSocket connection and retries use `--timeout` (default 30 seconds). A connected shell can remain idle.
+Alias: `shell`. API: `GET /v1/sandbox/{sandbox_id}/ssh/info`, then the shell WebSocket.
 
 ### ssh-info
 
@@ -203,116 +139,143 @@ Type `exit` to end the shell or press `Ctrl+]` to disconnect the client. Press `
 evs sandbox ssh-info <sandbox-id-or-name>
 ```
 
-Prints SSH connection details (host, port, username, key fingerprint) without connecting.
+Prints the connection string, host, port and host key fingerprint for a standard SSH client. API: `GET /v1/sandbox/{sandbox_id}/ssh/info`
 
-### shell
-
-`evs sandbox shell` is an alias of `evs sandbox ssh` and accepts the same arguments and flags.
-
-### stop / start / terminate
+### ssh-keys
 
 ```bash
-evs sandbox stop <sandbox-id>
-evs sandbox start <sandbox-id-or-name>
-evs sandbox terminate <sandbox-id>
-```
-
-Use `start`, `wake`, or `revive` to resume a stopped sandbox. If several sandboxes share a name, choose the exact ID. Starting a sandbox resumes compute billing. Follow startup with `evs sandbox wait <sandbox-id>`. Termination is permanent.
-
-### destroy
-
-```bash
-evs sandbox destroy <sandbox-id>
-```
-
-Destroys a sandbox and removes its session. Not recoverable.
-
-### recreate
-
-```bash
-evs sandbox recreate <sandbox-id>
-```
-
-Recreates a sandbox from its stored configuration. Useful when a sandbox has expired or been destroyed but you want to restart it with the same settings.
-
-## Port management
-
-### ports list
-
-```bash
-evs sandbox ports list <sandbox-id>
-```
-
-Lists exposed ports for a sandbox.
-
-### ports expose
-
-```bash
-evs sandbox ports expose <sandbox-id> <port> [flags]
-```
-
-Exposes a port on a running sandbox via a public subdomain.
-
-| Flag | Description |
-|---|---|
-| `--protocol` | Protocol: `http` (default) |
-| `--session-id` | Session ID override |
-
-```bash
-evs sandbox ports expose abc123 3000
-evs sandbox ports expose abc123 8080 --protocol http
-```
-
-### ports unexpose
-
-```bash
-evs sandbox ports unexpose <sandbox-id> <port>
-```
-
-Closes a previously exposed port.
-
-### ports detect
-
-```bash
-evs sandbox ports detect <sandbox-id>
-```
-
-Auto-detects ports that are actively listening inside the sandbox.
-
-## SSH key management
-
-### ssh-keys list
-
-```bash
+evs sandbox ssh-keys add --name laptop --file ~/.ssh/id_ed25519.pub
 evs sandbox ssh-keys list
-```
-
-Lists SSH public keys registered for sandbox access.
-
-### ssh-keys add
-
-```bash
-evs sandbox ssh-keys add
-```
-
-Adds an SSH public key for sandbox access.
-
-### ssh-keys delete
-
-```bash
 evs sandbox ssh-keys delete <key-id>
 ```
 
-Removes an SSH key.
-
-## Common flags
-
-These flags are available on all `evs sandbox` subcommands:
-
-| Flag | Default | Description |
+| Command | Flags | API |
 |---|---|---|
-| `--api-key` | Active login | API key override (env: `EVS_API_KEY`) |
-| `--api-url` | Active context | API server URL override (env: `EVS_API_URL`) |
-| `--tenant-id` | | Tenant ID override |
-| `--timeout` | `30s` | Request timeout |
-| `--json` | | Output raw JSON |
+| `add` | `--name` (required), `--public-key` or `--file` | `AddSSHKey` |
+| `list` | | `ListSSHKeys` |
+| `delete <key-id>` | | `DeleteSSHKey` |
+
+See [Shell and SSH](/sandboxes/shell-and-ssh).
+
+### ports
+
+```bash
+evs sandbox ports expose <sandbox-id> <port> [--protocol http]
+evs sandbox ports list <sandbox-id>
+evs sandbox ports detect <sandbox-id>
+evs sandbox ports unexpose <sandbox-id> <port>
+```
+
+| Command | What it does | API |
+|---|---|---|
+| `expose` | Exposes a port and prints its preview URL. Up to 5 ports; 8080 is reserved. | `POST /v1/sandbox/{session_id}/ports` |
+| `list` | Lists exposed ports. | `GET /v1/sandbox/{session_id}/ports` |
+| `detect` | Lists ports with a listener inside the sandbox. | `GET /v1/sandbox/{session_id}/ports/detect` |
+| `unexpose` | Closes an exposed port. | `DELETE /v1/sandbox/{session_id}/ports/{port}` |
+
+Every `ports` command takes `--session-id` to override the session the CLI resolves. Exposed ports close when the sandbox stops. See [Previews and ports](/sandboxes/previews-and-ports).
+
+## Run work
+
+### exec
+
+```bash
+evs sandbox exec <sandbox-id> [flags] -- <command...>
+```
+
+Runs a command and exits with its exit code, or `124` if it timed out.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--work-dir` | Sandbox default | Working directory. |
+| `--timeout-seconds` | 60 | Command timeout, up to 3600. |
+| `--env KEY=VALUE` | | Environment variable for this command. Repeat for more. |
+
+```bash
+evs sandbox exec sbx_abc123 --work-dir /workspace --env CI=1 -- npm test
+```
+
+API: `POST /v1/sandbox/instances/{sandbox_id}/process/sessions/{session}/exec`
+
+### app
+
+```bash
+evs sandbox app start <sandbox-id> --port 3000 -- npm start
+evs sandbox app deploy <sandbox-id> --public --port 3000 [--health-path /] [--keep-running]
+evs sandbox app status <sandbox-id>
+evs sandbox app unpublish <sandbox-id>
+evs sandbox app logs <sandbox-id> --port 3000
+evs sandbox app stop <sandbox-id> --port 3000
+```
+
+| Command | What it does |
+|---|---|
+| `start` | Runs a web process under supervision inside the sandbox, restarting it if it exits. Sets `PORT`. `--work-dir` defaults to `/workspace`. It is not published. |
+| `deploy` | Publishes a running listener at a public URL once `--health-path` returns `2xx`. Requires `--public`. `--keep-running` suspends auto-stop while published; running compute is billed. |
+| `status` | Shows the URL and state. |
+| `unpublish` | Removes public access. The sandbox and its processes keep running. |
+| `logs` | Prints the last 100 log lines of a supervised process. |
+| `stop` | Stops a supervised process. Unpublish first. |
+
+Ports must be between 1024 and 65535, and not 8080. API for `deploy`, `status`, `unpublish`: `POST`, `GET`, `DELETE /v1/sandbox/instances/{sandbox_id}/app`. See [Apps](/sandboxes/apps).
+
+## Stop, start and delete
+
+| Command | Aliases | What it does | API |
+|---|---|---|---|
+| `stop <sandbox-id>` | | Saves `/workspace` and stops the microVM. | `POST /v1/sandbox/{sandbox_id}/stop` |
+| `start <sandbox-id-or-name>` | `revive`, `wake` | Starts a stopped sandbox. | `POST /v1/sandbox/{sandbox_id}/revive` |
+| `terminate <sandbox-id>` | | Destroys the sandbox. | `POST /v1/sandbox/{sandbox_id}/terminate` |
+| `delete <sandbox-id>` | `destroy` | Asks to confirm, terminates the sandbox if needed, then deletes its data. Takes `--session-id`. | `DELETE /v1/sandbox/{session_id}` |
+| `recreate <sandbox-id>` | | Creates a new sandbox from the stored config. `--session-id` sets the new session ID. | `POST /v1/sandbox/recreate` |
+
+```bash
+evs sandbox stop sbx_abc123
+evs sandbox start sbx_abc123
+evs sandbox delete sbx_abc123 --yes
+```
+
+The CLI has no `archive`, `recover` or resize command. Use the API: see [Stop, start and delete](/sandboxes/lifecycle).
+
+## Observe
+
+### logs
+
+```bash
+evs sandbox logs <sandbox-id> [--follow=false] [--session-id <id>]
+```
+
+Streams the sandbox log. Follows by default. API: `GET /v1/sandbox/{session_id}/logs/stream`
+
+### stats
+
+```bash
+evs sandbox stats <sandbox-id> [--watch] [--session-id <id>]
+```
+
+Prints CPU, memory and process counts. `--watch` streams them. API: `GET /v1/sandbox/{session_id}/stats`, `.../stats/stream`
+
+### events
+
+```bash
+evs sandbox events <sandbox-id> [--event-type <type>] [--limit 50] [--offset 0] [--follow]
+```
+
+Lists lifecycle events, or streams new ones with `--follow`. API: `GET /v1/sandbox/{sandbox_id}/events`, `.../events/stream`
+
+See [Logs, metrics and events](/sandboxes/logs-and-metrics).
+
+## Use an API key
+
+In CI, use an API key instead of `evs login`. API keys belong to one instance, so pass the instance's API URL, and the instance ID for commands that act inside a sandbox:
+
+```bash
+export EVS_API_URL=https://{instance}.{region}.everstack.ai
+export EVS_API_KEY=evs_...
+export EVS_TENANT_ID=<instance-id>
+
+evs sandbox create --template python --no-ssh --json
+evs sandbox exec sbx_abc123 -- pytest
+```
+
+Without `EVS_TENANT_ID`, `exec`, `stop`, `start`, `terminate` and `app start/stop/logs` fail with `--tenant-id (or EVS_TENANT_ID) is required for this command`.

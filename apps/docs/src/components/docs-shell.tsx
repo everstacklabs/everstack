@@ -32,11 +32,23 @@ import { source } from "@/lib/source";
 const ROOT_INDEX_URLS = new Set([
   "/",
   "/getting-started",
+  "/sandboxes",
+  "/platform",
   "/sdks",
   "/deployment",
   "/api-reference",
   "/cli",
 ]);
+
+// Sandbox guides moved from /getting-started/sandboxes to /sandboxes.
+// Keep in step with public/_redirects.
+const SANDBOX_GUIDE_MOVES: Record<string, string> = {
+  overview: "",
+  "shell-and-files": "shell-and-ssh",
+  networking: "network-policy",
+  snapshots: "lifecycle",
+  "computer-use": "desktop",
+};
 
 const mdxComponents = {
   ...defaultMdxComponents,
@@ -69,31 +81,47 @@ function pageComponents(page: NonNullable<ReturnType<typeof source.getPage>>) {
     // Resolve the pathname independently so a query or hash survives the alias.
     const [pathname] = href.split(/[?#]/, 1);
     const suffix = href.slice(pathname.length);
+    // Pages are served at trailing-slash URLs. TanStack adds the slash to a
+    // bare path, but not to one carrying a query or hash.
+    const canonical = (path: string) =>
+      suffix && path.startsWith("/") && !/(\/|\.\w+)$/.test(path)
+        ? `${path}/${suffix}`
+        : path + suffix;
     if (pathname.startsWith("./") && page.url.startsWith("/api-reference/")) {
       // The endpoint paths in older API indexes are relative to the MDX
       // file, not to the trailing-slash URL served for that file.
       const file = pathname.replace(/^(\.\/[\w/-]+)$/, "$1.mdx");
       const target = source.resolveHref(file, page);
-      return target === file ? href : target + suffix;
+      return target === file ? href : canonical(target);
     }
     const unprefixed = pathname.replace(
       /^\/docs(?=\/(?:api-reference|getting-started|deployment|cli|sdks)(?:\/|$)|\/?$)/,
       "",
     );
     const path = unprefixed.replace(/\/$/, "");
+    const moved = path.match(/^\/getting-started\/sandboxes(?:\/([\w-]+))?$/);
+    if (moved) {
+      const slug = SANDBOX_GUIDE_MOVES[moved[1] ?? "overview"] ?? moved[1];
+      return canonical(`/sandboxes${slug ? `/${slug}` : ""}`);
+    }
     const match = /^\/getting-started\/([^/]+)$/.exec(path);
     if (match) {
-      const first = match[1] === "vault" ? "api-keys" : "overview";
+      const first = match[1] === "vault" ? "provider-keys" : "overview";
       const target = source.getPage(["getting-started", match[1], first]);
-      if (target) return target.url + suffix;
+      if (target) return canonical(target.url);
     }
     switch (path) {
+      case "/getting-started/authentication":
+        return canonical("/platform/sign-in");
+      case "/getting-started/vault/api-keys":
+        return canonical("/platform/api-keys");
       case "/sdks/client-libraries/typescript":
-        return `/sdks/typescript${suffix}`;
+        return canonical("/sdks/typescript");
       case "/api-reference/sandbox/sandbox":
-        return `/api-reference/sandbox${suffix}`;
+        return canonical("/api-reference/sandbox");
       default:
-        return unprefixed !== pathname ? (unprefixed || "/") + suffix : href;
+        if (unprefixed !== pathname) return canonical(unprefixed || "/");
+        return pathname.startsWith("/") ? canonical(pathname) : href;
     }
   }
   return {

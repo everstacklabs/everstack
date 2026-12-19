@@ -1,0 +1,101 @@
+---
+title: Repositories
+description: Start a sandbox with a GitHub repository already cloned into /workspace/repo.
+icon: GitBranch
+---
+
+```bash
+evs sandbox create --template node --from-github acme/web --git-branch main
+```
+
+The sandbox starts with a shallow clone of the branch at `/workspace/repo`. Because it is under `/workspace`, the checkout and your changes to it survive a [stop](/sandboxes/lifecycle).
+
+## Public repositories
+
+Pass the repository as `owner/repo` with `--from-github`, or as a full URL with `--git-repo-url`. No GitHub setup is needed.
+
+<Tabs items={['CLI', 'TypeScript', 'Python', 'curl']}>
+<Tab value="CLI">
+
+```bash
+evs sandbox create --git-repo-url https://github.com/acme/web --git-branch main
+```
+
+</Tab>
+<Tab value="TypeScript">
+
+```ts
+await client.agents.sandboxes.create({
+  templateId: "node",
+  gitRepoUrl: "https://github.com/acme/web",
+  gitBranch: "main",
+});
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+client.agents.sandboxes.create(
+    template_id="node",
+    git_repo_url="https://github.com/acme/web",
+    git_branch="main",
+)
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"template_id": "node", "git_repo_url": "https://github.com/acme/web", "git_branch": "main"}'
+```
+
+</Tab>
+</Tabs>
+
+Leave the branch out to clone the default branch.
+
+## Private repositories
+
+**Private repositories need the Everstack GitHub App installed on the repository's owner, and a Build plan or higher.** Then:
+
+1. Install the app and link the installation to your instance. Read [GitHub integration](/getting-started/integrations/github).
+2. Find the installation ID with `GET /v1/integrations/github/installations`, or in the console under the GitHub integration.
+3. Pass it at create time:
+
+```bash
+evs sandbox create --from-github acme/private-api --git-installation-id 12345678
+```
+
+The installation's GitHub account must be the repository owner. A repository the installation cannot read, or an installation linked to another instance, is refused.
+
+<Callout type="info">
+Everstack fetches private code on its side with a short-lived installation token, then copies only the checkout into the sandbox. No GitHub credential is stored in the sandbox, because code inside it runs as root and could read one.
+</Callout>
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Hosts | GitHub only (`https://github.com/owner/repo`) |
+| Clone | Shallow, one branch |
+| Size | Up to 500 MB checked out |
+| Destination | `/workspace/repo` |
+
+The clone has no history beyond the latest commit. Run `git fetch --unshallow` inside the sandbox if you need more; for a private repository that needs your own credential, which then lives in the sandbox.
+
+To push changes back, authenticate Git inside the sandbox yourself, for example with a fine-grained token scoped to one repository.
+
+<Callout type="info">
+Self-hosted operators can change the size limit with `EVS_SANDBOX_GIT_MAX_REPO_MB`.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Coding agents" href="/sandboxes/coding-agents">Point a coding agent at the cloned repository.</Card>
+  <Card title="Run commands" href="/sandboxes/commands">Install dependencies and run the tests.</Card>
+  <Card title="Run untrusted code" href="/sandboxes/untrusted-code">Keep credentials out of reach of the code you run.</Card>
+</Cards>

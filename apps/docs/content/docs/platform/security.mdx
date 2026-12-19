@@ -1,0 +1,54 @@
+---
+title: Security
+description: Your organization and each of its instances are separate trust boundaries; this page shows what protects them and what you should set up.
+icon: ShieldCheck
+---
+
+```mermaid
+flowchart LR
+    P["People"] -->|"password, magic link,<br/>passkey, Google, GitHub, SSO"| ORG["Organization"]
+    C["Code, CI, agents"] -->|"API key"| I1
+    ORG --> I1["Instance A"]
+    ORG --> I2["Instance B"]
+    I1 -.-|"no access"| I2
+```
+
+The trust boundaries are the organization, which decides who can manage your team, and the instance, which holds your data. An API key or a sandbox in one instance cannot reach another instance.
+
+## How Everstack protects your account and data
+
+1. **Verified sign-in.** Everstack Cloud requires a verified email address for password accounts, and supports passkeys and single sign-on. Read [Sign-in](/platform/sign-in).
+2. **Sessions you control.** Every signed-in device appears on your **Account** page, and you can sign any of them out. Resetting your password signs out your other sessions.
+3. **Keys stored as hashes.** An API key's secret is shown once and stored only as a hash. A key belongs to one instance, carries a permission profile that is checked on every request, and can expire. Read [API keys](/platform/api-keys).
+4. **Instances are isolated.** Requests are scoped to the instance their credential belongs to. A sandbox in another instance returns not found, so its existence is never confirmed.
+5. **Code runs in sandboxes.** Code that agents write runs in a separate microVM per sandbox, with filtered outbound traffic. Read [Sandbox security](/sandboxes/security).
+6. **Organization changes need the right role.** Inviting people, changing roles, managing billing, API keys, provider keys and SSO need an owner or admin. Read [Organizations and instances](/platform/organizations-and-instances).
+
+## What you should do
+
+| Do this | Why |
+| --- | --- |
+| Sign in with a passkey or single sign-on | Passkeys cannot be phished or reused across sites, and SSO follows your company's sign-in rules |
+| Require SSO for your organization (Enterprise) | People removed from your identity provider cannot sign in again. Remove them from the organization too, to end sessions they already have |
+| Give each application its own API key | You can see each one's usage and revoke it alone |
+| Use restricted keys with an expiry for CI and contractors | A leaked key reaches less and stops working on its own |
+| Set a budget on keys that call models | A leaked key cannot run up unlimited spend |
+| Use separate instances for production and staging | Mistakes and keys in one cannot touch the other |
+| Keep API keys out of sandboxes and browser code | Anything running there can read them |
+| Review the **Sessions** list after travel or a lost device | Sign out sessions you do not recognize |
+
+## Not available yet
+
+- Two-factor authentication with a one-time code is not available. Use a passkey or SSO.
+- SSO uses OpenID Connect. SAML is not available.
+- There is no audit log in the console yet.
+- Roles do not yet limit which resources a member can use inside an instance. Use restricted API keys to limit integrations.
+
+## Next
+
+<Cards>
+  <Card title="Sign-in" href="/platform/sign-in">Methods, SSO and sessions.</Card>
+  <Card title="API keys" href="/platform/api-keys">Permissions, expiry and rotation.</Card>
+  <Card title="Sandbox security" href="/sandboxes/security">How code inside sandboxes is isolated.</Card>
+  <Card title="Self-hosted security" href="/platform/self-hosted-security">A checklist for your own gateway.</Card>
+</Cards>

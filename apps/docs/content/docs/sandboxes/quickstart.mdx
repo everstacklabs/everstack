@@ -1,0 +1,268 @@
+---
+title: Quickstart
+description: Create a sandbox, run a command in it and open a preview URL, from the CLI or from code.
+icon: Zap
+---
+
+## 1. Install the CLI
+
+```bash title="Terminal"
+curl -fsSL https://get.everstack.ai/install.sh | bash
+```
+
+Or with Homebrew:
+
+```bash title="Terminal"
+brew install everstacklabs/tap/evs
+```
+
+Open a new terminal if the installer added `evs` to your `PATH`. See [installation](/getting-started/installation) for other options.
+
+## 2. Sign in
+
+```bash title="Terminal"
+evs login
+```
+
+`evs login` opens your browser to sign you in to Everstack Cloud, or prints a code to enter on a machine without one, then asks you to pick an instance. Every `evs` command after this runs against that instance. For a self-hosted gateway, pass its URL: `evs login --api-url https://<your gateway URL>`.
+
+## 3. Add your SSH key
+
+```bash title="Terminal"
+evs sandbox ssh-keys add --name laptop --file ~/.ssh/id_ed25519.pub
+```
+
+The CLI signs shell connections with your SSH key. You need one for the shell that `create` and `evs sandbox ssh` open. Skip this step if you only want to run commands.
+
+## 4. Create a sandbox
+
+```bash title="Terminal"
+evs sandbox create --template python --name demo
+```
+
+In an interactive terminal, `create` waits until the sandbox is running and opens a shell in it. Press `Ctrl+]` to leave the shell; the sandbox keeps running. Pass `--no-ssh` to wait without opening a shell, or `--wait=false` to return as soon as the sandbox ID is printed.
+
+What you get by default:
+
+| Property | Value |
+| --- | --- |
+| Size | `nano`: 0.5 vCPU, 512 MB memory, 20 GiB disk |
+| Image | Ubuntu 22.04 with git, Python 3 and Node.js |
+| Working directory | `/workspace` (kept across stop and start) |
+| Auto-stop | After 15 minutes without activity |
+| Outbound network | On. Free plans reach package registries, git hosts and model APIs only. |
+| Inbound network | None until you expose a port |
+
+Find the ID again at any time with `evs sandbox list`.
+
+## 5. Run a command
+
+```bash title="Terminal"
+evs sandbox exec <sandbox-id> -- python -c 'print("hello from the sandbox")'
+```
+
+`exec` prints the command's output and exits with the command's exit code, or `124` if it times out. Pass `--work-dir`, `--env KEY=VALUE` and `--timeout-seconds` to control how it runs.
+
+## 6. Open a preview
+
+Start a web server inside the sandbox, then expose its port:
+
+```bash title="Terminal"
+evs sandbox exec <sandbox-id> -- sh -c 'nohup python -m http.server 8000 >/tmp/http.log 2>&1 &'
+evs sandbox ports expose <sandbox-id> 8000
+```
+
+On Everstack Cloud a preview opens only through a signed URL. Open the sandbox in the console and click the port, or request a signed URL from the API:
+
+```bash title="Terminal"
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/<sandbox-id>/preview-url" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"port": 8000, "expires_in_seconds": 3600}'
+```
+
+The response's `url` works in any browser until `expires_at`. See [previews and ports](/sandboxes/previews-and-ports) for how signed URLs behave.
+
+## From code
+
+Set two environment variables, then create a sandbox, wait for it to start, run a command and delete it.
+
+```bash title="Terminal"
+export EVERSTACK_API_KEY="evs_..."
+export EVERSTACK_BASE_URL="https://<instance>.<region>.everstack.ai"
+```
+
+Create the API key in the console under your instance's API keys. The SDKs read these two variables; the CLI uses its own login.
+
+<Tabs items={['TypeScript', 'Python', 'Go', 'curl']}>
+  <Tab value="TypeScript">
+    ```bash title="Install"
+    npm install @everstack/node
+    ```
+
+    ```ts title="sandbox.ts"
+    import Everstack from "@everstack/node";
+
+    const client = new Everstack(); // reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+    const sandboxes = client.agents.sandboxes;
+
+    const created = await sandboxes.create({ templateId: "python", name: "demo" });
+    const id = created.id;
+
+    // Creation is asynchronous: wait until the sandbox reports "started".
+    for (;;) {
+      const { instance } = await sandboxes.getInstance({ sandboxId: id });
+      if (instance?.state === "started") break;
+      if (instance?.state === "error") throw new Error(instance.errorReason);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+
+    const { session_id } = await sandboxes.process.createSession(id);
+    const result = await sandboxes.process.executeSessionCommand(id, session_id, "python --version");
+    console.log(result.exit_code, result.output);
+
+    await sandboxes.delete(id);
+    ```
+  </Tab>
+  <Tab value="Python">
+    ```bash title="Install"
+    pip install everstack
+    ```
+
+    ```python title="sandbox.py"
+    import time
+    from everstack import Everstack
+
+    client = Everstack()  # reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+    sandboxes = client.agents.sandboxes
+
+    created = sandboxes.create(template_id="python", name="demo")
+    sandbox_id = created["id"]
+
+    # Creation is asynchronous: wait until the sandbox reports "started".
+    while True:
+        instance = sandboxes.get_instance(sandbox_id)["instance"]
+        if instance.get("state") == "started":
+            break
+        if instance.get("state") == "error":
+            raise RuntimeError(instance.get("error_reason"))
+        time.sleep(1)
+
+    session_id = sandboxes.process.create_session(sandbox_id)["session_id"]
+    result = sandboxes.process.execute_session_command(sandbox_id, session_id, "python --version")
+    print(result["exit_code"], result["output"])
+
+    sandboxes.delete(sandbox_id)
+    ```
+  </Tab>
+  <Tab value="Go">
+    ```bash title="Install"
+    go get github.com/everstacklabs/everstack/packages/sdks/everstack-go
+    ```
+
+    ```go title="main.go"
+    package main
+
+    import (
+        "context"
+        "fmt"
+        "log"
+        "time"
+
+        everstack "github.com/everstacklabs/everstack/packages/sdks/everstack-go"
+    )
+
+    func main() {
+        ctx := context.Background()
+        client := everstack.NewClient("") // reads EVERSTACK_API_KEY and EVERSTACK_BASE_URL
+        sandboxes := client.Agents.Sandboxes
+
+        created, err := sandboxes.Create(ctx, map[string]any{"template_id": "python", "name": "demo"})
+        if err != nil {
+            log.Fatal(err)
+        }
+        id := created["id"].(string)
+
+        // Creation is asynchronous: wait until the sandbox reports "started".
+        for {
+            got, err := sandboxes.GetInstance(ctx, id)
+            if err != nil {
+                log.Fatal(err)
+            }
+            state, _ := got["instance"].(map[string]any)["state"].(string)
+            if state == "started" {
+                break
+            }
+            if state == "error" {
+                log.Fatal("sandbox failed to start")
+            }
+            time.Sleep(time.Second)
+        }
+
+        session, err := sandboxes.Process.CreateSession(ctx, id, map[string]any{})
+        if err != nil {
+            log.Fatal(err)
+        }
+        result, err := sandboxes.Process.ExecuteSessionCommand(ctx, id, session["session_id"].(string),
+            map[string]any{"command": "python --version"})
+        if err != nil {
+            log.Fatal(err)
+        }
+        fmt.Println(result["exit_code"], result["output"])
+
+        if err := sandboxes.Delete(ctx, id); err != nil {
+            log.Fatal(err)
+        }
+    }
+    ```
+  </Tab>
+  <Tab value="curl">
+    ```bash title="Terminal"
+    # Create (returns {"id": "sbx_...", "session_id": "...", ...})
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+      -H "Content-Type: application/json" \
+      -d '{"template_id": "python", "name": "demo"}'
+
+    # Poll until .instance.state is "started"
+    curl "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY"
+
+    # Open a process session, then run a command in it
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/process/sessions" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" -d '{}'
+
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID/process/sessions/$SESSION_ID/exec" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+      -d '{"command": "python --version"}'
+
+    # Delete
+    curl -X DELETE "$EVERSTACK_BASE_URL/v1/sandbox/instances/$SANDBOX_ID" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY"
+    ```
+  </Tab>
+</Tabs>
+
+A synchronous `exec` answers when the command ends. It runs for up to 60 seconds by default; pass `timeout_seconds` (at most 3600) for longer commands, or `run_async` to get a command ID back immediately. See [commands](/sandboxes/commands).
+
+## Clean up
+
+```bash title="Terminal"
+evs sandbox destroy <sandbox-id>
+```
+
+A sandbox you leave alone stops after 15 minutes without activity, and a stopped sandbox doesn't use compute. Deleting it also removes its stored `/workspace`.
+
+## Next
+
+<Cards>
+  <Card title="Concepts" href="/sandboxes/concepts">
+    States, IDs and what persists when a sandbox stops.
+  </Card>
+  <Card title="Shell and SSH" href="/sandboxes/shell-and-ssh">
+    Interactive shells, SSH keys and temporary SSH tokens.
+  </Card>
+  <Card title="Previews and ports" href="/sandboxes/previews-and-ports">
+    Expose a port and share a signed preview URL.
+  </Card>
+</Cards>

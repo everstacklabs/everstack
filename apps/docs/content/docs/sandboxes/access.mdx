@@ -1,0 +1,88 @@
+---
+title: Who can reach a sandbox
+description: A sandbox belongs to one Everstack instance, and only callers authenticated for that instance, or holders of a link or key you issued, can reach it.
+icon: KeyRound
+---
+
+## The ownership model
+
+Every sandbox belongs to the instance that created it. On Everstack Cloud that is your instance; on a self-hosted gateway it is your organization.
+
+- Every API call, shell, log stream and file transfer is authenticated, then resolved inside the caller's instance.
+- A sandbox ID, name or session ID from another instance returns `404 Not Found`, never `403`. Callers cannot learn whether another tenant's sandbox exists.
+- Scheduled commands and webhook triggers check the sandbox's owner again each time they run.
+
+## Paths in
+
+| Path | Who can use it | How to close it |
+| --- | --- | --- |
+| API, SDK and CLI | Holders of an API key for the instance, and signed-in members of your organization | Revoke the key in **Settings → API keys**, or remove the member |
+| Interactive shell (console or `evs sandbox ssh`) | Signed-in members, and API keys with all permissions | Same as above. Revoking an SSH grant does not close this path |
+| Direct SSH with a public key | A key registered to your instance **and** granted access to that sandbox | Revoke the grant, or delete the key |
+| SSH with a token | Anyone holding an unexpired `ssht_` token | Delete the token, or let it expire (60 minutes by default, 24 hours at most) |
+| Signed preview URL | Anyone holding the link until it expires | Let it expire (1 hour by default, 24 hours at most). Unexposing the port or stopping the sandbox blocks it only until the port is exposed again |
+| Published app | Anyone on the internet | Unpublish the app |
+
+Nothing inside a sandbox is reachable from the internet until you open one of these paths. A sandbox has no public address of its own.
+
+## Members
+
+Signed-in members who can open an instance can use its sandboxes. Among signed-in members, only owners and admins can create, change or delete API keys. Remove a member to take away their access.
+
+## API keys
+
+An API key belongs to one instance and can carry one of three permission modes. Everstack checks the mode on every request.
+
+| Mode | What it can do with sandboxes |
+| --- | --- |
+| All permissions | Everything |
+| Read only | List sandboxes and read their details |
+| Restricted | Read, write, or both, as you choose when you create the key |
+
+<Callout type="info">
+Files, commands, process sessions, shells, logs, metrics and delete currently need a key with **all permissions**. Read-only and restricted keys are refused on those calls.
+</Callout>
+
+Use a separate key per system, so you can revoke one without the others.
+
+<Callout type="warn">
+An API key reaches every sandbox in its instance. If you run sandboxes for your own end users, keep the key on your server and never pass it into a sandbox. Read [Run untrusted code](/sandboxes/untrusted-code).
+</Callout>
+
+## Previews
+
+An exposed port is reachable through a preview URL. On Everstack Cloud every preview URL is signed.
+
+- Only an authenticated caller who owns the sandbox can mint a signed URL.
+- The signature is bound to the sandbox, the port and your instance. Changing any of them invalidates it.
+- The first visit trades the signature for an `HttpOnly`, `SameSite=Strict` cookie scoped to that preview. Everstack strips the cookie before the request reaches your app.
+
+<Callout type="warn">
+A signed preview URL is a bearer credential. Anyone with the link can open the preview until the link expires, and a single link cannot be revoked on its own. Use the shortest expiry that works, and unexpose the port when you are done.
+</Callout>
+
+A **published app** is different: it is public on purpose, for anyone, with no link signature. Publish only what you intend to serve to the internet. Read [Apps](/sandboxes/apps).
+
+On a self-hosted gateway you can mint the same signed URLs, but unsigned access to an exposed port is also allowed unless the operator requires preview tokens. Read [Previews and ports](/sandboxes/previews-and-ports).
+
+## SSH
+
+Every SSH login goes through the Everstack gateway and is checked against your instance. There are two ways in.
+
+- **Public key.** Register a key with your instance, then grant it access to a specific sandbox. Grants apply to direct SSH; console and WebSocket shells follow the rules in the table above. A key alone is not enough. When a sandbox name matches in more than one place, the login is refused instead of guessed.
+- **Short-lived token.** Create a token for one sandbox. Everstack stores only a hash of it. Tokens expire after 60 minutes by default, and after 24 hours at most.
+
+Repeated failed logins from one address are blocked for a while. Read [Shell and SSH](/sandboxes/shell-and-ssh).
+
+## When access is refused for everyone
+
+- **Paused organization.** If your organization is paused, for example for an unpaid balance, Everstack refuses new sandboxes, previews, published apps, SSH logins and webhook triggers until it is active again. Existing data is kept.
+- **Zero data retention.** If an organization or instance turns on zero data retention in **Settings → Data retention**, sandbox routes return `403` and SSH logins are refused, because a sandbox stores your content.
+
+## Next
+
+<Cards>
+  <Card title="Network policy" href="/sandboxes/network-policy">Control what a sandbox can reach.</Card>
+  <Card title="Previews and ports" href="/sandboxes/previews-and-ports">Expose a port and share a signed URL.</Card>
+  <Card title="Shell and SSH" href="/sandboxes/shell-and-ssh">Keys, grants and tokens in practice.</Card>
+</Cards>

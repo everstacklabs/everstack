@@ -1,0 +1,145 @@
+---
+title: Shell and SSH
+description: Open an interactive shell in a running sandbox from the CLI, the console or a standard SSH client.
+icon: SquareTerminal
+---
+
+```bash title="Terminal"
+evs sandbox ssh <sandbox-id-or-name>
+```
+
+**Register an SSH public key first.** The CLI signs every shell connection with your key, and the server checks that the key belongs to you:
+
+```bash title="Terminal"
+evs sandbox ssh-keys add --name laptop --file ~/.ssh/id_ed25519.pub
+```
+
+Press `Ctrl+]` to disconnect. The sandbox keeps running.
+
+## How the CLI connects
+
+| Mode | Command | Path | Use it when |
+| --- | --- | --- | --- |
+| WebSocket (default) | `evs sandbox ssh <id>` | Through the HTTPS API endpoint | Almost always. Works through firewalls that allow HTTPS. |
+| Direct SSH | `evs sandbox ssh <id> --direct-ssh` | Through the Everstack SSH proxy on TCP port 2223 | You want the system `ssh` client. Add `--dry-run` to print the `ssh` command instead of running it. |
+
+The CLI looks for a key in your SSH agent, then `~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa` and `~/.ssh/id_rsa`. Pass `--identity-file` to choose one. `--timeout` limits how long the CLI tries to connect, not how long the shell stays open.
+
+Shells open as the `sandbox` user in `/workspace`. That user has passwordless `sudo`, so you have root inside the VM.
+
+## Connection details
+
+```bash title="Terminal"
+evs sandbox ssh-info <sandbox-id-or-name>
+```
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Whether you can open SSH right now |
+| `disabled_reason` | Why not, for example the sandbox isn't running, you have no key, or you haven't been granted access |
+| `connection_string` | A ready `ssh` command: `ssh <short-code>@<host> -p <port>` |
+| `host`, `port`, `host_fingerprint` | The SSH proxy address and its host key fingerprint |
+
+The SSH username is the sandbox's short code. The proxy routes you to the right sandbox from it.
+
+<Callout type="info">
+  The SSH proxy serves interactive shells only. Port forwarding, `scp`, `sftp` and remote command execution (`ssh host cmd`) are refused, so editors that connect over Remote-SSH don't work. Use [files](/sandboxes/files) to move files and [commands](/sandboxes/commands) to run commands.
+</Callout>
+
+## Who can open a shell
+
+Every shell needs a running sandbox in an organization that isn't paused. Beyond that, the two ways in check different things:
+
+| Way in | What it needs |
+| --- | --- |
+| Console shell, and `evs sandbox ssh` (the default WebSocket connection) | A signed-in member, or an API key with all permissions, in the sandbox's instance |
+| Direct SSH (`evs sandbox ssh --direct-ssh`, or a standard SSH client) | A registered SSH key **and** an access grant on that sandbox, or a short-lived token |
+
+**The person who creates a sandbox is granted access automatically.** Grant anyone else explicitly.
+
+<Callout type="warn">
+Access grants apply to direct SSH only. Revoking a grant does not stop a member from opening a console or WebSocket shell. To take shell access away entirely, remove the member or revoke the API key.
+</Callout>
+
+Grant and revoke access by user ID:
+
+<Tabs items={['TypeScript', 'Python', 'Go', 'curl']}>
+  <Tab value="TypeScript">
+    ```ts title="grant.ts"
+    await client.agents.ssh.grantSandboxAccess({ sandboxId: "sbx_...", userId: "user_..." });
+    await client.agents.ssh.revokeSandboxAccess({ sandboxId: "sbx_...", userId: "user_..." });
+    ```
+  </Tab>
+  <Tab value="Python">
+    ```python title="grant.py"
+    client.agents.ssh_keys.grant_sandbox_access("sbx_...", user_id="user_...")
+    client.agents.ssh_keys.revoke_sandbox_access("sbx_...", "user_...")
+    ```
+  </Tab>
+  <Tab value="Go">
+    ```go title="grant.go"
+    _, err := client.Agents.SSHKeys.GrantSandboxAccess(ctx, "sbx_...", map[string]any{"user_id": "user_..."})
+    ```
+  </Tab>
+  <Tab value="curl">
+    ```bash title="Terminal"
+    curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/$SANDBOX_ID/ssh/access" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY" -H "Content-Type: application/json" \
+      -d '{"user_id": "user_..."}'
+
+    curl -X DELETE "$EVERSTACK_BASE_URL/v1/sandbox/$SANDBOX_ID/ssh/access/$USER_ID" \
+      -H "x-evs-api-key: $EVERSTACK_API_KEY"
+    ```
+  </Tab>
+</Tabs>
+
+Repeated failed logins from one address block that address for a while.
+
+## Temporary SSH tokens
+
+A token lets someone open a shell in one sandbox without registering a key. It expires after 60 minutes by default and after at most 24 hours.
+
+Create tokens as a signed-in member, not with an API key. Every login with a token re-checks that the member who created it still has access to the sandbox.
+
+```json title="POST /v1/sandbox/{sandbox_id}/ssh-tokens"
+{ "expires_in_minutes": 30 }
+```
+
+The response holds `raw_token` and a `connection_string`. Run the connection string, and paste the token at the `Token:` prompt.
+
+<Callout type="warn">
+  `raw_token` is shown once and only a hash is stored. Treat it like a password: anyone who has it can open a root-capable shell in that sandbox until it expires or you revoke it.
+</Callout>
+
+| Action | Endpoint |
+| --- | --- |
+| Create | `POST /v1/sandbox/{sandbox_id}/ssh-tokens` |
+| List | `GET /v1/sandbox/{sandbox_id}/ssh-tokens` |
+| Revoke | `DELETE /v1/sandbox/{sandbox_id}/ssh-tokens/{token_id}` |
+
+Tokens are not in the CLI, the Python SDK or the Go SDK yet. In TypeScript, call `client.agents.raw.createSandboxSSHToken`.
+
+## Shells in the console
+
+Open a sandbox in the console to get a terminal in the browser. Console shells use the same permissions and keep running sessions, so you can close the tab and reattach later.
+
+## SSH keys
+
+| Task | CLI | API |
+| --- | --- | --- |
+| Add a key | `evs sandbox ssh-keys add --name <name> --file <key.pub>` | `POST /v1/settings/ssh-keys` |
+| List keys | `evs sandbox ssh-keys list` | `GET /v1/settings/ssh-keys` |
+| Delete a key | `evs sandbox ssh-keys delete <key-id>` | `DELETE /v1/settings/ssh-keys/{key_id}` |
+
+Keys belong to you within one organization. Deleting a key stops new logins with it.
+
+## Next
+
+<Cards>
+  <Card title="Previews and ports" href="/sandboxes/previews-and-ports">
+    Reach a web server in the sandbox over HTTPS.
+  </Card>
+  <Card title="Who can reach a sandbox" href="/sandboxes/access">
+    API keys, permissions, SSH and previews in one place.
+  </Card>
+</Cards>

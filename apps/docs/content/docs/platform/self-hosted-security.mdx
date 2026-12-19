@@ -1,0 +1,79 @@
+---
+title: Self-hosted security
+description: The settings to check before anyone else can reach a self-hosted Everstack gateway.
+icon: ServerCog
+---
+
+A self-hosted gateway starts with settings meant for a laptop. Work through this list before you expose it to a network you do not fully control.
+
+## Checklist
+
+| Setting | Default | Set it to |
+| --- | --- | --- |
+| `auth.mode` | `none`: no sign-in | `builtin` |
+| `auth.builtin.session_secret` | Random at each start | A long random string |
+| `auth.builtin.session_secure` | `true` | Leave `true` behind HTTPS |
+| `server.security.api_key_hash_secret` | A placeholder | A random secret of at least 32 bytes |
+| Sandbox previews | Unsigned access allowed | `EVS_SANDBOX_PREVIEW_REQUIRE_TOKEN=true` |
+| Sandbox backend | Whatever you configured | Firecracker for untrusted code |
+| Host agent token | Required | Keep `FC_AUTH_TOKEN` set |
+| TLS | Off in the gateway | Terminate HTTPS in front of the gateway |
+
+## 1. Turn on sign-in
+
+```yaml title="gateway.yaml"
+auth:
+  mode: builtin
+  builtin:
+    session_secret: "<random string>"
+```
+
+<Callout type="warn">
+With `auth.mode: none`, the dashboard has no sign-in. Anyone who can reach it can use it. `builtin` needs a Postgres database; the gateway refuses to start with `builtin` and no database rather than run without sign-in. `oidc` is not available yet, and the gateway refuses to start with it.
+</Callout>
+
+**The first person to register becomes the owner**, and registration then closes. Register yourself before you share the URL. If the gateway already has accounts but no organization, set `EVS_SELFHOSTED_BOOTSTRAP_OWNER_EMAIL` to an existing account's email address: at the next start that account becomes owner of a new first organization. It does nothing once an organization exists.
+
+Limit the number of accounts with `auth.builtin.seat_limit` (0 means no limit).
+
+## 2. Set the API key hash secret
+
+The gateway stores API keys as hashes keyed with this secret. Set it once and keep it: replacing it outright invalidates every existing key.
+
+```bash title="Terminal"
+export EVS_API_KEY_HASH_SECRET="$(openssl rand -base64 48)"
+```
+
+The config equivalent is `server.security.api_key_hash_secret`. The gateway warns at startup while the placeholder is in use.
+
+## 3. Lock down sandbox previews
+
+By default a self-hosted gateway lets anyone who knows a preview hostname reach an exposed sandbox port. Require signed preview URLs:
+
+```bash title="Terminal"
+export EVS_SANDBOX_PREVIEW_REQUIRE_TOKEN=true
+```
+
+To serve previews on their own public port, set `EVS_SANDBOX_PREVIEW_PUBLIC_PORT`. That listener serves signed preview URLs only. It needs a signing secret of at least 32 bytes in `EVS_SANDBOX_PREVIEW_TOKEN_SECRET` (or a strong API key hash secret, from which one is derived), and the gateway refuses to start with a weak one. Read [Previews and ports](/sandboxes/previews-and-ports).
+
+## 4. Run untrusted code on Firecracker
+
+The Firecracker backend gives each sandbox its own microVM and kernel, and blocks guests from private networks, cloud metadata and each other. Docker and Kubernetes backends do not give that isolation. Read [Sandbox isolation](/sandboxes/isolation).
+
+The Firecracker host agent refuses to start without `FC_AUTH_TOKEN`, unless you opt out with `FC_AUTH_ALLOW_UNAUTHENTICATED=true`. Do not opt out. Give the gateway the same token in `EVS_SANDBOX_FIRECRACKER_AGENT_AUTH_TOKEN`.
+
+## 5. Know what your gateway can reach
+
+On Everstack Cloud, URLs that users configure (lifecycle webhooks, MCP servers, provider base URLs) may only point at public internet addresses. **A self-hosted gateway does not apply that limit**, so those URLs can reach private addresses on your network. Allow only people you trust to configure them, or run the gateway in a network segment without access to internal services.
+
+## 6. Serve over HTTPS
+
+The gateway's own TLS (`server.tls`) is off by default. Terminate HTTPS at a load balancer or reverse proxy in front of it. Session cookies are `Secure` by default and are not sent over plain HTTP.
+
+## Next
+
+<Cards>
+  <Card title="Sign-in" href="/platform/sign-in">Built-in sign-in, sessions and magic links.</Card>
+  <Card title="Sandbox security" href="/sandboxes/security">Cloud and self-hosted differences for sandboxes.</Card>
+  <Card title="Deployment" href="/deployment">Run the gateway with Docker or Kubernetes.</Card>
+</Cards>

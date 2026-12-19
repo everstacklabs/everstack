@@ -1,0 +1,29 @@
+{
+  "title": "Platform",
+  "description": "Accounts, API keys, billing, limits and security",
+  "root": true,
+  "icon": "Building2",
+  "pages": [
+    "---Get started---",
+    "index",
+    "---Accounts and access---",
+    "sign-in",
+    "organizations-and-instances",
+    "api-keys",
+    "---Billing and limits---",
+    "plans",
+    "credit",
+    "spend-limits",
+    "subscriptions",
+    "usage",
+    "rate-limits",
+    "limits-and-errors",
+    "---Security---",
+    "security",
+    "self-hosted-security",
+    "---Reference---",
+    "[CLI: evs login](/cli/login)",
+    "[API keys API](/api-reference/api-keys)",
+    "[Auth API](/api-reference/auth)"
+  ]
+}

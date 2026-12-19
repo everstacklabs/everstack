@@ -1,6 +1,11 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  markdownPath,
+  mdxToMarkdown,
+  pageMarkdown,
+} from "../src/lib/page-markdown";
 import { CONTENT_DIR, docsPages } from "./docs-pages";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -149,7 +154,8 @@ async function generate() {
     lines.push("");
     entries.sort((a, b) => a.url.localeCompare(b.url));
     for (const p of entries) {
-      const full = `${SITE_URL}${p.url}`;
+      // Link the Markdown copy: llms.txt readers want text, not HTML.
+      const full = `${SITE_URL}${markdownPath(p.url)}`;
       const desc = p.description ? `: ${p.description}` : "";
       lines.push(`- [${p.title}](${full})${desc}`);
     }
@@ -158,6 +164,19 @@ async function generate() {
 
   const llms = lines.join("\n");
   await writeFile(join(PUBLIC_DIR, "llms.txt"), llms, "utf8");
+
+  // One Markdown copy per page at /<slug>.md, next to the HTML page. Clear
+  // the previous run's copies first so a deleted page does not linger. No
+  // tracked file in public/ is Markdown (see .gitignore).
+  const stale = await readdir(PUBLIC_DIR, { recursive: true });
+  for (const file of stale) {
+    if (file.endsWith(".md")) await rm(join(PUBLIC_DIR, file));
+  }
+  for (const p of pages) {
+    const out = join(PUBLIC_DIR, markdownPath(p.url).slice(1));
+    await mkdir(dirname(out), { recursive: true });
+    await writeFile(out, pageMarkdown(p), "utf8");
+  }
 
   const fullLines: string[] = [];
   fullLines.push(`# ${siteTitle}`);
@@ -176,7 +195,7 @@ async function generate() {
       fullLines.push(p.description);
       fullLines.push("");
     }
-    fullLines.push(p.body);
+    fullLines.push(mdxToMarkdown(p.body));
     fullLines.push("");
     fullLines.push("---");
     fullLines.push("");
@@ -195,7 +214,7 @@ async function generate() {
   );
 
   console.log(
-    `Wrote llms.txt (${llms.length} bytes), llms-full.txt (${fullLines.join("\n").length} bytes), and sitemap.xml (${pages.length} urls) to ${PUBLIC_DIR}`,
+    `Wrote ${pages.length} page .md files, llms.txt (${llms.length} bytes), llms-full.txt (${fullLines.join("\n").length} bytes), and sitemap.xml (${pages.length} urls) to ${PUBLIC_DIR}`,
   );
 }
 

@@ -1,0 +1,77 @@
+---
+title: Projects
+description: Save versioned Python or Node.js files with a test, then run the test or a model-driven coding task against them in a fresh sandbox.
+icon: FolderGit2
+---
+
+Open **Sandboxes**, select **Projects**, and create a Python or Node.js project with a source file and a test entry. Save a version. Every run uses exactly the files and test entry of the version you pick.
+
+## What a project holds
+
+| Rule | Limit |
+| --- | --- |
+| Files | 2 to 24, including the test entry |
+| Size | Up to 24 KiB and 1,500 lines per file, 48 KiB in total |
+| File types | `.py`, `.js`, `.mjs`, `.cjs`, `.json`, `.md`, `.csv`, `.txt` |
+| Test entry | A `.py` file for Python; a `.js`, `.mjs` or `.cjs` file for Node.js |
+| Paths | Simple relative paths, no hidden files |
+| Dependencies | Must already be in the sandbox image; runs cannot install packages |
+
+**Do not put credentials in source, test data or instructions.** Saves that look like they contain secrets are refused.
+
+## Choose how to run
+
+| Run | What happens | Model |
+| --- | --- | --- |
+| **Tests only** | Runs the saved test once in a fresh offline sandbox. Your files stay unchanged. | None |
+| **Coding agent** | Sends your instructions and the project files to the model you choose. The model proposes changes and sees test feedback, for one to three attempts. | Yours, through the gateway |
+
+Both use sandbox compute. The test sandbox gets the project files with networking turned off, and without provider keys, Git credentials or an SSH login. The saved test entry never changes during a run.
+
+<Callout type="warn">
+A coding agent run sends your project content and instructions to the model provider you select. Review what you share before you start.
+</Callout>
+
+## Resume, steer or accept
+
+You can leave the page while a task runs. Reopen the project and rejoin the task to see its timeline.
+
+- **Steer** a running coding task with more instructions while it reports `can_steer: true`.
+- **Cancel** a task to stop it.
+- **Accept** a passing coding task after you review its diff. Accepting creates a new version only if the project head has not moved and the proposal digest matches. Earlier versions stay available.
+
+A passing test-only run has nothing to accept. If a task is interrupted by infrastructure, check its last event and receipt before you submit another.
+
+## From the API
+
+Use credentials for the same instance. Both task types need sandbox read and write access. Model-backed tasks and steering also need inference write access.
+
+| Step | Request |
+| --- | --- |
+| 1. Save a version | `POST /v1/sandbox/projects` with a unique `request_id`, `name`, `runner` (`python` or `node`), `test_path` and `files`. Record `project_id` and the version. |
+| 2. Start a task | `POST /v1/sandbox/projects/{project_id}/tasks` with `base_version` and a new `request_id`. Set `test_only: true` for an offline test, or pass `model`, `prompt` and `max_attempts` (1 to 3). |
+| 3. Follow it | `GET /v1/sandbox/projects/{project_id}/tasks/{task_id}` with `after_sequence` set to the last cursor you processed. Omit it to reload the whole timeline. `GET .../tasks` lists tasks if you lost the ID. |
+| 4. Control it | `POST /v1/sandbox/projects/{project_id}/tasks/{task_id}/control` with a unique `request_id` and `action`: `cancel`, `steer` with a `message`, or `accept` with the reviewed `proposed_digest`. |
+
+If you lose a response, retry the identical write with its original request ID. Reusing a request ID with different content is a conflict.
+
+## Read the receipt
+
+The receipt covers every attempt, including failed ones.
+
+| Field | Meaning |
+| --- | --- |
+| **Compute before allowances** | Recorded price of sandbox runtime. A Cloud allowance can cover part or all of it. |
+| **Model estimate** | Estimated from recorded calls and available rates. Offline tests use no model. |
+| **Estimated usage value** | The two added together, when both are known. Pending runtime or a missing model price leaves it blank. |
+| **First command** | Time from the sandbox request to a successful working-directory check |
+| **Workload ready** | Time from the same request to file transfer and a successful runtime probe. The test runs after this. |
+
+In the JSON download, `settledComputeUsd` is the gross runtime value and `estimatedTotalUsd` is the combined estimate. Check **Billing** for actual wallet debits, and your provider for charges on your own keys.
+
+## Next
+
+<Cards>
+  <Card title="Coding agents" href="/sandboxes/coding-agents">Run an interactive agent in a full sandbox instead.</Card>
+  <Card title="Run untrusted code" href="/sandboxes/untrusted-code">How to handle model-written code safely.</Card>
+</Cards>

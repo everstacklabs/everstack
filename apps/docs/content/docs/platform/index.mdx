@@ -1,0 +1,39 @@
+---
+title: Platform
+description: Accounts, organizations, instances, API keys, billing and security, the parts every Everstack product shares.
+icon: Building2
+---
+
+Everything you run on Everstack (agents, sandboxes, the AI gateway, workflows) sits inside the same account model. This section covers that model and the controls around it.
+
+## How the pieces fit
+
+```mermaid
+flowchart TB
+    U["You and your teammates"] -->|"sign in"| ORG["Organization<br/><small>members, roles, billing</small>"]
+    ORG --> I1["Instance: production<br/><small>its own URL and data</small>"]
+    ORG --> I2["Instance: staging"]
+    I1 --> K["API keys"]
+    I1 --> R["Agents, sandboxes, models,<br/>workflows, storage"]
+    K -->|"x-evs-api-key"| R
+```
+
+| Concept | What it is |
+| --- | --- |
+| Account | You. You sign in with a password, a magic link, a passkey, Google, GitHub or your company's SSO. |
+| Organization | Your team. It holds members, their roles, the plan and billing. |
+| Instance | One Everstack environment inside the organization, with its own URL, API keys and data. Most teams run one per environment. |
+| API key | A credential for one instance. Code, CI and agents use it in place of a person's sign-in. |
+
+Data never crosses instances. An API key for one instance cannot see another instance's sandboxes, agents or logs.
+
+## In this section
+
+<Cards>
+  <Card title="Sign-in" href="/platform/sign-in">Sign-in methods, SSO, sessions and the CLI.</Card>
+  <Card title="Organizations and instances" href="/platform/organizations-and-instances">Members, roles, invitations and instance URLs.</Card>
+  <Card title="API keys" href="/platform/api-keys">Create, scope, expire and rotate keys.</Card>
+  <Card title="Plans" href="/platform/plans">What each plan includes and how limits apply.</Card>
+  <Card title="Security" href="/platform/security">The account and tenant boundaries, and what to set up.</Card>
+  <Card title="Self-hosted security" href="/platform/self-hosted-security">A checklist for operators running their own gateway.</Card>
+</Cards>

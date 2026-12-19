@@ -1,0 +1,116 @@
+---
+title: Scheduled jobs
+description: Run a command in a sandbox on a cron schedule, and see each run's result.
+icon: CalendarClock
+---
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox/crons \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"session_id": "abc123", "name": "nightly-report", "schedule": "0 2 * * *", "command": "python report.py"}'
+```
+
+A cron job runs a shell command in an existing sandbox on a schedule. **Jobs are addressed by the sandbox's `session_id`**, not its sandbox ID. Read it from the `session_id` field of the instance (`evs sandbox get <sandbox-id> --json`). For sandboxes created with `evs sandbox create` or the create API, it is the sandbox ID without the `sbx_` prefix.
+
+You can also manage jobs from the sandbox's **Automations** tab in the console.
+
+## Create a job
+
+| Field | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `session_id` | yes | | Session of the sandbox the job runs in |
+| `name` | yes | | A label for the job |
+| `schedule` | yes | | Five-field cron expression: minute, hour, day of month, month, day of week |
+| `command` | yes | | Shell command to run |
+| `work_dir` | no | `/workspace` | Directory the command runs in |
+| `timeout_seconds` | no | `300` | Run time limit |
+
+<Tabs items={['TypeScript', 'Python', 'Go', 'curl']}>
+<Tab value="TypeScript">
+
+```ts
+const { cron } = await client.agents.crons.create({
+  sessionId: "abc123",
+  name: "nightly-report",
+  schedule: "0 2 * * *",
+  command: "python report.py",
+  timeoutSeconds: 600,
+});
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+job = client.agents.crons.create(
+    session_id="abc123",
+    name="nightly-report",
+    schedule="0 2 * * *",
+    command="python report.py",
+    timeout_seconds=600,
+)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+job, err := client.Agents.Crons.Create(ctx, map[string]any{
+	"session_id":      "abc123",
+	"name":            "nightly-report",
+	"schedule":        "0 2 * * *",
+	"command":         "python report.py",
+	"timeout_seconds": 600,
+})
+```
+
+</Tab>
+<Tab value="curl">
+
+```bash
+curl -X POST $EVERSTACK_BASE_URL/v1/sandbox/crons \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -d '{"session_id": "abc123", "name": "nightly-report", "schedule": "0 2 * * *", "command": "python report.py", "timeout_seconds": 600}'
+```
+
+</Tab>
+</Tabs>
+
+## Manage jobs
+
+| Request | SDK method | Does |
+| --- | --- | --- |
+| `GET /v1/sandbox/crons` | `crons.list` | List jobs with `last_run_at`, `next_run_at`, `run_count`, `error_count` and `last_error` |
+| `PATCH /v1/sandbox/crons/{id}` | `crons.update` | Change `name`, `schedule`, `command`, `timeout_seconds`, or set `enabled` to pause a job |
+| `DELETE /v1/sandbox/crons/{id}` | `crons.delete` | Delete a job |
+
+## How runs behave
+
+| Situation | Result |
+| --- | --- |
+| The sandbox is started | The command runs, and the run counts as activity, so auto-stop waits |
+| The sandbox is stopped | The run is skipped and recorded as skipped. Jobs do not start a stopped sandbox. |
+| The command exits non-zero or times out | `error_count` goes up and `last_error` holds the reason |
+| Your instance is paused | Runs are skipped until it is active again |
+
+Output and errors are redacted for known secret formats before they are stored. Each run checks that the session still belongs to your instance; a job never runs in another tenant's sandbox.
+
+A job only runs while its sandbox is started, so plan auto-stop around the schedule. Read [Stop, resume and delete](/sandboxes/lifecycle).
+
+## Inbound webhook triggers
+
+<Callout type="info">
+Webhook triggers run a command when an HTTP request arrives at `/wh/<path>`. They are served by self-hosted gateways only. Everstack Cloud does not route `/wh/` paths.
+</Callout>
+
+On a self-hosted gateway, create a trigger with `POST /v1/sandbox/webhooks` and `session_id`, `name`, `path`, `command` and an optional `rate_limit_rpm`. The response returns a `secret` once; store it. Callers must send `X-Webhook-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw request body with that secret. The command receives the body in `WEBHOOK_BODY` and the method in `WEBHOOK_METHOD`. The gateway reads at most 1 MiB of body.
+
+To be notified when a sandbox changes state, use [lifecycle webhooks](/sandboxes/lifecycle-webhooks) instead. They work on Everstack Cloud.
+
+## Next
+
+<Cards>
+  <Card title="Lifecycle webhooks" href="/sandboxes/lifecycle-webhooks">Get an HTTP call when a sandbox starts, stops or fails.</Card>
+  <Card title="Run commands" href="/sandboxes/commands">Run commands on demand.</Card>
+  <Card title="Logs and metrics" href="/sandboxes/logs-and-metrics">Read the output of past runs.</Card>
+</Cards>

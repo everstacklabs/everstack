@@ -1,0 +1,63 @@
+---
+title: Spend limits
+description: Put a daily or monthly budget on an API key so it stops sending model requests once the budget is used.
+icon: CircleDollarSign
+---
+
+Open your instance, go to **Gateway → API keys**, open a key's **Details**, then set a limit under **Inference usage and spend**.
+
+**Spend limits need the Build plan or above.** On any plan you can lower or remove an existing limit.
+
+## What a key limit does
+
+| Setting | Options |
+| --- | --- |
+| Window | Daily or monthly. Both reset at 00:00 UTC; the monthly window resets on the first day of the month. |
+| Amount | From $1 to $100,000 |
+| Effect | A limit set in the console blocks new model requests once the budget is used. A limit that only alerts shows as **Alerts only**. |
+
+Spend is the estimated catalog cost of the model requests made with the key, including requests made with your own provider keys. It covers priced chat, Responses and embeddings requests. Estimates can differ from your provider's invoice.
+
+While a blocking limit is on, the key cannot call models without a known price or operations that have no spend estimate.
+
+<Callout type="warn">
+A limit is a cutoff for new requests, not a guaranteed maximum. Spend is counted after a short delay, and requests already running finish, so the final total can go slightly over the budget.
+</Callout>
+
+## When a key reaches its limit
+
+New model requests get HTTP `402` with an OpenAI-shaped error body:
+
+```json
+{
+  "error": {
+    "message": "This API key has reached its daily inference spend limit of $25.00. New inference requests resume at 2026-12-20T00:00:00Z, or when an owner or admin raises the limit.",
+    "type": "insufficient_quota",
+    "param": null,
+    "code": "spend_limit_exceeded"
+  }
+}
+```
+
+OpenAI SDKs do not retry a `402`, which is what you want: the budget resets only at the time in the message. Raise or remove the limit, or wait.
+
+The key stays valid for everything else it is allowed to do.
+
+## Organization limits
+
+Organization-wide limits are monitored on Everstack Cloud. They do not block requests. Only limits on individual API keys block. The API keys page says which applies to your instance.
+
+## Other refusals
+
+| HTTP | Message | Cause | What to do |
+| --- | --- | --- | --- |
+| 400 (500 on the OpenAI-compatible routes) | `this operation has no spend estimate; use priced chat, Responses, or embeddings with a spend-limited API key` | The key has a blocking limit and the request has no price estimate. | Use a priced model and operation, or a key without a blocking limit. |
+| 503 | `spend limits could not be checked; retry shortly` | Spend could not be read. The request is refused rather than let through. | Retry after a short wait. |
+
+## Next
+
+<Cards>
+  <Card title="API keys" href="/platform/api-keys">Create keys and choose their permissions.</Card>
+  <Card title="Usage" href="/platform/usage">See per-key spend.</Card>
+  <Card title="Limits and errors" href="/platform/limits-and-errors">Every billing and limit error.</Card>
+</Cards>

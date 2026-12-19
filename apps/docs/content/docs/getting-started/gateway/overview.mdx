@@ -11,7 +11,7 @@ The AI Gateway is a unified proxy that sits between your application and every L
 The gateway is a middleware pipeline that processes every LLM request through a series of stages:
 
 - **CORS** handles preflight and cross-origin headers for browser-based clients
-- **Rate limiting** enforces per-key and per-tenant request budgets using a token bucket algorithm
+- **Rate limiting** enforces per-tenant request rates using a token bucket algorithm
 - **Authentication** validates API keys and resolves tenant context
 - **Provider routing** selects the right backend based on model aliases, explicit routes, and catalog lookups
 - **Cache lookup** checks exact and semantic caches before making a provider call
@@ -37,7 +37,7 @@ The gateway centralizes all of that. Your application sends OpenAI-shaped reques
 Every tenant gets its own isolated provider registry. That means:
 
 - tenant A's API keys, model aliases, and provider configurations are invisible to tenant B
-- rate limits are enforced per-tenant (and optionally per-key within a tenant)
+- rate limits are enforced per-tenant
 - cache entries are scoped to the tenant that created them
 - CORS settings can be overridden per-tenant for runtime requests
 

@@ -1,0 +1,37 @@
+---
+title: Usage
+description: See what your organization used, what it cost and how much of your plan is left.
+icon: ChartColumn
+---
+
+Open the Cloud console and go to **Settings → Billing**.
+
+| Tab | What it shows |
+| --- | --- |
+| Overview | Your plan, credit balance, payment method, credit codes and top-ups |
+| Usage | Every meter your plan tracks, with the amount used this period and charts over time |
+| Invoices | Stripe invoices for your subscription. Top-up receipts are listed separately. |
+
+## How current it is
+
+The Usage tab refreshes every minute and shows an **Updated** stamp, such as `Updated 20s ago`. Instances report usage on their own schedule, so the newest minutes can arrive a little later. Charges against credit are posted every minute.
+
+A meter that your plan lists but that is not reported yet shows **Not metered yet**.
+
+## Other places to look
+
+| Where | What |
+| --- | --- |
+| Your instance → **Gateway → API keys** → a key's **Details** | Calls, model attempts, tokens and estimated spend for that key, today and this month. Read [Spend limits](/platform/spend-limits). |
+| Your instance → **Sandboxes → Usage** | Sandbox compute usage for that instance |
+
+<Callout type="info">
+Usage is a console view. There is no public usage API.
+</Callout>
+
+## Next
+
+<Cards>
+  <Card title="Credit" href="/platform/credit">What draws credit down.</Card>
+  <Card title="Plans" href="/platform/plans">What each plan includes each month.</Card>
+</Cards>

@@ -36,7 +36,7 @@ curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8089/
 Then open [http://localhost:8089](http://localhost:8089), register the first
 account (it becomes the instance owner), add a model-provider key under
 **Vault → LLM Providers**, create an Everstack API key under
-**Vault → API Keys**, and send a request:
+**Gateway → API keys**, and send a request:
 
 ```bash
 curl http://localhost:8089/v1/chat/completions \

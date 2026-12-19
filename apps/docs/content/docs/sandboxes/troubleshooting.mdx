@@ -1,0 +1,100 @@
+---
+title: Troubleshooting
+description: Find the symptom, read the cause, apply the fix.
+icon: LifeBuoy
+---
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Preview URL returns 404 after a restart | Stopping a sandbox closes its exposed ports. | Expose the port again after start. |
+| A served app stops answering after 15 minutes | Preview traffic does not count as activity, so auto-stop ran. | Publish with `evs sandbox app deploy --keep-running`, or disable auto-stop. |
+| Installed packages are gone after a stop | Only `/workspace` is saved. | Install project dependencies inside `/workspace`, and script system packages. |
+| Stop does nothing and the sandbox keeps running | `/workspace` is over 1 GiB compressed. | Delete files you can recreate, then stop again. |
+| Sandbox is in `error` | A lifecycle step failed or the microVM died. | Read `error_reason`, then call recover. |
+| `evs sandbox exec` fails with `--tenant-id (or EVS_TENANT_ID) is required` | You signed in with an API key. | Pass `--tenant-id`, or sign in with `evs login`. |
+| SSH refuses your key | The key is not registered, or you have no access to the sandbox. | Add the key and get access granted. |
+| Downloads fail with `file too large` | File reads are capped at 1 MiB. | Split or compress the file, or move it out with your own tooling. |
+| Network requests fail on the free plan | Free-plan sandboxes reach a fixed list of essential hosts only. | Use a listed host, or upgrade. |
+| A create fails with `concurrent sandbox limit reached` | The instance already runs the most sandboxes your plan allows at once. | Stop or delete a sandbox. |
+| A create fails with `used this month's included sandbox hours` | No included hours or credit left. | Add credit. |
+| Any request returns 404 for a sandbox you can see in the console | The API key belongs to a different instance. | Use a key from the sandbox's instance. |
+
+## Preview URL returns 404 after a restart
+
+Stopping a sandbox closes every exposed port. After start, expose the port again and get a new preview URL:
+
+```bash
+evs sandbox ports expose sbx_abc123 3000
+```
+
+Previews do not wake a stopped sandbox. Start it first.
+
+## A served app stops after 15 minutes
+
+Auto-stop counts commands, shell input, file operations and cron runs as activity. Requests to a preview URL do not count. Either publish the app with idle sleep suspended:
+
+```bash
+evs sandbox app deploy sbx_abc123 --public --port 3000 --keep-running
+```
+
+or disable auto-stop for the sandbox:
+
+```bash
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/sbx_abc123/auto-intervals" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"auto_stop_interval": 0}'
+```
+
+Both keep compute running, and running compute is billed.
+
+## Installed packages are gone after a stop
+
+A stop saves `/workspace` and nothing else. The next start boots a fresh microVM. Put project dependencies under `/workspace`, for example a virtualenv or `node_modules` there. System packages installed with `apt` must be installed again after each start; script them.
+
+## Stop does nothing
+
+The sandbox stays `started` and shows a notice that `/workspace` is over the 1 GiB limit for sleeping sandboxes. It keeps running and billing compute. Remove build output, caches and data you can recreate from `/workspace`, then stop it. Auto-stop also retries after the next idle window.
+
+## Sandbox is in `error`
+
+Read `error_reason` on the sandbox. Everstack retries recovery on its own. To retry now:
+
+```bash
+curl -X POST "$EVERSTACK_BASE_URL/v1/sandbox/instances/sbx_abc123/recover" \
+  -H "x-evs-api-key: $EVERSTACK_API_KEY"
+```
+
+If the reason says the saved `/workspace` is missing or damaged, recover cannot bring it back. Contact support before you delete the sandbox.
+
+## CLI commands fail with an API key
+
+`exec`, `stop`, `start`, `terminate` and `app start|stop|logs` need to know which instance to act on. A browser or device login carries that. An API key does not, so pass it:
+
+```bash
+export EVS_TENANT_ID=<instance-id>
+evs sandbox exec sbx_abc123 -- ls /workspace
+```
+
+## SSH refuses your key
+
+Register your public key, then make sure your user has access to the sandbox:
+
+```bash
+evs sandbox ssh-keys add --name laptop --file ~/.ssh/id_ed25519.pub
+evs sandbox ssh sbx_abc123
+```
+
+If the key is registered and SSH still refuses it, ask an admin to grant you access (`POST /v1/sandbox/{sandbox_id}/ssh/access` with your `user_id`). See [Shell and SSH](/sandboxes/shell-and-ssh).
+
+## Network requests fail on the free plan
+
+On Everstack Cloud, free-plan sandboxes can reach package registries, Git hosts, OS package mirrors and the major model APIs only. Requests to other hosts are blocked. Paid plans reach the whole public internet. See [Network policy](/sandboxes/network-policy).
+
+## Next
+
+<Cards>
+  <Card title="Limits and errors" href="/sandboxes/limits">Every fixed cap and error message.</Card>
+  <Card title="Logs, metrics and events" href="/sandboxes/logs-and-metrics">See what a sandbox did and when.</Card>
+  <Card title="Stop, start and delete" href="/sandboxes/lifecycle">How the saved workspace and auto-stop work.</Card>
+</Cards>

@@ -1,0 +1,62 @@
+---
+title: Limits and errors
+description: The fixed caps on commands, files, ports and saved workspaces, and what each sandbox error means.
+icon: Gauge
+---
+
+Some limits are the same for everyone. Others, such as how many sandboxes can run at once, the largest size you can pick, included hours and log retention, depend on your plan. Read those on the [pricing page](https://everstack.ai/pricing).
+
+## Per-sandbox limits
+
+| Limit | Value | Notes |
+|---|---|---|
+| Command output | 1 MiB per stream | stdout and stderr are each cut at 1 MiB. Write large output to a file and download it in parts. |
+| Process session command timeout | 60 seconds by default, 1 hour maximum | Set `timeout_seconds`. Use `run_async` for longer work. |
+| `POST /v1/sandbox/{id}/command` timeout | 30 seconds by default | Set `timeout` in milliseconds. |
+| Code execution (`/code`) timeout | 30 seconds | |
+| File read and download | 1 MiB per file | Larger files fail with `file too large`. |
+| Saved `/workspace` on stop | 1 GiB compressed | Above this the stop is refused. See [What a stop keeps](/sandboxes/lifecycle#what-a-stop-keeps). |
+| Exposed ports | 5 per sandbox | Port 8080 is reserved inside the sandbox and cannot be exposed. |
+| Preview request | 120 second timeout, 50 MB request body | Server-sent events and WebSockets pass through. |
+| Signed preview URL lifetime | 1 hour by default, 24 hours maximum | |
+| SSH token lifetime | 60 minutes by default, 24 hours maximum | |
+| Log history page | 1 to 1000 entries | |
+| Network decisions page | Up to 500 entries | |
+| Disk | Fixed by the size | Resize changes CPU and memory, not disk. |
+
+## Errors
+
+Errors come back as JSON with an `error` or `message` field. Connect RPC calls return the matching Connect code.
+
+| HTTP | Connect code | Message | Cause | What to do |
+|---|---|---|---|---|
+| 402 | `failed_precondition` | `You have used this month's included sandbox hours. Add credit to keep running.` | Your organization used its included sandbox hours and has no credit. Running sandboxes also stop until credit returns. | Add credit in billing, then retry. |
+| 403 or 503 | `instance_paused` | `instance is paused: over plan instance limit or stopped; resume it to run sandboxes` | The instance is paused. Paused instances run no sandboxes, previews or SSH. | Resume the instance, or bring it under your plan's instance limit. |
+| 429 | `resource_exhausted` | `concurrent sandbox limit reached: N of M slots are allocated; stop or sleep a sandbox before starting another` | This instance already runs the most sandboxes your plan allows at once. | Stop or delete a sandbox, or upgrade. |
+| 400 | `invalid_argument` | `unsupported managed sandbox size` | The CPU and memory do not match a size, or the size is above your plan. | Pick a size from `evs sandbox machines`. |
+| 400 | `invalid_argument` | `unsupported sandbox machine class "..."` | The machine class does not exist. | Use a class from `evs sandbox machines`. |
+| 403 | | `/etc is part of the sandbox system. Only your own files can be deleted or moved` | You tried to delete or move a system path such as `/etc` or `/usr`. | Delete or move your own files only. |
+| 404 | `not_found` | `sandbox not found` | The sandbox does not exist, or it belongs to another instance. | Check the ID and that your key belongs to the right instance. |
+| 409 | | `sandbox is not in a recoverable state` | You called recover on a sandbox that is not in `error`. | Read `state` first. |
+| 429 | | `too many sandbox log history requests` | Too many log history reads at once. | Retry after a short wait. |
+| 503 | `unavailable` | `sandbox feature is not enabled` | Sandboxes are not configured on this gateway. | Self-hosted: configure a sandbox backend. |
+
+A `404` for another instance's sandbox is deliberate: Everstack does not confirm that a sandbox you cannot reach exists.
+
+### Errors that show on the sandbox
+
+Some failures do not fail a request. They show on the sandbox instead, in `error_reason` or as a notice.
+
+| Where | Text | Meaning |
+|---|---|---|
+| Notice, sandbox still `started` | `This sandbox was not put to sleep because its /workspace is ... over the 1 GiB limit for sleeping sandboxes.` | The stop was refused. Shrink `/workspace`. |
+| `error` state | `This sandbox could not be started because its saved /workspace from the last sleep is missing or damaged.` | Start was refused rather than boot an empty `/workspace`. Contact support before deleting it. |
+| `error` state, `error_reason: vm_not_found` | | The microVM died. Everstack retries recovery; you can also call recover. |
+
+## Next
+
+<Cards>
+  <Card title="Troubleshooting" href="/sandboxes/troubleshooting">Symptoms, causes and fixes.</Card>
+  <Card title="Stop, start and delete" href="/sandboxes/lifecycle">Auto-stop, the saved workspace and recovery.</Card>
+  <Card title="Templates and sizes" href="/sandboxes/templates-and-sizes">The sizes you can choose.</Card>
+</Cards>
