@@ -24,7 +24,7 @@ const client = new Everstack({
 });
 
 const response = await client.chat.completions.create({
-  model: "@openai/gpt-4o",
+  model: "@openai/gpt-5",
   messages: [{ role: "user", content: "Hello!" }],
 });
 
@@ -58,13 +58,11 @@ const client = new Everstack({ apiKey: "pk_..." });
 
 // Non-streaming
 const response = await client.chat.completions.create({
-  model: "@openai/gpt-4o",
+  model: "@openai/gpt-5",
   messages: [
     { role: "system", content: "You are a helpful assistant." },
     { role: "user", content: "What is the capital of France?" },
   ],
-  temperature: 0.7,
-  max_tokens: 1000,
 });
 
 console.log(response.choices[0].message.content);
@@ -106,7 +104,7 @@ events, where `data` is a JSON-encoded `ResponseObject`:
 import type { ResponseObject } from "@everstack/node";
 
 const stream = await client.responses.create({
-  model: "@openai/gpt-4o",
+  model: "@openai/gpt-5",
   input: [{ role: "user", content: [{ type: "text", text: "Write a haiku." }] }],
   stream: true,
 });
@@ -248,7 +246,7 @@ attributes the trace UI reads for input/output/messages.
 const span = client.traces.startSpan({
   name: "chat",
   type: "GENERATION",
-  model: "@openai/gpt-4o",
+  model: "@openai/gpt-5",
 });
 
 span.setMessages([
@@ -322,7 +320,7 @@ const client = new Everstack({ apiKey: "pk_..." });
 
 // Autocomplete shows all available models
 await client.chat.completions.create({
-  model: "@openai/gpt-4o", // Autocomplete: @openai/gpt-4o, @anthropic/claude-sonnet-4-20250514, etc.
+  model: "@openai/gpt-5", // Autocomplete: @openai/gpt-5, @anthropic/claude-sonnet-4-20250514, etc.
   messages: [...],
 });
 ```
@@ -358,8 +356,8 @@ if (isValidModel(userInput)) {
 }
 
 // Get model metadata
-const meta = getModelMetadata("@openai/gpt-4o");
-console.log(meta?.maxTokens); // 128000
+const meta = getModelMetadata("@openai/gpt-5");
+console.log(meta?.maxTokens);
 console.log(meta?.capabilities); // ['chat', 'function_calling', 'vision']
 ```
 
@@ -381,7 +379,7 @@ const openai = new OpenAI({
 });
 
 const response = await openai.chat.completions.create({
-  model: "gpt-4o", // Note: Use model name without @provider/ prefix
+  model: "gpt-5", // Note: Use model name without @provider/ prefix
   messages: [{ role: "user", content: "Hello!" }],
 });
 ```
@@ -458,21 +456,16 @@ import { allModels, type GatewayConfig } from "@everstack/node/config";
 
 const config: GatewayConfig = {
   models: [
-    "@openai/gpt-4o",
+    "@openai/gpt-5",
     "@anthropic/claude-sonnet-4-20250514",
     {
-      id: "@openai/gpt-4o-mini",
+      id: "@openai/gpt-5-mini",
       alias: "fast",
-      defaults: { temperature: 0.5 },
     },
   ],
-  defaults: {
-    temperature: 0.7,
-    maxTokens: 1000,
-  },
   fallback: {
     enabled: true,
-    models: ["@openai/gpt-4o-mini"],
+    models: ["@openai/gpt-5-mini"],
   },
 };
 ```

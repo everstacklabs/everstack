@@ -19,8 +19,8 @@ model-catalog/
 │   │   ├── categories.yaml # Model categories for this provider
 │   │   ├── templates.yaml  # Configuration templates
 │   │   └── models/
-│   │       ├── gpt-4o.yaml
-│   │       ├── gpt-4o-mini.yaml
+│   │       ├── gpt-5.yaml
+│   │       ├── gpt-5-mini.yaml
 │   │       └── ...
 │   ├── anthropic/
 │   │   ├── provider.yaml
@@ -71,25 +71,21 @@ capabilities:
 
 ### Model Configuration (`models/*.yaml`)
 
+See the [full example](./providers/openai/models/gpt-5-mini.yaml) for
+pricing, limits and supported parameters.
+
 ```yaml
-name: "gpt-4o"
-display_name: "GPT-4o"
-family: "gpt-4"
+name: "gpt-5-mini"
+display_name: "GPT-5 Mini"
+family: "gpt-5"
 status: "stable"
-release_date: "2024-05-13" # ISO 8601; used for newest-first ordering
-
-cost:
-  input_per_1k: 0.005
-  output_per_1k: 0.015
-
-limits:
-  max_tokens: 128000
-  max_completion_tokens: 16384
+release_date: "2025-08-07"
 
 capabilities:
   - chat
   - function_calling
   - vision
+  - reasoning
 
 modalities:
   input: ["text", "image"]
@@ -102,16 +98,16 @@ Groups models by capability for the provider:
 
 ```yaml
 chat:
-  - gpt-4o
-  - gpt-4o-mini
+  - gpt-5
+  - gpt-5-mini
 
 embeddings:
   - text-embedding-3-large
   - text-embedding-3-small
 
 vision:
-  - gpt-4o
-  - gpt-4o-mini
+  - gpt-5
+  - gpt-5-mini
 ```
 
 ### Templates (`templates.yaml`)
@@ -129,7 +125,7 @@ high_performance:
 cost_optimized:
   name: "Cost Optimized"
   recommended_models:
-    - gpt-4o-mini
+    - gpt-5-mini
 ```
 
 ## Adding a New Model

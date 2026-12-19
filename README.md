@@ -93,27 +93,28 @@ Connect a model under **Gateway → Providers**. Then create an Everstack key
 under **Gateway → API keys**. Your application uses this key while the
 provider credential stays in Everstack.
 
-Set `EVERSTACK_API_KEY` in your shell. Choose a model from `GET /v1/models`
-and substitute its ID below. Calls using your provider credentials are billed
-by that provider.
+In your shell, set `EVERSTACK_API_KEY` to your Everstack key and
+`EVERSTACK_MODEL` to a [model ID from your gateway](./examples/quickstart/README.md#connect-a-model).
+Your provider bills inference directly.
 
 ```bash
 curl --fail-with-body http://localhost:8089/v1/chat/completions \
   -H "Authorization: Bearer $EVERSTACK_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [{
-      "role": "user",
-      "content": "My invoice has two charges. Choose billing, access or help."
-    }]
-  }'
+  --data-binary @- <<JSON
+{
+  "model": "$EVERSTACK_MODEL",
+  "messages": [{
+    "role": "user",
+    "content": "My invoice has two charges. Choose billing, access or help."
+  }]
+}
+JSON
 ```
 
 For an existing OpenAI client, set the base URL to `http://localhost:8089/v1`
 and pass the Everstack key as its API key.
 
-[Connect a model](./examples/quickstart/README.md#connect-a-model) ·
 [Routing and fallback](https://docs.everstack.ai/getting-started/gateway/overview/) ·
 [Model catalog](./model-catalog/)
 
@@ -167,14 +168,11 @@ For the [`evs` CLI](https://docs.everstack.ai/cli/), run
 
 ## Community
 
-Ask a question in [Discussions](https://github.com/everstacklabs/everstack/discussions),
-[report a bug](https://github.com/everstacklabs/everstack/issues), or pick a
-project from the [roadmap](./ROADMAP.md). See [Contributing](./CONTRIBUTING.md)
-and the [code of conduct](./CODE_OF_CONDUCT.md) before opening a pull request.
-
-The [commit history](https://github.com/everstacklabs/everstack/commits/master/)
-includes public contributions and reviewed Community Edition updates.
-[How synchronization works](./GOVERNANCE.md#repository-synchronization) ·
+[Discussions](https://github.com/everstacklabs/everstack/discussions) ·
+[Issues](https://github.com/everstacklabs/everstack/issues) ·
+[Roadmap](./ROADMAP.md) ·
+[Contributing](./CONTRIBUTING.md) ·
+[Code of conduct](./CODE_OF_CONDUCT.md) ·
 [Releases](https://github.com/everstacklabs/everstack/releases) ·
 [Support](./SUPPORT.md)
 
