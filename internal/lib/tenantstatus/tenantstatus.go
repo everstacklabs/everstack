@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -35,6 +36,7 @@ import (
 	"github.com/everstacklabs/everstack/internal/lib/tenantlive"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 )
 
@@ -129,6 +131,9 @@ type Checker struct {
 	// miss until the next snapshot.
 	unseenRate  *rate.Limiter
 	unseenSlots chan struct{}
+	// unseenCalls shares one lookup between concurrent requests for the same
+	// unseen label, so the bounds above count labels rather than requests.
+	unseenCalls singleflight.Group
 
 	// viewer reports whether a request comes from a verified member of the
 	// tenant's organization. Only such a caller is shown the org's billing
@@ -163,8 +168,8 @@ func (c *Checker) verifiedViewer(r *http.Request, t Tenant) bool {
 // older than this, at most once per interval.
 const pausedRecheck = 5 * time.Second
 
-// A new instance's first requests (its sign-in callback, then the console)
-// are a handful per second at most; these leave room for several at once.
+// A new instance costs one lookup per replica, however many requests its
+// first page load makes; these leave room for several new instances at once.
 const (
 	unseenLookupsPerSecond = 20
 	unseenLookupsInFlight  = 4
@@ -373,23 +378,77 @@ func (c *Checker) resolveHost(ctx context.Context, host string, maxAge time.Dura
 	if _, known := s.byLabel[label]; known {
 		return Tenant{}, false, nil
 	}
-	if !c.takeUnseenLookup() {
-		return Tenant{}, false, nil
-	}
-	defer c.releaseUnseenLookup()
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	err = ReadAddressByLabel(func(source string) error {
-		return c.db.GetContext(qctx, &t, tenantSelect+source+
-			` WHERE slug || '-' || RIGHT(REPLACE(instance_id::text, '-', ''), 6) = $1 OR $1 = ANY(host_aliases)`, label)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return Tenant{}, false, nil
-	}
-	if err != nil || !HostMatchesInstance(host, t.GatewayURL, t.HostAliases) {
+	t, ok, err = c.lookupUnseen(ctx, label)
+	if !ok || !HostMatchesInstance(host, t.GatewayURL, t.HostAliases) {
 		return Tenant{}, false, err
 	}
 	return t, true, nil
+}
+
+// lookupUnseen reads the tenant that owns a managed label the snapshot has
+// not seen. Opening a new instance requests well over a hundred assets at
+// once, so concurrent callers share one lookup and an active tenant joins the
+// snapshot: the rest of the page load must not run into the lookup bounds and
+// be told the instance does not exist.
+func (c *Checker) lookupUnseen(ctx context.Context, label string) (Tenant, bool, error) {
+	found, err, _ := c.unseenCalls.Do(label, func() (any, error) {
+		// A lookup that finished since the caller checked may have added it.
+		if s := c.snap.Load(); s != nil {
+			if t, ok := s.byLabel[label]; ok {
+				return &t, nil
+			}
+		}
+		if !c.takeUnseenLookup() {
+			return (*Tenant)(nil), nil
+		}
+		defer c.releaseUnseenLookup()
+		// Others wait on this call, so it outlives the request that made it.
+		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		var t Tenant
+		err := ReadAddressByLabel(func(source string) error {
+			return c.db.GetContext(qctx, &t, tenantSelect+source+
+				` WHERE slug || '-' || RIGHT(REPLACE(instance_id::text, '-', ''), 6) = $1 OR $1 = ANY(host_aliases)`, label)
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return (*Tenant)(nil), nil
+		}
+		if err != nil {
+			return (*Tenant)(nil), err
+		}
+		c.learn(label, t)
+		return &t, nil
+	})
+	t := found.(*Tenant)
+	if t == nil {
+		return Tenant{}, false, err
+	}
+	return *t, true, nil
+}
+
+// learn adds a tenant found by label to the current snapshot, where it lives
+// until the next reload like every other row. Only an active tenant is added:
+// a refusal must keep reading the database (see recheckPaused).
+func (c *Checker) learn(label string, t Tenant) {
+	if !t.Active() {
+		return
+	}
+	for {
+		s := c.snap.Load()
+		if s == nil {
+			return
+		}
+		if _, known := s.byLabel[label]; known {
+			return
+		}
+		// Readers hold snapshots without a lock, so replace, never mutate.
+		next := *s
+		next.byLabel = maps.Clone(s.byLabel)
+		next.byLabel[label] = t
+		if c.snap.CompareAndSwap(s, &next) {
+			return
+		}
+	}
 }
 
 // takeUnseenLookup reports whether an unseen label may be looked up now,
