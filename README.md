@@ -167,14 +167,11 @@ For the [`evs` CLI](https://docs.everstack.ai/cli/), run
 
 ## Community
 
-Ask a question in [Discussions](https://github.com/everstacklabs/everstack/discussions),
-[report a bug](https://github.com/everstacklabs/everstack/issues), or pick a
-project from the [roadmap](./ROADMAP.md). See [Contributing](./CONTRIBUTING.md)
-and the [code of conduct](./CODE_OF_CONDUCT.md) before opening a pull request.
-
-The [commit history](https://github.com/everstacklabs/everstack/commits/master/)
-includes public contributions and reviewed Community Edition updates.
-[How synchronization works](./GOVERNANCE.md#repository-synchronization) ·
+[Discussions](https://github.com/everstacklabs/everstack/discussions) ·
+[Issues](https://github.com/everstacklabs/everstack/issues) ·
+[Roadmap](./ROADMAP.md) ·
+[Contributing](./CONTRIBUTING.md) ·
+[Code of conduct](./CODE_OF_CONDUCT.md) ·
 [Releases](https://github.com/everstacklabs/everstack/releases) ·
 [Support](./SUPPORT.md)
 
