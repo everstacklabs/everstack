@@ -48,6 +48,9 @@ func TestInteractiveShellCommand_Fallback(t *testing.T) {
 	script := InteractiveShellCommand()[2]
 	// Point the candidates at the fake files and print instead of exec.
 	script = strings.NewReplacer(
+		// An empty getent result also probes /etc/passwd. Keep that fallback
+		// empty even when the machine running the test has a login shell.
+		"/etc/passwd", os.DevNull,
 		"/usr/bin/zsh /bin/zsh", zsh,
 		"/usr/bin/bash /bin/bash", bash,
 		`exec "$c" -l`, `{ echo "$c"; exit 0; }`,
@@ -86,5 +89,11 @@ func TestInteractiveShellCommand_Fallback(t *testing.T) {
 	}
 	if got := run(""); got != bash {
 		t.Errorf("no zsh: got %q, want bash %q", got, bash)
+	}
+	if err := os.Remove(bash); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(""); got != "/bin/sh" {
+		t.Errorf("no bash: got %q, want /bin/sh", got)
 	}
 }
