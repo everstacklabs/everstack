@@ -1,158 +1,191 @@
-<div align="center">
-  <h1>Everstack</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/everstack-app-cover-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/everstack-app-cover.png">
+    <img src="./assets/everstack-app-cover.png" width="100%" alt="Everstack Community Edition — Stop stitching your AI stack together.">
+  </picture>
+</h1>
 
-  <p>
-    Self-hosted infrastructure for AI applications: an OpenAI-compatible model
-    gateway, an agent runtime, sandboxed code execution, memory, MCP tools and
-    tracing, in one Go server with a web dashboard.
-  </p>
+<p align="center">
+  <strong><a href="#quickstart">Quickstart</a></strong> ·
+  <a href="#sandboxes">Sandboxes</a> ·
+  <a href="#model-gateway">Gateway</a> ·
+  <a href="#traces">Traces</a> ·
+  <a href="https://docs.everstack.ai/">Docs</a> ·
+  <a href="https://github.com/everstacklabs/everstack/releases/latest">Latest release</a>
+</p>
 
-
-
-  <br />
-
-  <img src="assets/everstack-app-cover.png" alt="The Everstack dashboard" width="1200" />
-</div>
-
-## What is Everstack?
-
-Everstack is a server you run yourself that sits between your applications and
-model providers. Applications call one OpenAI-compatible API; Everstack routes
-the request to a provider using your own provider keys, runs agents and their
-tools, and records what happened.
-
-
-## Community Edition
-
-The Community Edition is the Apache-2.0 code published in
-`everstacklabs/everstack`. The server binary is built from it with no tags or
-with `-tags ce`. It contains:
-
-| Area | What is in the code | Source |
-| --- | --- | --- |
-| Model gateway | OpenAI-compatible `/v1` API, provider adapters, routing and fallback | [`internal/providers/`](./internal/providers/), [`internal/gateway/`](./internal/gateway/) |
-| Agent runtime | Agents with sessions, streaming, tools, approvals, skills and triggers | [`internal/agents/`](./internal/agents/) |
-| Sandboxes | Isolated execution with Docker, Kubernetes and Firecracker backends | [`internal/sandbox/`](./internal/sandbox/) |
-| Memory | Vector memory on PgVector, Qdrant, Pinecone or Weaviate | [`internal/memory/`](./internal/memory/) |
-| MCP | MCP server registration, tool discovery and tool calls | [`internal/mcp/`](./internal/mcp/) |
-| Workflows and functions | DAG workflows and isolated functions callable as tools | [`internal/workflows/`](./internal/workflows/), [`internal/functions/`](./internal/functions/) |
-| Observability | Traces and logs stored in ClickHouse, OTLP/HTTP trace ingest, evaluations | [`internal/telemetry/`](./internal/telemetry/), [`internal/api/http/otlp/`](./internal/api/http/otlp/) |
-| Dashboard and tools | Embedded admin dashboard, `evs` CLI, Connect/gRPC and OpenAPI definitions, SDKs | [`apps/admin/`](./apps/admin/), [`cmd/`](./cmd/), [`proto/everstack/`](./proto/everstack/), [`packages/`](./packages/) |
-
+**Everstack** is an open-source platform for running AI applications on your
+own infrastructure. One Go server gives you an OpenAI-compatible gateway, an
+agent runtime and a dashboard where you can test workflows, run code in
+sandboxes and trace requests.
 
 ## Quickstart
 
-You need Docker with Compose v2, about 6 GB of memory for the first build, and
-port `8089` free. The Compose file builds the image from this repository; no
-prebuilt Everstack image is needed.
+**Try a workflow without a model key.** You need Docker with Compose v2,
+about 6 GB of memory for the first build and port `8089` free.
 
 ```bash
 git clone https://github.com/everstacklabs/everstack.git
 cd everstack
 docker compose -f examples/quickstart/compose.yaml up -d --build
-curl --fail --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8089/debug/healthz
+curl --fail --retry 30 --retry-delay 2 --retry-all-errors \
+  http://localhost:8089/debug/healthz
 ```
 
-Open [http://localhost:8089](http://localhost:8089), register the first
-account (it becomes the instance owner), add a provider key under
-**Vault → LLM Providers**, create an Everstack API key under
-**Vault → API Keys**, then send a request:
+Open [localhost:8089](http://localhost:8089) and register the first account.
+It becomes the instance owner. This setup runs Everstack and PostgreSQL with
+example secrets over plain HTTP. Keep it on your machine.
+
+1. In **Agents → Studio**, choose **New workflow → Triage a ticket**.
+2. Once the draft saves, select **Test example** (**Test** on smaller screens).
+3. In **Tests**, click **Run case**. All three checks should pass.
+
+The ticket reads “My invoice has two charges.” Studio uses a pinned answer for
+the classification step and runs the rest of the workflow. The result is
+`billing · Duplicate charge`. Open **Case outputs** to inspect each step.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/studio-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/readme/studio.png">
+  <img src="./assets/readme/studio.png" width="100%" alt="Studio shows the ticket workflow from Start to Response, with all three checks passing and the result billing · Duplicate charge.">
+</picture>
+
+[Testing workflows](https://docs.everstack.ai/getting-started/studio/testing/) ·
+[Stop the stack](./examples/quickstart/README.md#stop) ·
+[Troubleshooting](./examples/quickstart/README.md#troubleshooting)
+
+## Sandboxes
+
+Give an agent an isolated workspace for code, files and shell commands. In **Projects**
+you can save a version, run its tests in isolation and review a coding
+agent's proposed changes before accepting them.
+
+Try routing the same ticket in Python. The [two-file example](./examples/quickstart/sandbox/)
+uses only the standard library and checks four tickets.
 
 ```bash
-export EVERSTACK_API_KEY="replace-with-your-everstack-api-key"
+python3 -B examples/quickstart/sandbox/test.py
+```
 
+You should see `All 4 tickets routed correctly.` In **Sandboxes → Projects**,
+create a **Python 3** project. Choose **Import files**, select `triage.py` and
+`test.py` together, set `test.py` as the test entry and save.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/sandboxes-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/readme/sandboxes.png">
+  <img src="./assets/readme/sandboxes.png" width="100%" alt="A saved Python sandbox project showing triage.py beside the Tests only panel, ready to run python3 -B test.py.">
+</picture>
+
+The quickstart lets you save projects. **Running them needs a sandbox backend.**
+With one configured, **Tests only → Run tests** runs the saved version in a
+fresh offline sandbox without a model call. **Coding agent** sends your
+instructions and project content to the model you choose.
+
+[Project walkthrough](./examples/quickstart/README.md#sandboxes) ·
+[Sandbox projects](https://docs.everstack.ai/sandboxes/projects/) ·
+[Docker, Kubernetes and Firecracker backends](./internal/sandbox/)
+
+## Model gateway
+
+Connect a model under **Gateway → Providers**. Then create an Everstack key
+under **Gateway → API keys**. Your application uses this key while the
+provider credential stays in Everstack.
+
+Set `EVERSTACK_API_KEY` in your shell. Choose a model from `GET /v1/models`
+and substitute its ID below. Calls using your provider credentials are billed
+by that provider.
+
+```bash
 curl --fail-with-body http://localhost:8089/v1/chat/completions \
-  -H 'content-type: application/json' \
   -H "Authorization: Bearer $EVERSTACK_API_KEY" \
+  -H 'Content-Type: application/json' \
   -d '{
     "model": "gpt-4o-mini",
-    "messages": [{"role": "user", "content": "Say hello from Everstack"}]
+    "messages": [{
+      "role": "user",
+      "content": "My invoice has two charges. Choose billing, access or help."
+    }]
   }'
 ```
 
-Any OpenAI client library works with the base URL set to
-`http://localhost:8089/v1`. The `x-evs-api-key` header is accepted as well.
+For an existing OpenAI client, set the base URL to `http://localhost:8089/v1`
+and pass the Everstack key as its API key.
 
-### What the quickstart starts, and what it leaves out
+[Connect a model](./examples/quickstart/README.md#connect-a-model) ·
+[Routing and fallback](https://docs.everstack.ai/getting-started/gateway/overview/) ·
+[Model catalog](./model-catalog/)
 
-It starts two containers: the Everstack server with its embedded dashboard,
-built with the `ce` tag, and PostgreSQL 16 with pgvector. Migrations run when
-the server starts.
+## Traces
 
-It leaves out ClickHouse, Redis and sandbox access, and runs with telemetry
-switched off (`EVS_TELEMETRY_ENABLED=false`). Sign-in is on
-(`EVS_AUTH_MODE=builtin`), and the port is bound to `127.0.0.1` because the
-setup uses plain HTTP and example secrets. The [quickstart README](./examples/quickstart/README.md) explains
-each of these.
+In this sample request, the model spent **864 ms** classifying the ticket.
+The entire request took **1.17 s**. Open **Observability → Traces** and select
+a span to inspect its messages, token usage and estimated cost.
 
-### From the quickstart to tracing
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/traces-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/readme/traces.png">
+  <img src="./assets/readme/traces.png" width="100%" alt="The five-span waterfall for a sample support ticket. Classify ticket accounts for 864 ms, and the output routes the duplicate charge to billing.">
+</picture>
 
-Trace and log views read from ClickHouse, so they stay empty in the quickstart.
-To store traces, run ClickHouse and start the server with
-`EVS_DATABASE_MODE=hybrid` and `EVS_CLICKHOUSE_DSN`. The server then creates its
-ClickHouse tables at startup and accepts OpenTelemetry traces from your
-applications at `/api/public/otel/v1/traces`. A tested Compose file for this
-setup is not in the repository yet; see
-[Adding tracing](./examples/quickstart/README.md#adding-tracing).
+This example uses synthetic OpenTelemetry data. The quickstart leaves trace
+storage off. [Add ClickHouse](./examples/quickstart/README.md#adding-tracing)
+and send OTLP/HTTP traces to `/api/public/otel/v1/traces` to see your own
+requests.
 
-### From the quickstart to sandboxes
+## Community Edition
 
-The Docker sandbox backend needs the server to reach a Docker daemon, which
-amounts to root on that host, and the default sandbox images are not yet
-published to a public registry. Their Dockerfiles are in
-[`internal/sandbox/docker/`](./internal/sandbox/docker/). There is no tested
-self-hosting guide for sandboxes yet.
-
-## Documentation
-
-- [docs.everstack.ai](https://docs.everstack.ai): product and API documentation
-- [Docker deployment](https://docs.everstack.ai/deployment/docker/): running the
-  Community Edition with Docker Compose
-- [`examples/`](./examples/): configuration examples
-- [`proto/everstack/`](./proto/everstack/): API definitions, the source of
-  truth for the Connect/gRPC services, OpenAPI files and generated clients
+| What you want to do | Documentation | Source |
+| --- | --- | --- |
+| Route model calls and switch providers | [Gateway](https://docs.everstack.ai/getting-started/gateway/overview/) | [Provider adapters](./internal/providers/) |
+| Run agents with sessions, tools and approvals | [Agents](https://docs.everstack.ai/getting-started/agents/overview/) | [Runtime](./internal/agents/) |
+| Compose and test multi-step workflows | [Studio](https://docs.everstack.ai/getting-started/studio/overview/) | [Workflow engine](./internal/workflows/) |
+| Run code in an isolated workspace | [Sandboxes](https://docs.everstack.ai/sandboxes/) | [Backends](./internal/sandbox/) |
+| Connect external tools and retrieve context | [MCP](https://docs.everstack.ai/getting-started/mcp/overview/) · [Memory](https://docs.everstack.ai/getting-started/memory/overview/) | [MCP](./internal/mcp/) · [Memory](./internal/memory/) |
+| Investigate requests and evaluate results | [Observability](https://docs.everstack.ai/getting-started/observability/overview/) · [Evaluations](https://docs.everstack.ai/getting-started/evaluations/overview/) | [Telemetry](./internal/telemetry/) |
 
 ## Build from source
 
-Requirements: Go 1.25+, Node.js 20+, pnpm 10.5.2, and Buf with the protobuf
-plugins that `make install_grpc_dependencies` installs.
+For the server, use Go 1.25 or later. For the embedded dashboard, add
+Node.js 20+ and pnpm 10.5.2. See the [development setup](./CONTRIBUTING.md#development-requirements)
+for dependencies and code generation.
 
 ```bash
-make build        # Community Edition server binary, ./everstack
-make build-local  # the same, with the admin dashboard embedded
-make test         # Go tests with the ce tag
-make validate     # repository boundary checks and a build
+make build        # Server at ./everstack
+make build-local  # Server with the dashboard at ./dist/everstack
+make test         # Community Edition Go tests
+make validate     # Public repository checks and builds
 ```
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow,
-generated-code rules and pull-request process.
+For the [`evs` CLI](https://docs.everstack.ai/cli/), run
+`brew install everstacklabs/tap/evs` or download a
+[release binary](https://github.com/everstacklabs/everstack/releases/latest).
 
-## Repository layout
-
-```text
-everstack/
-├── cmd/                  # evs CLI and server startup
-├── internal/             # server packages (providers, agents, sandbox, memory, mcp, ...)
-├── apps/admin/           # self-hosted dashboard
-├── apps/docs/            # documentation site
-├── services/             # Firecracker sandbox host services
-├── packages/             # shared UI, API clients and SDKs
-├── proto/everstack/      # API definitions
-├── model-catalog/        # provider and model metadata
-└── examples/             # quickstart and configuration examples
-```
-
-## Licence
-
-
+[Dashboard](./apps/admin/) · [CLI](./cmd/) · [API definitions](./proto/everstack/) ·
+[SDKs](./packages/sdks/) · [Examples](./examples/)
 
 ## Community
 
-- Questions and design discussion: [GitHub Discussions](https://github.com/everstacklabs/everstack/discussions)
-- Reproducible bugs: [GitHub Issues](https://github.com/everstacklabs/everstack/issues)
-- Support expectations: [SUPPORT.md](./SUPPORT.md)
-- Contributing: [CONTRIBUTING.md](./CONTRIBUTING.md) and the [Code of Conduct](./CODE_OF_CONDUCT.md)
-- Governance: [GOVERNANCE.md](./GOVERNANCE.md)
+Ask a question in [Discussions](https://github.com/everstacklabs/everstack/discussions),
+[report a bug](https://github.com/everstacklabs/everstack/issues), or pick a
+project from the [roadmap](./ROADMAP.md). See [Contributing](./CONTRIBUTING.md)
+and the [code of conduct](./CODE_OF_CONDUCT.md) before opening a pull request.
+
+The [commit history](https://github.com/everstacklabs/everstack/commits/master/)
+includes public contributions and reviewed Community Edition updates.
+[How synchronization works](./GOVERNANCE.md#repository-synchronization) ·
+[Releases](https://github.com/everstacklabs/everstack/releases) ·
+[Support](./SUPPORT.md)
 
 ## Security
 
+[Report vulnerabilities privately](./SECURITY.md). Keep credentials, customer
+data and private traces out of issues, logs and screenshots.
+
+## Licence
+
+Everstack Community Edition is available under the [Apache License 2.0](./LICENSE).
+Third-party components retain their own licences. See [NOTICE](./NOTICE).
+Everstack Cloud and Enterprise are separate commercial offerings. See
+[Edition differences](./EDITIONS.md) and [licensing terms](./LICENSING.md).
