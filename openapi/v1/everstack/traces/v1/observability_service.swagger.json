@@ -1,0 +1,1768 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "everstack/traces/v1/observability_service.proto",
+    "version": "version not set"
+  },
+  "tags": [
+    {
+      "name": "ObservabilityService"
+    }
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {
+    "/v1/observability/dashboards": {
+      "get": {
+        "summary": "ListCustomDashboards returns the caller's own dashboards and those shared\nwith the workspace, most recently updated first.",
+        "operationId": "ObservabilityService_ListCustomDashboards",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListCustomDashboardsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "ObservabilityService"
+        ]
+      },
+      "post": {
+        "operationId": "ObservabilityService_CreateCustomDashboard",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1CreateCustomDashboardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1CreateCustomDashboardRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/dashboards/{id}": {
+      "get": {
+        "operationId": "ObservabilityService_GetCustomDashboard",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetCustomDashboardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      },
+      "delete": {
+        "operationId": "ObservabilityService_DeleteCustomDashboard",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DeleteCustomDashboardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      },
+      "patch": {
+        "summary": "UpdateCustomDashboard changes the fields that are set; unset fields keep\ntheir value. widgets, when set, replaces the whole list.",
+        "operationId": "ObservabilityService_UpdateCustomDashboard",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1UpdateCustomDashboardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ObservabilityServiceUpdateCustomDashboardBody"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/metrics/breakdown": {
+      "post": {
+        "summary": "GetMetricsBreakdown returns Top-N grouped metrics for ranked panels.",
+        "operationId": "ObservabilityService_GetMetricsBreakdown",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsBreakdownResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsBreakdownRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/metrics/dashboard": {
+      "post": {
+        "summary": "GetMetricsDashboard returns top-level KPI metrics for the dashboard",
+        "operationId": "ObservabilityService_GetMetricsDashboard",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsDashboardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsDashboardRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/metrics/table": {
+      "post": {
+        "summary": "GetMetricsTable returns several metrics side by side for the top groups\nof one dimension (a model leaderboard, latency per request kind).",
+        "operationId": "ObservabilityService_GetMetricsTable",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsTableResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "description": "GetMetricsTableRequest asks for several metrics side by side for the top\ngroups of one dimension, for example a model leaderboard.",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsTableRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/metrics/timeseries": {
+      "post": {
+        "summary": "GetMetricsTimeSeries returns time-bucketed metric data for charts",
+        "operationId": "ObservabilityService_GetMetricsTimeSeries",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsTimeSeriesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetMetricsTimeSeriesRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/outcomes/dashboard": {
+      "post": {
+        "summary": "GetOutcomeDashboard returns aggregated outcome KPIs from auto-scoring data",
+        "operationId": "ObservabilityService_GetOutcomeDashboard",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetOutcomeDashboardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetOutcomeDashboardRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/outcomes/timeseries": {
+      "post": {
+        "summary": "GetOutcomeTimeSeries returns time-bucketed score data for trend charts",
+        "operationId": "ObservabilityService_GetOutcomeTimeSeries",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetOutcomeTimeSeriesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1GetOutcomeTimeSeriesRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/sessions": {
+      "post": {
+        "summary": "ListTraceSessions returns paginated session aggregations",
+        "operationId": "ObservabilityService_ListTraceSessions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListTraceSessionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1ListTraceSessionsRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/sessions/{sessionId}": {
+      "get": {
+        "summary": "GetTraceSession returns a single session by ID",
+        "operationId": "ObservabilityService_GetTraceSession",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetTraceSessionResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/users": {
+      "post": {
+        "summary": "ListTraceUsers returns paginated user aggregations",
+        "operationId": "ObservabilityService_ListTraceUsers",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListTraceUsersResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1ListTraceUsersRequest"
+            }
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    },
+    "/v1/observability/users/{userId}": {
+      "get": {
+        "summary": "GetTraceUser returns a single user by ID",
+        "operationId": "ObservabilityService_GetTraceUser",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetTraceUserResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "ObservabilityService"
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "ObservabilityServiceUpdateCustomDashboardBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "widgets": {
+          "$ref": "#/definitions/v1DashboardWidgetList"
+        },
+        "shared": {
+          "type": "boolean"
+        }
+      }
+    },
+    "protobufAny": {
+      "type": "object",
+      "properties": {
+        "@type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {}
+    },
+    "rpcStatus": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/protobufAny"
+          }
+        }
+      }
+    },
+    "v1BreakdownRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        },
+        "requestCount": {
+          "type": "string",
+          "format": "int64"
+        },
+        "previousValue": {
+          "type": "number",
+          "format": "double"
+        },
+        "provider": {
+          "type": "string",
+          "description": "Dominant provider for the row, set for group_by = \"model\" and\n\"provider_api_key_id\". Empty otherwise."
+        },
+        "costCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
+        },
+        "previousCostCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
+        }
+      }
+    },
+    "v1CreateCustomDashboardRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "widgets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DashboardWidget"
+          }
+        },
+        "shared": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1CreateCustomDashboardResponse": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "$ref": "#/definitions/v1CustomDashboard"
+        }
+      }
+    },
+    "v1CustomDashboard": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "widgets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DashboardWidget"
+          }
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "Visible to everyone in the workspace when true. Only the creator can\nchange a dashboard; a workspace admin can also unshare or delete a shared\none, so a departed member's dashboards can be cleaned up."
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "canEdit": {
+          "type": "boolean",
+          "description": "Whether the caller may change or delete this dashboard."
+        },
+        "layoutVersion": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Version of the widget format; 1."
+        },
+        "canDelete": {
+          "type": "boolean",
+          "description": "Whether the caller may delete this dashboard (and, when it is shared,\nunshare it): the creator, or a workspace admin for a shared dashboard."
+        }
+      }
+    },
+    "v1DashboardWidget": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique within the dashboard; letters, digits, \".\", \"_\" and \"-\"."
+        },
+        "title": {
+          "type": "string"
+        },
+        "viz": {
+          "type": "string",
+          "description": "\"kpi\", \"timeseries\", \"grouped\", \"topn\", \"stat\" or \"table\"."
+        },
+        "size": {
+          "type": "string",
+          "description": "\"full\", \"half\", \"third\" or \"quarter\"."
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "kpi, grouped and topn: exactly one metric. timeseries: one to four.\ntable: one to ten columns, each valid for group_by."
+        },
+        "groupBy": {
+          "type": "string",
+          "description": "grouped, topn and table: the dimension to split by."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32",
+          "description": "grouped, topn and table: how many groups to show; 0 for the default."
+        },
+        "compare": {
+          "type": "boolean",
+          "description": "timeseries: overlay the previous period when compare is on."
+        },
+        "large": {
+          "type": "boolean",
+          "description": "kpi: draw the headline larger."
+        },
+        "drill": {
+          "type": "string",
+          "description": "kpi: \"\" or \"errors\" (a click opens the bucket's errored traces).\ntable: \"\", \"filter\" (a row filters the page) or \"traces\" (a row opens its\ntraces)."
+        },
+        "stats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "stat: the tiles to show, one to twelve."
+        },
+        "sortBy": {
+          "type": "string",
+          "description": "table: the metric rows are first ranked by; one of metrics. Empty means\nthe first metric."
+        }
+      },
+      "description": "DashboardWidget is one tile on a custom dashboard. It is the same spec the\nconsole's built-in Metrics tabs are made of. Metric and dimension names are\nthose GetMetricsTimeSeries accepts."
+    },
+    "v1DashboardWidgetList": {
+      "type": "object",
+      "properties": {
+        "widgets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DashboardWidget"
+          }
+        }
+      },
+      "description": "DashboardWidgetList wraps the widget list so an update can tell \"leave the\nwidgets alone\" (unset) from \"remove every widget\" (set and empty)."
+    },
+    "v1DeleteCustomDashboardResponse": {
+      "type": "object"
+    },
+    "v1GetCustomDashboardResponse": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "$ref": "#/definitions/v1CustomDashboard"
+        }
+      }
+    },
+    "v1GetMetricsBreakdownRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "metric": {
+          "type": "string",
+          "description": "Any metric accepted by GetMetricsTimeSeries, or one of the short names\n\"requests\", \"errors\", \"cost\", \"tokens\"."
+        },
+        "groupBy": {
+          "type": "string",
+          "description": "Any dimension the metric supports; see GetMetricsTimeSeriesRequest.\nFilters apply to every dimension."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32",
+          "title": "default 5, max 50"
+        },
+        "compare": {
+          "type": "boolean",
+          "title": "populate previous_value from preceding window"
+        }
+      }
+    },
+    "v1GetMetricsBreakdownResponse": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1BreakdownRow"
+          }
+        },
+        "totalGroups": {
+          "type": "string",
+          "format": "int64"
+        }
+      }
+    },
+    "v1GetMetricsDashboardRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "compare": {
+          "type": "boolean"
+        }
+      }
+    },
+    "v1GetMetricsDashboardResponse": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "$ref": "#/definitions/v1MetricsDashboard"
+        },
+        "previous": {
+          "$ref": "#/definitions/v1MetricsDashboard"
+        },
+        "deltas": {
+          "$ref": "#/definitions/v1MetricsDeltas"
+        }
+      }
+    },
+    "v1GetMetricsTableRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "groupBy": {
+          "type": "string",
+          "description": "A dimension every requested metric can be split by (see\nGetMetricsTimeSeriesRequest.group_by)."
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "1 to 10 distinct metric names accepted by GetMetricsTimeSeries."
+        },
+        "sortBy": {
+          "type": "string",
+          "description": "The metric groups are ranked by; one of metrics. Defaults to the first."
+        },
+        "ascending": {
+          "type": "boolean",
+          "description": "Rank smallest first (for example the fastest models)."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Groups to return. Default 10, max 50."
+        },
+        "compare": {
+          "type": "boolean",
+          "description": "Also return each row's values from the previous, equally long window."
+        }
+      },
+      "description": "GetMetricsTableRequest asks for several metrics side by side for the top\ngroups of one dimension, for example a model leaderboard."
+    },
+    "v1GetMetricsTableResponse": {
+      "type": "object",
+      "properties": {
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The requested metrics, in request order: the table's columns."
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MetricsTableRow"
+          }
+        },
+        "totalGroups": {
+          "type": "string",
+          "format": "int64",
+          "description": "Distinct groups in the window, before the limit."
+        }
+      }
+    },
+    "v1GetMetricsTimeSeriesRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "metric": {
+          "type": "string",
+          "description": "Request metrics (one sample per trace):\n  \"request_count\", \"error_count\", \"error_rate\", \"avg_latency_ms\",\n  \"p50_latency_ms\", \"p95_latency_ms\", \"p99_latency_ms\", \"total_cost\",\n  \"cost_per_request\", \"total_tokens\" (alias \"tokens\"), \"input_tokens\",\n  \"output_tokens\", \"cached_tokens\", \"reasoning_tokens\",\n  \"tokens_per_request\", \"active_users\", \"active_sessions\",\n  \"agent_turn_count\", \"avg_agent_turn_ms\".\nLLM-call metrics (one sample per generation span):\n  \"llm_call_count\", \"llm_error_count\", \"llm_error_rate\",\n  \"llm_avg_latency_ms\", \"llm_p50_latency_ms\", \"llm_p95_latency_ms\",\n  \"ttft_p50\", \"ttft_p95\", \"output_tokens_per_sec\"."
+        },
+        "groupBy": {
+          "type": "string",
+          "description": "\"\" for a single series, or a dimension. Request metrics group by \"model\",\n\"provider\", \"environment\", \"trace_name\", \"kind\", \"user\", \"session\" or\n\"provider_api_key_id\". LLM-call metrics group by \"model\", \"provider\",\n\"environment\", \"provider_api_key_id\", \"error_type\" or \"status_code\"."
+        },
+        "granularity": {
+          "type": "string",
+          "description": "\"minute\", \"5minute\", \"15minute\", \"hour\", \"6hour\" or \"day\". Buckets are\naligned to UTC and a bucket's timestamp is its start. A granularity that\nwould produce too many buckets for the window is coarsened; the response\nreports the one that was used."
+        },
+        "compare": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32",
+          "description": "With group_by: how many groups to return as their own series, ranked by\nvolume over the window. Default 8, max 25. For metrics that add up\n(counts, tokens, cost) the remaining groups are returned as one series\nnamed \"other\"; for every other metric they are dropped. Samples with no\nvalue for the dimension are left out of grouped results."
+        }
+      }
+    },
+    "v1GetMetricsTimeSeriesResponse": {
+      "type": "object",
+      "properties": {
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MetricsTimeSeries"
+          }
+        },
+        "previousSeries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MetricsTimeSeries"
+          },
+          "description": "Previous-period data. Buckets keep their original timestamps; clients may\nshift them for visual overlay while retaining true times in tooltips."
+        },
+        "granularity": {
+          "type": "string",
+          "description": "The granularity the buckets were computed at (see the request field)."
+        },
+        "zeroFilled": {
+          "type": "boolean",
+          "description": "True for count-like metrics, whose series carry every bucket in the\nwindow (empty ones as 0). Rates, averages and percentiles are not filled:\nthere a missing bucket means \"no samples\", not zero."
+        }
+      }
+    },
+    "v1GetOutcomeDashboardRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "agentId": {
+          "type": "string",
+          "title": "optional: scope to specific agent"
+        },
+        "groupBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "group_by accepts: \"model\", \"provider\", \"prompt_template_id\",\n\"prompt_version\", \"tool_name\". Empty list = overall only."
+        }
+      }
+    },
+    "v1GetOutcomeDashboardResponse": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "$ref": "#/definitions/v1OutcomeDashboard"
+        },
+        "scores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OutcomeScoreSummary"
+          }
+        },
+        "verdictRates": {
+          "$ref": "#/definitions/v1VerdictRates",
+          "description": "Overall fix_attempt_verdict rates across the filter window."
+        },
+        "verdictBreakdowns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1VerdictBreakdown"
+          },
+          "description": "Faceted verdict rates per dimension requested via group_by."
+        }
+      }
+    },
+    "v1GetOutcomeTimeSeriesRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "scoreName": {
+          "type": "string",
+          "title": "e.g. \"task_completion.finished\", \"tool_quality.success_rate\""
+        },
+        "aggregation": {
+          "type": "string",
+          "title": "\"avg\", \"rate_true\", \"rate_false\", \"count\""
+        },
+        "granularity": {
+          "type": "string",
+          "title": "\"minute\", \"hour\", \"day\""
+        },
+        "agentId": {
+          "type": "string",
+          "title": "optional"
+        },
+        "groupBy": {
+          "type": "string",
+          "description": "group_by accepts: \"model\", \"provider\", \"prompt_template_id\",\n\"prompt_version\", \"tool_name\". Empty = single series."
+        }
+      }
+    },
+    "v1GetOutcomeTimeSeriesResponse": {
+      "type": "object",
+      "properties": {
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MetricsTimeSeries"
+          }
+        }
+      }
+    },
+    "v1GetTraceSessionResponse": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/definitions/v1TraceSession"
+        }
+      }
+    },
+    "v1GetTraceUserResponse": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "$ref": "#/definitions/v1TraceUser"
+        }
+      }
+    },
+    "v1ListCustomDashboardsResponse": {
+      "type": "object",
+      "properties": {
+        "dashboards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1CustomDashboard"
+          }
+        },
+        "canCreate": {
+          "type": "boolean",
+          "description": "Whether the caller's plan lets it create and change dashboards. The\nconsole shows or hides the editor from this, not from its own guess."
+        }
+      }
+    },
+    "v1ListTraceSessionsRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "search": {
+          "type": "string",
+          "title": "Search session_id"
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "orderBy": {
+          "type": "string",
+          "title": "\"last_trace_at\", \"trace_count\", \"total_cost\""
+        }
+      }
+    },
+    "v1ListTraceSessionsResponse": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1TraceSession"
+          }
+        },
+        "totalCount": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
+    "v1ListTraceUsersRequest": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/definitions/v1MetricsFilter"
+        },
+        "search": {
+          "type": "string",
+          "title": "Search user_id"
+        },
+        "limit": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "orderBy": {
+          "type": "string",
+          "title": "\"last_seen\", \"trace_count\", \"total_cost\""
+        }
+      }
+    },
+    "v1ListTraceUsersResponse": {
+      "type": "object",
+      "properties": {
+        "users": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1TraceUser"
+          }
+        },
+        "totalCount": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
+    "v1MetricCostCoverage": {
+      "type": "object",
+      "properties": {
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "Coverage of stored model estimates in this bucket or group. A known\nsubtotal requires a priced span. Cost per request also requires that\nevery measured call is priced. A span with a partial estimate can\ncontribute to both counts."
+    },
+    "v1MetricsDashboard": {
+      "type": "object",
+      "properties": {
+        "totalRequests": {
+          "type": "string",
+          "format": "int64"
+        },
+        "avgLatencyMs": {
+          "type": "number",
+          "format": "double"
+        },
+        "totalCost": {
+          "type": "number",
+          "format": "double"
+        },
+        "errorRate": {
+          "type": "number",
+          "format": "double",
+          "title": "0.0-1.0"
+        },
+        "totalTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalInputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalOutputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "uniqueModels": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "uniqueProviders": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "totalAgentTurns": {
+          "type": "string",
+          "format": "int64",
+          "description": "Agent loop turns inside the counted requests. Request latency covers\nevery kind of request, agent and workflow runs included; filter by kind\n(MetricsFilter.kinds) or read the llm_* fields for model-call latency\nthat a long tool loop cannot skew."
+        },
+        "avgAgentTurnMs": {
+          "type": "number",
+          "format": "double"
+        },
+        "p50LatencyMs": {
+          "type": "number",
+          "format": "double",
+          "description": "Request latency percentiles in ms (end-to-end duration of each trace)."
+        },
+        "p95LatencyMs": {
+          "type": "number",
+          "format": "double"
+        },
+        "p99LatencyMs": {
+          "type": "number",
+          "format": "double"
+        },
+        "totalErrors": {
+          "type": "string",
+          "format": "int64"
+        },
+        "ttftP50Ms": {
+          "type": "number",
+          "format": "double",
+          "description": "Streaming TTFT percentiles in ms across LLM calls that reported a time to\nfirst token. Zero when ttft_samples is 0; read ttft_samples to tell \"no\nstreaming traffic\" apart from a genuine 0 ms."
+        },
+        "ttftP95Ms": {
+          "type": "number",
+          "format": "double"
+        },
+        "totalLlmCalls": {
+          "type": "string",
+          "format": "int64",
+          "description": "LLM-call population (generation spans)."
+        },
+        "totalLlmErrors": {
+          "type": "string",
+          "format": "int64"
+        },
+        "llmErrorRate": {
+          "type": "number",
+          "format": "double",
+          "title": "0.0-1.0"
+        },
+        "llmP50LatencyMs": {
+          "type": "number",
+          "format": "double"
+        },
+        "llmP95LatencyMs": {
+          "type": "number",
+          "format": "double"
+        },
+        "ttftSamples": {
+          "type": "string",
+          "format": "int64",
+          "description": "Number of LLM calls that reported a time to first token."
+        },
+        "outputTokensPerSec": {
+          "type": "number",
+          "format": "double",
+          "description": "Output tokens per second of model time, over LLM calls that reported\noutput tokens. Zero when none did."
+        },
+        "totalCachedTokens": {
+          "type": "string",
+          "format": "int64",
+          "description": "Token detail, per request. Cached tokens are prompt tokens served from the\nprovider's cache; reasoning tokens are a subset of output tokens."
+        },
+        "totalReasoningTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "activeUsers": {
+          "type": "string",
+          "format": "int64",
+          "description": "Distinct end users and sessions seen on requests in the window."
+        },
+        "activeSessions": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Stored price evidence for total_cost, after deduplicating model spans.\nA zero is measured only when priced_span_count is positive. A positive\nunpriced_span_count means total_cost is at most a known subtotal."
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "MetricsDashboard contains top-level KPIs for the observability dashboard.\n\nTwo populations are reported and never mixed:\n  - Requests: one per trace (a gateway API call, an agent run, a workflow\n    run, or a trace ingested from an SDK). Fields 1-17 and the usage fields\n    describe requests, using the same per-trace rules as the Traces list, so\n    the two pages reconcile. A request counts as an error when any span in\n    it failed, which is the rule the Traces list uses for its status.\n  - LLM calls: one per generation span (a single upstream model call). A\n    request can make zero, one or many. The llm_* fields, TTFT and output\n    throughput describe LLM calls."
+    },
+    "v1MetricsDeltas": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "number",
+          "format": "double"
+        },
+        "errors": {
+          "type": "number",
+          "format": "double"
+        },
+        "errorRate": {
+          "type": "number",
+          "format": "double"
+        },
+        "cost": {
+          "type": "number",
+          "format": "double"
+        },
+        "tokens": {
+          "type": "number",
+          "format": "double"
+        },
+        "avgLatency": {
+          "type": "number",
+          "format": "double"
+        },
+        "p95Latency": {
+          "type": "number",
+          "format": "double"
+        },
+        "ttftP50": {
+          "type": "number",
+          "format": "double"
+        },
+        "ttftP95": {
+          "type": "number",
+          "format": "double"
+        },
+        "p50Latency": {
+          "type": "number",
+          "format": "double"
+        },
+        "p99Latency": {
+          "type": "number",
+          "format": "double"
+        },
+        "llmCalls": {
+          "type": "number",
+          "format": "double"
+        },
+        "llmErrorRate": {
+          "type": "number",
+          "format": "double"
+        },
+        "llmP95Latency": {
+          "type": "number",
+          "format": "double"
+        },
+        "outputTokensPerSec": {
+          "type": "number",
+          "format": "double"
+        },
+        "activeUsers": {
+          "type": "number",
+          "format": "double"
+        },
+        "agentTurns": {
+          "type": "number",
+          "format": "double"
+        },
+        "costUnavailable": {
+          "type": "boolean",
+          "description": "A price is missing in either window or the previous amount is zero.\nIn this case cost has no percentage interpretation."
+        }
+      },
+      "description": "MetricsDeltas contains previous-period percentage deltas. Values are\n(current - previous) / previous, or 0 when the previous value is 0."
+    },
+    "v1MetricsFilter": {
+      "type": "object",
+      "properties": {
+        "startTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endTime": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Restrict to requests of these kinds: \"gateway\", \"agent\", \"workflow\",\n\"sandbox\", \"llm\", \"other\". LLM-call metrics are restricted to the calls\nmade inside such requests. Empty means every kind."
+        }
+      },
+      "title": "MetricsFilter defines time range and dimension filters for metrics queries"
+    },
+    "v1MetricsTableRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "Metric name to value. A metric the group has no samples for is absent\n(an empty cell), which is different from a computed 0."
+        },
+        "previousValues": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "Same, for the previous window, when compare was set."
+        },
+        "provider": {
+          "type": "string",
+          "description": "Dominant provider, for group_by \"model\" and \"provider_api_key_id\"."
+        },
+        "costCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
+        },
+        "previousCostCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage"
+        }
+      }
+    },
+    "v1MetricsTimeSeries": {
+      "type": "object",
+      "properties": {
+        "buckets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1TimeSeriesBucket"
+          }
+        },
+        "metricName": {
+          "type": "string",
+          "description": "The requested metric when the query is not grouped; the group's value\n(model name, provider, ...) when it is. The series that collects the\ngroups beyond the request's limit is named \"other\"."
+        }
+      },
+      "title": "MetricsTimeSeries contains time-bucketed metric data"
+    },
+    "v1OutcomeDashboard": {
+      "type": "object",
+      "properties": {
+        "taskCompletionRate": {
+          "type": "number",
+          "format": "double",
+          "title": "rate_true(task_completion.finished)"
+        },
+        "toolSuccessRate": {
+          "type": "number",
+          "format": "double",
+          "title": "avg(tool_quality.success_rate)"
+        },
+        "policyComplianceRate": {
+          "type": "number",
+          "format": "double",
+          "title": "rate_true(policy.compliant)"
+        },
+        "loopHealthRate": {
+          "type": "number",
+          "format": "double",
+          "title": "1 - rate_true(loop_health.looping)"
+        },
+        "iterationEfficiency": {
+          "type": "number",
+          "format": "double",
+          "title": "avg(task_completion.efficiency)"
+        },
+        "sandboxSuccessRate": {
+          "type": "number",
+          "format": "double",
+          "title": "avg(sandbox_hygiene.exit_code_rate)"
+        },
+        "totalEvaluations": {
+          "type": "string",
+          "format": "int64",
+          "title": "distinct scored traces in window"
+        },
+        "uniqueSessions": {
+          "type": "string",
+          "format": "int64",
+          "title": "distinct session count"
+        },
+        "taskCompletionSamples": {
+          "type": "string",
+          "format": "int64",
+          "description": "Samples behind each rate above. A rate with 0 samples has no value: it\nreads 0 (1 for loop health), which the console must show as no data."
+        },
+        "toolSuccessSamples": {
+          "type": "string",
+          "format": "int64"
+        },
+        "policyComplianceSamples": {
+          "type": "string",
+          "format": "int64"
+        },
+        "loopHealthSamples": {
+          "type": "string",
+          "format": "int64"
+        },
+        "iterationEfficiencySamples": {
+          "type": "string",
+          "format": "int64"
+        },
+        "sandboxSuccessSamples": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "OutcomeDashboard contains aggregated KPIs computed from otel_trace_scores."
+    },
+    "v1OutcomeScoreSummary": {
+      "type": "object",
+      "properties": {
+        "scoreName": {
+          "type": "string"
+        },
+        "dataType": {
+          "type": "string",
+          "title": "\"numeric\", \"boolean\", \"categorical\""
+        },
+        "count": {
+          "type": "string",
+          "format": "int64"
+        },
+        "mean": {
+          "type": "number",
+          "format": "double",
+          "title": "avg(NumericValue) or rate_true for boolean"
+        },
+        "min": {
+          "type": "number",
+          "format": "double"
+        },
+        "max": {
+          "type": "number",
+          "format": "double"
+        },
+        "p50": {
+          "type": "number",
+          "format": "double"
+        },
+        "p95": {
+          "type": "number",
+          "format": "double"
+        },
+        "passRate": {
+          "type": "number",
+          "format": "double",
+          "title": "for boolean scores: rate of true"
+        }
+      },
+      "description": "OutcomeScoreSummary provides stats for a single score name."
+    },
+    "v1TimeSeriesBucket": {
+      "type": "object",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        },
+        "label": {
+          "type": "string",
+          "title": "Optional label for multi-series (e.g., model name)"
+        },
+        "costCoverage": {
+          "$ref": "#/definitions/v1MetricCostCoverage",
+          "description": "USD metrics only. A zero-filled cost bucket without a priced span\nhas no measured value."
+        }
+      },
+      "title": "TimeSeriesBucket represents a single data point in a time series"
+    },
+    "v1TraceSession": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "firstTraceAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastTraceAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "traceCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "totalDurationNs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalInputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalOutputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalCost": {
+          "type": "number",
+          "format": "double"
+        },
+        "errorCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "type": "string"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Execution kinds present in the session, e.g. [\"agent\"], [\"workflow\", \"llm\"],\n[\"sandbox\"]. Derived from each trace's root span so the Sessions view can\nshow what a session actually is instead of an opaque id."
+        },
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Coverage of total_cost follows MetricsDashboard."
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalTokens": {
+          "type": "string",
+          "format": "int64",
+          "description": "Includes calls that reported only a total without an input/output split."
+        }
+      },
+      "title": "TraceSession represents an aggregated user session"
+    },
+    "v1TraceUser": {
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "firstSeen": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sessionCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "traceCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "totalTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "totalCost": {
+          "type": "number",
+          "format": "double"
+        },
+        "errorRate": {
+          "type": "number",
+          "format": "double",
+          "title": "0.0-1.0"
+        },
+        "avgLatencyNs": {
+          "type": "string",
+          "format": "int64"
+        },
+        "pricedSpanCount": {
+          "type": "string",
+          "format": "int64",
+          "description": "Coverage of total_cost follows MetricsDashboard."
+        },
+        "unpricedSpanCount": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "title": "TraceUser represents aggregated per-user metrics"
+    },
+    "v1UpdateCustomDashboardResponse": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "$ref": "#/definitions/v1CustomDashboard"
+        }
+      }
+    },
+    "v1VerdictBreakdown": {
+      "type": "object",
+      "properties": {
+        "dimension": {
+          "type": "string",
+          "title": "the group_by dimension"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1VerdictBreakdownEntry"
+          }
+        }
+      },
+      "description": "VerdictBreakdown groups VerdictBreakdownEntries by the dimension they were\nsliced on (model, provider, prompt_template_id, prompt_version, tool_name)."
+    },
+    "v1VerdictBreakdownEntry": {
+      "type": "object",
+      "properties": {
+        "groupKey": {
+          "type": "string",
+          "title": "e.g. \"claude-opus-4-7\""
+        },
+        "rates": {
+          "$ref": "#/definitions/v1VerdictRates"
+        }
+      },
+      "description": "VerdictBreakdownEntry is one row in a faceted verdict breakdown — for\nexample \"model=claude-opus-4-7 → {win:0.62, fail:0.31, draw:0.05, no_change:0.02}\"."
+    },
+    "v1VerdictRates": {
+      "type": "object",
+      "properties": {
+        "winRate": {
+          "type": "number",
+          "format": "double"
+        },
+        "failRate": {
+          "type": "number",
+          "format": "double"
+        },
+        "drawRate": {
+          "type": "number",
+          "format": "double"
+        },
+        "noChangeRate": {
+          "type": "number",
+          "format": "double"
+        },
+        "sampleSize": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "VerdictRates breaks down fix_attempt_verdict categorical scores into the\ncanonical four buckets. Used for per-model/per-prompt outcome comparison.\nsample_size is the row count over which the rates were computed."
+    }
+  }
+}
