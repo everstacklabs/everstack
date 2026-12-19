@@ -29,13 +29,22 @@ documented in [EDITIONS.md](./EDITIONS.md).
 
 ## Repository synchronization
 
-During the Community Edition/cloud split, this repository is published from an
-explicitly allowlisted core in Everstack's development monorepo. It remains the
-normal issue, review, and pull-request surface for Community Edition.
-Maintainers port accepted public changes into the shared core before the next
-projection. The publication automation compares both trees and fails rather
-than overwrite a path changed by the community. Public commits and attribution
-remain in this repository's history.
+[Public commits](https://github.com/everstacklabs/everstack/commits/master/)
+record changes to Community Edition. Open issues and pull requests here.
+Contributors keep their commits and attribution in the public history.
+Maintainers bring accepted contributions back into the shared source. The
+next export stops if it would overwrite a public change that has yet to be
+incorporated.
+
+For changes developed in the shared codebase, maintainers select the public
+files and review the exported tree. Each export becomes a new commit on top
+of public history. It can combine several development changes. Private Git
+history, including earlier versions of files, commit messages and author
+details, stays separate.
+
+Use the [release notes](https://github.com/everstacklabs/everstack/releases)
+or [compare two tags](https://github.com/everstacklabs/everstack/compare)
+to see what changed between versions.
 
 ## Conduct and security
 
