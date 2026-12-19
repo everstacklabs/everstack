@@ -93,27 +93,28 @@ Connect a model under **Gateway → Providers**. Then create an Everstack key
 under **Gateway → API keys**. Your application uses this key while the
 provider credential stays in Everstack.
 
-Set `EVERSTACK_API_KEY` in your shell. Choose a model from `GET /v1/models`
-and substitute its ID below. Calls using your provider credentials are billed
-by that provider.
+In your shell, set `EVERSTACK_API_KEY` to your Everstack key and
+`EVERSTACK_MODEL` to a [model ID from your gateway](./examples/quickstart/README.md#connect-a-model).
+Your provider bills inference directly.
 
 ```bash
 curl --fail-with-body http://localhost:8089/v1/chat/completions \
   -H "Authorization: Bearer $EVERSTACK_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [{
-      "role": "user",
-      "content": "My invoice has two charges. Choose billing, access or help."
-    }]
-  }'
+  --data-binary @- <<JSON
+{
+  "model": "$EVERSTACK_MODEL",
+  "messages": [{
+    "role": "user",
+    "content": "My invoice has two charges. Choose billing, access or help."
+  }]
+}
+JSON
 ```
 
 For an existing OpenAI client, set the base URL to `http://localhost:8089/v1`
 and pass the Everstack key as its API key.
 
-[Connect a model](./examples/quickstart/README.md#connect-a-model) ·
 [Routing and fallback](https://docs.everstack.ai/getting-started/gateway/overview/) ·
 [Model catalog](./model-catalog/)
 
