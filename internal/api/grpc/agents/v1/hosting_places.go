@@ -59,11 +59,14 @@ const forPersonHeader = "X-Everstack-For"
 
 var errOtherPerson = errors.New("signed in as another person")
 
-// meantFor refuses a request meant for anyone but the verified caller. The
-// comparison is with the id the session read answers (Decision.UserID): for
-// a gateway-local session it is not the platform user id. A request without
-// the header is served as before.
-func meantFor(r *http.Request, caller entryaccess.Decision) error {
+// meantFor refuses a request meant for anyone but the verified caller. A
+// request without the header is served as before.
+//
+// The session read prefers a gateway-local session, whose user id is the
+// gateway's own, while this request may have been decided from the platform
+// cookie beside it. So a name that is not the caller's is looked up once: a
+// local account of the same platform person is the same person.
+func (s *Server) meantFor(r *http.Request, caller entryaccess.Decision) error {
 	values := r.Header.Values(forPersonHeader)
 	if len(values) == 0 {
 		return nil
@@ -72,7 +75,21 @@ func meantFor(r *http.Request, caller entryaccess.Decision) error {
 		strings.ContainsFunc(values[0], func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) {
 		return projects.ErrInvalid
 	}
-	if caller.UserID == "" || values[0] != caller.UserID {
+	if values[0] == caller.UserID {
+		return nil
+	}
+	if s.sandboxApps == nil || s.sandboxApps.Projects == nil {
+		return errOtherPerson
+	}
+	p := s.sandboxApps.Projects
+	if p.Accounts == nil || p.Accounts == p.DB {
+		return errOtherPerson
+	}
+	same, err := entryaccess.LocalUserIs(r.Context(), p.Accounts, p.DB, values[0], caller.PlatformUserID)
+	if err != nil {
+		return errScopeUnavailable
+	}
+	if !same {
 		return errOtherPerson
 	}
 	return nil
@@ -86,10 +103,11 @@ func writeMeantForError(w http.ResponseWriter, err error) {
 	writeHostingError(w, err)
 }
 
-// placesAnswer is one person's lists and, in the form the console's session
-// has, whose they are: the console drops an answer for anyone else.
+// placesAnswer is one person's lists. Person repeats the name the request was
+// compared under, so the console can tell lists that were checked from lists
+// of a gateway that did not look.
 type placesAnswer struct {
-	Person string `json:"person"`
+	Person string `json:"person,omitempty"`
 	scopes.Places
 }
 
@@ -143,7 +161,7 @@ func (s *Server) HandleHostingPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the reference is looked at: "not found" for one person says
 	// nothing about another's pin.
-	if err := meantFor(r, caller); err != nil {
+	if err := s.meantFor(r, caller); err != nil {
 		writeMeantForError(w, err)
 		return
 	}
@@ -162,7 +180,7 @@ func (s *Server) HandleHostingPlaces(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == placesPath && r.Method == http.MethodGet:
 		var lists scopes.Places
 		lists, err = svc.Places(ctx, tenant, person)
-		out = placesAnswer{Person: caller.UserID, Places: lists}
+		out = placesAnswer{Person: r.Header.Get(forPersonHeader), Places: lists}
 	case !scopes.ValidPlaceRef(ref):
 		err = scopes.ErrNotFound
 	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, placesPath+"/recents/"):

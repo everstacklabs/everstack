@@ -27,9 +27,8 @@ import { projectFace } from './project-face'
  *
  * The lists belong to the person the page was drawn for, but a request goes
  * out as whoever the browser is signed in as, and another tab can change
- * that. So the gateway says whose lists it answers, an answer for anyone
- * else is dropped, and each write says who it is for and is refused, with
- * nothing written, for anyone else.
+ * that. So every read of the lists and every write says who it is for, and
+ * the gateway refuses it, with nothing read or written, for anyone else.
  *
  * A place keeps the address every gateway has. Its new page is drawn over
  * that only while deployments_pages is on, so what was stored before either

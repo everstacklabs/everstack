@@ -11,10 +11,14 @@ import (
 	"testing"
 
 	"github.com/everstacklabs/everstack/internal/auth/entryaccess"
+	"github.com/everstacklabs/everstack/internal/auth/sessionlive/sessionlivetest"
 	"github.com/everstacklabs/everstack/internal/hosting/projects"
 	"github.com/everstacklabs/everstack/internal/hosting/scopes"
 	contextkeys "github.com/everstacklabs/everstack/internal/lib/context_keys"
+	"github.com/everstacklabs/everstack/internal/lib/pgscratch"
 	"github.com/everstacklabs/everstack/internal/sandbox"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -146,7 +150,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 		require.Equal(t, "no-store", header.Get("Cache-Control"))
 		return body
 	}
-	require.JSONEq(t, `{"person":"user","pins":[],"recents":[]}`, list(owner))
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(owner))
 
 	_, header := call(owner, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNoContent)
 	require.Equal(t, "no-store", header.Get("Cache-Control"))
@@ -169,7 +173,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	// The same person id in another instance sees and writes none of it,
 	// and cannot name the first instance's project.
 	other := deploymentsLogin(t, 0, "two", "person")
-	require.JSONEq(t, `{"person":"user","pins":[],"recents":[]}`, list(other))
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(other))
 	call(other, http.MethodPut, placesRoot+"/pins/project/"+p.ID, http.StatusNotFound)
 	call(other, http.MethodPost, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
 	call(other, http.MethodPut, placesRoot+"/recents/project/"+p.ID, http.StatusNotFound)
@@ -177,7 +181,7 @@ func TestHostingPlacesRoutes(t *testing.T) {
 	call(owner, http.MethodPut, placesRoot+"/pins/project/"+foreign.ID, http.StatusNotFound)
 	require.Contains(t, list(owner), p.ID, "unpinning in another instance leaves mine")
 	// Another person in the same instance starts empty.
-	require.JSONEq(t, `{"person":"user","pins":[],"recents":[]}`, list(deploymentsLogin(t, 0, "one", "someone-else")))
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, list(deploymentsLogin(t, 0, "one", "someone-else")))
 
 	// A missing thing and an unknown kind are one 404 with one body.
 	missing, _ := call(owner, http.MethodPut, placesRoot+"/pins/project/nope", http.StatusNotFound)
@@ -364,9 +368,9 @@ func TestHostingPersonalWritesAreForThePersonThePageShows(t *testing.T) {
 		}
 		return n
 	}
-	// The answer says whose lists these are, as the session read does, and
-	// never gives out the platform user id.
-	lists := send(ada, http.MethodGet, placesRoot)
+	// The answer repeats who it was checked for, only when asked.
+	require.JSONEq(t, `{"pins":[],"recents":[]}`, send(ada, http.MethodGet, placesRoot).Body.String())
+	lists := send(ada, http.MethodGet, placesRoot, "ada-session")
 	require.JSONEq(t, `{"person":"ada-session","pins":[],"recents":[]}`, lists.Body.String())
 
 	routes := append(placesRoutes("project", p.ID), struct{ method, path string }{http.MethodPost, deploymentsVisit})
@@ -441,4 +445,85 @@ func TestHostingPersonalHeaderKeepsMastersNotFound(t *testing.T) {
 		require.Equal(t, master.Body.String(), w.Body.String())
 		require.Equal(t, master.Header(), w.Header())
 	}
+}
+
+// On a managed gateway the session read answers the gateway's own user id
+// while the platform cookie beside it decides hosting requests under the
+// platform id. Both are one person, joined by the local account's stored
+// cloud identity, and nobody else's local id passes for them.
+func TestHostingPersonalKnowsThePersonByTheirLocalAccount(t *testing.T) {
+	t.Setenv("EVS_ACCESS_ENTRY_MODE", "enforce")
+	platform := sessionlivetest.NewPlatform(t)
+	org, workspace, instance := uuid.New(), uuid.New(), uuid.New()
+	platform.AddOrgMembership(t, org, "owner")
+	host := "shop-" + instance.String()[30:] + ".example.test"
+	origin := "https://" + host
+	platform.Exec(t, `INSERT INTO everstack.workspaces(id,organization_id,slug,name,gateway_url)
+ VALUES($1,$2,'shop','Shop',$3)`, workspace, org, origin)
+	platform.Exec(t, `INSERT INTO everstack.managed_instances(id,organization_id,workspace_id,slug,gateway_url,version)
+ VALUES($1,$2,$3,'shop',$4,'test')`, instance, org, workspace, origin)
+	platform.Exec(t, `INSERT INTO everstack.tenant_config(instance_id,organization_id,workspace_id,slug,org_slug,schema_name,gateway_url)
+ VALUES($1,$2,$3,'shop','org',$4,$5)`, instance, org, workspace, "tenant_"+instance.String()[:8], origin)
+	other := uuid.NewString()
+	platform.Exec(t, `INSERT INTO everstack.users(id,external_id,email) VALUES($1,$2,$3)`, other, "ext-"+other, other+"@example.test")
+	token := platform.LegacySession(t)
+
+	set := projects.Instances{instance.String(): {}}
+	h := deploymentsFixture(t, set, hostingDeployments{instances: set, personal: set})
+	h.store.Accounts = platform.DB
+	pgscratch.MustExec(t, h.store.DB, `CREATE TABLE IF NOT EXISTS everstack.users (LIKE users)`)
+	local := func(identity any) string {
+		id := uuid.NewString()
+		_, err := h.store.DB.Exec(`INSERT INTO everstack.users(id,external_id,email,created_at,updated_at) VALUES($1,$2,$3,now(),now())`, id, identity, id+"@example.test")
+		require.NoError(t, err)
+		return id
+	}
+	me := platform.UserID.String()
+	// The two forms a cloud sign-in stores: the platform id, or the older
+	// external id.
+	mine, legacy := local(me), local("ext-"+me)
+	theirs, alone, unknown := local(other), local(nil), local("ext-nobody")
+
+	db := func() *sqlx.DB { return platform.DB }
+	router := cookieSessionAuthMiddleware(db, db)(h.Handler)
+	send := func(method, path, meant string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, origin+path, nil)
+		r.AddCookie(&http.Cookie{Name: "everstack_session", Value: token})
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", origin)
+		if meant != "" {
+			r.Header.Set("X-Everstack-For", meant)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	visits := func() (n int) {
+		require.NoError(t, h.store.DB.Get(&n, `SELECT count(*) FROM hosting_user_visits`))
+		return n
+	}
+	for name, id := range map[string]string{"someone else": theirs, "no cloud identity": alone, "an unknown identity": unknown, "no account": uuid.NewString(),
+		"someone else's platform id": other, "an id in another form": strings.ToUpper(mine)} {
+		for _, route := range []struct{ method, path string }{{http.MethodGet, placesRoot}, {http.MethodPost, deploymentsVisit}} {
+			w := send(route.method, route.path, id)
+			require.Equal(t, http.StatusConflict, w.Code, "%s: %s %s", name, route.path, w.Body.String())
+			require.NotContains(t, w.Body.String(), me)
+		}
+	}
+	require.Zero(t, visits())
+	for _, id := range []string{me, mine, legacy} {
+		w := send(http.MethodGet, placesRoot, id)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.JSONEq(t, `{"person":"`+id+`","pins":[],"recents":[]}`, w.Body.String())
+		require.Equal(t, http.StatusOK, send(http.MethodPost, deploymentsVisit, id).Code)
+	}
+	var key string
+	require.NoError(t, h.store.DB.Get(&key, `SELECT platform_user_id FROM hosting_user_visits`))
+	require.Equal(t, me, key, "one person, one row, under the platform id")
+
+	// A lookup that fails says nothing about the person, and writes nothing.
+	pgscratch.MustExec(t, h.store.DB, `DELETE FROM hosting_user_visits; DROP TABLE everstack.users`)
+	require.Equal(t, http.StatusServiceUnavailable, send(http.MethodPost, deploymentsVisit, mine).Code)
+	require.Equal(t, http.StatusServiceUnavailable, send(http.MethodGet, placesRoot, mine).Code)
+	require.Zero(t, visits())
 }

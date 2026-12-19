@@ -134,7 +134,7 @@ func (s *Server) HandleHostingDeployments(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusForbidden, "hosting access denied")
 		return
 	}
-	if err := meantFor(r, caller); err != nil {
+	if err := s.meantFor(r, caller); err != nil {
 		writeMeantForError(w, err)
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/everstacklabs/everstack/internal/lib/access"
 	"github.com/everstacklabs/everstack/internal/lib/logger"
@@ -254,4 +255,34 @@ func resolveCloudIdentity(ctx context.Context, db *sqlx.DB, identity string) (st
 		return "", err
 	}
 	return ids[0], nil
+}
+
+// LocalUserIs reports whether a gateway-local user is the platform person
+// platformID, through the cloud identity persisted on the local account. With
+// separate databases one browser can hold a local session and a platform
+// cookie, and the two name the same person by different ids. False is a
+// definitive answer; a failed lookup is an error and says nothing.
+func LocalUserIs(ctx context.Context, platformDB, localDB *sqlx.DB, localID, platformID string) (bool, error) {
+	id, err := uuid.Parse(localID)
+	if err != nil || id.String() != localID || platformID == "" {
+		return false, nil
+	}
+	if platformDB == nil || localDB == nil {
+		return false, errors.New("platform identity unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var identity sql.NullString
+	err = localDB.GetContext(ctx, &identity, `SELECT external_id FROM everstack.users WHERE id=$1`, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	resolved, err := resolveCloudIdentity(ctx, platformDB, identity.String)
+	if errors.Is(err, errIdentityUnresolved) {
+		return false, nil
+	}
+	return err == nil && resolved == platformID, err
 }

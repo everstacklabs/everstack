@@ -47,6 +47,10 @@ describe('Deployments requests', () => {
     const signal = new AbortController().signal
     serve({ person: 'user-1', ...lists })
     await expect(deploymentsPlaces(signal, 'user-1')).resolves.toEqual(lists)
+    const [, asked] = vi.mocked(fetch).mock.calls[0]
+    expect((asked!.headers as Record<string, string>)['X-Everstack-For']).toBe('user-1')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"signed in as another person"}', { status: 409 })))
+    await expect(deploymentsPlaces(signal, 'user-1')).rejects.toBeInstanceOf(OtherPersonError)
     for (const body of [{ person: 'user-2', ...lists }, { person: '', ...lists }, lists]) {
       serve(body)
       await expect(deploymentsPlaces(signal, 'user-1')).rejects.toBeInstanceOf(OtherPersonError)

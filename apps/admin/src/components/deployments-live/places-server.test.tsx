@@ -30,8 +30,8 @@ let gateway: {
   lists: ServerPlaces
   /** Who the browser's cookie belongs to now; another tab can change it. */
   person: string
-  /** The lists of anyone but this page's person. */
-  theirs: ServerPlaces
+  /** What a gateway that does not look at who is asked for answers instead. */
+  theirs?: ServerPlaces
   /** What it knows of a thing beyond its id. */
   known: Record<string, ServerPlace>
   /** Writes refused because they were meant for someone else. */
@@ -60,20 +60,23 @@ function named(ref: string): ServerPlace {
 
 async function serve(url: string, init: RequestInit = {}) {
   const path = new URL(url, 'https://gw.test').pathname
+  const meant = (init.headers as Record<string, string> | undefined)?.['X-Everstack-For']
   const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
   if (path === '/v1/hosting/capabilities') {
     return json({ enabled: true, hosting_redesign: true, deployments_nav: true, deployments_personal: gateway.personal })
   }
   if (path === '/v1/hosting/scopes/places') {
     const refused = gateway.read()
-    return refused ? reply(refused) : json({ person: gateway.person, ...(gateway.person === identity[2] ? gateway.lists : gateway.theirs) })
+    if (refused) return reply(refused)
+    if (gateway.theirs) return json(gateway.theirs)
+    return meant === gateway.person ? json({ person: meant, ...gateway.lists }) : reply('other')
   }
   const [, list, kind, id] = path.match(/\/scopes\/places\/(pins|recents)\/([^/]+)\/([^/]+)$/) ?? []
   if (!list) throw new Error('unexpected ' + path)
   const ref = kind + '/' + id
   const method = init.method ?? 'GET'
   // As the gateway does: compared with the signed-in person, before anything is read or written.
-  if ((init.headers as Record<string, string>)['X-Everstack-For'] !== gateway.person) {
+  if (meant !== gateway.person) {
     gateway.refused.push(`${method} ${list} ${ref}`)
     return reply('other')
   }
@@ -112,7 +115,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   })
-  gateway = { lists: { pins: [], recents: [] }, personal: true, person: 'user-1', theirs: { pins: [], recents: [] }, known: {}, refused: [], read: () => undefined, write: () => undefined, writes: [] }
+  gateway = { lists: { pins: [], recents: [] }, personal: true, person: 'user-1', known: {}, refused: [], read: () => undefined, write: () => undefined, writes: [] }
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => serve(String(url), init)))
   setActiveOrgId('org-1')
   places.forgetImports()
@@ -436,12 +439,10 @@ describe('an account switch in another tab', () => {
   const shop = { id: 'p-shop', slug: 'shop', name: 'shop' }
   const box = thingPlace({ group: 'quiet', thing: { kind: 'sandbox', id: 'box', name: 'box' } }, false)
 
-  it('takes nothing from another person’s lists, and hands this person’s over once they are back, with no reload', async () => {
+  it('reads nothing as someone else, and hands this person’s over once they are back, with no reload', async () => {
     seedLocal()
     const before = local()
     gateway.person = 'user-2'
-    // Both have this machine: A's pin must not pass for handed over.
-    gateway.theirs = { pins: [named('sandbox/box'), named('project/p-theirs')], recents: [named('app/sf')] }
     const { result } = console_()
     await read()
     await read()
@@ -460,15 +461,15 @@ describe('an account switch in another tab', () => {
     const { result } = console_()
     await waitFor(() => expect(ids(result.current.pins)).toEqual(['p-mine']))
     gateway.person = 'user-2'
-    gateway.theirs = { pins: [named('project/p-theirs')], recents: [named('app/secret')] }
     await read()
+    expect(client.getQueryState(placesKey(identity))?.status).toBe('error')
     expect(ids(result.current.pins)).toEqual(['p-mine'])
-    expect(JSON.stringify(client.getQueryData(placesKey(identity)))).not.toMatch(/theirs|secret/)
   })
 
-  it('drops lists that do not say whose they are', async () => {
+  it('drops the lists of a gateway that did not check who was asked for', async () => {
     seedLocal()
-    gateway.person = ''
+    // Both have this machine: its pin must not pass for handed over.
+    gateway.theirs = { pins: [named('sandbox/box'), named('project/p-theirs')], recents: [named('app/sf')] }
     const { result } = console_()
     await read()
     expect(client.getQueryData(placesKey(identity))).toBeUndefined()

@@ -91,22 +91,25 @@ export class OtherPersonError extends Error {
   constructor() { super('You are signed in as someone else now.') }
 }
 
-/** Says who a write is for, as the session names them; the gateway refuses it for anyone else. */
+/** Says who a request is for, as the session names them; the gateway refuses it for anyone else. */
 const meantFor = (person: string) => ({ 'X-Everstack-For': person })
 
-async function read<T>(signal: AbortSignal, path: string, post?: { person: string }): Promise<T> {
+async function read<T>(signal: AbortSignal, path: string, person?: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
   const request = hostingRequest(signal)
-  // A POST is a cookie write: the gateway's cross-site guard wants JSON.
-  const headers = post ? { ...request.headers, ...meantFor(post.person), 'Content-Type': 'application/json' } : request.headers
-  const response = await fetch(getApiBaseUrl() + path, { ...request, headers, method: post ? 'POST' : 'GET' })
-  if (post && response.status === 409) throw new OtherPersonError()
+  const headers = {
+    ...request.headers, ...(person !== undefined && meantFor(person)),
+    // A POST is a cookie write: the gateway's cross-site guard wants JSON.
+    ...(method === 'POST' && { 'Content-Type': 'application/json' }),
+  }
+  const response = await fetch(getApiBaseUrl() + path, { ...request, headers, method })
+  if (person !== undefined && response.status === 409) throw new OtherPersonError()
   if (!response.ok) throw new Error(response.status === 404 ? 'Deployments is not available here.' : 'Couldn’t load Deployments.')
   return response.json() as Promise<T>
 }
 
 /** Records this visit of the person the page shows and returns the previous one. */
 export function recordDeploymentsVisit(signal: AbortSignal, person: string) {
-  return read<{ last_visit: string | null }>(signal, '/v1/hosting/me/visit', { person })
+  return read<{ last_visit: string | null }>(signal, '/v1/hosting/me/visit', person, 'POST')
 }
 
 export function deploymentsOverview(signal: AbortSignal, range: DeploymentsRange = DEFAULT_RANGE) {
@@ -141,9 +144,13 @@ export type ServerPlaces = {
   unchecked?: PlaceRefKind[]
 }
 
-/** The lists of the person named; an answer that is anyone else's, or does not say, is dropped. */
+/**
+ * The lists of the person named. The gateway refuses when it is signed in as
+ * anyone else, and repeats the name it checked: an answer without it comes
+ * from a gateway that did not look, and is dropped.
+ */
 export async function deploymentsPlaces(signal: AbortSignal, person: string): Promise<ServerPlaces> {
-  const { person: whose, ...lists } = await read<ServerPlaces & { person?: unknown }>(signal, '/v1/hosting/scopes/places')
+  const { person: whose, ...lists } = await read<ServerPlaces & { person?: unknown }>(signal, '/v1/hosting/scopes/places', person)
   if (!person || whose !== person) throw new OtherPersonError()
   return lists
 }
